@@ -201,13 +201,19 @@ pub fn expand_triad_into_band(
             _ => FpPt(content_left),
         };
         let hex = slot.color.to_css_hex();
-        let seg = InlineSegment::plain(
+        let family = if slot.font_family.trim().is_empty() {
+            "HelveticaNeue".to_string()
+        } else {
+            slot.font_family.clone()
+        };
+        let mut seg = InlineSegment::plain(
             trimmed.to_string(),
             slot.bold,
             slot.italic,
             false,
             hex.clone(),
         );
+        seg.font_family = Some(family.clone());
         lines.push(PositionedLine {
             text: trimmed.to_string(),
             utf16_start: 0,
@@ -224,7 +230,7 @@ pub fn expand_triad_into_band(
             italic: slot.italic,
             underline: false,
             color_hex: hex,
-            font_family: "HelveticaNeue".to_string(),
+            font_family: family,
             tracked_change_bar_hex: None,
             list_marker: None,
             segments: vec![seg],

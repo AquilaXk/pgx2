@@ -442,6 +442,53 @@ pub struct CommentSpan {
     pub author_name: Option<String>,
 }
 
+/// Builds IWA `MSG_COMMENT_STORAGE` and `MSG_COMMENT` (plus optional `MSG_ANNOTATION_AUTHOR`) objects.
+pub fn build_comment_objects(
+    highlight_id: ObjectId,
+    comment_id: ObjectId,
+    author_id: Option<ObjectId>,
+    author_name: Option<&str>,
+    comment_text: &str,
+) -> Vec<ArchiveObject> {
+    let mut out = Vec::with_capacity(3);
+    let mut comment_msg = RawMessage::default();
+    comment_msg.set_str(1, comment_text);
+    let mut refs = Vec::new();
+    if let (Some(aid), Some(aname)) = (author_id, author_name) {
+        if !aname.trim().is_empty() {
+            let mut am = RawMessage::default();
+            am.set_str(1, aname.trim());
+            out.push(ArchiveObject::new_single(
+                aid,
+                MSG_ANNOTATION_AUTHOR,
+                vec![1, 0, 5],
+                am,
+            ));
+            comment_msg.set_bytes(3, encode_reference(aid));
+            refs.push(aid);
+        }
+    }
+    let mut comment_obj =
+        ArchiveObject::new_single(comment_id, MSG_COMMENT, vec![1, 0, 5], comment_msg);
+    if !refs.is_empty() {
+        comment_obj.set_object_references(refs);
+    }
+
+    let mut highlight_msg = RawMessage::default();
+    highlight_msg.set_bytes(1, encode_reference(comment_id));
+    let mut highlight_obj = ArchiveObject::new_single(
+        highlight_id,
+        MSG_COMMENT_STORAGE,
+        vec![1, 0, 5],
+        highlight_msg,
+    );
+    highlight_obj.set_object_references(vec![comment_id]);
+
+    out.push(comment_obj);
+    out.push(highlight_obj);
+    out
+}
+
 pub fn decode_comments_for_runs(
     runs: &[StyleRun],
     source_text: &str,

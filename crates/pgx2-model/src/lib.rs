@@ -36,13 +36,13 @@ pub use page_master::{
     SmartFieldContext, SmartFieldToken, MSG_PAGE_MASTER,
 };
 pub use rich::{
-    build_character_style_object, build_footnote_objects, build_hyperlink_object,
-    build_inline_image_objects, build_list_style_object, decode_character_style,
-    decode_comments_for_runs, decode_inline_image, decode_list_style_kind, decode_para_data_table,
-    decode_tracked_changes, encode_para_data_table, paired_object_spans, slice_utf16_range,
-    strip_leading_footnote_mark, CharacterStyleSummary, CommentScope, CommentSpan, FootnoteEntry,
-    HyperlinkSpan, InlineImage, ListKind, ParaDataEntry, RgbaColor, TrackedChangeKind,
-    TrackedChangeSpan,
+    build_character_style_object, build_comment_objects, build_footnote_objects,
+    build_hyperlink_object, build_inline_image_objects, build_list_style_object,
+    decode_character_style, decode_comments_for_runs, decode_inline_image, decode_list_style_kind,
+    decode_para_data_table, decode_tracked_changes, encode_para_data_table, paired_object_spans,
+    slice_utf16_range, strip_leading_footnote_mark, CharacterStyleSummary, CommentScope,
+    CommentSpan, FootnoteEntry, HyperlinkSpan, InlineImage, ListKind, ParaDataEntry, RgbaColor,
+    TrackedChangeKind, TrackedChangeSpan,
 };
 pub use section::{
     build_column_style_object, build_section_object, decode_column_styles_resolved,

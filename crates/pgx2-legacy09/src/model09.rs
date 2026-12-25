@@ -7,19 +7,21 @@ use crate::model09_parse::{
     parse_tabular_attachment,
 };
 pub use crate::model09_types::{
-    Pages09Cell, Pages09CharStyle, Pages09Chart, Pages09Document, Pages09Equation,
-    Pages09FloatingShape, Pages09Footnote, Pages09GraphicStyle, Pages09Inline, Pages09InlineImage,
-    Pages09LayoutBlock, Pages09LayoutStyle, Pages09ListStyle, Pages09Metadata, Pages09ParaStyle,
-    Pages09Paragraph, Pages09PrintInfo, Pages09Section, Pages09Table,
+    Pages09Annotation, Pages09Cell, Pages09CharStyle, Pages09Chart, Pages09Document,
+    Pages09Equation, Pages09FloatingShape, Pages09Footnote, Pages09GraphicStyle,
+    Pages09HeaderFooterMaster, Pages09Inline, Pages09InlineImage, Pages09LayoutBlock,
+    Pages09LayoutStyle, Pages09ListStyle, Pages09Metadata, Pages09ParaStyle, Pages09Paragraph,
+    Pages09PrintInfo, Pages09Section, Pages09Table,
 };
 
 use crate::gzip::gunzip_bytes;
-use crate::xml_arena::{NodeId, XmlArena};
+use crate::xml_arena::{NodeId, XmlArena, XmlNodeKind};
 use crate::Legacy09Error;
-use pgx2_container::read_zip_entries;
+use pgx2_container::read_zip_entries_with_budget;
 use pgx2_contracts::SecurityBudget;
 use pgx2_model::{
-    ColumnLayoutSpec, ListKind, RgbaColor, TextAlignment, TextWrapMode, VerticalTextAlign,
+    ColumnLayoutSpec, HeaderFooterSlotSpec, HeaderFooterTriad, ListKind, PageNumberFormat,
+    RgbaColor, TextAlignment, TextWrapMode, VerticalTextAlign,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -29,10 +31,10 @@ pub fn open_pages09_zip_bytes(
     bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<Pages09Document, Legacy09Error> {
-    let entries = read_zip_entries(bytes).map_err(Legacy09Error::Container)?;
-    budget
-        .check_zip_entry_count(entries.len())
-        .map_err(Legacy09Error::Budget)?;
+    let entries = read_zip_entries_with_budget(bytes, budget).map_err(|e| match e {
+        pgx2_container::ContainerError::Budget(b) => Legacy09Error::Budget(b),
+        other => Legacy09Error::Container(other),
+    })?;
 
     let mut xml_bytes: Option<Vec<u8>> = None;
     let mut media_assets = BTreeMap::new();
@@ -154,19 +156,18 @@ pub fn parse_pages09_xml(
             None => continue,
         };
         match local {
-            "publication-info" => parse_publication_info(&arena, child, &mut doc.metadata),
+            "publication-info" => parse_publication_info(&arena, child, &mut doc),
             "metadata" => parse_metadata(&arena, child, &mut doc.metadata),
             "slprint-info" | "print-info" => parse_print_info(&arena, child, &mut doc.print_info),
             "stylesheet" => parse_stylesheet(&arena, child, &mut doc, budget)?,
             "headers" => {
-                if doc.header_text.is_empty() {
-                    doc.header_text = extract_header_footer_text(&arena, child);
-                }
+                parse_headers_or_footers_container(&arena, child, true, &mut doc);
             }
             "footers" => {
-                if doc.footer_text.is_empty() {
-                    doc.footer_text = extract_header_footer_text(&arena, child);
-                }
+                parse_headers_or_footers_container(&arena, child, false, &mut doc);
+            }
+            "annotations" => {
+                parse_annotations_container(&arena, child, &mut doc);
             }
             "drawables" => {
                 parse_drawables_container(&arena, child, &mut doc, &mut z_counter, budget)?
@@ -184,7 +185,8 @@ pub fn parse_pages09_xml(
     Ok(doc)
 }
 
-fn parse_publication_info(arena: &XmlArena, node: NodeId, meta: &mut Pages09Metadata) {
+fn parse_publication_info(arena: &XmlArena, node: NodeId, doc: &mut Pages09Document) {
+    let meta = &mut doc.metadata;
     for c in arena.children(node) {
         if arena.is_element(c, "SLCreationDateProperty") {
             if let Some(d) = arena.first_child_element(c, "date") {
@@ -197,6 +199,10 @@ fn parse_publication_info(arena: &XmlArena, node: NodeId, meta: &mut Pages09Meta
                 if let Some(v) = arena.attr(d, "val") {
                     meta.modified_date = v.to_string();
                 }
+            }
+        } else if arena.is_element(c, "SFWPAnnotationsVisibleProperty") {
+            if let Some(n) = extract_prop_number(arena, c) {
+                doc.annotations_visible = n != 0.0;
             }
         }
     }
@@ -281,14 +287,174 @@ fn parse_print_info(arena: &XmlArena, node: NodeId, pi: &mut Pages09PrintInfo) {
     }
 }
 
-fn extract_header_footer_text(arena: &XmlArena, container: NodeId) -> String {
-    for c in arena.children(container) {
-        let txt = arena.collect_text_deep(c).trim().to_string();
-        if !txt.is_empty() {
-            return txt;
+fn map_pages09_page_number_format(fmt: &str) -> PageNumberFormat {
+    match fmt.trim().to_ascii_lowercase().as_str() {
+        "lower-alpha" | "alpha-lower" => PageNumberFormat::AlphaLower,
+        "upper-alpha" | "alpha-upper" => PageNumberFormat::AlphaUpper,
+        "lower-roman" | "roman-lower" => PageNumberFormat::RomanLower,
+        "upper-roman" | "roman-upper" => PageNumberFormat::RomanUpper,
+        _ => PageNumberFormat::Arabic,
+    }
+}
+
+fn collect_hf_slot_tokens(
+    arena: &XmlArena,
+    node: NodeId,
+    parts: &mut Vec<String>,
+    detected_fmt: &mut Option<PageNumberFormat>,
+) {
+    for c in arena.children(node) {
+        match &arena.node(c).kind {
+            XmlNodeKind::Text(t) => {
+                let cleaned = t.replace(['\r', '\n'], "");
+                if let Some(cur) = parts.last_mut() {
+                    cur.push_str(&cleaned);
+                }
+            }
+            XmlNodeKind::Element { local, .. } => match local.as_str() {
+                "tab" => {
+                    parts.push(String::new());
+                }
+                "page-number" => {
+                    if let Some(fmt_attr) = arena.attr(c, "format") {
+                        *detected_fmt = Some(map_pages09_page_number_format(fmt_attr));
+                    }
+                    if let Some(cur) = parts.last_mut() {
+                        cur.push_str("{page}");
+                    }
+                }
+                "page-count" => {
+                    if let Some(cur) = parts.last_mut() {
+                        cur.push_str("{pages}");
+                    }
+                }
+                "br" | "lnbr" => {
+                    if let Some(cur) = parts.last_mut() {
+                        if !cur.is_empty() && !cur.ends_with(' ') {
+                            cur.push(' ');
+                        }
+                    }
+                }
+                _ => collect_hf_slot_tokens(arena, c, parts, detected_fmt),
+            },
         }
     }
-    String::new()
+}
+
+fn parse_single_hf_triad(
+    arena: &XmlArena,
+    hf_node: NodeId,
+    detected_fmt: &mut Option<PageNumberFormat>,
+) -> HeaderFooterTriad {
+    let mut parts = vec![String::new()];
+    collect_hf_slot_tokens(arena, hf_node, &mut parts, detected_fmt);
+    let trimmed: Vec<String> = parts.into_iter().map(|s| s.trim().to_string()).collect();
+    let has_any = trimmed.iter().any(|s| !s.is_empty());
+    if !has_any {
+        return HeaderFooterTriad::default();
+    }
+    let make_slot = |tmpl: &str| HeaderFooterSlotSpec {
+        template: tmpl.to_string(),
+        font_family: "Helvetica".to_string(),
+        font_size_pt: 10.0,
+        bold: false,
+        italic: false,
+        color: RgbaColor {
+            r: 0,
+            g: 0,
+            b: 0,
+            a: 255,
+        },
+    };
+    let (left, center, right) = match trimmed.len() {
+        0 => (String::new(), String::new(), String::new()),
+        1 => (trimmed[0].clone(), String::new(), String::new()),
+        2 => (trimmed[0].clone(), String::new(), trimmed[1].clone()),
+        _ => (trimmed[0].clone(), trimmed[1].clone(), trimmed[2].clone()),
+    };
+    HeaderFooterTriad {
+        left: make_slot(&left),
+        center: make_slot(&center),
+        right: make_slot(&right),
+        rule_thickness_pt: 0.0,
+        ..HeaderFooterTriad::default()
+    }
+}
+
+fn parse_headers_or_footers_container(
+    arena: &XmlArena,
+    container: NodeId,
+    is_header: bool,
+    doc: &mut Pages09Document,
+) {
+    let mut detected_fmt: Option<PageNumberFormat> = None;
+    for c in arena.children(container) {
+        let local = match arena.element_names(c) {
+            Some((_, l)) => l,
+            None => continue,
+        };
+        if (is_header && local != "header") || (!is_header && local != "footer") {
+            continue;
+        }
+        let triad = parse_single_hf_triad(arena, c, &mut detected_fmt);
+        if triad.is_empty() {
+            continue;
+        }
+        let name = arena.attr(c, "name").unwrap_or("").to_ascii_lowercase();
+        let summary = triad.to_tab_delimited();
+        if is_header {
+            if name.contains("first") {
+                doc.header_footer_master.first_header = triad;
+            } else if name.contains("even") {
+                doc.header_footer_master.even_header = triad;
+            } else {
+                doc.header_footer_master.odd_header = triad;
+            }
+            if doc.header_text.is_empty() {
+                doc.header_text = summary;
+            }
+        } else {
+            if name.contains("first") {
+                doc.header_footer_master.first_footer = triad;
+            } else if name.contains("even") {
+                doc.header_footer_master.even_footer = triad;
+            } else {
+                doc.header_footer_master.odd_footer = triad;
+            }
+            if doc.footer_text.is_empty() {
+                doc.footer_text = summary;
+            }
+        }
+    }
+    if let Some(fmt) = detected_fmt {
+        doc.header_footer_master.page_number_format = fmt;
+    }
+}
+
+pub(crate) fn parse_annotations_container(
+    arena: &XmlArena,
+    container: NodeId,
+    doc: &mut Pages09Document,
+) {
+    for c in arena.children(container) {
+        if !arena.is_element(c, "annotation") {
+            continue;
+        }
+        let target_id = arena.attr(c, "target").unwrap_or("").to_string();
+        let author = arena.attr(c, "author").map(|s| s.to_string());
+        let text = arena
+            .collect_text_deep(c)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !target_id.is_empty() || !text.is_empty() {
+            doc.annotations.push(Pages09Annotation {
+                target_id,
+                text,
+                author,
+            });
+        }
+    }
 }
 
 fn parse_stylesheet(

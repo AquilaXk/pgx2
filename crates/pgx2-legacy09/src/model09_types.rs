@@ -3,8 +3,8 @@
 //! Data model types for legacy `'09` XML `.pages` documents.
 
 use pgx2_model::{
-    CellAlign, CellValue, ColumnLayoutSpec, ListKind, RgbaColor, SectionStartKind, TextAlignment,
-    TextWrapMode, VerticalTextAlign,
+    CellAlign, CellValue, ColumnLayoutSpec, HeaderFooterTriad, ListKind, PageNumberFormat,
+    RgbaColor, SectionStartKind, TextAlignment, TextWrapMode, VerticalTextAlign,
 };
 use std::collections::BTreeMap;
 
@@ -231,12 +231,52 @@ pub struct Pages09Footnote {
     pub text: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pages09Annotation {
+    pub target_id: String,
+    pub text: String,
+    pub author: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09HeaderFooterMaster {
+    pub odd_header: HeaderFooterTriad,
+    pub even_header: HeaderFooterTriad,
+    pub first_header: HeaderFooterTriad,
+    pub odd_footer: HeaderFooterTriad,
+    pub even_footer: HeaderFooterTriad,
+    pub first_footer: HeaderFooterTriad,
+    pub page_number_format: PageNumberFormat,
+    pub first_page_different: bool,
+    pub left_right_different: bool,
+}
+
+impl Default for Pages09HeaderFooterMaster {
+    fn default() -> Self {
+        Self {
+            odd_header: HeaderFooterTriad::default(),
+            even_header: HeaderFooterTriad::default(),
+            first_header: HeaderFooterTriad::default(),
+            odd_footer: HeaderFooterTriad::default(),
+            even_footer: HeaderFooterTriad::default(),
+            first_footer: HeaderFooterTriad::default(),
+            page_number_format: PageNumberFormat::Arabic,
+            first_page_different: false,
+            left_right_different: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pages09Inline {
     Text(String),
     Span {
         style_ref: String,
         text: String,
+    },
+    AnnotationField {
+        target_id: String,
+        inlines: Vec<Pages09Inline>,
     },
     Tab,
     SoftLineBreak,
@@ -300,6 +340,9 @@ pub struct Pages09Document {
     pub print_info: Pages09PrintInfo,
     pub header_text: String,
     pub footer_text: String,
+    pub header_footer_master: Pages09HeaderFooterMaster,
+    pub annotations: Vec<Pages09Annotation>,
+    pub annotations_visible: bool,
     pub para_styles: BTreeMap<String, Pages09ParaStyle>,
     pub char_styles: BTreeMap<String, Pages09CharStyle>,
     pub layout_styles: BTreeMap<String, Pages09LayoutStyle>,

@@ -15,9 +15,9 @@ use pgx2_drawable::{DrawableHitResult, DrawableSceneLayer};
 use pgx2_font::{FontFace, FontRegistry};
 use pgx2_image::RasterImage;
 use pgx2_model::{
-    CellAlign, CharacterStyleSummary, ColumnStyleSummary, DocumentMode, FacingPagesSpec,
-    FloatingShape, FootnoteEntry, FootnoteLayoutPolicy, HyperlinkSpan, InlineImage,
-    LinkedTextThreadGraph, ListKind, PageSetup, PagesChart, PagesEquation, PagesTable,
+    CellAlign, CharacterStyleSummary, ColumnStyleSummary, CommentSpan, DocumentMode,
+    FacingPagesSpec, FloatingShape, FootnoteEntry, FootnoteLayoutPolicy, HyperlinkSpan,
+    InlineImage, LinkedTextThreadGraph, ListKind, PageSetup, PagesChart, PagesEquation, PagesTable,
     ParagraphBreakPolicy, ParagraphStyleSummary, SectionMasterSet, SectionStartKind, TextAlignment,
     TocDefinition, TocResolvedEntry, TrackedChangeSpan,
 };
@@ -63,6 +63,7 @@ pub struct LayoutConfig {
     pub writing_mode: WritingMode,
     pub glyph_render_mode: GlyphRenderMode,
     pub use_knuth_plass: bool,
+    pub show_comments: bool,
 }
 
 impl Default for LayoutConfig {
@@ -80,6 +81,7 @@ impl Default for LayoutConfig {
             writing_mode: WritingMode::HorizontalTb,
             glyph_render_mode: GlyphRenderMode::NativeSvgText,
             use_knuth_plass: false,
+            show_comments: true,
         }
     }
 }
@@ -396,6 +398,7 @@ pub struct CachedDocMetadata {
     pub images: Vec<InlineImage>,
     pub footnotes: Vec<FootnoteEntry>,
     pub hyperlinks: Vec<HyperlinkSpan>,
+    pub comments: Vec<CommentSpan>,
     pub tracked_changes: Vec<TrackedChangeSpan>,
     pub tracked_change_color_hex: String,
 }

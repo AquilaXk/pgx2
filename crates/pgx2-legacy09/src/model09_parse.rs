@@ -9,9 +9,9 @@ use pgx2_model::{CellAlign, CellValue, SectionStartKind};
 use std::collections::BTreeMap;
 
 use crate::model09::{
-    parse_single_drawable_shape, Pages09Cell, Pages09Chart, Pages09Document, Pages09Equation,
-    Pages09Footnote, Pages09Inline, Pages09InlineImage, Pages09LayoutBlock, Pages09Paragraph,
-    Pages09Section, Pages09Table,
+    parse_annotations_container, parse_single_drawable_shape, Pages09Cell, Pages09Chart,
+    Pages09Document, Pages09Equation, Pages09Footnote, Pages09Inline, Pages09InlineImage,
+    Pages09LayoutBlock, Pages09Paragraph, Pages09Section, Pages09Table,
 };
 
 pub(crate) fn parse_body_text_storage(
@@ -29,6 +29,7 @@ pub(crate) fn parse_body_text_storage(
         match local {
             "attachments" => parse_attachments(arena, c, doc, z_counter, budget)?,
             "footnotes" => parse_footnotes(arena, c, doc),
+            "annotations" => parse_annotations_container(arena, c, doc),
             "text-body" => parse_text_body(arena, c, doc),
             _ => {}
         }
@@ -816,6 +817,19 @@ fn parse_inline_node(arena: &XmlArena, node: NodeId, out: &mut Vec<Pages09Inline
                     out.push(Pages09Inline::Bookmark {
                         name: bname,
                         text: txt,
+                    });
+                }
+            }
+            "annotation-field" => {
+                let target_id = arena.attr(node, "ID").unwrap_or("").to_string();
+                let mut inner = Vec::new();
+                for sub in arena.children(node) {
+                    parse_inline_node(arena, sub, &mut inner);
+                }
+                if !inner.is_empty() {
+                    out.push(Pages09Inline::AnnotationField {
+                        target_id,
+                        inlines: inner,
                     });
                 }
             }

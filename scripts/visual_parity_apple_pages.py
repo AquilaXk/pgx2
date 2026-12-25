@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
-"""External visual parity verifier: compares live pgx2-raster PNG output directly
-against reference viewer renders (embedded preview.jpg, QuickLook/Preview.pdf,
-or macOS qlmanage output). Zero third-party Python dependencies (stdlib only).
+"""External multi-page visual parity verifier: compares live pgx2-raster PNG output
+directly against reference viewer renders (all pages of QuickLook/Preview.pdf,
+embedded preview.jpg, or macOS qlmanage output).
+
+Enforces:
+- Multi-page rendering and multi-page oracle comparison (no page-0-only blind spot)
+- Aspect-ratio parity guard (no distorting resize masking)
+- Native-resolution vector PDF rasterization via pdftoppm -scale-to-x/-scale-to-y
+- Per-document and per-page minimum floor gates alongside aggregate mean gates
+- Distinctness verification across header/footer/footnote/comment Tika variants
+
+Zero third-party Python dependencies (stdlib only).
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
-import os
 import pathlib
 import shutil
 import struct
@@ -18,7 +27,7 @@ import sys
 import tempfile
 import zipfile
 import zlib
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 def _paeth(a: int, b: int, c: int) -> int:
@@ -136,6 +145,7 @@ def decode_png_rgb(data: bytes) -> Tuple[int, int, bytearray]:
 
 def encode_png_rgb(width: int, height: int, rgb: bytearray) -> bytes:
     """Pure-Python stdlib RGB PNG encoder."""
+
     def chunk(ctype: bytes, payload: bytes) -> bytes:
         return (
             struct.pack(">I", len(payload))
@@ -151,12 +161,18 @@ def encode_png_rgb(width: int, height: int, rgb: bytearray) -> bytes:
         raw.append(0)
         raw.extend(rgb[y * stride : (y + 1) * stride])
     idat = zlib.compress(bytes(raw), level=6)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", idat)
+        + chunk(b"IEND", b"")
+    )
 
 
-def resize_rgb_bilinear(
+def resize_rgb_uniform(
     sw: int, sh: int, src: bytearray, dw: int, dh: int
 ) -> bytearray:
+    """Bilinear resample used ONLY after aspect-ratio parity has been verified."""
     if sw == dw and sh == dh:
         return bytearray(src)
     dst = bytearray(dw * dh * 3)
@@ -191,7 +207,7 @@ def resize_rgb_bilinear(
 
 def compute_metrics(
     w: int, h: int, gen: bytearray, ref: bytearray
-) -> Dict[str, float]:
+) -> Dict[str, Any]:
     n = w * h
     abs_sum = 0.0
     sq_sum = 0.0
@@ -272,7 +288,11 @@ def compute_metrics(
             var_y /= 63.0
             cov /= 63.0
             den = (mx * mx + my * my + c1) * (var_x + var_y + c2)
-            ssim = 1.0 if den <= 1e-12 else ((2.0 * mx * my + c1) * (2.0 * cov + c2)) / den
+            ssim = (
+                1.0
+                if den <= 1e-12
+                else ((2.0 * mx * my + c1) * (2.0 * cov + c2)) / den
+            )
             win_sum += ssim
             win_cnt += 1
             if has_fg:
@@ -286,13 +306,17 @@ def compute_metrics(
         "rmse_rgb": round(math.sqrt(sq_sum / max(1, n)), 3),
         "exact_pct": round(exact * 100.0 / max(1, n), 3),
         "within16_pct": round(within16 * 100.0 / max(1, n), 3),
-        "fg_within16_pct": round(fg_within16 * 100.0 / max(1, fg_union), 3) if fg_union else 100.0,
+        "fg_within16_pct": round(fg_within16 * 100.0 / max(1, fg_union), 3)
+        if fg_union
+        else 100.0,
         "fg_mae_rgb": round(fg_abs_sum / max(1, fg_union), 3) if fg_union else 0.0,
         "ink_iou": round(fg_inter / float(fg_union), 4) if fg_union else 1.0,
         "ref_ink_px": ref_ink,
         "gen_ink_px": gen_ink,
         "window_ssim_8x8": round(win_sum / max(1, win_cnt), 4),
-        "fg_window_ssim_8x8": round(fg_win_sum / max(1, fg_win_cnt), 4) if fg_win_cnt else 1.0,
+        "fg_window_ssim_8x8": round(fg_win_sum / max(1, fg_win_cnt), 4)
+        if fg_win_cnt
+        else 1.0,
     }
 
 
@@ -322,8 +346,31 @@ def make_triptych_png(
     return encode_png_rgb(out_w, h, out)
 
 
-def extract_reference_png(pages_path: pathlib.Path, tmpdir: pathlib.Path, dpi: int) -> Optional[Tuple[str, pathlib.Path]]:
-    """Extract reference viewer image from QuickLook/Preview.pdf, preview.jpg, or qlmanage."""
+def read_pdf_page_size_pt(pdf_path: pathlib.Path) -> Optional[Tuple[float, float]]:
+    if not shutil.which("pdfinfo"):
+        return None
+    proc = subprocess.run(["pdfinfo", str(pdf_path)], capture_output=True, text=True)
+    if proc.returncode != 0:
+        return None
+    for line in proc.stdout.splitlines():
+        if line.startswith("Page size:"):
+            parts = line.split(":", 1)[1].strip().split()
+            if len(parts) >= 3 and parts[1] == "x":
+                try:
+                    return (float(parts[0]), float(parts[2]))
+                except ValueError:
+                    return None
+    return None
+
+
+def extract_reference_pages(
+    pages_path: pathlib.Path,
+    tmpdir: pathlib.Path,
+    dpi: int,
+    target_w: int,
+    target_h: int,
+) -> Optional[Tuple[str, List[pathlib.Path], Optional[Tuple[float, float]]]]:
+    """Extract all reference viewer pages from QuickLook/Preview.pdf, preview.jpg, or qlmanage."""
     pdf_path: Optional[pathlib.Path] = None
     jpg_path: Optional[pathlib.Path] = None
     if pages_path.is_dir():
@@ -353,16 +400,23 @@ def extract_reference_png(pages_path: pathlib.Path, tmpdir: pathlib.Path, dpi: i
                         break
 
     if pdf_path is not None and shutil.which("pdftoppm"):
+        pdf_pt = read_pdf_page_size_pt(pdf_path)
         prefix = tmpdir / f"{pages_path.stem}_pdf"
-        res = subprocess.run(
-            ["pdftoppm", "-png", "-r", str(dpi), "-f", "1", "-l", "1", str(pdf_path), str(prefix)],
-            capture_output=True,
-            text=True,
-        )
+        cmd = [
+            "pdftoppm",
+            "-png",
+            "-scale-to-x",
+            str(target_w),
+            "-scale-to-y",
+            str(target_h),
+            str(pdf_path),
+            str(prefix),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode == 0:
-            cands = sorted(tmpdir.glob(f"{pages_path.stem}_pdf*.png"))
+            cands = sorted(tmpdir.glob(f"{pages_path.stem}_pdf-*.png"))
             if cands:
-                return ("QuickLook/Preview.pdf", cands[0])
+                return ("QuickLook/Preview.pdf", cands, pdf_pt)
 
     if jpg_path is not None and shutil.which("sips"):
         out_png = tmpdir / f"{pages_path.stem}_ref.png"
@@ -372,7 +426,7 @@ def extract_reference_png(pages_path: pathlib.Path, tmpdir: pathlib.Path, dpi: i
             text=True,
         )
         if res.returncode == 0 and out_png.is_file():
-            return ("preview.jpg", out_png)
+            return ("preview.jpg", [out_png], None)
 
     if shutil.which("qlmanage"):
         ql_dir = tmpdir / f"ql_{pages_path.stem}"
@@ -385,22 +439,67 @@ def extract_reference_png(pages_path: pathlib.Path, tmpdir: pathlib.Path, dpi: i
         if res.returncode == 0:
             cands = sorted(ql_dir.glob("*.png"))
             if cands:
-                return ("qlmanage", cands[0])
+                return ("qlmanage", [cands[0]], None)
 
     return None
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="External reference viewer visual parity verifier")
+    parser = argparse.ArgumentParser(
+        description="External multi-page reference viewer visual parity verifier"
+    )
     parser.add_argument("--cli", required=True, help="Path to pgx2-cli binary")
     parser.add_argument("--fixtures", required=True, help="Directory of .pages fixtures")
-    parser.add_argument("--out-dir", required=True, help="Output directory for renders, triptychs, and JSON report")
+    parser.add_argument(
+        "--out-dir",
+        required=True,
+        help="Output directory for renders, triptychs, and JSON report",
+    )
     parser.add_argument("--dpi", type=int, default=96, help="Render DPI (default: 96)")
-    parser.add_argument("--min-ssim", type=float, default=0.0, help="Optional minimum mean 8x8 SSIM gate")
-    parser.add_argument("--min-fg-ssim", type=float, default=0.0, help="Optional minimum mean foreground 8x8 SSIM gate")
-    parser.add_argument("--min-ink-iou", type=float, default=0.0, help="Optional minimum mean InkIoU gate")
-    parser.add_argument("--min-w16", type=float, default=0.0, help="Optional minimum mean within16_pct gate")
-    parser.add_argument("--min-fg-w16", type=float, default=0.0, help="Optional minimum mean fg_within16_pct gate")
+    parser.add_argument("--min-ssim", type=float, default=0.0, help="Min mean 8x8 SSIM gate")
+    parser.add_argument(
+        "--min-fg-ssim", type=float, default=0.0, help="Min mean foreground 8x8 SSIM gate"
+    )
+    parser.add_argument("--min-ink-iou", type=float, default=0.0, help="Min mean InkIoU gate")
+    parser.add_argument("--min-w16", type=float, default=0.0, help="Min mean within16_pct gate")
+    parser.add_argument(
+        "--min-fg-w16", type=float, default=0.0, help="Min mean fg_within16_pct gate"
+    )
+    parser.add_argument(
+        "--min-doc-ssim",
+        type=float,
+        default=0.0,
+        help="Per-document minimum floor for 8x8 SSIM",
+    )
+    parser.add_argument(
+        "--min-doc-fg-ssim",
+        type=float,
+        default=0.0,
+        help="Per-document minimum floor for foreground 8x8 SSIM",
+    )
+    parser.add_argument(
+        "--min-doc-ink-iou",
+        type=float,
+        default=0.0,
+        help="Per-document minimum floor for InkIoU",
+    )
+    parser.add_argument(
+        "--min-page-ssim",
+        type=float,
+        default=0.0,
+        help="Per-page minimum floor for 8x8 SSIM across all compared pages",
+    )
+    parser.add_argument(
+        "--max-aspect-delta-pct",
+        type=float,
+        default=2.5,
+        help="Maximum allowed aspect-ratio divergence between generated and oracle pages (percent)",
+    )
+    parser.add_argument(
+        "--require-distinct-tika-variants",
+        action="store_true",
+        help="Fail if Tika header/footer/footnote/comment variants render identically",
+    )
     parser.add_argument(
         "--allow-missing-oracle",
         action="store_true",
@@ -419,84 +518,236 @@ def main() -> int:
             continue
         pages_files.append(p)
 
-    results = []
+    results: List[Dict[str, Any]] = []
+    all_page_entries: List[Dict[str, Any]] = []
+    aspect_failures: List[str] = []
+
     with tempfile.TemporaryDirectory(prefix="pgx2_vparity_") as tmp:
         tmpdir = pathlib.Path(tmp)
         for pf in pages_files:
-            rel_name = pf.relative_to(fixtures_dir).as_posix().replace("/", "__")
+            rel_path = pf.relative_to(fixtures_dir).as_posix()
+            rel_name = rel_path.replace("/", "__")
             stem = rel_name.removesuffix(".pages")
-            gen_png = out_dir / f"{stem}_pgx2.png"
-            cmd = [str(cli), "render-png", str(pf), str(gen_png), "--dpi", str(args.dpi)]
+            gen_dir = tmpdir / f"gen_{stem}"
+            cmd = [
+                str(cli),
+                "render-png",
+                str(pf),
+                str(gen_dir),
+                "--dpi",
+                str(args.dpi),
+                "--parallel",
+            ]
             proc = subprocess.run(cmd, capture_output=True, text=True)
-            if proc.returncode != 0 or not gen_png.is_file():
-                results.append({
-                    "fixture": pf.relative_to(fixtures_dir).as_posix(),
-                    "status": "RENDER_ERROR",
-                    "stderr": proc.stderr.strip(),
-                })
+            gen_pages = sorted(gen_dir.glob("page_*.png")) if gen_dir.is_dir() else []
+            if proc.returncode != 0 or not gen_pages:
+                results.append(
+                    {
+                        "fixture": rel_path,
+                        "status": "RENDER_ERROR",
+                        "stderr": proc.stderr.strip(),
+                    }
+                )
                 continue
 
-            ref_info = extract_reference_png(pf, tmpdir, args.dpi)
+            gw0, gh0, _ = decode_png_rgb(gen_pages[0].read_bytes())
+            ref_info = extract_reference_pages(pf, tmpdir, args.dpi, gw0, gh0)
             if ref_info is None:
-                results.append({
-                    "fixture": pf.relative_to(fixtures_dir).as_posix(),
-                    "status": "NO_REFERENCE_ORACLE",
-                })
+                results.append(
+                    {
+                        "fixture": rel_path,
+                        "status": "NO_REFERENCE_ORACLE",
+                        "gen_page_count": len(gen_pages),
+                    }
+                )
                 continue
 
-            oracle_kind, ref_png = ref_info
-            gw, gh, gen_rgb = decode_png_rgb(gen_png.read_bytes())
-            rw, rh, ref_rgb = decode_png_rgb(ref_png.read_bytes())
-            ref_aligned = resize_rgb_bilinear(rw, rh, ref_rgb, gw, gh)
-            metrics = compute_metrics(gw, gh, gen_rgb, ref_aligned)
-            trip_path = out_dir / f"{stem}_comparison.png"
-            trip_path.write_bytes(make_triptych_png(gw, gh, ref_aligned, gen_rgb))
+            oracle_kind, ref_pages, pdf_pt = ref_info
+            compared_count = min(len(gen_pages), len(ref_pages))
+            page_metrics_list: List[Dict[str, Any]] = []
+
+            for pidx in range(compared_count):
+                gp_bytes = gen_pages[pidx].read_bytes()
+                rp_bytes = ref_pages[pidx].read_bytes()
+                gw, gh, gen_rgb = decode_png_rgb(gp_bytes)
+                rw, rh, ref_rgb = decode_png_rgb(rp_bytes)
+
+                gen_aspect = gw / float(max(1, gh))
+                if pdf_pt is not None:
+                    ref_aspect = pdf_pt[0] / max(1.0, pdf_pt[1])
+                else:
+                    ref_aspect = rw / float(max(1, rh))
+                aspect_delta_pct = abs(gen_aspect - ref_aspect) / max(1e-6, ref_aspect) * 100.0
+                if aspect_delta_pct > args.max_aspect_delta_pct:
+                    aspect_failures.append(
+                        f"{rel_path} p{pidx+1}: aspect delta {aspect_delta_pct:.2f}% > {args.max_aspect_delta_pct:.2f}% "
+                        f"(gen={gw}x{gh}, ref={rw}x{rh}, pdf_pt={pdf_pt})"
+                    )
+
+                if gw == rw and gh == rh:
+                    cmp_w, cmp_h = gw, gh
+                    cmp_gen, cmp_ref = gen_rgb, ref_rgb
+                    resampled = False
+                elif oracle_kind == "preview.jpg" and rw <= gw and rh <= gh:
+                    cmp_w, cmp_h = rw, rh
+                    cmp_gen = resize_rgb_uniform(gw, gh, gen_rgb, rw, rh)
+                    cmp_ref = ref_rgb
+                    resampled = True
+                else:
+                    cmp_w, cmp_h = gw, gh
+                    cmp_gen = gen_rgb
+                    cmp_ref = resize_rgb_uniform(rw, rh, ref_rgb, gw, gh)
+                    resampled = True
+
+                m = compute_metrics(cmp_w, cmp_h, cmp_gen, cmp_ref)
+                page_sha = hashlib.sha256(gp_bytes).hexdigest()[:16]
+                out_gen_name = (
+                    f"{stem}_pgx2.png" if pidx == 0 else f"{stem}_p{pidx+1}_pgx2.png"
+                )
+                out_trip_name = (
+                    f"{stem}_comparison.png"
+                    if pidx == 0
+                    else f"{stem}_p{pidx+1}_comparison.png"
+                )
+                (out_dir / out_gen_name).write_bytes(gp_bytes)
+                (out_dir / out_trip_name).write_bytes(
+                    make_triptych_png(cmp_w, cmp_h, cmp_ref, cmp_gen)
+                )
+
+                p_entry = {
+                    "fixture": rel_path,
+                    "page": pidx + 1,
+                    "gen_dims": [gw, gh],
+                    "ref_dims": [rw, rh],
+                    "aspect_delta_pct": round(aspect_delta_pct, 3),
+                    "uniform_resampled": resampled,
+                    "gen_sha256_16": page_sha,
+                    "gen_png": out_gen_name,
+                    "comparison_png": out_trip_name,
+                    **m,
+                }
+                page_metrics_list.append(p_entry)
+                all_page_entries.append(p_entry)
+
+            p0 = page_metrics_list[0]
+            doc_mean_ssim = round(
+                sum(p["window_ssim_8x8"] for p in page_metrics_list) / compared_count, 4
+            )
+            doc_min_ssim = min(p["window_ssim_8x8"] for p in page_metrics_list)
+            doc_mean_fg_ssim = round(
+                sum(p["fg_window_ssim_8x8"] for p in page_metrics_list) / compared_count, 4
+            )
+            doc_mean_w16 = round(
+                sum(p["within16_pct"] for p in page_metrics_list) / compared_count, 3
+            )
+            doc_mean_fg_w16 = round(
+                sum(p["fg_within16_pct"] for p in page_metrics_list) / compared_count, 3
+            )
+            doc_mean_mae = round(
+                sum(p["mae_rgb"] for p in page_metrics_list) / compared_count, 3
+            )
+            doc_mean_iou = round(
+                sum(p["ink_iou"] for p in page_metrics_list) / compared_count, 4
+            )
+            total_gen_ink = sum(p["gen_ink_px"] for p in page_metrics_list)
+            total_ref_ink = sum(p["ref_ink_px"] for p in page_metrics_list)
+
             entry = {
-                "fixture": pf.relative_to(fixtures_dir).as_posix(),
+                "fixture": rel_path,
                 "status": "OK",
                 "oracle": oracle_kind,
-                "gen_png": gen_png.name,
-                "comparison_png": trip_path.name,
-                **metrics,
+                "gen_page_count": len(gen_pages),
+                "ref_page_count": len(ref_pages),
+                "pages_compared": compared_count,
+                "page_count_match": len(gen_pages) == len(ref_pages),
+                "gen_png": p0["gen_png"],
+                "comparison_png": p0["comparison_png"],
+                "width": p0["width"],
+                "height": p0["height"],
+                "max_aspect_delta_pct": max(
+                    p["aspect_delta_pct"] for p in page_metrics_list
+                ),
+                "mae_rgb": doc_mean_mae,
+                "within16_pct": doc_mean_w16,
+                "fg_within16_pct": doc_mean_fg_w16,
+                "ink_iou": doc_mean_iou,
+                "ref_ink_px": total_ref_ink,
+                "gen_ink_px": total_gen_ink,
+                "window_ssim_8x8": doc_mean_ssim,
+                "min_page_ssim_8x8": doc_min_ssim,
+                "fg_window_ssim_8x8": doc_mean_fg_ssim,
+                "doc_sha256_16": hashlib.sha256(
+                    "|".join(p["gen_sha256_16"] for p in page_metrics_list).encode("utf-8")
+                ).hexdigest()[:16],
+                "pages": page_metrics_list,
             }
             results.append(entry)
             print(
-                f"{entry['fixture']:42s} oracle={oracle_kind:12s} "
-                f"SSIM8={entry['window_ssim_8x8']:.4f} fgSSIM8={entry['fg_window_ssim_8x8']:.4f} "
-                f"w16={entry['within16_pct']:6.2f}% fg_w16={entry['fg_within16_pct']:6.2f}% "
-                f"MAE={entry['mae_rgb']:5.2f} InkIoU={entry['ink_iou']:.4f} "
-                f"ink=({entry['gen_ink_px']}/{entry['ref_ink_px']})"
+                f"{entry['fixture']:48s} oracle={oracle_kind:21s} "
+                f"pages={compared_count}/{len(gen_pages)}/{len(ref_pages)} "
+                f"SSIM8={entry['window_ssim_8x8']:.4f} (minP={entry['min_page_ssim_8x8']:.4f}) "
+                f"fgSSIM8={entry['fg_window_ssim_8x8']:.4f} "
+                f"w16={entry['within16_pct']:6.2f}% InkIoU={entry['ink_iou']:.4f} "
+                f"ink=({entry['gen_ink_px']}/{entry['ref_ink_px']}) "
+                f"aspD={entry['max_aspect_delta_pct']:.2f}%"
             )
 
     ok_items = [r for r in results if r.get("status") == "OK"]
     render_errors = [r for r in results if r.get("status") == "RENDER_ERROR"]
     no_reference_oracles = [r for r in results if r.get("status") == "NO_REFERENCE_ORACLE"]
+
+    min_doc_ssim = min((r["window_ssim_8x8"] for r in ok_items), default=0.0)
+    min_doc_fg_ssim = min((r["fg_window_ssim_8x8"] for r in ok_items), default=0.0)
+    min_doc_ink_iou = min((r["ink_iou"] for r in ok_items), default=0.0)
+    min_page_ssim = min((p["window_ssim_8x8"] for p in all_page_entries), default=0.0)
+
     summary = {
         "fixtures_discovered": len(pages_files),
         "fixtures_checked": len(ok_items),
+        "total_pages_compared": len(all_page_entries),
         "render_errors": len(render_errors),
         "no_reference_oracles": len(no_reference_oracles),
+        "aspect_failures": aspect_failures,
         "dpi": args.dpi,
-        "mean_window_ssim_8x8": round(sum(r["window_ssim_8x8"] for r in ok_items) / max(1, len(ok_items)), 4),
-        "mean_fg_window_ssim_8x8": round(sum(r["fg_window_ssim_8x8"] for r in ok_items) / max(1, len(ok_items)), 4),
-        "mean_within16_pct": round(sum(r["within16_pct"] for r in ok_items) / max(1, len(ok_items)), 3),
-        "mean_fg_within16_pct": round(sum(r["fg_within16_pct"] for r in ok_items) / max(1, len(ok_items)), 3),
-        "mean_mae_rgb": round(sum(r["mae_rgb"] for r in ok_items) / max(1, len(ok_items)), 3),
-        "mean_ink_iou": round(sum(r["ink_iou"] for r in ok_items) / max(1, len(ok_items)), 4),
+        "mean_window_ssim_8x8": round(
+            sum(r["window_ssim_8x8"] for r in ok_items) / max(1, len(ok_items)), 4
+        ),
+        "mean_fg_window_ssim_8x8": round(
+            sum(r["fg_window_ssim_8x8"] for r in ok_items) / max(1, len(ok_items)), 4
+        ),
+        "mean_within16_pct": round(
+            sum(r["within16_pct"] for r in ok_items) / max(1, len(ok_items)), 3
+        ),
+        "mean_fg_within16_pct": round(
+            sum(r["fg_within16_pct"] for r in ok_items) / max(1, len(ok_items)), 3
+        ),
+        "mean_mae_rgb": round(
+            sum(r["mae_rgb"] for r in ok_items) / max(1, len(ok_items)), 3
+        ),
+        "mean_ink_iou": round(
+            sum(r["ink_iou"] for r in ok_items) / max(1, len(ok_items)), 4
+        ),
+        "min_doc_ssim_8x8": min_doc_ssim,
+        "min_doc_fg_ssim_8x8": min_doc_fg_ssim,
+        "min_doc_ink_iou": min_doc_ink_iou,
+        "min_page_ssim_8x8": min_page_ssim,
         "results": results,
     }
     report_path = out_dir / "visual_parity_report.json"
     report_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(
         f"\nSUMMARY discovered={summary['fixtures_discovered']} fixtures={summary['fixtures_checked']} "
-        f"render_errors={summary['render_errors']} no_reference_oracles={summary['no_reference_oracles']} "
+        f"pages_compared={summary['total_pages_compared']} render_errors={summary['render_errors']} "
         f"mean_SSIM8={summary['mean_window_ssim_8x8']:.4f} "
         f"mean_fgSSIM8={summary['mean_fg_window_ssim_8x8']:.4f} "
         f"mean_w16={summary['mean_within16_pct']:.2f}% "
         f"mean_fg_w16={summary['mean_fg_within16_pct']:.2f}% "
         f"mean_MAE={summary['mean_mae_rgb']:.2f} "
-        f"mean_InkIoU={summary['mean_ink_iou']:.4f}"
+        f"mean_InkIoU={summary['mean_ink_iou']:.4f} "
+        f"FLOORS(doc_SSIM={min_doc_ssim:.4f}, doc_fgSSIM={min_doc_fg_ssim:.4f}, "
+        f"doc_InkIoU={min_doc_ink_iou:.4f}, page_SSIM={min_page_ssim:.4f})"
     )
+
     failed = False
     if render_errors:
         for err in render_errors:
@@ -505,31 +756,104 @@ def main() -> int:
                 file=sys.stderr,
             )
         failed = True
+    if aspect_failures:
+        for af in aspect_failures:
+            print(f"FAIL: ASPECT_RATIO_MISMATCH: {af}", file=sys.stderr)
+        failed = True
     if no_reference_oracles and not args.allow_missing_oracle:
         for miss in no_reference_oracles:
             print(
-                f"FAIL: NO_REFERENCE_ORACLE on {miss['fixture']} (no embedded preview or QuickLook oracle)",
+                f"FAIL: NO_REFERENCE_ORACLE on {miss['fixture']}",
                 file=sys.stderr,
             )
         failed = True
     if not ok_items:
         print("FAIL: zero fixtures successfully compared", file=sys.stderr)
         failed = True
+
     if args.min_ssim > 0.0 and summary["mean_window_ssim_8x8"] < args.min_ssim:
-        print(f"FAIL: mean_window_ssim_8x8 {summary['mean_window_ssim_8x8']} < {args.min_ssim}", file=sys.stderr)
+        print(
+            f"FAIL: mean_window_ssim_8x8 {summary['mean_window_ssim_8x8']} < {args.min_ssim}",
+            file=sys.stderr,
+        )
         failed = True
     if args.min_fg_ssim > 0.0 and summary["mean_fg_window_ssim_8x8"] < args.min_fg_ssim:
-        print(f"FAIL: mean_fg_window_ssim_8x8 {summary['mean_fg_window_ssim_8x8']} < {args.min_fg_ssim}", file=sys.stderr)
+        print(
+            f"FAIL: mean_fg_window_ssim_8x8 {summary['mean_fg_window_ssim_8x8']} < {args.min_fg_ssim}",
+            file=sys.stderr,
+        )
         failed = True
     if args.min_ink_iou > 0.0 and summary["mean_ink_iou"] < args.min_ink_iou:
-        print(f"FAIL: mean_ink_iou {summary['mean_ink_iou']} < {args.min_ink_iou}", file=sys.stderr)
+        print(
+            f"FAIL: mean_ink_iou {summary['mean_ink_iou']} < {args.min_ink_iou}",
+            file=sys.stderr,
+        )
         failed = True
     if args.min_w16 > 0.0 and summary["mean_within16_pct"] < args.min_w16:
-        print(f"FAIL: mean_within16_pct {summary['mean_within16_pct']} < {args.min_w16}", file=sys.stderr)
+        print(
+            f"FAIL: mean_within16_pct {summary['mean_within16_pct']} < {args.min_w16}",
+            file=sys.stderr,
+        )
         failed = True
     if args.min_fg_w16 > 0.0 and summary["mean_fg_within16_pct"] < args.min_fg_w16:
-        print(f"FAIL: mean_fg_within16_pct {summary['mean_fg_within16_pct']} < {args.min_fg_w16}", file=sys.stderr)
+        print(
+            f"FAIL: mean_fg_within16_pct {summary['mean_fg_within16_pct']} < {args.min_fg_w16}",
+            file=sys.stderr,
+        )
         failed = True
+
+    for item in ok_items:
+        if args.min_doc_ssim > 0.0 and item["window_ssim_8x8"] < args.min_doc_ssim:
+            print(
+                f"FAIL: doc floor SSIM8 on {item['fixture']}: {item['window_ssim_8x8']} < {args.min_doc_ssim}",
+                file=sys.stderr,
+            )
+            failed = True
+        if args.min_doc_fg_ssim > 0.0 and item["fg_window_ssim_8x8"] < args.min_doc_fg_ssim:
+            print(
+                f"FAIL: doc floor fgSSIM8 on {item['fixture']}: {item['fg_window_ssim_8x8']} < {args.min_doc_fg_ssim}",
+                file=sys.stderr,
+            )
+            failed = True
+        if args.min_doc_ink_iou > 0.0 and item["ink_iou"] < args.min_doc_ink_iou:
+            print(
+                f"FAIL: doc floor InkIoU on {item['fixture']}: {item['ink_iou']} < {args.min_doc_ink_iou}",
+                file=sys.stderr,
+            )
+            failed = True
+        for pg in item["pages"]:
+            if args.min_page_ssim > 0.0 and pg["window_ssim_8x8"] < args.min_page_ssim:
+                print(
+                    f"FAIL: page floor SSIM8 on {item['fixture']} p{pg['page']}: "
+                    f"{pg['window_ssim_8x8']} < {args.min_page_ssim}",
+                    file=sys.stderr,
+                )
+                failed = True
+
+    if args.require_distinct_tika_variants:
+        tika_variants = [
+            r
+            for r in ok_items
+            if r["fixture"].startswith("apache_tika/testPagesHeadersFooters")
+            or r["fixture"] == "apache_tika/testPagesComments.pages"
+        ]
+        seen_hashes: Dict[str, str] = {}
+        for tv in tika_variants:
+            h = tv["doc_sha256_16"]
+            if h in seen_hashes:
+                print(
+                    f"FAIL: Tika variants rendered identically: {seen_hashes[h]} == {tv['fixture']} (sha={h})",
+                    file=sys.stderr,
+                )
+                failed = True
+            seen_hashes[h] = tv["fixture"]
+        if len(tika_variants) < 6:
+            print(
+                f"FAIL: expected >= 6 Tika header/footer/comment variants, found {len(tika_variants)}",
+                file=sys.stderr,
+            )
+            failed = True
+
     return 1 if failed else 0
 
 

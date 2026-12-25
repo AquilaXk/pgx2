@@ -59,9 +59,11 @@ pub fn paginate_snapshot_cached(
                 || !m.first_page_footer.is_empty()
                 || !m.even_verso_footer.is_empty()
         });
-    if has_header && setup.top_margin_pt <= setup.header_margin_pt + 10.0 {
-        header_y = FpPt(header_y.0 + FpPt::from_f32(8.5).0);
-        top_m = FpPt(top_m.0.max(header_y.0 + FpPt::from_f32(10.0).0));
+    if (has_header || setup.header_margin_pt >= 12.0)
+        && setup.top_margin_pt <= setup.header_margin_pt + 12.0
+    {
+        header_y = FpPt(header_y.0 + FpPt::from_f32(9.5).0);
+        top_m = FpPt(top_m.0.max(FpPt::from_f32(setup.header_margin_pt + 13.0).0));
     }
 
     let base_avail_w_init = (page_w.0 - left_m.0 - right_m.0).max(FpPt::SCALE * 40);
@@ -930,6 +932,8 @@ pub fn paginate_snapshot_cached(
                     &snap.char_runs,
                     &meta.char_styles,
                     &meta.hyperlinks,
+                    &meta.comments,
+                    cfg.show_comments,
                     &meta.tracked_changes,
                     &meta.tracked_change_color_hex,
                     &footnote_sup_ranges,
@@ -938,6 +942,12 @@ pub fn paginate_snapshot_cached(
                     .tracked_changes
                     .iter()
                     .any(|t| *u_end > t.utf16_start && *u_start < t.utf16_end);
+                let has_comment = cfg.show_comments
+                    && meta.comments.iter().any(|c| {
+                        c.scope == pgx2_model::CommentScope::Body
+                            && *u_end > c.utf16_start
+                            && *u_start < c.utf16_end
+                    });
                 let seg_has_rich_override = segments.len() > 1
                     || segments.iter().any(|s| {
                         s.strikethrough
@@ -969,6 +979,8 @@ pub fn paginate_snapshot_cached(
                     font_family: active_style.font_family.clone(),
                     tracked_change_bar_hex: if has_tc {
                         Some(meta.tracked_change_color_hex.clone())
+                    } else if has_comment {
+                        Some("#d97706".to_string())
                     } else {
                         None
                     },
@@ -1175,6 +1187,8 @@ pub fn paginate_snapshot_cached(
                     &snap.char_runs,
                     &meta.char_styles,
                     &meta.hyperlinks,
+                    &meta.comments,
+                    cfg.show_comments,
                     &meta.tracked_changes,
                     &meta.tracked_change_color_hex,
                     &footnote_sup_ranges,
@@ -1183,6 +1197,12 @@ pub fn paginate_snapshot_cached(
                     .tracked_changes
                     .iter()
                     .any(|t| u_end > t.utf16_start && u_start < t.utf16_end);
+                let has_comment = cfg.show_comments
+                    && meta.comments.iter().any(|c| {
+                        c.scope == pgx2_model::CommentScope::Body
+                            && u_end > c.utf16_start
+                            && u_start < c.utf16_end
+                    });
                 let seg_has_rich_override = segments.len() > 1
                     || segments.iter().any(|s| {
                         s.strikethrough
@@ -1213,6 +1233,8 @@ pub fn paginate_snapshot_cached(
                     font_family: active_style.font_family.clone(),
                     tracked_change_bar_hex: if has_tc {
                         Some(meta.tracked_change_color_hex.clone())
+                    } else if has_comment {
+                        Some("#d97706".to_string())
                     } else {
                         None
                     },

@@ -182,6 +182,8 @@ pub fn try_fast_single_block_relayout_in_place(
             &snap.char_runs,
             &meta.char_styles,
             &meta.hyperlinks,
+            &meta.comments,
+            cfg.show_comments,
             &meta.tracked_changes,
             &meta.tracked_change_color_hex,
             &[],

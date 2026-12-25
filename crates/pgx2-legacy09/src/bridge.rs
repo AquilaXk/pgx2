@@ -9,11 +9,12 @@ use crate::model09::{
 use crate::Legacy09Error;
 use pgx2_contracts::{Affine2DQ26, RectQ26, SecurityBudget};
 use pgx2_model::{
-    build_character_style_object, build_footnote_objects, build_hyperlink_object,
-    build_inline_image_objects, build_paragraph_style_rich, encode_table_archive_objects,
-    CanvasPageSpec, CharacterStyleSummary, ColumnLayoutSpec, DocumentMode, FacingPagesSpec,
-    FloatingShape, FrameColumnSpec, InlineImage, LinkedTextFrame, LinkedTextThreadGraph, ListKind,
-    PageSetup, PagesChart, PagesDocument, PagesEquation, PagesTable, ParaDataEntry,
+    build_character_style_object, build_comment_objects, build_footnote_objects,
+    build_hyperlink_object, build_inline_image_objects, build_paragraph_style_rich,
+    encode_table_archive_objects, CanvasPageSpec, CharacterStyleSummary, ColumnLayoutSpec,
+    DocumentMode, FacingPagesSpec, FloatingShape, FrameColumnSpec, InlineImage, LinkedTextFrame,
+    LinkedTextThreadGraph, ListKind, PageNumberFormat, PageSetup, PagesChart, PagesDocument,
+    PagesEquation, PagesTable, ParaDataEntry, SectionMasterSet, SectionPageNumbering,
     SectionStartKind, ShapeAnchor, StyleRun, TableCell, TextAlignment, TextWrapMode,
     ThreadColorTag, VerticalTextAlign, OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
 };
@@ -171,6 +172,7 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
     let mut pending_charts: Vec<PagesChart> = Vec::new();
     let mut pending_equations: Vec<PagesEquation> = Vec::new();
     let eq_budget = SecurityBudget::strict_default();
+    let mut first_section_id: Option<ObjectId> = None;
     let mut footnote_seq_idx = 0usize;
 
     for (sec_i, sec) in doc09.sections.iter().enumerate() {
@@ -209,6 +211,9 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             let sec_id = doc
                 .create_section(&sec.name, start_kind)
                 .map_err(Legacy09Error::Model)?;
+            if first_section_id.is_none() {
+                first_section_id = Some(sec_id);
+            }
             let col_id = doc
                 .create_column_style(
                     if lay.style_ref.is_empty() {
@@ -331,6 +336,89 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                                 utf16_index: u16_pos,
                                 style_id: None,
                             });
+                        }
+                        Pages09Inline::AnnotationField { target_id, inlines } => {
+                            let ann_start = u16_pos;
+                            for sub in inlines {
+                                match sub {
+                                    Pages09Inline::Text(t) => {
+                                        snap.char_runs.push(StyleRun {
+                                            utf16_index: u16_pos,
+                                            style_id: None,
+                                        });
+                                        snap.text.push_str(t);
+                                        u16_pos += t.encode_utf16().count() as u32;
+                                    }
+                                    Pages09Inline::Span { style_ref, text } => {
+                                        let csid = char_style_map.get(style_ref).copied();
+                                        snap.char_runs.push(StyleRun {
+                                            utf16_index: u16_pos,
+                                            style_id: csid,
+                                        });
+                                        snap.text.push_str(text);
+                                        u16_pos += text.encode_utf16().count() as u32;
+                                        snap.char_runs.push(StyleRun {
+                                            utf16_index: u16_pos,
+                                            style_id: None,
+                                        });
+                                    }
+                                    Pages09Inline::Tab => {
+                                        snap.text.push('\t');
+                                        u16_pos += 1;
+                                    }
+                                    Pages09Inline::SoftLineBreak => {
+                                        snap.text.push(' ');
+                                        u16_pos += 1;
+                                    }
+                                    Pages09Inline::Bookmark { text, .. } => {
+                                        snap.text.push_str(text);
+                                        u16_pos += text.encode_utf16().count() as u32;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            let ann_end = u16_pos;
+                            if ann_end > ann_start {
+                                if let Some(ann) =
+                                    doc09.annotations.iter().find(|a| a.target_id == *target_id)
+                                {
+                                    let hid =
+                                        doc.allocate_object_id().map_err(Legacy09Error::Model)?;
+                                    let cid =
+                                        doc.allocate_object_id().map_err(Legacy09Error::Model)?;
+                                    let aid = if ann.author.is_some() {
+                                        Some(
+                                            doc.allocate_object_id()
+                                                .map_err(Legacy09Error::Model)?,
+                                        )
+                                    } else {
+                                        None
+                                    };
+                                    let cobjs = build_comment_objects(
+                                        hid,
+                                        cid,
+                                        aid,
+                                        ann.author.as_deref(),
+                                        &ann.text,
+                                    );
+                                    doc.upsert_document_objects(cobjs)
+                                        .map_err(Legacy09Error::Model)?;
+                                    if snap.comment_runs.is_empty() && ann_start > 0 {
+                                        snap.comment_runs.push(StyleRun {
+                                            utf16_index: 0,
+                                            style_id: None,
+                                        });
+                                    }
+                                    snap.comment_runs.push(StyleRun {
+                                        utf16_index: ann_start,
+                                        style_id: Some(hid),
+                                    });
+                                    snap.comment_runs.push(StyleRun {
+                                        utf16_index: ann_end,
+                                        style_id: None,
+                                    });
+                                }
+                            }
                         }
                         Pages09Inline::Tab => {
                             snap.text.push('\t');
@@ -963,6 +1051,47 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             let _ = graph.create_thread(st_id, tag, &joined_story, frames);
         }
         doc.set_linked_thread_graph(&graph)
+            .map_err(Legacy09Error::Model)?;
+    }
+
+    let hf = &doc09.header_footer_master;
+    let has_hf_master = !hf.odd_header.is_empty()
+        || !hf.odd_footer.is_empty()
+        || !hf.even_header.is_empty()
+        || !hf.even_footer.is_empty()
+        || !hf.first_header.is_empty()
+        || !hf.first_footer.is_empty()
+        || hf.page_number_format != PageNumberFormat::Arabic;
+    if has_hf_master {
+        let target_sec = first_section_id.unwrap_or(ObjectId(4));
+        let master = SectionMasterSet {
+            master_id: ObjectId(0),
+            section_id: target_sec,
+            name: "Pages '09 Section Master".to_string(),
+            hide_on_first_page: false,
+            different_left_right: hf.left_right_different,
+            match_previous_section: false,
+            odd_recto_header: hf.odd_header.clone(),
+            odd_recto_footer: hf.odd_footer.clone(),
+            even_verso_header: if hf.even_header.is_empty() {
+                hf.odd_header.clone()
+            } else {
+                hf.even_header.clone()
+            },
+            even_verso_footer: if hf.even_footer.is_empty() {
+                hf.odd_footer.clone()
+            } else {
+                hf.even_footer.clone()
+            },
+            first_page_header: hf.first_header.clone(),
+            first_page_footer: hf.first_footer.clone(),
+            numbering: SectionPageNumbering {
+                format: hf.page_number_format,
+                ..SectionPageNumbering::default()
+            },
+            ..SectionMasterSet::default()
+        };
+        doc.upsert_section_master(&master)
             .map_err(Legacy09Error::Model)?;
     }
 

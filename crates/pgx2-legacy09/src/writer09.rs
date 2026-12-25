@@ -774,6 +774,28 @@ fn append_paragraph_xml(
                     escape_xml_text(text)
                 ));
             }
+            Pages09Inline::AnnotationField { target_id, inlines } => {
+                out.push_str(&format!(
+                    "<sf:annotation-field sf:ranged=\"true\" sfa:ID=\"{}\">",
+                    escape_xml_attr(target_id)
+                ));
+                for sub in inlines {
+                    match sub {
+                        Pages09Inline::Text(t) => out.push_str(&escape_xml_text(t)),
+                        Pages09Inline::Span { style_ref, text } => {
+                            out.push_str(&format!(
+                                "<sf:span sf:style=\"{}\">{}</sf:span>",
+                                escape_xml_attr(style_ref),
+                                escape_xml_text(text)
+                            ));
+                        }
+                        Pages09Inline::Tab => out.push_str("<sf:tab/>"),
+                        Pages09Inline::SoftLineBreak => out.push_str("<sf:lnbr/>"),
+                        _ => {}
+                    }
+                }
+                out.push_str("</sf:annotation-field>");
+            }
             Pages09Inline::Tab => out.push_str("<sf:tab/>"),
             Pages09Inline::SoftLineBreak => out.push_str("<sf:lnbr/>"),
             Pages09Inline::PageBreak => {

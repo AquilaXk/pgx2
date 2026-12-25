@@ -9,9 +9,9 @@ use pgx2_drawable::{DrawableContent, DrawableNode, WrapFitMode};
 use pgx2_image::{decode_image, raw_bytes_to_svg_data_uri_fast, RasterImage};
 use pgx2_model::{
     decode_section_object, BodyStorageSnapshot, CellAlign, CellValue, CharacterStyleSummary,
-    ColumnLayoutSpec, ColumnStyleSummary, FloatingShape, HyperlinkSpan, ModelError, PagesDocument,
-    PagesSection, PagesTable, ParagraphStyleSummary, SectionStartKind, StyleRun, TextAlignment,
-    TrackedChangeSpan, VerticalTextAlign, SECTION_BREAK_CHAR,
+    ColumnLayoutSpec, ColumnStyleSummary, CommentScope, CommentSpan, FloatingShape, HyperlinkSpan,
+    ModelError, PagesDocument, PagesSection, PagesTable, ParagraphStyleSummary, SectionStartKind,
+    StyleRun, TextAlignment, TrackedChangeSpan, VerticalTextAlign, SECTION_BREAK_CHAR,
 };
 use pgx2_shaping::ShapingWordCache;
 use pgx2_wire::ObjectId;
@@ -566,6 +566,7 @@ pub(crate) fn ensure_doc_metadata<'a>(
         let images = doc.inline_images()?;
         let footnotes = doc.footnotes()?;
         let hyperlinks = doc.hyperlinks()?;
+        let comments = doc.comments()?;
         let tracked_changes = doc.tracked_changes()?;
         let authors = doc.annotation_authors()?;
         let tracked_change_color_hex = authors
@@ -674,6 +675,7 @@ pub(crate) fn ensure_doc_metadata<'a>(
             images,
             footnotes,
             hyperlinks,
+            comments,
             tracked_changes,
             tracked_change_color_hex,
         });
@@ -791,6 +793,8 @@ pub(crate) fn build_inline_segments_from_runs(
     char_runs: &[StyleRun],
     char_styles: &BTreeMap<ObjectId, CharacterStyleSummary>,
     hyperlinks: &[HyperlinkSpan],
+    comments: &[CommentSpan],
+    show_comments: bool,
     tracked_changes: &[TrackedChangeSpan],
     tracked_change_color: &str,
     footnote_sup_ranges: &[(u32, u32)],
@@ -812,8 +816,10 @@ pub(crate) fn build_inline_segments_from_runs(
         || active_style.font_family.contains("Mono")
         || active_style.font_family.contains("Courier");
 
+    let active_comments = if show_comments { comments } else { &[] };
     if char_runs.is_empty()
         && hyperlinks.is_empty()
+        && active_comments.is_empty()
         && tracked_changes.is_empty()
         && footnote_sup_ranges.is_empty()
     {
@@ -844,6 +850,9 @@ pub(crate) fn build_inline_segments_from_runs(
         let in_link = hyperlinks
             .iter()
             .any(|h| char_u16 >= h.utf16_start && char_u16 < h.utf16_end);
+        let in_comment = active_comments.iter().any(|c| {
+            c.scope == CommentScope::Body && char_u16 >= c.utf16_start && char_u16 < c.utf16_end
+        });
         let tc = tracked_changes
             .iter()
             .find(|t| char_u16 >= t.utf16_start && char_u16 < t.utf16_end);
@@ -872,7 +881,8 @@ pub(crate) fn build_inline_segments_from_runs(
             .and_then(|c| c.background_color)
             .filter(|c| !(c.r >= 250 && c.g >= 250 && c.b >= 250))
             .map(|c| c.to_css_hex())
-            .or_else(|| para_bg_hex.clone());
+            .or_else(|| para_bg_hex.clone())
+            .or_else(|| in_comment.then(|| "#fff7cc".to_string()));
         let seg_color = if tc.is_some() {
             tracked_change_color.to_string()
         } else if in_link {
@@ -1088,6 +1098,8 @@ pub(crate) fn layout_floating_shape_box(
                 &shape.char_runs,
                 &meta.char_styles,
                 &[],
+                &[],
+                false,
                 &[],
                 &meta.tracked_change_color_hex,
                 &[],
