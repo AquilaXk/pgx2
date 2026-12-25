@@ -58,7 +58,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy Strict
-        run: cargo clippy --workspace --all-targets --locked -- -D clippy::correctness -D clippy::suspicious -D clippy::perf -A clippy::style -A clippy::complexity
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Run pgx2-cli verify-cleanroom
         run: cargo run --locked -p pgx2-cli -- verify-cleanroom .

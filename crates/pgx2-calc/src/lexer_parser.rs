@@ -520,7 +520,7 @@ pub fn tokenize_formula(raw: &str) -> Result<Vec<(usize, FormulaToken)>, Formula
                 out.push((start, FormulaToken::ErrorLit(err)));
             }
             _ if b.is_ascii_digit()
-                || (b == b'.' && bytes.get(i + 1).map_or(false, |d| d.is_ascii_digit())) =>
+                || (b == b'.' && bytes.get(i + 1).is_some_and(|d| d.is_ascii_digit())) =>
             {
                 while i < bytes.len() && bytes[i].is_ascii_digit() {
                     i += 1;

@@ -381,8 +381,8 @@ impl PdfContentStream {
             let tag_body = svg[tag_start + 1..tag_end].trim();
             idx = tag_end + 1;
 
-            if tag_body.starts_with('/') {
-                if tag_body[1..].trim() == "g" && tx_stack.len() > 1 {
+            if let Some(rest) = tag_body.strip_prefix('/') {
+                if rest.trim() == "g" && tx_stack.len() > 1 {
                     tx_stack.pop();
                 }
                 continue;
@@ -479,7 +479,7 @@ impl PdfContentStream {
                             let closed = tag_name == "polygon";
                             self.emit_styled_svg_shape(clean_tag, closed, |cs| {
                                 cs.move_to(nums[0] + cur_ox, nums[1] + cur_oy);
-                                for pair in nums[2..].chunks_exact(2) {
+                                for pair in nums[2..].as_chunks::<2>().0 {
                                     cs.line_to(pair[0] + cur_ox, pair[1] + cur_oy);
                                 }
                                 if closed {

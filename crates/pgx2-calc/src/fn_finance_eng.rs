@@ -454,7 +454,7 @@ fn lookup_unit(u: &str) -> Option<(UnitDomain, f64)> {
         "cal" => Some((UnitDomain::Energy, 4.1868)),
         "Wh" => Some((UnitDomain::Energy, 3600.0)),
         "kWh" => Some((UnitDomain::Energy, 3_600_000.0)),
-        "BTU" => Some((UnitDomain::Energy, 1055.055_852_62)),
+        "BTU" => Some((UnitDomain::Energy, 1_055.055_852_62)),
         "W" => Some((UnitDomain::Power, 1.0)),
         "kW" => Some((UnitDomain::Power, 1000.0)),
         "HP" | "hp" => Some((UnitDomain::Power, 745.699_872)),
@@ -462,7 +462,7 @@ fn lookup_unit(u: &str) -> Option<(UnitDomain, f64)> {
         "kPa" => Some((UnitDomain::Pressure, 1000.0)),
         "bar" => Some((UnitDomain::Pressure, 100_000.0)),
         "atm" => Some((UnitDomain::Pressure, 101_325.0)),
-        "psi" => Some((UnitDomain::Pressure, 6894.757_293_168)),
+        "psi" => Some((UnitDomain::Pressure, 6_894.757_293_168)),
         "m/s" | "m/sec" => Some((UnitDomain::Speed, 1.0)),
         "km/h" | "km/hr" => Some((UnitDomain::Speed, 1.0 / 3.6)),
         "mph" => Some((UnitDomain::Speed, 0.447_04)),
@@ -480,7 +480,7 @@ fn lookup_unit(u: &str) -> Option<(UnitDomain, f64)> {
         "ft2" => Some((UnitDomain::Area, 0.092_903_04)),
         "in2" => Some((UnitDomain::Area, 0.000_645_16)),
         "ha" => Some((UnitDomain::Area, 10_000.0)),
-        "uk_acre" | "us_acre" | "acre" => Some((UnitDomain::Area, 4046.856_422_4)),
+        "uk_acre" | "us_acre" | "acre" => Some((UnitDomain::Area, 4_046.856_422_4)),
         _ => None,
     }
 }
@@ -1391,7 +1391,7 @@ pub fn eval_finance_eng_function(name: &str, args: &[CalcValue]) -> Option<CalcV
                 suf,
             )?))
         }
-        _ => return Err(CalcError::Name),
+        _ => Err(CalcError::Name),
     })();
 
     match res {

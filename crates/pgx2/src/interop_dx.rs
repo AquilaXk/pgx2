@@ -202,10 +202,10 @@ impl Editor {
             if name == ".iwpv2" || name.ends_with("/.iwpv2") {
                 return Ok(true);
             }
-            if name == "Metadata/Properties.plist" || name.ends_with("/Metadata/Properties.plist") {
-                if properties_plist_indicates_encrypted(payload) {
-                    return Ok(true);
-                }
+            if (name == "Metadata/Properties.plist" || name.ends_with("/Metadata/Properties.plist"))
+                && properties_plist_indicates_encrypted(payload)
+            {
+                return Ok(true);
             }
         }
         Ok(false)

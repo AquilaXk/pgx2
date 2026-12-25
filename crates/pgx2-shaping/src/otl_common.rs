@@ -281,7 +281,7 @@ pub fn class_of_inline(raw: &[u8], off: usize, gid: u16) -> u16 {
             let base = off + 4;
             if base
                 .checked_add(cnt.saturating_mul(6))
-                .map_or(true, |e| e > raw.len())
+                .is_none_or(|e| e > raw.len())
             {
                 return 0;
             }

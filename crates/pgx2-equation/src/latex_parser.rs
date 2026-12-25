@@ -295,7 +295,7 @@ impl<'a> LatexParser<'a> {
         self.src[self.pos + byte_len..]
             .chars()
             .next()
-            .map_or(false, |c| c.is_ascii_alphabetic())
+            .is_some_and(|c| c.is_ascii_alphabetic())
     }
 
     fn parse_scripted_atom(&mut self, depth: usize) -> Result<MathNode, EquationError> {

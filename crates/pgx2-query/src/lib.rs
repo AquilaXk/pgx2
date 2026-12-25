@@ -1564,7 +1564,7 @@ impl QueryOptimizer {
                     (dirty_capped as f64) / (*formula_cells as f64)
                 };
                 let use_inc = dirty_ratio < 0.60;
-                let bitset_words = ((*total_cells).max(64) + 63) / 64;
+                let bitset_words = (*total_cells).max(64).div_ceil(64);
                 let inc_cost = (bitset_words as f64) * 0.008 + (dirty_capped as f64) * 0.42;
                 let full_cost = (*formula_cells as f64) * 0.40;
                 let est_cost = if use_inc { inc_cost } else { full_cost };
@@ -1602,7 +1602,7 @@ impl QueryOptimizer {
                 let pruned_cols = total_cols.saturating_sub(p_cols);
                 let slot_bits = popcnt_slot_flags.count_ones().max(1) as usize;
                 let direct_jumps = occ.saturating_mul(p_cols).saturating_mul(slot_bits);
-                let tile_count = ((*total_rows).max(1) + 255) / 256;
+                let tile_count = (*total_rows).max(1).div_ceil(256);
                 let est_cost = (tile_count as f64) * 0.02 + (direct_jumps as f64) * 0.035;
                 PhysicalPlan {
                     applied_rules: rules,
@@ -1678,7 +1678,7 @@ impl QueryOptimizer {
                 rules.push("EquationDigest64MemoLookup");
                 rules.push("KnuthAtomSpacingBitLutO1");
                 let hit = *prev_eq_digest == Some(*curr_eq_digest) && *curr_eq_digest != 0;
-                let nodes = (*estimated_ast_nodes).max((*latex_bytes + 1) / 2);
+                let nodes = (*estimated_ast_nodes).max((*latex_bytes).div_ceil(2));
                 let bitlut_lookups = nodes.saturating_sub(1);
                 let est_cost = if hit {
                     0.008
@@ -1934,6 +1934,7 @@ impl QueryOptimizer {
         Ok((solved, plan))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn execute_memoized_equation_typeset(
         &mut self,
         doc: &PagesDocument,
@@ -1955,7 +1956,7 @@ impl QueryOptimizer {
             dirty_bits,
             &LogicalPlan::EquationTypesetMemoQuery {
                 latex_bytes: clean_body.len(),
-                estimated_ast_nodes: (clean_body.len() + 1) / 2,
+                estimated_ast_nodes: clean_body.len().div_ceil(2),
                 prev_eq_digest: cached_opt.as_ref().map(|_| curr_digest),
                 curr_eq_digest: curr_digest,
             },

@@ -162,7 +162,7 @@ mod tests {
     fn group_connector_masked_image_iwa_roundtrip_and_svg_emit() {
         let budget = SecurityBudget::strict_default();
         let mut rgba = vec![0u8; 32 * 32 * 4];
-        for px in rgba.chunks_exact_mut(4) {
+        for px in rgba.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&[30, 144, 255, 255]);
         }
         let img = RasterImage::new_rgba(32, 32, rgba).unwrap();

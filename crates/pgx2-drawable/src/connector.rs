@@ -505,7 +505,7 @@ fn build_orthogonal_manhattan_path(
 
     let mut deduped: Vec<PointF32> = Vec::with_capacity(waypoints.len());
     for pt in waypoints {
-        if deduped.last().map_or(true, |last| last.dist_sq(pt) > 0.25) {
+        if deduped.last().is_none_or(|last| last.dist_sq(pt) > 0.25) {
             deduped.push(pt);
         }
     }

@@ -425,8 +425,10 @@ pub fn decode_bnc_v1_cell_record(
         return None;
     }
     let cell_type = slice[1];
-    let flags = u16::from_le_bytes([slice[2], slice[3]]);
-    let mut off = 8usize;
+    let flags16 = u16::from_le_bytes([slice[2], slice[3]]);
+    let flags32 = u32::from_le_bytes([slice[4], slice[5], slice[6], slice[7]]);
+    let is_v34_layout = (ver == 3 || ver == 4) && flags16 == 0 && flags32 != 0 && slice.len() >= 16;
+    let mut off = if is_v34_layout { 12usize } else { 8usize };
 
     let read_u32 = |cursor: &mut usize| -> Option<u32> {
         if *cursor + 4 > slice.len() {
@@ -451,38 +453,113 @@ pub fn decode_bnc_v1_cell_record(
         Some(f64::from_le_bytes(a))
     };
 
-    let style_key = if (flags & 0x0001) != 0 {
-        read_u32(&mut off)
+    let (style_key, format_key, formula_key, mut str_key, rich_key, num_f64) = if is_v34_layout {
+        let sk = if (flags32 & 0x0001) != 0 {
+            read_u32(&mut off)
+        } else {
+            None
+        };
+        let _ts = if (flags32 & 0x0002) != 0 {
+            read_u32(&mut off)
+        } else {
+            None
+        };
+        let fmk = if (flags32 & 0x0004) != 0 {
+            read_u32(&mut off)
+        } else {
+            None
+        };
+        let fk = if (flags32 & 0x0008) != 0 {
+            read_u32(&mut off)
+        } else {
+            None
+        };
+        let mut s_key = None;
+        let mut r_key = None;
+        let mut n_val = None;
+        if (flags32 & 0x0010) != 0 {
+            match cell_type {
+                2 | 5 | 6 | 7 => n_val = read_f64(&mut off),
+                9 => r_key = read_u32(&mut off),
+                _ => s_key = read_u32(&mut off),
+            }
+        }
+        if (flags32 & 0x0020) != 0 && n_val.is_none() && matches!(cell_type, 2 | 5 | 6 | 7) {
+            n_val = read_f64(&mut off);
+        }
+        if s_key.is_none() && r_key.is_none() && matches!(cell_type, 1 | 3 | 9) {
+            let mut scan = slice.len();
+            while scan >= 16 {
+                let k = u32::from_le_bytes([
+                    slice[scan - 4],
+                    slice[scan - 3],
+                    slice[scan - 2],
+                    slice[scan - 1],
+                ]);
+                if cell_type == 9 && rich_texts.contains_key(&k) {
+                    r_key = Some(k);
+                    break;
+                }
+                if strings.contains_key(&k) {
+                    s_key = Some(k);
+                    break;
+                }
+                scan -= 4;
+            }
+        }
+        (sk, fmk, fk, s_key, r_key, n_val)
     } else {
-        None
+        let sk = if (flags16 & 0x0001) != 0 {
+            read_u32(&mut off)
+        } else {
+            None
+        };
+        let fmk = if (flags16 & 0x0002) != 0 {
+            read_u32(&mut off)
+        } else {
+            None
+        };
+        let fk = if (flags16 & 0x0004) != 0 {
+            read_u32(&mut off)
+        } else {
+            None
+        };
+        let s_key = if (flags16 & 0x0008) != 0 {
+            read_u32(&mut off)
+        } else {
+            None
+        };
+        let r_key = if (flags16 & 0x0080) != 0 {
+            read_u32(&mut off)
+        } else {
+            None
+        };
+        let n_val = if (flags16 & 0x0010) != 0
+            || (flags16 & 0x0020) != 0
+            || (flags16 & 0x0040) != 0
+            || (off + 8 <= slice.len() && matches!(cell_type, 2 | 5 | 6 | 7))
+        {
+            read_f64(&mut off)
+        } else {
+            None
+        };
+        (sk, fmk, fk, s_key, r_key, n_val)
     };
-    let format_key = if (flags & 0x0002) != 0 {
-        read_u32(&mut off)
-    } else {
-        None
-    };
-    let formula_key = if (flags & 0x0004) != 0 {
-        read_u32(&mut off)
-    } else {
-        None
-    };
-    let str_key = if (flags & 0x0008) != 0 {
-        read_u32(&mut off)
-    } else {
-        None
-    };
-    let rich_key = if (flags & 0x0080) != 0 {
-        read_u32(&mut off)
-    } else {
-        None
-    };
-    let num_f64 = if (flags & 0x0010) != 0 || (flags & 0x0020) != 0 || (flags & 0x0040) != 0 {
-        read_f64(&mut off)
-    } else if off + 8 <= slice.len() && matches!(cell_type, 2 | 5 | 6 | 7) {
-        read_f64(&mut off)
-    } else {
-        None
-    };
+    if is_v34_layout && cell_type == 3 {
+        if let Some(k) = str_key {
+            if !strings.contains_key(&k) && slice.len() >= 16 {
+                let tail_k = u32::from_le_bytes([
+                    slice[slice.len() - 4],
+                    slice[slice.len() - 3],
+                    slice[slice.len() - 2],
+                    slice[slice.len() - 1],
+                ]);
+                if strings.contains_key(&tail_k) {
+                    str_key = Some(tail_k);
+                }
+            }
+        }
+    }
     let fallback_str_key =
         if str_key.is_none() && off + 4 <= slice.len() && matches!(cell_type, 1 | 3 | 9) {
             read_u32(&mut off)
@@ -970,7 +1047,7 @@ pub fn encode_bnc_v5_cell(
     if let Some(dt) = date_dur_opt {
         out_buf.extend_from_slice(&dt.to_le_bytes());
     }
-    for slot_opt in [
+    for k in [
         str_key_opt,
         rich_key_opt,
         rec.style_key,
@@ -981,10 +1058,11 @@ pub fn encode_bnc_v5_cell(
         rec.border_key,
         rec.bg_rgba,
         rec.fg_rgba,
-    ] {
-        if let Some(k) = slot_opt {
-            out_buf.extend_from_slice(&k.to_le_bytes());
-        }
+    ]
+    .into_iter()
+    .flatten()
+    {
+        out_buf.extend_from_slice(&k.to_le_bytes());
     }
 }
 
@@ -1035,8 +1113,8 @@ impl BncEncodedRow {
         let mut col_offsets = [BNC_EMPTY_SLOT_SENTINEL; BNC_TILE_OFFSET_SLOTS];
         if let Some(off_b) = off_opt {
             let slots = (off_b.len() / 2).min(BNC_TILE_OFFSET_SLOTS);
-            for c in 0..slots {
-                col_offsets[c] = u16::from_le_bytes([off_b[c * 2], off_b[c * 2 + 1]]);
+            for (c, slot) in col_offsets.iter_mut().enumerate().take(slots) {
+                *slot = u16::from_le_bytes([off_b[c * 2], off_b[c * 2 + 1]]);
             }
         }
         Ok(Self {
@@ -1099,7 +1177,7 @@ impl BncTile256 {
         let mut populated = 0u16;
         let max_c = (cols as usize).min(BNC_TILE_OFFSET_SLOTS);
 
-        for c in 0..max_c {
+        for (c, off_slot) in col_offsets.iter_mut().enumerate().take(max_c) {
             let Some(rec) = row_cells.get(&(c as u32)) else {
                 continue;
             };
@@ -1109,7 +1187,7 @@ impl BncTile256 {
             if storage_buf.len() >= (u16::MAX as usize) {
                 break;
             }
-            col_offsets[c] = storage_buf.len() as u16;
+            *off_slot = storage_buf.len() as u16;
             encode_bnc_v5_cell(rec, interner, &mut storage_buf);
             populated += 1;
         }

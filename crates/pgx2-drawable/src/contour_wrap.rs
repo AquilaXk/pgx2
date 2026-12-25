@@ -8,19 +8,16 @@ use pgx2_contracts::{Affine2DQ26, PointQ26, Q26Pt, RectQ26, Q26_SCALE};
 use pgx2_image::AlphaMaskBitGrid;
 use pgx2_wire::ObjectId;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WrapFitMode {
     NoneOverlay,
     AroundBoundingBox,
+    #[default]
     AroundContour,
-    AroundAlphaChannel { alpha_threshold: u8 },
+    AroundAlphaChannel {
+        alpha_threshold: u8,
+    },
     AboveAndBelow,
-}
-
-impl Default for WrapFitMode {
-    fn default() -> Self {
-        Self::AroundContour
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

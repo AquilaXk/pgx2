@@ -932,12 +932,12 @@ fn predicate_matches(
         ConditionalRulePredicate::NumberBetween(a, b) => {
             let lo = a.min(*b);
             let hi = a.max(*b);
-            numeric_scalar_opt(&s).map_or(false, |n| n >= lo - 1e-11 && n <= hi + 1e-11)
+            numeric_scalar_opt(&s).is_some_and(|n| n >= lo - 1e-11 && n <= hi + 1e-11)
         }
         ConditionalRulePredicate::NumberNotBetween(a, b) => {
             let lo = a.min(*b);
             let hi = a.max(*b);
-            numeric_scalar_opt(&s).map_or(false, |n| n < lo - 1e-11 || n > hi + 1e-11)
+            numeric_scalar_opt(&s).is_some_and(|n| n < lo - 1e-11 || n > hi + 1e-11)
         }
         ConditionalRulePredicate::NumberCompare(op, target) => {
             let Some(n) = numeric_scalar_opt(&s) else {

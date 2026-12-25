@@ -283,8 +283,8 @@ pub fn assign_hierarchical_prefixes(candidates: &mut [TocCandidateHeading]) {
     for cand in candidates.iter_mut() {
         let idx = (cand.heading_level.clamp(1, 6) - 1) as usize;
         counters[idx] += 1;
-        for deeper in (idx + 1)..6 {
-            counters[deeper] = 0;
+        for slot in counters.iter_mut().skip(idx + 1) {
+            *slot = 0;
         }
         let mut prefix = String::new();
         for c in counters.iter().take(idx + 1) {
@@ -519,7 +519,7 @@ impl FootnoteMarkFormat {
                 const SYMBOLS: &[char] = &['*', '†', '‡', '§', '‖', '¶'];
                 let idx = ((n - 1) as usize) % SYMBOLS.len();
                 let repeats = ((n - 1) as usize) / SYMBOLS.len() + 1;
-                std::iter::repeat(SYMBOLS[idx]).take(repeats).collect()
+                std::iter::repeat_n(SYMBOLS[idx], repeats).collect()
             }
         }
     }

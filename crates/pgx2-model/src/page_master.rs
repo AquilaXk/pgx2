@@ -12,8 +12,9 @@ use std::collections::BTreeMap;
 pub const MSG_PAGE_MASTER: u32 = 10_144;
 pub const MSG_PAGE_MASTER_LEGACY: u32 = 10_815;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum DocumentMode {
+    #[default]
     WordProcessing = 0,
     PageLayout = 1,
 }
@@ -39,12 +40,6 @@ impl DocumentMode {
             DocumentMode::WordProcessing => "word-processing",
             DocumentMode::PageLayout => "page-layout",
         }
-    }
-}
-
-impl Default for DocumentMode {
-    fn default() -> Self {
-        DocumentMode::WordProcessing
     }
 }
 
@@ -1509,11 +1504,13 @@ mod tests {
         let decoded = decode_section_master_object(&obj).unwrap().unwrap();
         assert_eq!(decoded, master);
 
-        let mut ctx = SmartFieldContext::default();
-        ctx.document_title = "pgx2 엔진 백서".to_string();
-        ctx.chapter_title = "제4장 다중 프레임 조판".to_string();
-        ctx.display_page_label = decoded.numbering.format_display_label(3);
-        ctx.total_pages = 24;
+        let ctx = SmartFieldContext {
+            document_title: "pgx2 엔진 백서".to_string(),
+            chapter_title: "제4장 다중 프레임 조판".to_string(),
+            display_page_label: decoded.numbering.format_display_label(3),
+            total_pages: 24,
+            ..SmartFieldContext::default()
+        };
         let rendered = expand_smart_field_template(&decoded.odd_recto_header.right.template, &ctx);
         assert_eq!(rendered, "p.I-iii/24");
     }

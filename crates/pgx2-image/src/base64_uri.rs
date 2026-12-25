@@ -19,17 +19,16 @@ const fn build_b64_decode_lut() -> [u8; 256] {
 const B64_DECODE_LUT: [u8; 256] = build_b64_decode_lut();
 
 pub fn encode_base64(bytes: &[u8]) -> String {
-    let out_len = ((bytes.len() + 2) / 3) * 4;
+    let out_len = bytes.len().div_ceil(3) * 4;
     let mut out = Vec::with_capacity(out_len);
-    let mut chunks = bytes.chunks_exact(3);
-    for c in &mut chunks {
+    let (chunks, rem) = bytes.as_chunks::<3>();
+    for c in chunks {
         let n = ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32);
         out.push(B64_ALPHABET[((n >> 18) & 63) as usize]);
         out.push(B64_ALPHABET[((n >> 12) & 63) as usize]);
         out.push(B64_ALPHABET[((n >> 6) & 63) as usize]);
         out.push(B64_ALPHABET[(n & 63) as usize]);
     }
-    let rem = chunks.remainder();
     match rem.len() {
         1 => {
             let n = (rem[0] as u32) << 16;
@@ -107,7 +106,7 @@ pub fn decode_base64(text: &str) -> Result<Vec<u8>, ImageError> {
 }
 
 pub fn format_data_uri(mime: &str, payload: &[u8]) -> String {
-    let b64_len = ((payload.len() + 2) / 3) * 4;
+    let b64_len = payload.len().div_ceil(3) * 4;
     let mut uri = String::with_capacity(mime.len() + 13 + b64_len);
     uri.push_str("data:");
     uri.push_str(mime);

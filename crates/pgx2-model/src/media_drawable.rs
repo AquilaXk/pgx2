@@ -158,6 +158,47 @@ impl PagesDocument {
         self.upsert_document_objects(objs)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_floating_image(
+        &mut self,
+        asset_name: &str,
+        data_id: u64,
+        page_index: u32,
+        x_pt: f32,
+        y_pt: f32,
+        width_pt: f32,
+        height_pt: f32,
+        z_order: u32,
+    ) -> Result<pgx2_wire::ObjectId, ModelError> {
+        let img_id = self.allocate_object_id()?;
+        let media = pgx2_drawable::RasterMediaSpec::new(asset_name, data_id);
+        let node = DrawableNode {
+            id: img_id,
+            page_index,
+            z_order,
+            transform: DrawableTransformSpec::from_xywh(
+                x_pt,
+                y_pt,
+                width_pt.max(8.0),
+                height_pt.max(8.0),
+            ),
+            style: DrawableGraphicStyle {
+                fill: DrawableFill::None,
+                stroke: None,
+                opacity: 1.0,
+                shadow: None,
+                reflection: None,
+                text_inset_ltrb_pt: [0.0; 4],
+            },
+            wrap: DrawableWrapSpec::none_overlay(),
+            accessibility_description: asset_name.to_string(),
+            locked: false,
+            content: DrawableContent::RasterMedia(media),
+        };
+        self.upsert_drawable_node(node)?;
+        Ok(img_id)
+    }
+
     pub fn has_decoded_drawables_fast(&self) -> bool {
         if let Some(ComponentSlot::Decoded { objects, .. }) =
             self.package.iwa_components.get("Index/Document.iwa")

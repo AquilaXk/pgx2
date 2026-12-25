@@ -12,7 +12,7 @@ pub struct RowVisibilityBitset {
 
 impl RowVisibilityBitset {
     pub fn new_all_visible(rows: u32) -> Self {
-        let word_count = ((rows as usize) + 63) / 64;
+        let word_count = (rows as usize).div_ceil(64);
         let mut words = vec![u64::MAX; word_count];
         let rem = (rows as usize) & 63;
         if rem != 0 {

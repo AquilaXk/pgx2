@@ -205,9 +205,9 @@ fn bloom256_branchless_and_batch_mask64_match_scalar_exactly() {
     }
 
     let query_masks = [
-        Bloom256::from_tokens(["alpha", "beta"].into_iter()),
-        Bloom256::from_tokens(["common_token", "한글키워드"].into_iter()),
-        Bloom256::from_tokens(["nonexistent_xyz"].into_iter()),
+        Bloom256::from_tokens(["alpha", "beta"]),
+        Bloom256::from_tokens(["common_token", "한글키워드"]),
+        Bloom256::from_tokens(["nonexistent_xyz"]),
         Bloom256::default(),
     ];
 

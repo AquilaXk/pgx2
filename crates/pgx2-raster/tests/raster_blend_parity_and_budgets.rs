@@ -91,7 +91,9 @@ fn visual_parity_metrics_and_bilinear_resize_mathematical_bounds() {
     assert!(blank_diff.ink_iou < 0.01 && blank_diff.mae_rgb > 20.0);
 
     let inv_rgba: Vec<u8> = a_rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|p| [255 - p[0], 255 - p[1], 255 - p[2], 255])
         .collect();
     let img_inv = RasterImage::new_rgba(64, 64, inv_rgba).unwrap();
@@ -159,7 +161,7 @@ fn parallel_png_determinism_blur_strokes_and_popcnt_parity() {
 
     let mut cfg_1 = RasterConfig::with_dpi(Dpi::Points72.ppi() as u32);
     cfg_1.parallel_workers = 1;
-    let mut cfg_4 = cfg_1.clone();
+    let mut cfg_4 = cfg_1;
     cfg_4.parallel_workers = 4;
 
     let out_1 = render_scene_pages_png_parallel(&scene, &cfg_1, &budget).unwrap();
@@ -199,7 +201,9 @@ fn parallel_png_determinism_blur_strokes_and_popcnt_parity() {
         .into_raster_image()
         .unwrap()
         .rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .any(|p| p[0] < 100));
 
     let mut tight = SecurityBudget::strict_default();

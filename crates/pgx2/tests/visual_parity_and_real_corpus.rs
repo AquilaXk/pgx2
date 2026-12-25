@@ -74,21 +74,21 @@ fn visual_parity_against_real_apple_pages_previews() {
         ("fixtures/samples/kitchen-sink.pages", 0.68, 0.14, 18.0),
         (
             "fixtures/samples/native_pages/native_wp_korean_table_image.pages",
-            0.78,
-            0.35,
-            16.0,
+            0.88,
+            0.60,
+            8.0,
         ),
         (
             "fixtures/samples/native_pages/native_page_layout.pages",
-            0.92,
-            0.35,
-            6.0,
+            0.94,
+            0.45,
+            4.0,
         ),
         (
             "fixtures/samples/native_pages/native_dir_bundle.pages",
-            0.78,
-            0.35,
-            16.0,
+            0.88,
+            0.60,
+            8.0,
         ),
     ];
 
@@ -289,7 +289,9 @@ fn emoji_sample_renders_color_pixels_in_png_and_pdf() {
     if cfg!(target_os = "macos") {
         let chromatic_pixels = img
             .rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|px| {
                 let hi = px[0].max(px[1]).max(px[2]);
                 let lo = px[0].min(px[1]).min(px[2]);
@@ -327,7 +329,9 @@ fn native_korean_table_image_and_page_layout_render_assets_and_shapes() {
     );
     let colorful = wp_img
         .rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|px| {
             let hi = px[0].max(px[1]).max(px[2]);
             let lo = px[0].min(px[1]).min(px[2]);
@@ -350,6 +354,39 @@ fn native_korean_table_image_and_page_layout_render_assets_and_shapes() {
         has_callout,
         "native_wp_korean_table_image must render Callout Shape text"
     );
+
+    let wp_table_texts: String = wp_scene.pages[0]
+        .primitives
+        .iter()
+        .filter_map(|pr| match pr {
+            PagePrimitive::TableSlice { rows, .. } => Some(
+                rows.iter()
+                    .flat_map(|r| r.cells.iter().map(|c| c.display.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+            ),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" || ");
+    for expected in [
+        "Metric",
+        "Q1",
+        "Q2",
+        "Total",
+        "Revenue",
+        "매출원가",
+        "R&D",
+        "Summary",
+        "4150",
+    ] {
+        assert!(
+            wp_table_texts.contains(expected),
+            "native_wp_korean_table_image must render floating table cell {:?}, got: {}",
+            expected,
+            wp_table_texts
+        );
+    }
 
     let pl_path = root.join("fixtures/samples/native_pages/native_page_layout.pages");
     let (_, pl_scene) = render_first_page_live(&pl_path, Dpi::Css96);
@@ -376,6 +413,161 @@ fn native_korean_table_image_and_page_layout_render_assets_and_shapes() {
     assert!(box_texts.contains("Column A"), "got: {}", box_texts);
     assert!(box_texts.contains("Column B"), "got: {}", box_texts);
     assert!(box_texts.contains("한글 텍스트"), "got: {}", box_texts);
+}
+
+#[test]
+fn apache_tika_tables_page_layout_and_legacy09_render_all_content() {
+    let root = repo_root();
+
+    for rel in [
+        "fixtures/samples/apache_tika/testPages.pages",
+        "fixtures/samples/apache_tika/testPages2013.pages",
+    ] {
+        let p = root.join(rel);
+        let (_, scene) = render_first_page_live(&p, Dpi::Css96);
+        let tbl_text: String = scene.pages[0]
+            .primitives
+            .iter()
+            .filter_map(|pr| match pr {
+                PagePrimitive::TableSlice { rows, .. } => Some(
+                    rows.iter()
+                        .flat_map(|r| r.cells.iter().map(|c| c.display.as_str()))
+                        .collect::<Vec<_>>()
+                        .join(" | "),
+                ),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" || ");
+        for expected in [
+            "Column one",
+            "Column two",
+            "Column three",
+            "Cell one",
+            "Cell five",
+            "Cell nine",
+        ] {
+            assert!(
+                tbl_text.contains(expected),
+                "{} must render non-empty table cell {:?}, got: {}",
+                rel,
+                expected,
+                tbl_text
+            );
+        }
+    }
+
+    let layout09_path = root.join("fixtures/samples/apache_tika/testPagesLayout.pages");
+    let (layout09_img, layout09_scene) = render_first_page_live(&layout09_path, Dpi::Css96);
+    let layout09_ink = layout09_img
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[0] < 245 || px[1] < 245 || px[2] < 245)
+        .count();
+    assert!(
+        layout09_ink >= 10_000,
+        "testPagesLayout.pages must not render blank (ink_px={})",
+        layout09_ink
+    );
+    let layout09_shapes: String = layout09_scene.pages[0]
+        .primitives
+        .iter()
+        .filter_map(|pr| match pr {
+            PagePrimitive::FloatingShapeBox { lines, .. } => Some(
+                lines
+                    .iter()
+                    .map(|l| l.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" | ");
+    for expected in ["text box 1", "text box 2", "green box", "green circle"] {
+        assert!(
+            layout09_shapes.contains(expected),
+            "testPagesLayout.pages missing shape text {:?}, got: {}",
+            expected,
+            layout09_shapes
+        );
+    }
+    let layout09_tbl: String = layout09_scene.pages[0]
+        .primitives
+        .iter()
+        .filter_map(|pr| match pr {
+            PagePrimitive::TableSlice { rows, .. } => Some(
+                rows.iter()
+                    .flat_map(|r| r.cells.iter().map(|c| c.display.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+            ),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" || ");
+    for expected in ["col1", "col2", "col3", "four", "nine"] {
+        assert!(
+            layout09_tbl.contains(expected),
+            "testPagesLayout.pages missing table cell {:?}, got: {}",
+            expected,
+            layout09_tbl
+        );
+    }
+
+    let leg09_path = root.join("fixtures/samples/native_pages/native_wp_legacy09.pages");
+    let (leg09_img, leg09_scene) = render_first_page_live(&leg09_path, Dpi::Css96);
+    let leg09_colorful = leg09_img
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| {
+            let hi = px[0].max(px[1]).max(px[2]);
+            let lo = px[0].min(px[1]).min(px[2]);
+            px[3] > 200 && (hi - lo) >= 60
+        })
+        .count();
+    assert!(
+        leg09_colorful > 5000,
+        "native_wp_legacy09.pages must render embedded PNG bar chart (colorful={})",
+        leg09_colorful
+    );
+    let leg09_tbl: String = leg09_scene.pages[0]
+        .primitives
+        .iter()
+        .filter_map(|pr| match pr {
+            PagePrimitive::TableSlice { rows, .. } => Some(
+                rows.iter()
+                    .flat_map(|r| r.cells.iter().map(|c| c.display.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+            ),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" || ");
+    for expected in ["Metric", "Revenue", "매출원가", "Summary", "4150"] {
+        assert!(
+            leg09_tbl.contains(expected),
+            "native_wp_legacy09.pages missing floating table cell {:?}, got: {}",
+            expected,
+            leg09_tbl
+        );
+    }
+    let leg09_callout = leg09_scene.pages[0].primitives.iter().any(|pr| {
+        matches!(
+            pr,
+            PagePrimitive::FloatingShapeBox { lines, .. }
+                if lines.iter().any(|l| l.text.contains("Callout"))
+        )
+    });
+    assert!(
+        leg09_callout,
+        "native_wp_legacy09.pages must render Callout Shape"
+    );
 }
 
 #[test]

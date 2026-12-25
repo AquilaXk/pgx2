@@ -195,7 +195,7 @@ pub fn verify_ocf_uncompressed_mimetype(epub_bytes: &[u8]) -> bool {
     if epub_bytes.len() < 58 {
         return false;
     }
-    if &epub_bytes[0..4] != &[0x50, 0x4B, 0x03, 0x04] {
+    if epub_bytes[0..4] != [0x50, 0x4B, 0x03, 0x04] {
         return false;
     }
     let method = u16::from_le_bytes([epub_bytes[8], epub_bytes[9]]);

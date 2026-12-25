@@ -199,7 +199,7 @@ fn decompress_tiff_chunk(
         8 | 32946 => {
             if raw.len() >= 2
                 && (raw[0] & 0x0F) == 8
-                && (((raw[0] as u16) << 8 | raw[1] as u16) % 31 == 0)
+                && ((raw[0] as u16) << 8 | raw[1] as u16).is_multiple_of(31)
             {
                 zlib_decompress(raw, expected_bytes, limit)
                     .or_else(|_| inflate_deflate(raw, expected_bytes, limit))
@@ -469,14 +469,14 @@ pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
     let w = width as usize;
     let h = height as usize;
     let bits_per_px = samples_per_pixel * (bits_per_sample as usize);
-    let full_row_bytes = (w * bits_per_px + 7) / 8;
+    let full_row_bytes = (w * bits_per_px).div_ceil(8);
     let mut raw_image = vec![0u8; h * full_row_bytes];
 
     if !tile_offsets.is_empty() && tile_w > 0 && tile_h > 0 {
         let tw = tile_w as usize;
         let th = tile_h as usize;
-        let tile_row_bytes = (tw * bits_per_px + 7) / 8;
-        let tiles_across = (w + tw - 1) / tw;
+        let tile_row_bytes = (tw * bits_per_px).div_ceil(8);
+        let tiles_across = w.div_ceil(tw);
         for (t_idx, &toff_u32) in tile_offsets.iter().enumerate() {
             let toff = toff_u32 as usize;
             let tlen = tile_byte_counts
@@ -503,7 +503,7 @@ pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
             let tx0 = (t_idx % tiles_across) * tw;
             let ty0 = (t_idx / tiles_across) * th;
             let copy_px = tw.min(w.saturating_sub(tx0));
-            let copy_bytes = (copy_px * bits_per_px + 7) / 8;
+            let copy_bytes = (copy_px * bits_per_px).div_ceil(8);
             for ry in 0..th {
                 if ty0 + ry >= h || (ry + 1) * tile_row_bytes > tile_buf.len() {
                     break;

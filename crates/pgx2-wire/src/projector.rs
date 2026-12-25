@@ -66,9 +66,7 @@ impl DirtyBitSet {
 
     #[inline]
     pub fn clear(&mut self) {
-        for w in &mut self.words {
-            *w = 0;
-        }
+        self.words.fill(0);
         self.overflow_sparse.clear();
     }
 

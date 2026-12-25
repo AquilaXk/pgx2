@@ -52,9 +52,9 @@ pub use shape::{
     encode_floating_shape_objects, FloatingShape, ShapeAnchor, TextWrapMode, VerticalTextAlign,
 };
 pub use table::{
-    decode_table_from_objects, encode_table_archive_objects, CellAlign, CellValue, PagesTable,
-    TableCell, TableRichCellStyle, TableRichMetadata, TST_EMPTY_CELL_SENTINEL,
-    TST_TILE_OFFSET_BYTES,
+    decode_table_from_info_object, decode_table_from_objects, encode_table_archive_objects,
+    CellAlign, CellValue, PagesTable, TableCell, TableRichCellStyle, TableRichMetadata,
+    TST_EMPTY_CELL_SENTINEL, TST_TILE_OFFSET_BYTES,
 };
 pub use toc_endnote::{
     assign_hierarchical_prefixes, decode_footnote_policy_object, decode_toc_definition_object,
@@ -350,12 +350,15 @@ pub struct AnnotationAuthorInfo {
     pub color: RgbaColor,
 }
 
+type ObjectIndexCacheEntry = (u64, usize, BTreeMap<ObjectId, (String, usize)>);
+type ParaBorderSpec = (u8, f32, Option<RgbaColor>, f32);
+
 pub struct PagesDocument {
     pub package: PagesPackage,
     pub body_storage_id: ObjectId,
     pub stylesheet_id: ObjectId,
     pub meta_generation: u64,
-    object_index_cache: std::sync::RwLock<(u64, usize, BTreeMap<ObjectId, (String, usize)>)>,
+    object_index_cache: std::sync::RwLock<ObjectIndexCacheEntry>,
 }
 
 impl PagesDocument {
@@ -2059,9 +2062,6 @@ impl PagesDocument {
 
     pub fn tables(&mut self) -> Result<Vec<PagesTable>, ModelError> {
         let snap = self.read_body_snapshot()?;
-        if snap.attachment_runs.iter().all(|r| r.style_id.is_none()) {
-            return Ok(Vec::new());
-        }
         let _ = self
             .package
             .iwa_components
@@ -2070,66 +2070,39 @@ impl PagesDocument {
             .ensure_decoded()?;
         self.ensure_calculation_engine_decoded()?;
 
-        let mut dependency_ids = Vec::new();
+        let mut floating_candidates: Vec<(u32, ObjectId)> = Vec::new();
         {
             let initial_map = self.decoded_object_map();
-            for run in &snap.attachment_runs {
-                if let Some(att_id) = run.style_id {
-                    if let Some(att) = initial_map.get(&att_id) {
-                        if let Some(info_id) = att
-                            .primary_message()
-                            .and_then(|m| m.get_bytes(1))
-                            .and_then(|b| decode_reference(b).ok())
-                        {
-                            if let Some(info) = initial_map.get(&info_id) {
-                                if info.primary_type() == Some(MSG_TABLE_INFO) {
-                                    if let Some(mid) = info
-                                        .primary_message()
-                                        .and_then(|m| m.get_bytes(2))
-                                        .and_then(|b| decode_reference(b).ok())
-                                    {
-                                        if let Some(mobj) = initial_map.get(&mid) {
-                                            if let Some(ds_b) =
-                                                mobj.primary_message().and_then(|m| m.get_bytes(4))
-                                            {
-                                                if let Ok(ds) = RawMessage::decode(ds_b) {
-                                                    for dtag in [1u32, 2, 4, 5, 6, 11, 12, 16] {
-                                                        if let Some(fb) = ds.get_bytes(dtag) {
-                                                            if let Ok(did) = decode_reference(fb) {
-                                                                dependency_ids.push(did);
-                                                            }
-                                                            if let Ok(sub) = RawMessage::decode(fb)
-                                                            {
-                                                                for rb in sub.get_all_bytes(2) {
-                                                                    if let Ok(bid) =
-                                                                        decode_reference(rb)
-                                                                    {
-                                                                        dependency_ids.push(bid);
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                    if let Some(rt_id) = ds
-                                                        .get_bytes(17)
-                                                        .and_then(|b| decode_reference(b).ok())
-                                                    {
-                                                        dependency_ids.push(rt_id);
-                                                    }
-                                                    if let Some(ts_b) = ds.get_bytes(3) {
-                                                        if let Ok(ts) = RawMessage::decode(ts_b) {
-                                                            for te_b in ts.get_all_bytes(1) {
-                                                                if let Ok(te) =
-                                                                    RawMessage::decode(te_b)
-                                                                {
-                                                                    if let Some(tid) = te
-                                                                        .get_bytes(2)
-                                                                        .and_then(|b| {
-                                                                            decode_reference(b).ok()
-                                                                        })
-                                                                    {
-                                                                        dependency_ids.push(tid);
-                                                                    }
+            let fd_id = initial_map
+                .values()
+                .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+                .and_then(|root| root.primary_message())
+                .and_then(|rm| rm.get_bytes(3))
+                .and_then(|b| decode_reference(b).ok());
+            if let Some(fid) = fd_id {
+                if let Some(fd_obj) = initial_map.get(&fid) {
+                    if fd_obj.primary_type() == Some(MSG_FLOATING_DRAWABLES) {
+                        if let Some(fd_msg) = fd_obj.primary_message() {
+                            for grp_b in fd_msg.get_all_bytes(1) {
+                                if let Ok(grp) = RawMessage::decode(grp_b) {
+                                    let page_index = grp.get_varint(1).unwrap_or(0) as u32;
+                                    for tag in [3u32, 2u32, 4u32] {
+                                        for ref_b in grp.get_all_bytes(tag) {
+                                            let mut added = false;
+                                            if let Ok(sid) = decode_reference(ref_b) {
+                                                if sid.0 > 0 {
+                                                    floating_candidates.push((page_index, sid));
+                                                    added = true;
+                                                }
+                                            }
+                                            if !added {
+                                                if let Ok(sub) = RawMessage::decode(ref_b) {
+                                                    for sub_tag in [1u32, 2u32] {
+                                                        for sb in sub.get_all_bytes(sub_tag) {
+                                                            if let Ok(sid) = decode_reference(sb) {
+                                                                if sid.0 > 0 {
+                                                                    floating_candidates
+                                                                        .push((page_index, sid));
                                                                 }
                                                             }
                                                         }
@@ -2146,20 +2119,207 @@ impl PagesDocument {
             }
         }
 
+        for &(_, cand_id) in &floating_candidates {
+            let _ = self.ensure_component_for_object(cand_id);
+        }
+
+        let has_inline_attachments = snap.attachment_runs.iter().any(|r| r.style_id.is_some());
+        if !has_inline_attachments && floating_candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let collect_table_deps = |info: &ArchiveObject,
+                                  obj_map: &BTreeMap<ObjectId, &ArchiveObject>,
+                                  deps: &mut Vec<ObjectId>| {
+            if info.primary_type() != Some(MSG_TABLE_INFO) {
+                return;
+            }
+            if let Some(mid) = info
+                .primary_message()
+                .and_then(|m| m.get_bytes(2))
+                .and_then(|b| decode_reference(b).ok())
+            {
+                deps.push(mid);
+                if let Some(mobj) = obj_map.get(&mid) {
+                    if let Some(ds_b) = mobj.primary_message().and_then(|m| m.get_bytes(4)) {
+                        if let Ok(ds) = RawMessage::decode(ds_b) {
+                            for dtag in [1u32, 2, 4, 5, 6, 11, 12, 16] {
+                                if let Some(fb) = ds.get_bytes(dtag) {
+                                    if let Ok(did) = decode_reference(fb) {
+                                        deps.push(did);
+                                    }
+                                    if let Ok(sub) = RawMessage::decode(fb) {
+                                        for rb in sub.get_all_bytes(2) {
+                                            if let Ok(bid) = decode_reference(rb) {
+                                                deps.push(bid);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(rt_id) =
+                                ds.get_bytes(17).and_then(|b| decode_reference(b).ok())
+                            {
+                                deps.push(rt_id);
+                            }
+                            if let Some(ts_b) = ds.get_bytes(3) {
+                                if let Ok(ts) = RawMessage::decode(ts_b) {
+                                    for te_b in ts.get_all_bytes(1) {
+                                        if let Ok(te) = RawMessage::decode(te_b) {
+                                            if let Some(tid) = te
+                                                .get_bytes(2)
+                                                .and_then(|b| decode_reference(b).ok())
+                                            {
+                                                deps.push(tid);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        let mut dependency_ids = Vec::new();
+        {
+            let initial_map = self.decoded_object_map();
+            for run in &snap.attachment_runs {
+                if let Some(att_id) = run.style_id {
+                    if let Some(att) = initial_map.get(&att_id) {
+                        if let Some(info_id) = att
+                            .primary_message()
+                            .and_then(|m| m.get_bytes(1))
+                            .and_then(|b| decode_reference(b).ok())
+                        {
+                            if let Some(info) = initial_map.get(&info_id) {
+                                collect_table_deps(info, &initial_map, &mut dependency_ids);
+                            }
+                        }
+                    }
+                }
+            }
+            for &(_, cand_id) in &floating_candidates {
+                if let Some(info) = initial_map.get(&cand_id) {
+                    collect_table_deps(info, &initial_map, &mut dependency_ids);
+                }
+            }
+        }
+
         for dep in dependency_ids {
-            self.ensure_component_for_object(dep)?;
+            let _ = self.ensure_component_for_object(dep);
         }
 
         let map = self.decoded_object_map();
         let mut out = Vec::new();
+        let mut seen_info_ids = std::collections::BTreeSet::new();
         for run in &snap.attachment_runs {
             if let Some(att_id) = run.style_id {
                 if let Some(tbl) = decode_table_from_objects(att_id, run.utf16_index, &map)? {
+                    if seen_info_ids.insert(tbl.table_info_id) {
+                        out.push(tbl);
+                    }
+                }
+            }
+        }
+        for &(page_index, cand_id) in &floating_candidates {
+            if seen_info_ids.contains(&cand_id) {
+                continue;
+            }
+            if let Some(tbl) =
+                decode_table_from_info_object(cand_id, cand_id, 0, Some(page_index), &map)?
+            {
+                if seen_info_ids.insert(tbl.table_info_id) {
                     out.push(tbl);
                 }
             }
         }
         Ok(out)
+    }
+
+    pub fn register_floating_table(
+        &mut self,
+        table: &PagesTable,
+        page_index: u32,
+    ) -> Result<(), ModelError> {
+        let mut copy = table.clone();
+        if copy.ext.floating_pos_pt.is_none() {
+            copy.ext.floating_pos_pt = Some((page_index, 72.0, 72.0));
+        }
+        let required_tiles = (copy.rows as usize).div_ceil(pgx2_table::BNC_TILE_MAX_ROWS);
+        if required_tiles > 1 {
+            while copy.ext.extra_tile_ids.len() < required_tiles - 1 {
+                let extra_id = self.allocate_object_id()?;
+                copy.ext.extra_tile_ids.push(extra_id);
+            }
+        }
+        let objs = encode_table_archive_objects(&copy);
+        self.upsert_document_objects(objs)?;
+
+        let mut existing_fd_id = None;
+        let mut by_page: BTreeMap<u32, Vec<ObjectId>> = BTreeMap::new();
+        {
+            let doc_objs = self
+                .package
+                .iwa_components
+                .get_mut("Index/Document.iwa")
+                .ok_or(ModelError::NotPagesDocument)?
+                .ensure_decoded()?;
+            if let Some(root) = doc_objs
+                .iter()
+                .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+            {
+                if let Some(rm) = root.primary_message() {
+                    existing_fd_id = rm.get_bytes(3).and_then(|b| decode_reference(b).ok());
+                }
+            }
+            if let Some(fid) = existing_fd_id {
+                if let Some(fd_obj) = doc_objs.iter().find(|o| o.id == fid) {
+                    if let Some(fd_m) = fd_obj.primary_message() {
+                        for gb in fd_m.get_all_bytes(1) {
+                            let gm = RawMessage::decode(gb)?;
+                            let pidx = gm.get_varint(1).unwrap_or(0) as u32;
+                            let entry = by_page.entry(pidx).or_default();
+                            for rb in gm.get_all_bytes(2) {
+                                if let Ok(rid) = decode_reference(rb) {
+                                    if !entry.contains(&rid) {
+                                        entry.push(rid);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let fd_id = match existing_fd_id {
+            Some(id) => id,
+            None => {
+                let alloc = self.allocate_object_id()?;
+                let doc_objs = self
+                    .package
+                    .iwa_components
+                    .get_mut("Index/Document.iwa")
+                    .ok_or(ModelError::NotPagesDocument)?
+                    .decode_mut()?;
+                if let Some(root) = doc_objs
+                    .iter_mut()
+                    .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+                {
+                    if let Some(rm) = root.primary_message_mut() {
+                        rm.set_bytes(3, encode_reference(alloc));
+                    }
+                }
+                alloc
+            }
+        };
+        let list = by_page.entry(page_index).or_default();
+        if !list.contains(&copy.table_info_id) {
+            list.push(copy.table_info_id);
+        }
+        let fd_obj = build_floating_drawables_archive(fd_id, &by_page);
+        self.upsert_document_objects(vec![fd_obj])
     }
 
     pub fn table_sheet_models(
@@ -2176,8 +2336,7 @@ impl PagesDocument {
 
     pub fn upsert_table(&mut self, table: &PagesTable) -> Result<(), ModelError> {
         let mut copy = table.clone();
-        let required_tiles = ((copy.rows as usize) + pgx2_table::BNC_TILE_MAX_ROWS - 1)
-            / pgx2_table::BNC_TILE_MAX_ROWS;
+        let required_tiles = (copy.rows as usize).div_ceil(pgx2_table::BNC_TILE_MAX_ROWS);
         if required_tiles > 1 {
             while copy.ext.extra_tile_ids.len() < required_tiles - 1 {
                 let extra_id = self.allocate_object_id()?;
@@ -2661,8 +2820,7 @@ impl PagesDocument {
         let mut raw_left_indent_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
         let mut raw_first_indent_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
         let mut raw_linespace_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
-        let mut raw_border_opt: BTreeMap<ObjectId, Option<(u8, f32, Option<RgbaColor>, f32)>> =
-            BTreeMap::new();
+        let mut raw_border_opt: BTreeMap<ObjectId, Option<ParaBorderSpec>> = BTreeMap::new();
 
         for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
             let slot = match self.package.iwa_components.get_mut(comp) {
@@ -3606,9 +3764,14 @@ mod tests {
         let facing = FacingPagesSpec::mirrored(70.0, 46.0, 10.0);
         doc.set_facing_pages_spec(&facing).unwrap();
 
-        let mut master = SectionMasterSet::default();
-        master.odd_recto_header =
-            HeaderFooterTriad::from_three_strings("매거진 특집", "", "{page}/{pages}");
+        let master = SectionMasterSet {
+            odd_recto_header: HeaderFooterTriad::from_three_strings(
+                "매거진 특집",
+                "",
+                "{page}/{pages}",
+            ),
+            ..SectionMasterSet::default()
+        };
         doc.upsert_section_master(&master).unwrap();
 
         let mut graph = doc.linked_thread_graph().unwrap();
@@ -3642,9 +3805,11 @@ mod tests {
             "표지 리드 문단\n3페이지 본문으로 이어지는 기사",
             vec![f0, f1],
         );
-        let mut h_style = ThreadParagraphStyle::default();
-        h_style.heading_level = Some(1);
-        h_style.bold = true;
+        let h_style = ThreadParagraphStyle {
+            heading_level: Some(1),
+            bold: true,
+            ..ThreadParagraphStyle::default()
+        };
         graph
             .stories
             .get_mut(&tid)

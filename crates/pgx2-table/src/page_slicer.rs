@@ -211,6 +211,7 @@ impl TableSheetModel {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn set_cell_style(
         &mut self,
         coord: CellCoord,
@@ -352,7 +353,7 @@ impl TableSheetModel {
         let mut cond_interner = TableDataInterner::default();
         let mut border_interner = TableDataInterner::default();
 
-        let tile_count = ((self.rows as usize) + BNC_TILE_MAX_ROWS - 1) / BNC_TILE_MAX_ROWS;
+        let tile_count = (self.rows as usize).div_ceil(BNC_TILE_MAX_ROWS);
         let mut tiles = Vec::with_capacity(tile_count.max(1));
 
         for tb in 0..tile_count.max(1) {

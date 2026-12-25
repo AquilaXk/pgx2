@@ -960,20 +960,17 @@ fn encode_node_recursive(node: &DrawableNode, out: &mut Vec<ArchiveObject>) {
     }
 }
 
-fn decode_base_envelope(
-    dr_bytes: &[u8],
-) -> Result<
-    (
-        DrawableTransformSpec,
-        DrawableWrapSpec,
-        String,
-        bool,
-        u32,
-        u32,
-        DrawableGraphicStyle,
-    ),
-    DrawableError,
-> {
+type DecodedBaseEnvelope = (
+    DrawableTransformSpec,
+    DrawableWrapSpec,
+    String,
+    bool,
+    u32,
+    u32,
+    DrawableGraphicStyle,
+);
+
+fn decode_base_envelope(dr_bytes: &[u8]) -> Result<DecodedBaseEnvelope, DrawableError> {
     let dr = RawMessage::decode(dr_bytes).map_err(|_| DrawableError::WireDecode("drawable_env"))?;
     let transform = match dr.get_bytes(1) {
         Some(gb) => DrawableTransformSpec::decode_geometry_bytes(gb)

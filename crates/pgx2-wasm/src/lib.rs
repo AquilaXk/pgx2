@@ -615,8 +615,8 @@ pub fn compile_full_page_wasm_commands(page: &PageScene, dpi: u32) -> WasmCompil
     let q26_to_px = (dpi.max(1) as f32) / (72.0 * 64.0);
     let w_px = (((page.width.0 as f32) * q26_to_px).ceil() as u32).max(1);
     let h_px = (((page.height.0 as f32) * q26_to_px).ceil() as u32).max(1);
-    let tiles_x = (w_px + TILE_SIZE_PX - 1) / TILE_SIZE_PX;
-    let tiles_y = (h_px + TILE_SIZE_PX - 1) / TILE_SIZE_PX;
+    let tiles_x = w_px.div_ceil(TILE_SIZE_PX);
+    let tiles_y = h_px.div_ceil(TILE_SIZE_PX);
     let total_tiles = (tiles_x as usize) * (tiles_y as usize);
 
     let mut ops = Vec::with_capacity(page.lines.len() + page.primitives.len() + 4);

@@ -107,8 +107,8 @@ fn decode_gif_lzw(
 
     let mut prefix = [0u16; 4096];
     let mut suffix = [0u8; 4096];
-    for i in 0..(clear_code as usize) {
-        suffix[i] = i as u8;
+    for (i, slot) in suffix.iter_mut().enumerate().take(clear_code as usize) {
+        *slot = i as u8;
     }
 
     let mut code_size = (min_code_size as u32) + 1;
@@ -221,7 +221,7 @@ pub fn decode_gif_animation(
         if pos + gct_len * 3 > bytes.len() {
             return Err(ImageError::UnexpectedEof("GIF global color table"));
         }
-        for c in bytes[pos..pos + gct_len * 3].chunks_exact(3) {
+        for c in bytes[pos..pos + gct_len * 3].as_chunks::<3>().0 {
             gct.push([c[0], c[1], c[2]]);
         }
         pos += gct_len * 3;
@@ -277,8 +277,8 @@ pub fn decode_gif_animation(
 
                 if fw == 0
                     || fh == 0
-                    || fx.checked_add(fw).map_or(true, |x| x > sw)
-                    || fy.checked_add(fh).map_or(true, |y| y > sh)
+                    || fx.checked_add(fw).is_none_or(|x| x > sw)
+                    || fy.checked_add(fh).is_none_or(|y| y > sh)
                 {
                     return Err(ImageError::CorruptHeader("GIF frame out of screen bounds"));
                 }
@@ -291,7 +291,7 @@ pub fn decode_gif_animation(
                     if pos + lct_len * 3 > bytes.len() {
                         return Err(ImageError::UnexpectedEof("GIF local color table"));
                     }
-                    for c in bytes[pos..pos + lct_len * 3].chunks_exact(3) {
+                    for c in bytes[pos..pos + lct_len * 3].as_chunks::<3>().0 {
                         lct.push([c[0], c[1], c[2]]);
                     }
                     pos += lct_len * 3;
@@ -411,7 +411,7 @@ pub fn decode_gif(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
         .into_iter()
         .next()
         .ok_or(ImageError::CorruptHeader("GIF contained 0 image frames"))?;
-    let has_alpha = first.rgba.chunks_exact(4).any(|px| px[3] < 255);
+    let has_alpha = first.rgba.as_chunks::<4>().0.iter().any(|px| px[3] < 255);
     Ok(RasterImage {
         format: ImageFormat::Gif,
         width: first.width,
@@ -505,7 +505,7 @@ pub fn encode_gif_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, 
 
     let mut has_transparent = false;
     let mut indices = Vec::with_capacity(w * h);
-    for px in rgba[..req_bytes].chunks_exact(4) {
+    for px in rgba[..req_bytes].as_chunks::<4>().0 {
         if px[3] < 128 {
             has_transparent = true;
             indices.push(trans_idx);

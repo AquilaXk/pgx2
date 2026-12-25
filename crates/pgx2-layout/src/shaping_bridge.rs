@@ -9,16 +9,11 @@ use pgx2_shaping::{
     ShapedLine, ShapingWordCache, TextShaper, VerticalLayoutParams, WritingMode,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GlyphRenderMode {
+    #[default]
     NativeSvgText,
     VectorOutlinePaths,
-}
-
-impl Default for GlyphRenderMode {
-    fn default() -> Self {
-        Self::NativeSvgText
-    }
 }
 
 #[allow(clippy::too_many_arguments)]

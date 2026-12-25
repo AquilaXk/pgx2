@@ -69,6 +69,7 @@ fn read_anchor_xy(raw: &[u8], off: usize) -> Option<(i32, i32)> {
     Some((x, y))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn apply_gpos_table(
     gpos_raw: &[u8],
     gdef: Option<&GdefTable>,
@@ -450,10 +451,11 @@ fn try_mark_to_base_pos(
             break Some(base_pos);
         }
     }?;
-    if slots[found_base].lig_id != 0 && slots[found_base].lig_id != slots[pos].lig_id {
-        if gdef.map(|gd| gd.glyph_class(slots[found_base].gid)) == Some(GlyphClass::Ligature) {
-            return None;
-        }
+    if slots[found_base].lig_id != 0
+        && slots[found_base].lig_id != slots[pos].lig_id
+        && gdef.map(|gd| gd.glyph_class(slots[found_base].gid)) == Some(GlyphClass::Ligature)
+    {
+        return None;
     }
 
     let base_cov = off.checked_add(be_u16_at(raw, off + 4)? as usize)?;

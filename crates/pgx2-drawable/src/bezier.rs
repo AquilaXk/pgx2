@@ -79,6 +79,7 @@ impl PointF32 {
     }
 
     #[inline]
+    #[allow(clippy::should_implement_trait)]
     pub fn add(self, rhs: Self) -> Self {
         Self {
             x: self.x + rhs.x,
@@ -87,6 +88,7 @@ impl PointF32 {
     }
 
     #[inline]
+    #[allow(clippy::should_implement_trait)]
     pub fn sub(self, rhs: Self) -> Self {
         Self {
             x: self.x - rhs.x,
@@ -1219,7 +1221,7 @@ impl BezierPath {
                     }
                     if current_pts
                         .last()
-                        .map_or(true, |last| last.dist_sq(p) > 1.0e-8)
+                        .is_none_or(|last| last.dist_sq(p) > 1.0e-8)
                     {
                         current_pts.push(p);
                     }

@@ -328,17 +328,14 @@ impl FontFace {
 
     #[inline]
     pub fn is_italic(&self) -> bool {
-        self.os2.as_ref().map_or(false, |o| o.is_italic())
+        self.os2.as_ref().is_some_and(|o| o.is_italic())
             || self.head.is_mac_italic()
-            || self
-                .post
-                .as_ref()
-                .map_or(false, |p| p.italic_angle_q16 != 0)
+            || self.post.as_ref().is_some_and(|p| p.italic_angle_q16 != 0)
     }
 
     #[inline]
     pub fn is_bold(&self) -> bool {
-        self.os2.as_ref().map_or(false, |o| o.is_bold()) || self.head.is_mac_bold()
+        self.os2.as_ref().is_some_and(|o| o.is_bold()) || self.head.is_mac_bold()
     }
 
     #[inline]
@@ -972,7 +969,7 @@ impl FontRegistry {
             if face.is_italic() == italic {
                 score += 35;
             }
-            if best.map_or(true, |(bs, _)| score > bs) {
+            if best.is_none_or(|(bs, _)| score > bs) {
                 best = Some((score, id));
             }
         }

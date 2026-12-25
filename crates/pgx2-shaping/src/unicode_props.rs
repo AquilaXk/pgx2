@@ -260,7 +260,7 @@ impl GraphemeProp {
             0x1160..=0x11A7 | 0xD7B0..=0xD7C6 => Self::HangulV,
             0x11A8..=0x11FF | 0xD7CB..=0xD7FB => Self::HangulT,
             0xAC00..=0xD7A3 => {
-                if (u - 0xAC00) % 28 == 0 {
+                if (u - 0xAC00).is_multiple_of(28) {
                     Self::HangulLv
                 } else {
                     Self::HangulLvt
@@ -338,7 +338,7 @@ pub fn segment_grapheme_clusters(text: &str, base_utf16: u32) -> Vec<GraphemeClu
     };
     let mut ext_pict_armed = prev_prop == GraphemeProp::ExtendedPictographic;
 
-    while let Some((byte_idx, ch)) = iter.next() {
+    for (byte_idx, ch) in iter {
         let next_prop = GraphemeProp::classify(ch);
         let should_break = should_break_grapheme(prev_prop, next_prop, ri_run_len, ext_pict_armed);
 
@@ -630,12 +630,12 @@ pub fn compute_arabic_joining_forms(chars: &[char]) -> Vec<ArabicPositionalForm>
         let prev_joins = (0..i)
             .rev()
             .find(|&k| types[k] != ArabicJoiningType::Transparent)
-            .map_or(false, |k| types[k].joins_to_left());
+            .is_some_and(|k| types[k].joins_to_left());
 
         let next_joins = if jt == ArabicJoiningType::DualJoining {
             ((i + 1)..n)
                 .find(|&k| types[k] != ArabicJoiningType::Transparent)
-                .map_or(false, |k| types[k].joins_to_right())
+                .is_some_and(|k| types[k].joins_to_right())
         } else {
             false
         };

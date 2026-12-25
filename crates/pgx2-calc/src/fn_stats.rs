@@ -864,11 +864,11 @@ pub fn eval_stats_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> 
             Ok(CalcValue::Number(matched.len() as f64))
         }
         "COUNTIFS" => {
-            if args.len() < 2 || args.len() % 2 != 0 {
+            if args.len() < 2 || !args.len().is_multiple_of(2) {
                 return Err(CalcError::Value);
             }
             let mut pairs = Vec::with_capacity(args.len() / 2);
-            for chunk in args.chunks_exact(2) {
+            for chunk in args.as_chunks::<2>().0 {
                 pairs.push((chunk[0].clone(), chunk[1].clone()));
             }
             let matched = eval_multi_criteria_indices(&pairs)?;
@@ -889,12 +889,12 @@ pub fn eval_stats_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> 
             Ok(CalcValue::number(acc))
         }
         "SUMIFS" => {
-            if args.len() < 3 || args.len() % 2 == 0 {
+            if args.len() < 3 || args.len().is_multiple_of(2) {
                 return Err(CalcError::Value);
             }
             let sum_cells = flatten_value_cells(&args[0])?;
             let mut pairs = Vec::with_capacity((args.len() - 1) / 2);
-            for chunk in args[1..].chunks_exact(2) {
+            for chunk in args[1..].as_chunks::<2>().0 {
                 pairs.push((chunk[0].clone(), chunk[1].clone()));
             }
             let matched = eval_multi_criteria_indices(&pairs)?;
@@ -926,12 +926,12 @@ pub fn eval_stats_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> 
             Ok(CalcValue::number(acc / (cnt as f64)))
         }
         "AVERAGEIFS" => {
-            if args.len() < 3 || args.len() % 2 == 0 {
+            if args.len() < 3 || args.len().is_multiple_of(2) {
                 return Err(CalcError::Value);
             }
             let avg_cells = flatten_value_cells(&args[0])?;
             let mut pairs = Vec::with_capacity((args.len() - 1) / 2);
-            for chunk in args[1..].chunks_exact(2) {
+            for chunk in args[1..].as_chunks::<2>().0 {
                 pairs.push((chunk[0].clone(), chunk[1].clone()));
             }
             let matched = eval_multi_criteria_indices(&pairs)?;
@@ -949,12 +949,12 @@ pub fn eval_stats_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> 
             Ok(CalcValue::number(acc / (cnt as f64)))
         }
         "MAXIFS" | "MINIFS" => {
-            if args.len() < 3 || args.len() % 2 == 0 {
+            if args.len() < 3 || args.len().is_multiple_of(2) {
                 return Err(CalcError::Value);
             }
             let target_cells = flatten_value_cells(&args[0])?;
             let mut pairs = Vec::with_capacity((args.len() - 1) / 2);
-            for chunk in args[1..].chunks_exact(2) {
+            for chunk in args[1..].as_chunks::<2>().0 {
                 pairs.push((chunk[0].clone(), chunk[1].clone()));
             }
             let matched = eval_multi_criteria_indices(&pairs)?;
@@ -977,7 +977,7 @@ pub fn eval_stats_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> 
             }
             Ok(CalcValue::number(best.unwrap_or(0.0)))
         }
-        _ => return Err(CalcError::Name),
+        _ => Err(CalcError::Name),
     })();
 
     match res {

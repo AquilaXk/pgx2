@@ -488,7 +488,7 @@ pub fn parse_bare_axis_token(s: &str) -> Option<(bool, u32)> {
     }
     if trimmed.bytes().all(|b| b.is_ascii_digit()) {
         let row_1: u32 = trimmed.parse().ok()?;
-        if row_1 >= 1 && row_1 <= MAX_CALC_ROWS {
+        if (1..=MAX_CALC_ROWS).contains(&row_1) {
             return Some((false, row_1 - 1));
         }
     }

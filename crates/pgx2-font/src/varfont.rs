@@ -227,7 +227,7 @@ impl RegionAxisCoords {
             return 16_384;
         }
         if self.peak_q14 == 0 || coord_q14 == self.peak_q14 {
-            return if self.peak_q14 == 0 { 16_384 } else { 16_384 };
+            return 16_384;
         }
         if coord_q14 <= self.start_q14 || coord_q14 >= self.end_q14 {
             return 0;

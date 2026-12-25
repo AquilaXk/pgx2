@@ -676,20 +676,17 @@ fn layout_row(items: &[MathNode], ctx: TypesetCtx) -> MathBox {
             continue;
         }
         if boxes[i].0.class == AtomClass::Bin {
-            let coerce_unary = match prev_effective {
-                None => true,
-                Some(
+            let coerce_unary = matches!(
+                prev_effective,
+                None | Some(
                     AtomClass::Bin
-                    | AtomClass::Op
-                    | AtomClass::Rel
-                    | AtomClass::Open
-                    | AtomClass::Punct,
-                ) => true,
-                _ => false,
-            };
-            if coerce_unary {
-                boxes[i].0.class = AtomClass::Ord;
-            } else if i + 1 == boxes.len() {
+                        | AtomClass::Op
+                        | AtomClass::Rel
+                        | AtomClass::Open
+                        | AtomClass::Punct
+                )
+            );
+            if coerce_unary || i + 1 == boxes.len() {
                 boxes[i].0.class = AtomClass::Ord;
             }
         }
@@ -1235,12 +1232,12 @@ fn layout_matrix(env: MatrixEnvKind, rows: &[Vec<MathNode>], ctx: TypesetCtx) ->
 
     for (ri, r) in rows.iter().enumerate() {
         let mut r_boxes = Vec::with_capacity(num_cols);
-        for ci in 0..num_cols {
+        for (ci, cw) in col_widths.iter_mut().enumerate().take(num_cols) {
             let mb = r
                 .get(ci)
                 .map(|n| layout_node(n, cell_ctx))
                 .unwrap_or_else(MathBox::empty);
-            col_widths[ci] = col_widths[ci].max(mb.width);
+            *cw = cw.max(mb.width);
             row_asc[ri] = row_asc[ri].max(mb.ascent);
             row_desc[ri] = row_desc[ri].max(mb.descent);
             r_boxes.push(mb);

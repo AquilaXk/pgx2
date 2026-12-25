@@ -425,7 +425,7 @@ fn extract_subpath_polylines(
                     start = cur;
                     cur_pts.push(cur);
                 }
-                if cur_pts.last().map_or(true, |last| last.dist_sq(p) > 1.0e-6) {
+                if cur_pts.last().is_none_or(|last| last.dist_sq(p) > 1.0e-6) {
                     budget.check_raster_path_segments(cur_pts.len() + 1)?;
                     cur_pts.push(p);
                 }
@@ -441,10 +441,7 @@ fn extract_subpath_polylines(
                 let segs = tmp.flatten_segments_px(tol_px, false, budget)?;
                 for &(_, _, sx1, sy1) in &segs {
                     let pt = PointF32::new(sx1, sy1);
-                    if cur_pts
-                        .last()
-                        .map_or(true, |last| last.dist_sq(pt) > 1.0e-6)
-                    {
+                    if cur_pts.last().is_none_or(|last| last.dist_sq(pt) > 1.0e-6) {
                         cur_pts.push(pt);
                     }
                 }
@@ -460,10 +457,7 @@ fn extract_subpath_polylines(
                 let segs = tmp.flatten_segments_px(tol_px, false, budget)?;
                 for &(_, _, sx1, sy1) in &segs {
                     let pt = PointF32::new(sx1, sy1);
-                    if cur_pts
-                        .last()
-                        .map_or(true, |last| last.dist_sq(pt) > 1.0e-6)
-                    {
+                    if cur_pts.last().is_none_or(|last| last.dist_sq(pt) > 1.0e-6) {
                         cur_pts.push(pt);
                     }
                 }
@@ -871,7 +865,7 @@ impl RasterCanvas {
         budget.check_raster_framebuffer(width, height)?;
         let pixel_count = (width as usize) * (height as usize);
         let mut rgba = vec![0u8; pixel_count * 4];
-        for px in rgba.chunks_exact_mut(4) {
+        for px in rgba.as_chunks_mut::<4>().0 {
             px[0] = background.r;
             px[1] = background.g;
             px[2] = background.b;

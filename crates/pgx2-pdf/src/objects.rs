@@ -313,7 +313,7 @@ impl PdfDocumentBuilder {
             let obj_num = (i as u32) + 1;
             offsets.push(buf.len());
             let mut hdr = String::new();
-            let _ = write!(hdr, "{} 0 obj\n", obj_num);
+            let _ = writeln!(hdr, "{} 0 obj", obj_num);
             buf.extend_from_slice(hdr.as_bytes());
 
             match slot {
@@ -368,7 +368,7 @@ impl PdfDocumentBuilder {
 
         for &off in &offsets[1..] {
             let mut row = String::new();
-            let _ = write!(row, "{:010} 00000 n \n", off);
+            let _ = writeln!(row, "{:010} 00000 n ", off);
             buf.extend_from_slice(row.as_bytes());
         }
 

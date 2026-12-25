@@ -71,7 +71,7 @@ impl RasterImage {
         if width == 0 || height == 0 || rgba.len() != expected {
             return Err(ImageError::InvalidDimensions { width, height });
         }
-        let has_alpha = rgba.chunks_exact(4).any(|px| px[3] < 255);
+        let has_alpha = rgba.as_chunks::<4>().0.iter().any(|px| px[3] < 255);
         Ok(Self {
             format: ImageFormat::Png,
             width,

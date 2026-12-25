@@ -239,7 +239,7 @@ pub fn path_hits_stroke(
 fn clean_dedup_polygon(poly: &[PointF32], eps_sq: f32) -> Vec<PointF32> {
     let mut out: Vec<PointF32> = Vec::with_capacity(poly.len());
     for &p in poly {
-        if out.last().map_or(true, |last| last.dist_sq(p) > eps_sq) {
+        if out.last().is_none_or(|last| last.dist_sq(p) > eps_sq) {
             out.push(p);
         }
     }

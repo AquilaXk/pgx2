@@ -402,9 +402,7 @@ fn try_ligature_subst(
         let lig_id = *next_lig_id;
         *next_lig_id = next_lig_id.wrapping_add(1).max(1);
 
-        let Some(&last_matched) = matched_indices.last() else {
-            return None;
-        };
+        let &last_matched = matched_indices.last()?;
         let min_cluster = matched_indices
             .iter()
             .map(|&idx| slots[idx].cluster_utf16)
@@ -424,8 +422,8 @@ fn try_ligature_subst(
                 .get(comp_ord + 1)
                 .copied()
                 .unwrap_or(last_matched + 1);
-            for idx in seg_start..seg_end {
-                let mut m = slots[idx];
+            for &slot in slots.iter().take(seg_end).skip(seg_start) {
+                let mut m = slot;
                 m.cluster_utf16 = min_cluster;
                 m.cluster_utf16_len = span_u16;
                 m.lig_id = lig_id;

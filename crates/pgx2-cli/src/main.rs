@@ -371,15 +371,18 @@ fn verify_cleanroom(root: &Path) -> Result<CleanroomAuditReport, String> {
                         || trimmed == "[build-dependencies]";
                     continue;
                 }
-                if in_deps && !trimmed.is_empty() && !trimmed.starts_with('#') {
-                    if !trimmed.contains("path =") && !trimmed.contains("path=") {
-                        return Err(format!(
-                            "external Cargo.toml dependency in {} line {}: {}",
-                            f.display(),
-                            li + 1,
-                            trimmed
-                        ));
-                    }
+                if in_deps
+                    && !trimmed.is_empty()
+                    && !trimmed.starts_with('#')
+                    && !trimmed.contains("path =")
+                    && !trimmed.contains("path=")
+                {
+                    return Err(format!(
+                        "external Cargo.toml dependency in {} line {}: {}",
+                        f.display(),
+                        li + 1,
+                        trimmed
+                    ));
                 }
             }
         }

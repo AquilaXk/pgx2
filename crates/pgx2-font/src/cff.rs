@@ -406,7 +406,7 @@ fn build_fd_entry_from_private(
     priv_spec: Option<(usize, usize)>,
 ) -> Result<FdEntry, FontError> {
     let (priv_size, priv_off) = match priv_spec {
-        Some((s, o)) if s > 0 && o.checked_add(s).map_or(false, |e| e <= cff.len()) => (s, o),
+        Some((s, o)) if s > 0 && o.checked_add(s).is_some_and(|e| e <= cff.len()) => (s, o),
         _ => {
             return Ok(FdEntry {
                 local_subrs_start: None,
@@ -780,7 +780,7 @@ impl<'a> Type2Vm<'a> {
                     self.consume_optional_width(2, 1);
                     self.stem_count += self.stack.len() / 2;
                     self.stack.clear();
-                    let mask_bytes = (self.stem_count + 7) / 8;
+                    let mask_bytes = self.stem_count.div_ceil(8);
                     if pc + mask_bytes > code.len() {
                         return Err(FontError::CharStringFault("truncated hintmask bits"));
                     }

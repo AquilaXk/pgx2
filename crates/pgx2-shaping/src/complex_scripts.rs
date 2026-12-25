@@ -64,7 +64,7 @@ where
             }
 
             if (HANGUL_SBASE..HANGUL_SBASE + HANGUL_SCOUNT).contains(&last_cp)
-                && ((last_cp - HANGUL_SBASE) % HANGUL_TCOUNT == 0)
+                && (last_cp - HANGUL_SBASE).is_multiple_of(HANGUL_TCOUNT)
                 && ((HANGUL_TBASE + 1)..(HANGUL_TBASE + HANGUL_TCOUNT)).contains(&cp)
             {
                 let t_idx = cp - HANGUL_TBASE;

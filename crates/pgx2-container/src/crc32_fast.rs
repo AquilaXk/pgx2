@@ -35,15 +35,15 @@ const CRC32_SLICE4: [[u32; 256]; 4] = build_slice4_tables();
 #[inline]
 pub fn crc32_ieee_fast(data: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;
-    let mut chunks = data.chunks_exact(4);
-    for chunk in &mut chunks {
+    let (chunks, rem) = data.as_chunks::<4>();
+    for chunk in chunks {
         let word = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) ^ crc;
         crc = CRC32_SLICE4[3][(word & 0xFF) as usize]
             ^ CRC32_SLICE4[2][((word >> 8) & 0xFF) as usize]
             ^ CRC32_SLICE4[1][((word >> 16) & 0xFF) as usize]
             ^ CRC32_SLICE4[0][((word >> 24) & 0xFF) as usize];
     }
-    for &b in chunks.remainder() {
+    for &b in rem {
         crc = (crc >> 8) ^ CRC32_SLICE4[0][((crc ^ (b as u32)) & 0xFF) as usize];
     }
     !crc

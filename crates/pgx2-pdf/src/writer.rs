@@ -153,6 +153,7 @@ impl PageResourceCollector {
         Ok(name)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn register_radial_shading(
         &mut self,
         doc: &mut PdfDocumentBuilder,
@@ -219,7 +220,7 @@ impl PageResourceCollector {
         } else {
             Vec::new()
         };
-        for px in img.rgba.chunks_exact(4) {
+        for px in img.rgba.as_chunks::<4>().0 {
             rgb.push(px[0]);
             rgb.push(px[1]);
             rgb.push(px[2]);

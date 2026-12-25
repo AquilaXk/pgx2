@@ -415,8 +415,7 @@ fn parse_morx_ligature_subtable(body: &[u8]) -> Option<MorxSubtable> {
     let component_off = be_u32_at(body, 20)? as usize;
     let ligature_off = be_u32_at(body, 24)? as usize;
 
-    if num_classes < 4
-        || num_classes > 4096
+    if !(4..=4096).contains(&num_classes)
         || class_table_off >= body.len()
         || state_array_off >= body.len()
         || entry_table_off >= body.len()
@@ -487,16 +486,14 @@ fn apply_morx_ligature_pass(
         }
 
         if (flags & 0x2000) != 0 {
-            let mut action_cursor = lig_action_idx;
             let mut comp_sum: i64 = 0;
             let mut consumed_indices: Vec<usize> = Vec::new();
-            for _ in 0..16 {
+            for action_cursor in (lig_action_idx..).take(16) {
                 let act_off = lig_action_off + action_cursor * 4;
                 let action = match be_u32_at(raw, act_off) {
                     Some(a) => a,
                     None => break,
                 };
-                action_cursor += 1;
                 let is_last = (action & 0x8000_0000) != 0;
                 let is_store = (action & 0x4000_0000) != 0;
                 let raw_off = (action & 0x3FFF_FFFF) as i32;
@@ -581,9 +578,7 @@ fn aat_lookup_u16(raw: &[u8], off: usize, gid: u16) -> Option<u16> {
                 let p = base + mid * unit_size;
                 let last_g = be_u16_at(raw, p)?;
                 let first_g = be_u16_at(raw, p + 2)?;
-                if last_g == 0xFFFF && first_g == 0xFFFF {
-                    hi = mid;
-                } else if gid < first_g {
+                if (last_g == 0xFFFF && first_g == 0xFFFF) || gid < first_g {
                     hi = mid;
                 } else if gid > last_g {
                     lo = mid + 1;
@@ -627,9 +622,7 @@ fn aat_lookup_u16(raw: &[u8], off: usize, gid: u16) -> Option<u16> {
                 let mid = (lo + hi) / 2;
                 let p = base + mid * unit_size;
                 let g = be_u16_at(raw, p)?;
-                if g == 0xFFFF {
-                    hi = mid;
-                } else if gid < g {
+                if g == 0xFFFF || gid < g {
                     hi = mid;
                 } else if gid > g {
                     lo = mid + 1;

@@ -181,7 +181,7 @@ pub fn lanczos_ln_gamma(z: f64) -> Result<f64, CalcError> {
 }
 
 fn factorial_f64(n: i64) -> Result<f64, CalcError> {
-    if n < 0 || n > 170 {
+    if !(0..=170).contains(&n) {
         return Err(CalcError::Num);
     }
     let mut acc = 1.0f64;
@@ -237,7 +237,7 @@ fn round_down_toward_zero(val: f64, digits: i32) -> f64 {
 }
 
 fn int_to_roman(mut n: i64) -> Result<String, CalcError> {
-    if n < 0 || n > 3999 {
+    if !(0..=3999).contains(&n) {
         return Err(CalcError::Value);
     }
     if n == 0 {
@@ -354,10 +354,8 @@ pub fn eval_math_function(name: &str, args: &[CalcValue], rng_seed: u64) -> Opti
                     CalcValue::Number(_) | CalcValue::DateSerial(_) | CalcValue::DurationSec(_) => {
                         cnt += 1
                     }
-                    CalcValue::Text(s) => {
-                        if crate::value::parse_numeric_string(s).is_some() {
-                            cnt += 1;
-                        }
+                    CalcValue::Text(s) if crate::value::parse_numeric_string(s).is_some() => {
+                        cnt += 1;
                     }
                     _ => {}
                 }
@@ -689,7 +687,7 @@ pub fn eval_math_function(name: &str, args: &[CalcValue], rng_seed: u64) -> Opti
         }
         "FACTDOUBLE" => {
             let n = args.first().ok_or(CalcError::Value)?.coerce_f64()?.trunc() as i64;
-            if n < -1 || n > 300 {
+            if !(-1..=300).contains(&n) {
                 return Err(CalcError::Num);
             }
             let mut acc = 1.0f64;
@@ -1065,7 +1063,7 @@ pub fn eval_math_function(name: &str, args: &[CalcValue], rng_seed: u64) -> Opti
                 _ => Err(CalcError::Value),
             }
         }
-        _ => return Err(CalcError::Name),
+        _ => Err(CalcError::Name),
     })();
 
     match res {

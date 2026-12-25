@@ -53,7 +53,7 @@ impl Default for Pages09PrintInfo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Pages09ParaStyle {
     pub id: String,
     pub ident: String,
@@ -74,32 +74,6 @@ pub struct Pages09ParaStyle {
     pub outline_level: Option<u8>,
     pub is_callout: bool,
     pub list_style_ref: Option<String>,
-}
-
-impl Default for Pages09ParaStyle {
-    fn default() -> Self {
-        Self {
-            id: String::new(),
-            ident: String::new(),
-            name: String::new(),
-            parent_ident: None,
-            font_name: None,
-            font_size_pt: None,
-            bold: None,
-            italic: None,
-            underline: None,
-            alignment: None,
-            space_before_pt: None,
-            space_after_pt: None,
-            first_line_indent_pt: None,
-            left_indent_pt: None,
-            keep_with_next: false,
-            page_break_before: false,
-            outline_level: None,
-            is_callout: false,
-            list_style_ref: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -152,6 +126,7 @@ pub struct Pages09ListStyle {
 pub struct Pages09GraphicStyle {
     pub id: String,
     pub ident: String,
+    pub parent_ident: Option<String>,
     pub fill_color: Option<RgbaColor>,
     pub stroke_color: Option<RgbaColor>,
     pub stroke_width_pt: f32,
@@ -165,6 +140,7 @@ impl Default for Pages09GraphicStyle {
         Self {
             id: String::new(),
             ident: String::new(),
+            parent_ident: None,
             fill_color: None,
             stroke_color: None,
             stroke_width_pt: 0.0,
@@ -193,6 +169,7 @@ pub struct Pages09Table {
     pub col_widths_pt: Vec<f32>,
     pub default_row_height_pt: f32,
     pub cells: BTreeMap<(u32, u32), Pages09Cell>,
+    pub floating_pos_pt: Option<(u32, f32, f32)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -202,6 +179,7 @@ pub struct Pages09InlineImage {
     pub display_name: String,
     pub width_pt: f32,
     pub height_pt: f32,
+    pub floating_pos_pt: Option<(u32, f32, f32)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -329,7 +307,9 @@ pub struct Pages09Document {
     pub list_styles: BTreeMap<String, Pages09ListStyle>,
     pub graphic_styles: BTreeMap<String, Pages09GraphicStyle>,
     pub tables: BTreeMap<String, Pages09Table>,
+    pub floating_tables: Vec<Pages09Table>,
     pub inline_images: BTreeMap<String, Pages09InlineImage>,
+    pub floating_images: Vec<Pages09InlineImage>,
     pub charts: BTreeMap<String, Pages09Chart>,
     pub floating_charts: Vec<Pages09Chart>,
     pub equations: BTreeMap<String, Pages09Equation>,
@@ -1055,10 +1035,12 @@ fn parse_graphic_style(
         .unwrap_or("")
         .to_string();
     let ident = arena.attr(resolved, "ident").unwrap_or(&id).to_string();
+    let parent_ident = arena.attr(resolved, "parent-ident").map(|s| s.to_string());
 
     let mut gs = Pages09GraphicStyle {
         id,
         ident,
+        parent_ident,
         ..Pages09GraphicStyle::default()
     };
 
@@ -1125,32 +1107,83 @@ fn parse_drawables_container(
     z_counter: &mut u32,
     budget: &SecurityBudget,
 ) -> Result<(), Legacy09Error> {
+    let mut has_zero_page = false;
+    let mut has_any_page_group = false;
+    for group in arena.children(drawables_node) {
+        if arena.is_element(group, "page-group") {
+            has_any_page_group = true;
+            if arena.attr_u32(group, "page") == Some(0) {
+                has_zero_page = true;
+            }
+        }
+    }
+    let one_based_pages = has_any_page_group && !has_zero_page;
+
+    let parse_drawable_child = |dnode: NodeId,
+                                page_idx: u32,
+                                doc: &mut Pages09Document,
+                                z_counter: &mut u32|
+     -> Result<(), Legacy09Error> {
+        let resolved = arena
+            .resolve_ref_node(dnode, budget)
+            .map_err(Legacy09Error::Xml)?;
+        let clocal = match arena.element_names(resolved) {
+            Some((_, l)) => l,
+            None => return Ok(()),
+        };
+        match clocal {
+            "drawable-shape" | "shape" => {
+                if let Some(sh) =
+                    parse_single_drawable_shape(arena, resolved, page_idx, None, z_counter, budget)?
+                {
+                    doc.floating_shapes.push(sh);
+                }
+            }
+            "chart-info" => {
+                if let Some(ch) =
+                    parse_chart_info_node(arena, resolved, "", Some(page_idx), z_counter, budget)?
+                {
+                    doc.floating_charts.push(ch);
+                }
+            }
+            "tabular-info" | "tabular-model" => {
+                let tid = arena.attr(resolved, "ID").unwrap_or("SLFloatingTable");
+                if let Some(mut tbl) = parse_tabular_attachment(arena, resolved, tid, budget)? {
+                    let (_, gx, gy) = tbl.floating_pos_pt.unwrap_or((page_idx, 72.0, 72.0));
+                    tbl.floating_pos_pt = Some((page_idx, gx, gy));
+                    doc.floating_tables.push(tbl);
+                }
+            }
+            "media" | "image" => {
+                let mid = arena.attr(resolved, "ID").unwrap_or("SLFloatingMedia");
+                if let Some(mut img) = parse_image_attachment(arena, resolved, mid, budget)? {
+                    let (_, gx, gy) = img.floating_pos_pt.unwrap_or((page_idx, 72.0, 72.0));
+                    img.floating_pos_pt = Some((page_idx, gx, gy));
+                    doc.floating_images.push(img);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    };
+
     for group in arena.children(drawables_node) {
         let local = match arena.element_names(group) {
             Some((_, l)) => l,
             None => continue,
         };
         if local == "page-group" {
-            let page_idx = arena.attr_u32(group, "page").unwrap_or(0);
+            let raw_page = arena.attr_u32(group, "page").unwrap_or(0);
+            let page_idx = if one_based_pages {
+                raw_page.saturating_sub(1)
+            } else {
+                raw_page
+            };
             for dnode in arena.children(group) {
-                if let Some(sh) =
-                    parse_single_drawable_shape(arena, dnode, page_idx, None, z_counter, budget)?
-                {
-                    doc.floating_shapes.push(sh);
-                } else if let Some(ch) =
-                    parse_chart_info_node(arena, dnode, "", Some(page_idx), z_counter, budget)?
-                {
-                    doc.floating_charts.push(ch);
-                }
+                parse_drawable_child(dnode, page_idx, doc, z_counter)?;
             }
-        } else if let Some(sh) =
-            parse_single_drawable_shape(arena, group, 0, None, z_counter, budget)?
-        {
-            doc.floating_shapes.push(sh);
-        } else if let Some(ch) =
-            parse_chart_info_node(arena, group, "", Some(0), z_counter, budget)?
-        {
-            doc.floating_charts.push(ch);
+        } else {
+            parse_drawable_child(group, 0, doc, z_counter)?;
         }
     }
     Ok(())
@@ -1231,7 +1264,23 @@ fn parse_single_drawable_shape(
         if let Some(ts) = arena.first_child_element(tnode, "text-storage") {
             if let Some(tb) = arena.first_child_element(ts, "text-body") {
                 for lnode in arena.children(tb) {
-                    if arena.is_element(lnode, "layout") {
+                    if arena.is_element(lnode, "section") {
+                        for snode in arena.children(lnode) {
+                            if arena.is_element(snode, "layout") {
+                                if layout_style_ref.is_none() {
+                                    layout_style_ref =
+                                        arena.attr(snode, "style").map(|s| s.to_string());
+                                }
+                                for pnode in arena.children(snode) {
+                                    if arena.is_element(pnode, "p") {
+                                        paragraphs.push(parse_paragraph(arena, pnode));
+                                    }
+                                }
+                            } else if arena.is_element(snode, "p") {
+                                paragraphs.push(parse_paragraph(arena, snode));
+                            }
+                        }
+                    } else if arena.is_element(lnode, "layout") {
                         if layout_style_ref.is_none() {
                             layout_style_ref = arena.attr(lnode, "style").map(|s| s.to_string());
                         }
@@ -1523,6 +1572,15 @@ fn parse_tabular_attachment(
     att_id: &str,
     budget: &SecurityBudget,
 ) -> Result<Option<Pages09Table>, Legacy09Error> {
+    let mut floating_pos_pt = None;
+    if let Some(geom) = arena.first_child_element(node, "geometry") {
+        if let Some(pos) = arena.first_child_element(geom, "position") {
+            if let (Some(px), Some(py)) = (arena.attr_f32(pos, "x"), arena.attr_f32(pos, "y")) {
+                floating_pos_pt = Some((0u32, px, py));
+            }
+        }
+    }
+
     let model_node = if arena.is_element(node, "tabular-model") {
         node
     } else if let Some(m) = arena.first_child_element(node, "tabular-model") {
@@ -1580,6 +1638,7 @@ fn parse_tabular_attachment(
 
     let mut cells = BTreeMap::new();
     if let Some(ds) = arena.first_child_element(grid_node, "datasource") {
+        let mut grid_pos: Option<u32> = None;
         for cell_el in arena.children(ds) {
             let clocal = match arena.element_names(cell_el) {
                 Some((_, l)) => l,
@@ -1588,12 +1647,36 @@ fn parse_tabular_attachment(
             if clocal == "cell"
                 || clocal == "t"
                 || clocal == "n"
+                || clocal == "f"
                 || clocal == "g"
+                || clocal == "o"
+                || clocal == "d"
+                || clocal == "b"
                 || clocal == "text-cell"
                 || clocal == "number-cell"
             {
-                let c = arena.attr_u32(cell_el, "col").unwrap_or(0);
-                let r = arena.attr_u32(cell_el, "row").unwrap_or(0);
+                let explicit_c = arena.attr_u32(cell_el, "col");
+                let explicit_r = arena.attr_u32(cell_el, "row");
+                let (r, c) = if let (Some(er), Some(ec)) = (explicit_r, explicit_c) {
+                    (er, ec)
+                } else {
+                    let next_pos = if let Some(ct_delta) = arena.attr_u32(cell_el, "ct") {
+                        match grid_pos {
+                            None => ct_delta,
+                            Some(prev) => prev.saturating_add(ct_delta),
+                        }
+                    } else {
+                        match grid_pos {
+                            None => 0,
+                            Some(prev) => prev.saturating_add(1),
+                        }
+                    };
+                    grid_pos = Some(next_pos);
+                    (next_pos / 256, next_pos % 256)
+                };
+                if clocal == "g" || clocal == "o" {
+                    continue;
+                }
                 rows = rows.max(r + 1);
                 cols = cols.max(c + 1);
 
@@ -1614,10 +1697,36 @@ fn parse_tabular_attachment(
                                 .unwrap_or(0.0)
                         });
                     (CellValue::Number(num), CellAlign::Right)
+                } else if clocal == "f" {
+                    let mut formula_val: Option<(CellValue, CellAlign)> = None;
+                    if let Some(res_el) = arena.first_child_element(cell_el, "r") {
+                        if let Some(rn) = arena.first_child_element(res_el, "rn") {
+                            if let Some(n) = arena.attr(rn, "v").and_then(|s| s.parse::<f64>().ok())
+                            {
+                                formula_val = Some((CellValue::Number(n), CellAlign::Right));
+                            }
+                        } else if let Some(rt) = arena.first_child_element(res_el, "rt") {
+                            if let Some(s) = arena.attr(rt, "s") {
+                                formula_val =
+                                    Some((CellValue::Text(s.to_string()), CellAlign::Auto));
+                            }
+                        } else if let Some(rb) = arena.first_child_element(res_el, "rb") {
+                            if let Some(b) = arena.attr_bool(rb, "v") {
+                                formula_val = Some((CellValue::Bool(b), CellAlign::Center));
+                            }
+                        }
+                    }
+                    formula_val.unwrap_or_else(|| {
+                        let fallback = arena.collect_text_deep(cell_el).trim().to_string();
+                        (CellValue::Text(fallback), CellAlign::Auto)
+                    })
                 } else {
-                    let txt = arena
-                        .attr(cell_el, "v")
-                        .map(|s| s.to_string())
+                    let ct_child_str = arena
+                        .first_child_element(cell_el, "ct")
+                        .and_then(|ct| arena.attr(ct, "s"))
+                        .map(|s| s.to_string());
+                    let txt = ct_child_str
+                        .or_else(|| arena.attr(cell_el, "v").map(|s| s.to_string()))
                         .unwrap_or_else(|| arena.collect_text_deep(cell_el).trim().to_string());
                     (CellValue::Text(txt), CellAlign::Auto)
                 };
@@ -1648,7 +1757,23 @@ fn parse_tabular_attachment(
         col_widths_pt,
         default_row_height_pt,
         cells,
+        floating_pos_pt,
     }))
+}
+
+fn find_first_data_node(arena: &XmlArena, node: NodeId, depth: usize) -> Option<NodeId> {
+    if depth > 12 {
+        return None;
+    }
+    if arena.is_element(node, "data") && arena.attr(node, "path").is_some() {
+        return Some(node);
+    }
+    for c in arena.children(node) {
+        if let Some(found) = find_first_data_node(arena, c, depth + 1) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn parse_image_attachment(
@@ -1659,6 +1784,7 @@ fn parse_image_attachment(
 ) -> Result<Option<Pages09InlineImage>, Legacy09Error> {
     let mut width_pt = 160.0f32;
     let mut height_pt = 100.0f32;
+    let mut floating_pos_pt = None;
     if let Some(geom) = arena.first_child_element(img_node, "geometry") {
         if let Some(sz) = arena
             .first_child_element(geom, "size")
@@ -1666,6 +1792,11 @@ fn parse_image_attachment(
         {
             width_pt = arena.attr_f32(sz, "w").unwrap_or(width_pt);
             height_pt = arena.attr_f32(sz, "h").unwrap_or(height_pt);
+        }
+        if let Some(pos) = arena.first_child_element(geom, "position") {
+            if let (Some(px), Some(py)) = (arena.attr_f32(pos, "x"), arena.attr_f32(pos, "y")) {
+                floating_pos_pt = Some((0u32, px, py));
+            }
         }
     }
     let mut file_path = String::new();
@@ -1693,6 +1824,15 @@ fn parse_image_attachment(
         }
     }
     if file_path.is_empty() {
+        if let Some(dnode) = find_first_data_node(arena, img_node, 0) {
+            file_path = arena.attr(dnode, "path").unwrap_or("").to_string();
+            display_name = arena
+                .attr(dnode, "displayname")
+                .unwrap_or(&file_path)
+                .to_string();
+        }
+    }
+    if file_path.is_empty() {
         return Ok(None);
     }
     Ok(Some(Pages09InlineImage {
@@ -1701,6 +1841,7 @@ fn parse_image_attachment(
         display_name,
         width_pt,
         height_pt,
+        floating_pos_pt,
     }))
 }
 

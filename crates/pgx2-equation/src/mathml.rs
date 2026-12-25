@@ -289,7 +289,7 @@ pub fn parse_mathml_equation(
     let root = reader.parse_element(1)?;
     let display_mode = root
         .attr("display")
-        .map_or(false, |d| d.eq_ignore_ascii_case("block"));
+        .is_some_and(|d| d.eq_ignore_ascii_case("block"));
     let mut tex_annotation = None;
     let ast = convert_mathml_elem(&root, &mut tex_annotation, 1, budget)?;
     Ok((ast, tex_annotation, display_mode))
@@ -553,13 +553,12 @@ fn convert_mathml_elem(
         }
         "semantics" => {
             for ch in &elem.children {
-                if ch.tag == "annotation" {
-                    if ch
+                if ch.tag == "annotation"
+                    && ch
                         .attr("encoding")
-                        .map_or(true, |e| e.contains("tex") || e.contains("TeX"))
-                    {
-                        *out_tex = Some(ch.text.clone());
-                    }
+                        .is_none_or(|e| e.contains("tex") || e.contains("TeX"))
+                {
+                    *out_tex = Some(ch.text.clone());
                 }
             }
             if let Some(first) = elem.children.first() {
@@ -609,7 +608,7 @@ fn convert_mathml_elem(
         "mfrac" => {
             let numer = elem
                 .children
-                .get(0)
+                .first()
                 .map(|c| convert_mathml_elem(c, out_tex, depth + 1, budget))
                 .transpose()?
                 .unwrap_or_else(|| MathNode::Row(Vec::new()));
@@ -619,7 +618,7 @@ fn convert_mathml_elem(
                 .map(|c| convert_mathml_elem(c, out_tex, depth + 1, budget))
                 .transpose()?
                 .unwrap_or_else(|| MathNode::Row(Vec::new()));
-            let has_bar = elem.attr("linethickness").map_or(true, |v| v != "0");
+            let has_bar = elem.attr("linethickness") != Some("0");
             Ok(MathNode::Fraction {
                 numer: Box::new(numer),
                 denom: Box::new(denom),
@@ -645,7 +644,7 @@ fn convert_mathml_elem(
         "mroot" => {
             let rad = elem
                 .children
-                .get(0)
+                .first()
                 .map(|c| convert_mathml_elem(c, out_tex, depth + 1, budget))
                 .transpose()?
                 .unwrap_or_else(|| MathNode::Row(Vec::new()));
@@ -664,7 +663,7 @@ fn convert_mathml_elem(
                 elem.attr("accentunder") == Some("true") || elem.attr("accent") == Some("true");
             let base = elem
                 .children
-                .get(0)
+                .first()
                 .map(|c| convert_mathml_elem(c, out_tex, depth + 1, budget))
                 .transpose()?
                 .unwrap_or_else(|| MathNode::Row(Vec::new()));
@@ -694,7 +693,7 @@ fn convert_mathml_elem(
             let is_accent = elem.attr("accent") == Some("true");
             let base = elem
                 .children
-                .get(0)
+                .first()
                 .map(|c| convert_mathml_elem(c, out_tex, depth + 1, budget))
                 .transpose()?
                 .unwrap_or_else(|| MathNode::Row(Vec::new()));
@@ -733,7 +732,7 @@ fn convert_mathml_elem(
         "msubsup" | "munderover" => {
             let base = elem
                 .children
-                .get(0)
+                .first()
                 .map(|c| convert_mathml_elem(c, out_tex, depth + 1, budget))
                 .transpose()?
                 .unwrap_or_else(|| MathNode::Row(Vec::new()));

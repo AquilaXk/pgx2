@@ -172,8 +172,8 @@ pub fn solve_series_trendline(
             let mut pts = Vec::with_capacity(pairs.len().saturating_sub(w - 1));
             for i in (w - 1)..pairs.len() {
                 let mut sum = 0.0f64;
-                for j in (i + 1 - w)..=i {
-                    sum += pairs[j].1;
+                for &(_, py) in pairs.iter().take(i + 1).skip(i + 1 - w) {
+                    sum += py;
                 }
                 pts.push((pairs[i].0, sum / (w as f64)));
             }
@@ -244,14 +244,15 @@ fn fit_poly_deg2(pairs: &[(f64, f64)]) -> Option<(f64, f64, f64, f64)> {
         }
         mat.swap(col, pivot);
         let div = mat[col][col];
-        for j in col..4 {
-            mat[col][j] /= div;
+        for cell in mat[col].iter_mut().skip(col) {
+            *cell /= div;
         }
-        for row in 0..3 {
-            if row != col {
-                let factor = mat[row][col];
-                for j in col..4 {
-                    mat[row][j] -= factor * mat[col][j];
+        let piv_row = mat[col];
+        for (row_idx, row) in mat.iter_mut().enumerate() {
+            if row_idx != col {
+                let factor = row[col];
+                for (dst, &pv) in row.iter_mut().skip(col).zip(piv_row.iter().skip(col)) {
+                    *dst -= factor * pv;
                 }
             }
         }

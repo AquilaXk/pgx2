@@ -182,6 +182,7 @@ pub struct TableRichMetadata {
     pub typed_values: BTreeMap<(u32, u32), CalcValue>,
     pub hidden_rows: Vec<u32>,
     pub extra_tile_ids: Vec<ObjectId>,
+    pub floating_pos_pt: Option<(u32, f32, f32)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -799,7 +800,26 @@ pub fn encode_table_archive_objects(table: &PagesTable) -> Vec<ArchiveObject> {
     model_obj.set_object_references(model_refs);
 
     let mut drawable_super = RawMessage::default();
-    drawable_super.set_varint(1, 1);
+    if let Some((_, x_pt, y_pt)) = table.ext.floating_pos_pt {
+        let total_w: f32 = table.col_widths_pt.iter().sum::<f32>().max(60.0);
+        let total_h: f32 = if !table.ext.row_heights_pt.is_empty() {
+            table.ext.row_heights_pt.iter().sum::<f32>().max(20.0)
+        } else {
+            (table.rows as f32 * table.default_row_height_pt.max(18.0)).max(20.0)
+        };
+        let mut pt_msg = RawMessage::default();
+        pt_msg.set_f32(1, x_pt);
+        pt_msg.set_f32(2, y_pt);
+        let mut sz_msg = RawMessage::default();
+        sz_msg.set_f32(1, total_w);
+        sz_msg.set_f32(2, total_h);
+        let mut geom_msg = RawMessage::default();
+        geom_msg.set_bytes(1, pt_msg.encode());
+        geom_msg.set_bytes(2, sz_msg.encode());
+        drawable_super.set_bytes(1, geom_msg.encode());
+    } else {
+        drawable_super.set_varint(1, 1);
+    }
     let mut info_msg = RawMessage::default();
     info_msg.set_bytes(1, drawable_super.encode());
     info_msg.set_bytes(2, encode_reference(table.table_model_id));
@@ -807,17 +827,21 @@ pub fn encode_table_archive_objects(table: &PagesTable) -> Vec<ArchiveObject> {
         ArchiveObject::new_single(table.table_info_id, MSG_TABLE_INFO, vec![1, 0, 5], info_msg);
     info_obj.set_object_references(vec![table.table_model_id]);
 
-    let mut attach_msg = RawMessage::default();
-    attach_msg.set_bytes(1, encode_reference(table.table_info_id));
-    let mut attach_obj = ArchiveObject::new_single(
-        table.attachment_id,
-        MSG_DRAWABLE_ATTACHMENT,
-        vec![1, 0, 5],
-        attach_msg,
-    );
-    attach_obj.set_object_references(vec![table.table_info_id]);
-
-    let mut out = vec![attach_obj, info_obj, model_obj];
+    let mut out = Vec::new();
+    if table.ext.floating_pos_pt.is_none() {
+        let mut attach_msg = RawMessage::default();
+        attach_msg.set_bytes(1, encode_reference(table.table_info_id));
+        let mut attach_obj = ArchiveObject::new_single(
+            table.attachment_id,
+            MSG_DRAWABLE_ATTACHMENT,
+            vec![1, 0, 5],
+            attach_msg,
+        );
+        attach_obj.set_object_references(vec![table.table_info_id]);
+        out.push(attach_obj);
+    }
+    out.push(info_obj);
+    out.push(model_obj);
     out.extend(tile_objs);
     out.push(data_list_obj);
     out.extend(aux_objs);
@@ -1187,10 +1211,41 @@ pub fn decode_table_from_objects(
         Some(b) => decode_reference(b)?,
         None => return Ok(None),
     };
+    decode_table_from_info_object(attachment_id, drawable_id, anchor_utf16, None, all_objs)
+}
+
+pub fn decode_table_from_info_object(
+    attachment_id: ObjectId,
+    drawable_id: ObjectId,
+    anchor_utf16: u32,
+    floating_page_index: Option<u32>,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Result<Option<PagesTable>, ModelError> {
     let info_obj = match all_objs.get(&drawable_id) {
         Some(o) if o.primary_type() == Some(MSG_TABLE_INFO) => *o,
         _ => return Ok(None),
     };
+    let floating_pos_pt = floating_page_index.map(|pidx| {
+        let mut x_pt = 72.0f32;
+        let mut y_pt = 72.0f32;
+        if let Some(dr_b) = info_obj.primary_message().and_then(|m| m.get_bytes(1)) {
+            if let Ok(dr) = RawMessage::decode(dr_b) {
+                if let Some(gm_b) = dr.get_bytes(1) {
+                    if let Ok(gm) = RawMessage::decode(gm_b) {
+                        if let Some(pt_b) = gm.get_bytes(1) {
+                            if let Ok(pt) = RawMessage::decode(pt_b) {
+                                if let (Some(px), Some(py)) = (pt.get_f32(1), pt.get_f32(2)) {
+                                    x_pt = px;
+                                    y_pt = py;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (pidx, x_pt, y_pt)
+    });
     let model_id = decode_reference(
         info_obj
             .primary_message()
@@ -1260,7 +1315,7 @@ pub fn decode_table_from_objects(
             col_widths_pt.push(real_col_widths.get(&c).copied().unwrap_or(default_col_w));
         }
     } else if let Some(cw_bytes) = model_msg.get_bytes(90) {
-        for ch in cw_bytes.chunks_exact(4) {
+        for ch in cw_bytes.as_chunks::<4>().0 {
             col_widths_pt.push(f32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]]));
         }
     }
@@ -1286,13 +1341,13 @@ pub fn decode_table_from_objects(
             );
         }
     } else if let Some(rh_bytes) = model_msg.get_bytes(93) {
-        for ch in rh_bytes.chunks_exact(4) {
+        for ch in rh_bytes.as_chunks::<4>().0 {
             row_heights_pt.push(f32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]]));
         }
     }
     if hidden_rows.is_empty() {
         if let Some(hid_bytes) = model_msg.get_bytes(94) {
-            for ch in hid_bytes.chunks_exact(4) {
+            for ch in hid_bytes.as_chunks::<4>().0 {
                 hidden_rows.push(u32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]]));
             }
         }
@@ -1351,6 +1406,7 @@ pub fn decode_table_from_objects(
         typed_values: BTreeMap::new(),
         hidden_rows,
         extra_tile_ids,
+        floating_pos_pt,
     };
 
     for (row_base, tid) in &tile_refs {

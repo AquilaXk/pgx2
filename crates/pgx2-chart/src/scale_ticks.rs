@@ -313,7 +313,7 @@ pub struct ExtremaKeepBitset {
 impl ExtremaKeepBitset {
     pub fn from_y_series(points: &[(f64, f64)]) -> Self {
         let n = points.len();
-        let mut words = vec![0u64; (n + 63) / 64];
+        let mut words = vec![0u64; n.div_ceil(64)];
         if n == 0 {
             return Self { len: 0, words };
         }
@@ -390,7 +390,7 @@ pub fn decimate_lttb_with_extrema_bitset(
         return (points.to_vec(), keep);
     }
 
-    let mut selected_mask = vec![0u64; (n + 63) / 64];
+    let mut selected_mask = vec![0u64; n.div_ceil(64)];
     for (wi, &kw) in keep.words.iter().enumerate() {
         selected_mask[wi] |= kw;
     }
@@ -417,8 +417,7 @@ pub fn decimate_lttb_with_extrema_bitset(
         let (ax, ay) = points[a];
         let mut max_area = -1.0f64;
         let mut next_a = range_offs;
-        for idx in range_offs..range_to {
-            let (px, py) = points[idx];
+        for (idx, &(px, py)) in points.iter().enumerate().take(range_to).skip(range_offs) {
             let area = ((ax - avg_x) * (py - ay) - (ax - px) * (avg_y - ay)).abs() * 0.5;
             if area > max_area {
                 max_area = area;

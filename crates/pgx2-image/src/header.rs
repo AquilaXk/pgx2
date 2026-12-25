@@ -79,8 +79,9 @@ impl ColorModel {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ExifOrientation {
+    #[default]
     Normal = 1,
     FlipHorizontal = 2,
     Rotate180 = 3,
@@ -89,12 +90,6 @@ pub enum ExifOrientation {
     Rotate90Cw = 6,
     Transverse = 7,
     Rotate270Cw = 8,
-}
-
-impl Default for ExifOrientation {
-    fn default() -> Self {
-        ExifOrientation::Normal
-    }
 }
 
 impl ExifOrientation {
@@ -156,12 +151,12 @@ impl Default for PhysicalDpi {
 
 impl PhysicalDpi {
     pub fn sanitized(x_dpi: f32, y_dpi: f32) -> Self {
-        let sx = if x_dpi.is_finite() && x_dpi >= 1.0 && x_dpi <= 9600.0 {
+        let sx = if x_dpi.is_finite() && (1.0..=9600.0).contains(&x_dpi) {
             x_dpi
         } else {
             72.0
         };
-        let sy = if y_dpi.is_finite() && y_dpi >= 1.0 && y_dpi <= 9600.0 {
+        let sy = if y_dpi.is_finite() && (1.0..=9600.0).contains(&y_dpi) {
             y_dpi
         } else {
             sx
@@ -556,7 +551,7 @@ fn probe_jpeg_header(bytes: &[u8], budget: &SecurityBudget) -> Result<ImageHeade
                     restart_interval = Some(ri);
                 }
             }
-            0xC0 | 0xC1 | 0xC2 => {
+            0xC0..=0xC2 => {
                 if payload.len() < 6 {
                     return Err(ImageError::CorruptHeader("JPEG truncated SOF"));
                 }
@@ -846,10 +841,12 @@ fn probe_gif_header(bytes: &[u8], budget: &SecurityBudget) -> Result<ImageHeader
                 }
                 let ext_label = bytes[pos];
                 pos += 1;
-                if ext_label == 0xF9 && pos + 6 <= bytes.len() && bytes[pos] == 4 {
-                    if (bytes[pos + 1] & 0x01) != 0 {
-                        has_alpha = true;
-                    }
+                if ext_label == 0xF9
+                    && pos + 6 <= bytes.len()
+                    && bytes[pos] == 4
+                    && (bytes[pos + 1] & 0x01) != 0
+                {
+                    has_alpha = true;
                 }
                 while pos < bytes.len() {
                     let sub_len = bytes[pos] as usize;
@@ -1074,14 +1071,13 @@ fn scan_isobmff_properties(
                     }
                 }
             }
-            b"auxC" => {
+            b"auxC"
                 if body.len() > 4
                     && body[4..]
                         .windows(5)
-                        .any(|w| w.eq_ignore_ascii_case(b"alpha"))
-                {
-                    *has_alpha = true;
-                }
+                        .any(|w| w.eq_ignore_ascii_case(b"alpha")) =>
+            {
+                *has_alpha = true;
             }
             _ => {}
         }

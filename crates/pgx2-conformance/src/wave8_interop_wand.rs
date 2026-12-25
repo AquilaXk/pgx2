@@ -228,8 +228,8 @@ fn suite_138_p0_1_real_apple_iwa_schema_ids_and_real_sample_decoding() {
     let mut doc_mag = PagesDocument::open_zip_bytes(&magnetar).unwrap();
     let tables = doc_mag.tables().unwrap();
     assert_eq!(tables.len(), 3);
-    assert!((tables[0].col_widths_pt[0] - 174.578125).abs() < 0.05);
-    assert!((tables[0].col_widths_pt[1] - 569.421875).abs() < 0.05);
+    assert!((tables[0].col_widths_pt[0] - 174.578_13).abs() < 0.05);
+    assert!((tables[0].col_widths_pt[1] - 569.421_9).abs() < 0.05);
     assert!((tables[1].col_widths_pt[0] - 275.71875).abs() < 0.05);
     assert!((tables[1].col_widths_pt[1] - 48.15625).abs() < 0.05);
     assert!((tables[1].col_widths_pt[2] - 354.71875).abs() < 0.05);
@@ -385,7 +385,7 @@ fn suite_141_p0_3_fail_closed_xml_dtd_xxe_zip_bomb_and_sparse_dirty_bitset() {
 #[test]
 fn suite_142_p0_4_and_p0_5_gif_debug_u8_no_overflow_and_pdf17_embedded_cid_font() {
     let mut rgba = vec![0u8; 16 * 16 * 4];
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         px.copy_from_slice(&[240, 180, 60, 255]);
     }
     let img = RasterImage::new_rgba(16, 16, rgba).unwrap();

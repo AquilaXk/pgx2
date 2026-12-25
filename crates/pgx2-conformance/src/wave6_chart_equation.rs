@@ -193,11 +193,15 @@ fn suite_103_live_table_formula_dag_to_chart_series_propagation() {
 
 #[test]
 fn suite_104_dual_axis_combo_synchronized_gridlines_and_axis_formatting() {
-    let mut y1 = AxisConfig::default();
-    y1.value_prefix = "₩".to_string();
-    let mut y2 = AxisConfig::default();
-    y2.value_suffix = "%".to_string();
-    y2.decimals = 1;
+    let y1 = AxisConfig {
+        value_prefix: "₩".to_string(),
+        ..AxisConfig::default()
+    };
+    let y2 = AxisConfig {
+        value_suffix: "%".to_string(),
+        decimals: 1,
+        ..AxisConfig::default()
+    };
 
     let (ps, ss) = solve_synchronized_dual_y_axes(0.0, 4800.0, &y1, 0.0, 34.0, &y2, 5);
     assert_eq!(ps.major_ticks.len(), ss.major_ticks.len());
@@ -303,7 +307,7 @@ fn suite_107_fritsch_carlson_monotone_cubic_spline_overshoot_prevention() {
     assert!(path_d.contains(" C "));
     for token in path_d.split_whitespace() {
         if let Ok(val) = token.parse::<f32>() {
-            assert!(val >= 9.9 && val <= 170.1);
+            assert!((9.9..=170.1).contains(&val));
         }
     }
 }

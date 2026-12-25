@@ -621,10 +621,11 @@ impl BytecodeCompiler {
                     self.emit_short_circuit_iferror(args, true);
                     return;
                 }
-                if (upper == "ROW" || upper == "COLUMN") && args.len() == 1 {
-                    if self.try_emit_ref_coord(&upper, &args[0]) {
-                        return;
-                    }
+                if (upper == "ROW" || upper == "COLUMN")
+                    && args.len() == 1
+                    && self.try_emit_ref_coord(&upper, &args[0])
+                {
+                    return;
                 }
                 for a in args {
                     self.emit_expr(a);

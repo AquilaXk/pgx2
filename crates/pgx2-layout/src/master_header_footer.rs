@@ -646,11 +646,13 @@ mod tests {
         let mut triad =
             HeaderFooterTriad::from_three_strings("{title}", "{section_name}", "{page}/{pages}");
         triad.rule_thickness_pt = 0.75;
-        let mut ctx = SmartFieldContext::default();
-        ctx.document_title = "백서".to_string();
-        ctx.section_name = "1장".to_string();
-        ctx.display_page_label = "iii".to_string();
-        ctx.total_pages = 10;
+        let ctx = SmartFieldContext {
+            document_title: "백서".to_string(),
+            section_name: "1장".to_string(),
+            display_page_label: "iii".to_string(),
+            total_pages: 10,
+            ..SmartFieldContext::default()
+        };
 
         let band = expand_triad_into_band(
             &triad,

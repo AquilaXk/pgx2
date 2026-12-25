@@ -49,7 +49,7 @@ impl LabelOccupancyBitGrid {
         let cell = cell_size_pt.max(1.0);
         let cols = ((width_pt.max(cell) / cell).ceil() as usize).clamp(1, 2048);
         let rows = ((height_pt.max(cell) / cell).ceil() as usize).clamp(1, 2048);
-        let words_per_row = (cols + 63) / 64;
+        let words_per_row = cols.div_ceil(64);
         Self {
             cell_size_pt: cell,
             cols,
@@ -1108,11 +1108,11 @@ fn layout_cartesian_vertical(
             let mut top_pts = Vec::with_capacity(n_cats);
             let mut bot_pts = Vec::with_capacity(n_cats);
             let mut markers = Vec::with_capacity(n_cats);
-            for ci in 0..n_cats {
+            for (ci, cum_slot) in cumulative.iter_mut().enumerate().take(n_cats) {
                 let cx = plan.plot_box.x + ((ci as f32) + 0.5) * slot_w;
-                let prev = cumulative[ci];
+                let prev = *cum_slot;
                 let curr = prev + ser.values.get(ci).copied().unwrap_or(0.0).max(0.0);
-                cumulative[ci] = curr;
+                *cum_slot = curr;
                 let y_bot =
                     plan.plot_box.y + (1.0 - (p_scale.normalize(prev) as f32)) * plan.plot_box.h;
                 let y_top =

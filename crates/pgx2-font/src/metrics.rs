@@ -485,11 +485,13 @@ fn name_record_rank(platform_id: u16, language_id: u16) -> u8 {
 fn decode_name_string(platform_id: u16, encoding_id: u16, raw: &[u8]) -> Option<String> {
     match platform_id {
         0 | 3 => {
-            if raw.len() % 2 != 0 {
+            if !raw.len().is_multiple_of(2) {
                 return None;
             }
             let u16s: Vec<u16> = raw
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|c| u16::from_be_bytes([c[0], c[1]]))
                 .collect();
             String::from_utf16(&u16s).ok()

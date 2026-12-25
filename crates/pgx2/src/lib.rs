@@ -2183,7 +2183,7 @@ impl Editor {
             .layout_cfg
             .font_registry
             .as_ref()
-            .map_or(false, |r| r.face_count() > 1);
+            .is_some_and(|r| r.face_count() > 1);
         let vec_mode = self.layout_cfg.glyph_render_mode == GlyphRenderMode::VectorOutlinePaths;
         self.optimizer.optimize(
             &self.session.doc,
@@ -2461,10 +2461,9 @@ impl Editor {
             .map(|s| s.section_id)
             .unwrap_or(ObjectId(4));
         let mut masters = self.session.doc.section_masters()?;
-        let mut master = masters.remove(&sec_id).unwrap_or_else(|| {
-            let mut m = SectionMasterSet::default();
-            m.section_id = sec_id;
-            m
+        let mut master = masters.remove(&sec_id).unwrap_or_else(|| SectionMasterSet {
+            section_id: sec_id,
+            ..SectionMasterSet::default()
         });
         master.section_id = sec_id;
         configure(&mut master);
@@ -3103,9 +3102,11 @@ mod tests {
             )
             .unwrap();
         let mut graph = editor.session.doc.linked_thread_graph().unwrap();
-        let mut h1 = ThreadParagraphStyle::default();
-        h1.heading_level = Some(1);
-        h1.bold = true;
+        let h1 = ThreadParagraphStyle {
+            heading_level: Some(1),
+            bold: true,
+            ..ThreadParagraphStyle::default()
+        };
         graph
             .stories
             .get_mut(&tid)

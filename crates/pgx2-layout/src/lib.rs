@@ -861,10 +861,8 @@ fn shape_paragraph_memoized(
                     l.1 = ((l.1 as i64) + delta) as u32;
                     l.2 = ((l.2 as i64) + delta) as u32;
                 }
-                for sl_opt in &mut adjusted.shaped_lines {
-                    if let Some(sl) = sl_opt {
-                        sl.shift_clusters_signed(delta);
-                    }
+                for sl in adjusted.shaped_lines.iter_mut().flatten() {
+                    sl.shift_clusters_signed(delta);
                 }
             }
         }
@@ -1135,7 +1133,7 @@ fn format_cell_value(v: &CellValue, _col_w_pt: f32) -> String {
     }
 }
 
-fn build_rendered_table_row(tbl: &PagesTable, r: u32, row_h: FpPt) -> RenderedTableRow {
+pub(crate) fn build_rendered_table_row(tbl: &PagesTable, r: u32, row_h: FpPt) -> RenderedTableRow {
     let is_hdr = r < tbl.header_rows;
     let mut cells = Vec::with_capacity(tbl.cols as usize);
     for c in 0..tbl.cols {
@@ -1484,17 +1482,17 @@ fn build_inline_segments_from_runs(
 
         let seg_bold = match cs.and_then(|c| c.bold_explicit) {
             Some(b) => b,
-            None => active_style.bold_heading || cs.map_or(false, |c| c.bold),
+            None => active_style.bold_heading || cs.is_some_and(|c| c.bold),
         };
         let seg_italic = match cs.and_then(|c| c.italic_explicit) {
             Some(it) => it,
-            None => active_style.italic || cs.map_or(false, |c| c.italic),
+            None => active_style.italic || cs.is_some_and(|c| c.italic),
         };
-        let seg_under = in_link || cs.map_or(false, |c| c.underline);
-        let seg_strike = cs.map_or(false, |c| c.strikethru)
+        let seg_under = in_link || cs.is_some_and(|c| c.underline);
+        let seg_strike = cs.is_some_and(|c| c.strikethru)
             || matches!(tc.map(|t| t.kind), Some(TrackedChangeKind::Deletion));
-        let seg_sup = is_fn_sup || cs.map_or(false, |c| c.superscript);
-        let seg_sub = !seg_sup && cs.map_or(false, |c| c.subscript);
+        let seg_sup = is_fn_sup || cs.is_some_and(|c| c.superscript);
+        let seg_sub = !seg_sup && cs.is_some_and(|c| c.subscript);
         let seg_mono = cs.map_or(para_mono, |c| c.monospace || para_mono);
         let seg_family = cs
             .and_then(|c| c.font_family.clone())
@@ -2186,7 +2184,9 @@ pub fn paginate_snapshot_cached(
 
     let mut table_by_u16: BTreeMap<u32, &PagesTable> = BTreeMap::new();
     for t in &meta.tables {
-        table_by_u16.insert(t.anchor_utf16, t);
+        if t.ext.floating_pos_pt.is_none() {
+            table_by_u16.insert(t.anchor_utf16, t);
+        }
     }
     let mut image_by_u16: BTreeMap<u32, &InlineImage> = BTreeMap::new();
     for im in &meta.images {
@@ -4010,6 +4010,36 @@ pub fn paginate_snapshot_cached(
             z_order: dnode.z_order,
             wrap_active: dnode.wrap.fit_mode != WrapFitMode::NoneOverlay,
         });
+    }
+
+    for tbl in &meta.tables {
+        if let Some((page_index, x_pt, y_pt)) = tbl.ext.floating_pos_pt {
+            let tp = (page_index as usize).min(pages.len().saturating_sub(1));
+            let col_widths: Vec<FpPt> = tbl
+                .col_widths_pt
+                .iter()
+                .map(|&w| FpPt::from_f32(w))
+                .collect();
+            let mut rows_out = Vec::with_capacity(tbl.rows as usize);
+            for r in 0..tbl.rows {
+                let rh_pt = tbl
+                    .ext
+                    .row_heights_pt
+                    .get(r as usize)
+                    .copied()
+                    .unwrap_or(tbl.default_row_height_pt)
+                    .max(18.0);
+                rows_out.push(build_rendered_table_row(tbl, r, FpPt::from_f32(rh_pt)));
+            }
+            if !rows_out.is_empty() {
+                pages[tp].primitives.push(PagePrimitive::TableSlice {
+                    x: FpPt::from_f32(x_pt),
+                    y: FpPt::from_f32(y_pt),
+                    col_widths,
+                    rows: rows_out,
+                });
+            }
+        }
     }
 
     let budget_flt = SecurityBudget::strict_default();

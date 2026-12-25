@@ -482,9 +482,11 @@ fn suite_80_oversized_footnote_splits_across_pages_with_typographic_marks() {
         .build_editor()
         .unwrap();
 
-    let mut policy = FootnoteLayoutPolicy::default();
-    policy.mark_format = FootnoteMarkFormat::TypographicSymbols;
-    policy.max_page_height_ratio = 0.18;
+    let policy = FootnoteLayoutPolicy {
+        mark_format: FootnoteMarkFormat::TypographicSymbols,
+        max_page_height_ratio: 0.18,
+        ..FootnoteLayoutPolicy::default()
+    };
     ed.set_footnote_policy(policy).unwrap();
 
     let (scene, _) = ed.layout(Dpi::Css96).unwrap();
@@ -515,10 +517,12 @@ fn suite_81_section_endnotes_and_document_endnotes_bundle_and_roundtrip() {
         .build_editor()
         .unwrap();
 
-    let mut policy = FootnoteLayoutPolicy::default();
-    policy.placement = FootnotePlacementKind::DocumentEndnote;
-    policy.mark_format = FootnoteMarkFormat::RomanLower;
-    policy.endnote_heading = "문서 미주 모음".to_string();
+    let policy = FootnoteLayoutPolicy {
+        placement: FootnotePlacementKind::DocumentEndnote,
+        mark_format: FootnoteMarkFormat::RomanLower,
+        endnote_heading: "문서 미주 모음".to_string(),
+        ..FootnoteLayoutPolicy::default()
+    };
     ed.set_footnote_policy(policy).unwrap();
 
     let zip = ed.save_pages_bytes().unwrap();

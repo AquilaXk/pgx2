@@ -165,7 +165,7 @@ pub fn decode_bmp(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
 
     match compression {
         0 | 3 | 6 => {
-            let row_stride = ((w * (bpp as usize) + 31) / 32) * 4;
+            let row_stride = (w * (bpp as usize)).div_ceil(32) * 4;
             if pixel_offset + row_stride * h > bytes.len() {
                 return Err(ImageError::UnexpectedEof("BMP uncompressed scanlines"));
             }
@@ -236,7 +236,7 @@ pub fn decode_bmp(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
                 }
             }
             if bpp == 32 && compression == 0 && !any_nonzero_alpha_32 {
-                for px in rgba.chunks_exact_mut(4) {
+                for px in rgba.as_chunks_mut::<4>().0 {
                     px[3] = 255;
                 }
             }
@@ -298,7 +298,7 @@ pub fn decode_bmp(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
         _ => return Err(ImageError::UnsupportedFeature("BMP compression method")),
     }
 
-    let has_alpha = bpp == 32 && rgba.chunks_exact(4).any(|px| px[3] < 255);
+    let has_alpha = bpp == 32 && rgba.as_chunks::<4>().0.iter().any(|px| px[3] < 255);
     let color_model = match bpp {
         1 | 4 | 8 => ColorModel::IndexedPalette,
         32 => ColorModel::Rgba,
@@ -369,7 +369,7 @@ pub fn encode_bmp_rgba(
     for sr in 0..h {
         let sy = h - 1 - sr;
         let row = &rgba[sy * w * 4..(sy + 1) * w * 4];
-        for px in row.chunks_exact(4) {
+        for px in row.as_chunks::<4>().0 {
             out.push(px[2]);
             out.push(px[1]);
             out.push(px[0]);

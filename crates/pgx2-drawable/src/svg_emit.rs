@@ -220,27 +220,27 @@ impl<'a> DrawableSvgEmitter<'a> {
                     stroke_attrs
                 );
 
-                for marker_opt in [&routed.start_marker, &routed.end_marker] {
-                    if let Some((m_path, is_filled)) = marker_opt {
-                        let sm_path =
-                            m_path.map_points(|p| PointF32::new(p.x * scale, p.y * scale));
-                        if *is_filled {
-                            let _ = writeln!(
-                                body_out,
-                                "    <path d=\"{}\" fill=\"{}\" fill-opacity=\"{:.3}\" stroke=\"none\"/>",
-                                sm_path.to_svg_d(2),
-                                stroke_spec.color.to_hex_rgb(),
-                                stroke_spec.color.alpha_f32()
-                            );
-                        } else {
-                            let _ = writeln!(
-                                body_out,
-                                "    <path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
-                                sm_path.to_svg_d(2),
-                                stroke_spec.color.to_hex_rgb(),
-                                (stroke_spec.width_pt * scale).max(1.0)
-                            );
-                        }
+                for (m_path, is_filled) in [&routed.start_marker, &routed.end_marker]
+                    .into_iter()
+                    .flatten()
+                {
+                    let sm_path = m_path.map_points(|p| PointF32::new(p.x * scale, p.y * scale));
+                    if *is_filled {
+                        let _ = writeln!(
+                            body_out,
+                            "    <path d=\"{}\" fill=\"{}\" fill-opacity=\"{:.3}\" stroke=\"none\"/>",
+                            sm_path.to_svg_d(2),
+                            stroke_spec.color.to_hex_rgb(),
+                            stroke_spec.color.alpha_f32()
+                        );
+                    } else {
+                        let _ = writeln!(
+                            body_out,
+                            "    <path d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+                            sm_path.to_svg_d(2),
+                            stroke_spec.color.to_hex_rgb(),
+                            (stroke_spec.width_pt * scale).max(1.0)
+                        );
                     }
                 }
                 body_out.push_str("  </g>\n");
@@ -339,7 +339,7 @@ impl<'a> DrawableSvgEmitter<'a> {
             (self.media_lookup)(&prefixed)
         })?;
 
-        let needs_crop = media.mask.as_ref().map_or(false, |m| {
+        let needs_crop = media.mask.as_ref().is_some_and(|m| {
             let r = m.crop_norm_rect;
             r.min_x > 0.001 || r.min_y > 0.001 || r.max_x < 0.999 || r.max_y < 0.999
         });

@@ -538,7 +538,7 @@ impl SfntDirectory {
         sfnt_offset: usize,
         budget: &SecurityBudget,
     ) -> Result<Self, FontError> {
-        let _ = budget.check_total_bytes(data.len())?;
+        budget.check_total_bytes(data.len())?;
         let mut cur = BinaryCursor::at(data, sfnt_offset).ok_or(FontError::BufferTooShort {
             needed: sfnt_offset.saturating_add(12),
             actual: data.len(),
@@ -676,7 +676,7 @@ impl TtcDirectory {
     }
 
     pub fn parse(data: &[u8], budget: &SecurityBudget) -> Result<Self, FontError> {
-        let _ = budget.check_total_bytes(data.len())?;
+        budget.check_total_bytes(data.len())?;
         if data.len() < 12 {
             return Err(FontError::BufferTooShort {
                 needed: 12,

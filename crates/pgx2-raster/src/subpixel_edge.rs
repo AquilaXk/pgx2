@@ -1088,10 +1088,10 @@ pub struct TileDirtyBitmask64 {
 
 impl TileDirtyBitmask64 {
     pub fn new_all_dirty(canvas_width: u32, canvas_height: u32) -> Self {
-        let tiles_x = (canvas_width.max(1) + TILE_SIZE_PX - 1) / TILE_SIZE_PX;
-        let tiles_y = (canvas_height.max(1) + TILE_SIZE_PX - 1) / TILE_SIZE_PX;
+        let tiles_x = canvas_width.max(1).div_ceil(TILE_SIZE_PX);
+        let tiles_y = canvas_height.max(1).div_ceil(TILE_SIZE_PX);
         let total_tiles = (tiles_x as usize) * (tiles_y as usize);
-        let words = (total_tiles + 63) / 64;
+        let words = total_tiles.div_ceil(64);
         let mut dirty_words = vec![u64::MAX; words];
         let rem = total_tiles % 64;
         if rem != 0 && !dirty_words.is_empty() {
@@ -1109,10 +1109,10 @@ impl TileDirtyBitmask64 {
     }
 
     pub fn new_clean(canvas_width: u32, canvas_height: u32) -> Self {
-        let tiles_x = (canvas_width.max(1) + TILE_SIZE_PX - 1) / TILE_SIZE_PX;
-        let tiles_y = (canvas_height.max(1) + TILE_SIZE_PX - 1) / TILE_SIZE_PX;
+        let tiles_x = canvas_width.max(1).div_ceil(TILE_SIZE_PX);
+        let tiles_y = canvas_height.max(1).div_ceil(TILE_SIZE_PX);
         let total_tiles = (tiles_x as usize) * (tiles_y as usize);
-        let words = (total_tiles + 63) / 64;
+        let words = total_tiles.div_ceil(64);
         Self {
             canvas_width,
             canvas_height,
@@ -1174,9 +1174,9 @@ impl TileDirtyBitmask64 {
         self.clear_dirty();
         let n = self.tile_digests.len().min(next_digests.len());
         let mut changed = 0usize;
-        for idx in 0..n {
-            if self.tile_digests[idx] != next_digests[idx] {
-                self.tile_digests[idx] = next_digests[idx];
+        for (idx, &next_d) in next_digests.iter().enumerate().take(n) {
+            if self.tile_digests[idx] != next_d {
+                self.tile_digests[idx] = next_d;
                 self.dirty_words[idx >> 6] |= 1u64 << (idx & 63);
                 changed += 1;
             }

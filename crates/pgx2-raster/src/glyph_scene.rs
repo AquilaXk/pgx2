@@ -18,7 +18,10 @@ use pgx2_shaping::{layout_vertical_paragraph, VerticalLayoutParams};
 use std::collections::BTreeMap;
 use std::sync::{OnceLock, RwLock};
 
-static SBIX_PNG_CACHE: OnceLock<RwLock<BTreeMap<(u64, u16, u16), RasterImage>>> = OnceLock::new();
+type SbixPngCacheMap = BTreeMap<(u64, u16, u16), RasterImage>;
+type ParallelPageBatchResult = Result<Vec<(Vec<u8>, PageRasterStats)>, RasterError>;
+
+static SBIX_PNG_CACHE: OnceLock<RwLock<SbixPngCacheMap>> = OnceLock::new();
 
 fn decode_sbix_png_cached(
     face: &FontFace,
@@ -124,8 +127,7 @@ pub fn render_page_scene_rgba(
     let mut canvas = RasterCanvas::new_rgba(w_px, h_px, cfg.dpi, bg, budget)?;
     render_page_into_canvas(&mut canvas, page, cfg, budget)?;
 
-    let total_tiles = (((w_px + TILE_SIZE_PX - 1) / TILE_SIZE_PX)
-        * ((h_px + TILE_SIZE_PX - 1) / TILE_SIZE_PX)) as usize;
+    let total_tiles = (w_px.div_ceil(TILE_SIZE_PX) * h_px.div_ceil(TILE_SIZE_PX)) as usize;
     let stats = PageRasterStats {
         page_index: page.page_number.saturating_sub(1),
         width_px: w_px,
@@ -428,9 +430,8 @@ pub fn render_scene_pages_png_parallel(
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let chunk_size = (page_count + workers - 1) / workers;
-        let mut results: Vec<Result<Vec<(Vec<u8>, PageRasterStats)>, RasterError>> =
-            Vec::with_capacity(workers);
+        let chunk_size = page_count.div_ceil(workers);
+        let mut results: Vec<ParallelPageBatchResult> = Vec::with_capacity(workers);
 
         std::thread::scope(|scope| {
             let mut handles = Vec::new();
@@ -1714,6 +1715,7 @@ fn render_toc_leader(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_line_px(
     canvas: &mut RasterCanvas,
     x0: f32,
@@ -1878,6 +1880,46 @@ fn render_positioned_line(
         &line.segments
     };
 
+    let max_right_px = ((page.width.0 - page.right_margin.0) as f32) * q26_px;
+    let avail_w_px = (max_right_px - lx).max(0.0);
+    let mut est_total_w = 0.0f32;
+    if segs.len() > 1
+        || segs
+            .iter()
+            .any(|s| s.monospace || s.background_hex.is_some())
+    {
+        for seg in segs {
+            let base_seg_fsz = seg
+                .font_size_override
+                .map(|fp| ((fp.0 as f32) * q26_px).max(4.0))
+                .unwrap_or(fsz_px);
+            let eff_fsz = if seg.superscript || seg.subscript {
+                base_seg_fsz * 0.65
+            } else {
+                base_seg_fsz
+            };
+            let eff_family = seg.font_family.as_deref().unwrap_or(&line.font_family);
+            est_total_w += measure_text_run_styled_px(
+                page,
+                &seg.text,
+                eff_fsz,
+                eff_family,
+                seg.bold,
+                seg.italic,
+                seg.monospace,
+                extra_space_px,
+                q26_px,
+                cfg.force_procedural_glyphs,
+            );
+        }
+    }
+    let (fit_scale, eff_extra_space_px) = if avail_w_px > 24.0 && est_total_w > avail_w_px {
+        let target_w = (avail_w_px - 2.0 * pt_px).max(16.0);
+        ((target_w / est_total_w).clamp(0.72, 1.0), 0.0)
+    } else {
+        (1.0, extra_space_px)
+    };
+
     let mut pen_x = lx;
     for seg in segs {
         let seg_start_x = pen_x;
@@ -1885,7 +1927,8 @@ fn render_positioned_line(
         let base_seg_fsz = seg
             .font_size_override
             .map(|fp| ((fp.0 as f32) * q26_px).max(4.0))
-            .unwrap_or(fsz_px);
+            .unwrap_or(fsz_px)
+            * fit_scale;
         let (eff_fsz, eff_baseline) = if seg.superscript {
             (base_seg_fsz * 0.65, baseline - base_seg_fsz * 0.34)
         } else if seg.subscript {
@@ -1908,7 +1951,7 @@ fn render_positioned_line(
                     eff_bold,
                     eff_italic,
                     seg.monospace,
-                    extra_space_px,
+                    eff_extra_space_px,
                     q26_px,
                     cfg.force_procedural_glyphs,
                 );
@@ -1916,10 +1959,15 @@ fn render_positioned_line(
                     let pad_x = 1.5 * pt_px;
                     let rect_y = eff_baseline - eff_fsz * 0.88;
                     let rect_h = eff_fsz * 1.18;
+                    let max_bg_w = if avail_w_px > 24.0 {
+                        (max_right_px - (seg_start_x - pad_x)).max(0.0)
+                    } else {
+                        seg_w + 2.0 * pad_x
+                    };
                     let bg_rect = RasterPath2D::rect_px(
                         seg_start_x - pad_x,
                         rect_y,
-                        seg_w + 2.0 * pad_x,
+                        (seg_w + 2.0 * pad_x).min(max_bg_w),
                         rect_h,
                     );
                     canvas.fill_path(
@@ -1944,7 +1992,7 @@ fn render_positioned_line(
             eff_bold,
             eff_italic,
             seg.monospace,
-            extra_space_px,
+            eff_extra_space_px,
             col,
             cfg.force_procedural_glyphs,
             budget,
@@ -3147,7 +3195,7 @@ fn emit_hangul_jungseong(
     let xm = 0.5 * (x0 + x1);
     let ym = 0.5 * (y0 + y1);
     match jung {
-        0 | 1 | 2 | 3 => {
+        0..=3 => {
             let stem = x0 + 0.28 * (x1 - x0);
             seg(stem, y0, stem, y1);
             seg(stem, ym, x1, ym);
@@ -3158,7 +3206,7 @@ fn emit_hangul_jungseong(
                 seg(x1, y0, x1, y1);
             }
         }
-        4 | 5 | 6 | 7 => {
+        4..=7 => {
             let stem = x1 - 0.22 * (x1 - x0);
             seg(stem, y0, stem, y1);
             seg(x0, ym, stem, ym);
@@ -3224,8 +3272,8 @@ pub fn rasterize_svg_group_fragment(
         let tag_body = svg[tag_start + 1..tag_end].trim();
         idx = tag_end + 1;
 
-        if tag_body.starts_with('/') {
-            let close_name = tag_body[1..].trim();
+        if let Some(rest) = tag_body.strip_prefix('/') {
+            let close_name = rest.trim();
             if close_name == "g" && tx_stack.len() > 1 {
                 tx_stack.pop();
             }
@@ -3318,7 +3366,7 @@ pub fn rasterize_svg_group_fragment(
                     if nums.len() >= 4 {
                         let mut p = RasterPath2D::with_capacity(nums.len() / 2 + 1);
                         p.move_to(nums[0] * pt_to_px + cur_ox, nums[1] * pt_to_px + cur_oy);
-                        for pair in nums[2..].chunks_exact(2) {
+                        for pair in nums[2..].as_chunks::<2>().0 {
                             p.line_to(pair[0] * pt_to_px + cur_ox, pair[1] * pt_to_px + cur_oy);
                         }
                         let closed = tag_name == "polygon";
@@ -3511,7 +3559,9 @@ fn strip_xml_tags_and_unescape(s: &str) -> String {
 pub fn count_non_background_pixels(img: &RasterImage, bg: ColorRgba8, tolerance: u8) -> usize {
     let tol = tolerance as i32;
     img.rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|px| {
             (px[0] as i32 - bg.r as i32).abs() > tol
                 || (px[1] as i32 - bg.g as i32).abs() > tol
@@ -3529,7 +3579,13 @@ pub fn compute_ssim_luma_rgba(a: &RasterImage, b: &RasterImage) -> f64 {
     let n_f = n as f64;
     let mut sum_x = 0.0f64;
     let mut sum_y = 0.0f64;
-    for (pa, pb) in a.rgba.chunks_exact(4).zip(b.rgba.chunks_exact(4)) {
+    for (pa, pb) in a
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.rgba.as_chunks::<4>().0.iter())
+    {
         let lx = 0.299 * (pa[0] as f64) + 0.587 * (pa[1] as f64) + 0.114 * (pa[2] as f64);
         let ly = 0.299 * (pb[0] as f64) + 0.587 * (pb[1] as f64) + 0.114 * (pb[2] as f64);
         sum_x += lx;
@@ -3540,7 +3596,13 @@ pub fn compute_ssim_luma_rgba(a: &RasterImage, b: &RasterImage) -> f64 {
     let mut var_x = 0.0f64;
     let mut var_y = 0.0f64;
     let mut cov_xy = 0.0f64;
-    for (pa, pb) in a.rgba.chunks_exact(4).zip(b.rgba.chunks_exact(4)) {
+    for (pa, pb) in a
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.rgba.as_chunks::<4>().0.iter())
+    {
         let lx = 0.299 * (pa[0] as f64) + 0.587 * (pa[1] as f64) + 0.114 * (pa[2] as f64);
         let ly = 0.299 * (pb[0] as f64) + 0.587 * (pb[1] as f64) + 0.114 * (pb[2] as f64);
         let dx = lx - mu_x;

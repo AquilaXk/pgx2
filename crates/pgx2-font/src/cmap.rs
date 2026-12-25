@@ -116,17 +116,17 @@ impl GlyphMap {
                     }
                 }
                 4 => {
-                    if best_fmt4_off.map_or(true, |(r, _)| rank > r) {
+                    if best_fmt4_off.is_none_or(|(r, _)| rank > r) {
                         best_fmt4_off = Some((rank, sub_off));
                     }
                 }
                 6 => {
-                    if best_fmt6_off.map_or(true, |(r, _)| rank > r) {
+                    if best_fmt6_off.is_none_or(|(r, _)| rank > r) {
                         best_fmt6_off = Some((rank, sub_off));
                     }
                 }
                 12 => {
-                    if best_fmt12_off.map_or(true, |(r, _)| rank > r) {
+                    if best_fmt12_off.is_none_or(|(r, _)| rank > r) {
                         best_fmt12_off = Some((rank, sub_off));
                     }
                 }
@@ -135,10 +135,8 @@ impl GlyphMap {
                         best_fmt13_off = Some(sub_off);
                     }
                 }
-                14 => {
-                    if best_fmt14_off.is_none() || (platform_id == 0 && encoding_id == 5) {
-                        best_fmt14_off = Some(sub_off);
-                    }
+                14 if (best_fmt14_off.is_none() || (platform_id == 0 && encoding_id == 5)) => {
+                    best_fmt14_off = Some(sub_off);
                 }
                 _ => {}
             }
@@ -455,7 +453,7 @@ fn parse_format4(cmap: &[u8], off: usize) -> Result<(Vec<CmapSegment4>, Vec<u8>)
     }
     let sub = &cmap[off..end];
     let seg_count_x2 = be_u16_at(sub, 6).unwrap_or(0) as usize;
-    if seg_count_x2 == 0 || seg_count_x2 % 2 != 0 {
+    if seg_count_x2 == 0 || !seg_count_x2.is_multiple_of(2) {
         return Err(FontError::CorruptTable {
             tag: SfntTag::CMAP,
             detail: "invalid format 4 segCountX2",

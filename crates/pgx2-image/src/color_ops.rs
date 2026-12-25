@@ -89,7 +89,7 @@ pub fn apply_image_adjustments(img: &RasterImage, adj: &ImageAdjustments) -> Ras
     let temp = adj.temperature.clamp(-1.0, 1.0) * 0.14;
     let tint = adj.tint.clamp(-1.0, 1.0) * 0.10;
 
-    for px in out.chunks_exact_mut(4) {
+    for px in out.as_chunks_mut::<4>().0 {
         let mut r = srgb_to_linear(px[0]) * exp_mul + temp;
         let mut g = srgb_to_linear(px[1]) * exp_mul - tint;
         let mut b = srgb_to_linear(px[2]) * exp_mul - temp + tint * 0.5;
@@ -148,7 +148,7 @@ pub fn apply_image_adjustments(img: &RasterImage, adj: &ImageAdjustments) -> Ras
 }
 
 pub fn premultiply_alpha_in_place(rgba: &mut [u8]) {
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
         if a < 255 {
             px[0] = (((px[0] as u32) * a + 127) / 255) as u8;
@@ -159,7 +159,7 @@ pub fn premultiply_alpha_in_place(rgba: &mut [u8]) {
 }
 
 pub fn unpremultiply_alpha_in_place(rgba: &mut [u8]) {
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
         if a > 0 && a < 255 {
             px[0] = (((px[0] as u32) * 255 + a / 2) / a).min(255) as u8;

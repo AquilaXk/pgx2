@@ -494,8 +494,8 @@ fn rdp_open_chain(pts: &[PointQ26], eps_sq: i64, keep: &mut [bool], i0: usize, i
     let b = pts[i1];
     let mut best_idx = i0;
     let mut best_d2 = -1i64;
-    for idx in (i0 + 1)..i1 {
-        let d2 = point_segment_dist_sq_q26(pts[idx], a, b);
+    for (idx, &pt) in pts.iter().enumerate().take(i1).skip(i0 + 1) {
+        let d2 = point_segment_dist_sq_q26(pt, a, b);
         if d2 > best_d2 {
             best_d2 = d2;
             best_idx = idx;

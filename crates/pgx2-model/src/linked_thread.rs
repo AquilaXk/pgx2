@@ -493,6 +493,7 @@ pub struct LinkedTextFrame {
 }
 
 impl LinkedTextFrame {
+    #[allow(clippy::too_many_arguments)]
     pub fn new_box(
         frame_id: ObjectId,
         thread_id: u32,
@@ -1392,8 +1393,10 @@ mod tests {
     #[test]
     fn story_utf16_edit_shifts_paragraph_styles_and_hyperlinks() {
         let mut st = ThreadStoryStorage::new(ObjectId(810), 1, "제목 줄\n본문 링크 테스트");
-        let mut body_style = ThreadParagraphStyle::default();
-        body_style.font_size_pt = 11.5;
+        let body_style = ThreadParagraphStyle {
+            font_size_pt: 11.5,
+            ..ThreadParagraphStyle::default()
+        };
         st.set_paragraph_style_at(5, body_style);
         st.hyperlinks.push(ThreadInlineLink {
             utf16_start: 8,

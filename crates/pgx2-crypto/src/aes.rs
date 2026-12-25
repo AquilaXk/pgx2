@@ -306,7 +306,7 @@ impl Aes128 {
         }
         while i < 44 {
             let mut temp = enc_rk[i - 1];
-            if i % 4 == 0 {
+            if i.is_multiple_of(4) {
                 temp = sub_word(temp.rotate_left(8)) ^ AES.rcon[i / 4];
             }
             enc_rk[i] = enc_rk[i - 4] ^ temp;
@@ -360,7 +360,7 @@ impl Aes256 {
         }
         while i < 60 {
             let mut temp = enc_rk[i - 1];
-            if i % 8 == 0 {
+            if i.is_multiple_of(8) {
                 temp = sub_word(temp.rotate_left(8)) ^ AES.rcon[i / 8];
             } else if i % 8 == 4 {
                 temp = sub_word(temp);
@@ -408,7 +408,7 @@ pub fn pkcs7_pad_16(data: &[u8]) -> Vec<u8> {
 }
 
 pub fn pkcs7_unpad_16_in_place(buf: &mut Vec<u8>) -> Result<(), &'static str> {
-    if buf.is_empty() || buf.len() % 16 != 0 {
+    if buf.is_empty() || !buf.len().is_multiple_of(16) {
         return Err("invalid CBC block alignment");
     }
     let pad = buf.last().copied().unwrap_or(0) as usize;
@@ -434,13 +434,13 @@ pub fn aes128_cbc_encrypt_raw(
     iv: &[u8; 16],
     plaintext_blocks: &[u8],
 ) -> Result<Vec<u8>, &'static str> {
-    if plaintext_blocks.len() % 16 != 0 {
+    if !plaintext_blocks.len().is_multiple_of(16) {
         return Err("plaintext length is not a multiple of 16 bytes");
     }
     let cipher = Aes128::new(key);
     let mut out = Vec::with_capacity(plaintext_blocks.len());
     let mut prev = *iv;
-    for chunk in plaintext_blocks.chunks_exact(16) {
+    for chunk in plaintext_blocks.as_chunks::<16>().0 {
         let mut blk = [0u8; 16];
         let mut i = 0usize;
         while i < 16 {
@@ -458,13 +458,13 @@ pub fn aes128_cbc_decrypt_raw(
     iv: &[u8; 16],
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, &'static str> {
-    if ciphertext.len() % 16 != 0 {
+    if !ciphertext.len().is_multiple_of(16) {
         return Err("ciphertext length is not a multiple of 16 bytes");
     }
     let cipher = Aes128::new(key);
     let mut out = Vec::with_capacity(ciphertext.len());
     let mut prev = *iv;
-    for chunk in ciphertext.chunks_exact(16) {
+    for chunk in ciphertext.as_chunks::<16>().0 {
         let mut cblk = [0u8; 16];
         cblk.copy_from_slice(chunk);
         let mut dec = cipher.decrypt_block(&cblk);
@@ -502,7 +502,7 @@ pub fn aes256_cbc_encrypt_pkcs7(key: &[u8; 32], iv: &[u8; 16], plaintext: &[u8])
     let cipher = Aes256::new(key);
     let mut out = Vec::with_capacity(padded.len());
     let mut prev = *iv;
-    for chunk in padded.chunks_exact(16) {
+    for chunk in padded.as_chunks::<16>().0 {
         let mut blk = [0u8; 16];
         let mut i = 0usize;
         while i < 16 {
@@ -520,13 +520,13 @@ pub fn aes256_cbc_decrypt_pkcs7(
     iv: &[u8; 16],
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, &'static str> {
-    if ciphertext.is_empty() || ciphertext.len() % 16 != 0 {
+    if ciphertext.is_empty() || !ciphertext.len().is_multiple_of(16) {
         return Err("invalid AES-256-CBC ciphertext length");
     }
     let cipher = Aes256::new(key);
     let mut out = Vec::with_capacity(ciphertext.len());
     let mut prev = *iv;
-    for chunk in ciphertext.chunks_exact(16) {
+    for chunk in ciphertext.as_chunks::<16>().0 {
         let mut cblk = [0u8; 16];
         cblk.copy_from_slice(chunk);
         let mut dec = cipher.decrypt_block(&cblk);
@@ -548,28 +548,28 @@ fn rfc3394_wrap_with<F>(key_data: &[u8], mut encrypt_blk: F) -> Result<Vec<u8>, 
 where
     F: FnMut(&[u8; 16]) -> [u8; 16],
 {
-    if key_data.len() < 16 || key_data.len() % 8 != 0 {
+    if key_data.len() < 16 || !key_data.len().is_multiple_of(8) {
         return Err("RFC 3394 key data must be >= 16 bytes and a multiple of 8 bytes");
     }
     let n = key_data.len() / 8;
     let mut a = RFC3394_DEFAULT_IV;
     let mut r = vec![[0u8; 8]; n];
-    for (idx, chunk) in key_data.chunks_exact(8).enumerate() {
+    for (idx, chunk) in key_data.as_chunks::<8>().0.iter().enumerate() {
         r[idx].copy_from_slice(chunk);
     }
 
     for j in 0..6usize {
-        for i in 0..n {
+        for (i, r_blk) in r.iter_mut().enumerate().take(n) {
             let mut in_blk = [0u8; 16];
             in_blk[..8].copy_from_slice(&a);
-            in_blk[8..].copy_from_slice(&r[i]);
+            in_blk[8..].copy_from_slice(r_blk);
             let b = encrypt_blk(&in_blk);
             let t = ((n * j) + (i + 1)) as u64;
             let t_bytes = t.to_be_bytes();
             for k in 0..8 {
                 a[k] = b[k] ^ t_bytes[k];
             }
-            r[i].copy_from_slice(&b[8..16]);
+            r_blk.copy_from_slice(&b[8..16]);
         }
     }
 
@@ -585,14 +585,14 @@ fn rfc3394_unwrap_with<F>(wrapped: &[u8], mut decrypt_blk: F) -> Result<Vec<u8>,
 where
     F: FnMut(&[u8; 16]) -> [u8; 16],
 {
-    if wrapped.len() < 24 || wrapped.len() % 8 != 0 {
+    if wrapped.len() < 24 || !wrapped.len().is_multiple_of(8) {
         return Err("RFC 3394 wrapped key must be >= 24 bytes and a multiple of 8 bytes");
     }
     let n = (wrapped.len() / 8) - 1;
     let mut a = [0u8; 8];
     a.copy_from_slice(&wrapped[..8]);
     let mut r = vec![[0u8; 8]; n];
-    for (idx, chunk) in wrapped[8..].chunks_exact(8).enumerate() {
+    for (idx, chunk) in wrapped[8..].as_chunks::<8>().0.iter().enumerate() {
         r[idx].copy_from_slice(chunk);
     }
 

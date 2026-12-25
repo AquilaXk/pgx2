@@ -401,6 +401,7 @@ struct ComponentSpec {
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn sample_plane_bilinear(
     plane: &[u8],
     stride: usize,
@@ -502,7 +503,8 @@ fn decode_baseline_or_dc_first_scan(
         let mut blk_seen = 0usize;
         for by in 0..valid_by {
             for bx in 0..valid_bx {
-                if restart_interval > 0 && blk_seen > 0 && (blk_seen % restart_interval) == 0 {
+                if restart_interval > 0 && blk_seen > 0 && blk_seen.is_multiple_of(restart_interval)
+                {
                     er.consume_restart_marker();
                     dc_pred = [0; 4];
                 }
@@ -534,7 +536,9 @@ fn decode_baseline_or_dc_first_scan(
             .ok_or(ImageError::CorruptHeader("JPEG missing AC DHT"))?;
         for by in 0..comps[ci].blocks_y {
             for bx in 0..comps[ci].blocks_x {
-                if restart_interval > 0 && mcu_counter > 0 && (mcu_counter % restart_interval) == 0
+                if restart_interval > 0
+                    && mcu_counter > 0
+                    && mcu_counter.is_multiple_of(restart_interval)
                 {
                     er.consume_restart_marker();
                     dc_pred = [0; 4];
@@ -579,7 +583,7 @@ fn decode_baseline_or_dc_first_scan(
             if restart_interval > 0
                 && mcu_counter > 0
                 && mcu_counter < total_mcus
-                && (mcu_counter % restart_interval) == 0
+                && mcu_counter.is_multiple_of(restart_interval)
             {
                 er.consume_restart_marker();
                 dc_pred = [0; 4];
@@ -669,15 +673,17 @@ fn decode_progressive_refine_or_ac_scan(
         let mut mcu_counter = 0usize;
         if scan_comp_indices.len() == 1 {
             let ci = scan_comp_indices[0];
-            let valid_bx =
-                ((img_w * comps[ci].h_samp + max_h * 8 - 1) / (max_h * 8)).min(comps[ci].blocks_x);
-            let valid_by =
-                ((img_h * comps[ci].v_samp + max_v * 8 - 1) / (max_v * 8)).min(comps[ci].blocks_y);
+            let valid_bx = (img_w * comps[ci].h_samp)
+                .div_ceil(max_h * 8)
+                .min(comps[ci].blocks_x);
+            let valid_by = (img_h * comps[ci].v_samp)
+                .div_ceil(max_v * 8)
+                .min(comps[ci].blocks_y);
             for by in 0..valid_by {
                 for bx in 0..valid_bx {
                     if restart_interval > 0
                         && mcu_counter > 0
-                        && (mcu_counter % restart_interval) == 0
+                        && mcu_counter.is_multiple_of(restart_interval)
                     {
                         er.consume_restart_marker();
                     }
@@ -692,7 +698,7 @@ fn decode_progressive_refine_or_ac_scan(
                 for mx in 0..mcu_cols {
                     if restart_interval > 0
                         && mcu_counter > 0
-                        && (mcu_counter % restart_interval) == 0
+                        && mcu_counter.is_multiple_of(restart_interval)
                     {
                         er.consume_restart_marker();
                     }
@@ -724,10 +730,12 @@ fn decode_progressive_refine_or_ac_scan(
         .as_ref()
         .ok_or(ImageError::CorruptHeader("JPEG missing progressive AC DHT"))?;
 
-    let valid_bx =
-        ((img_w * comps[ci].h_samp + max_h * 8 - 1) / (max_h * 8)).min(comps[ci].blocks_x);
-    let valid_by =
-        ((img_h * comps[ci].v_samp + max_v * 8 - 1) / (max_v * 8)).min(comps[ci].blocks_y);
+    let valid_bx = (img_w * comps[ci].h_samp)
+        .div_ceil(max_h * 8)
+        .min(comps[ci].blocks_x);
+    let valid_by = (img_h * comps[ci].v_samp)
+        .div_ceil(max_v * 8)
+        .min(comps[ci].blocks_y);
 
     let mut eobrun = 0usize;
     let mut blk_counter = 0usize;
@@ -735,7 +743,9 @@ fn decode_progressive_refine_or_ac_scan(
     if ah == 0 {
         for by in 0..valid_by {
             for bx in 0..valid_bx {
-                if restart_interval > 0 && blk_counter > 0 && (blk_counter % restart_interval) == 0
+                if restart_interval > 0
+                    && blk_counter > 0
+                    && blk_counter.is_multiple_of(restart_interval)
                 {
                     er.consume_restart_marker();
                     eobrun = 0;
@@ -777,7 +787,9 @@ fn decode_progressive_refine_or_ac_scan(
         let m1 = -bit_val;
         for by in 0..valid_by {
             for bx in 0..valid_bx {
-                if restart_interval > 0 && blk_counter > 0 && (blk_counter % restart_interval) == 0
+                if restart_interval > 0
+                    && blk_counter > 0
+                    && blk_counter.is_multiple_of(restart_interval)
                 {
                     er.consume_restart_marker();
                     eobrun = 0;
@@ -1017,7 +1029,7 @@ pub fn decode_jpeg(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
                     }
                 }
             }
-            0xC0 | 0xC1 | 0xC2 => {
+            0xC0..=0xC2 => {
                 if payload.len() < 6 {
                     return Err(ImageError::CorruptHeader("JPEG truncated SOF"));
                 }
@@ -1058,8 +1070,8 @@ pub fn decode_jpeg(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
                     raw_specs.push((cid, hs, vs, qid));
                 }
 
-                mcu_cols = (img_w + max_h * 8 - 1) / (max_h * 8);
-                mcu_rows = (img_h + max_v * 8 - 1) / (max_v * 8);
+                mcu_cols = img_w.div_ceil(max_h * 8);
+                mcu_rows = img_h.div_ceil(max_v * 8);
                 comps.clear();
                 for (cid, hs, vs, qid) in raw_specs {
                     let bx = mcu_cols * hs;
@@ -1225,18 +1237,10 @@ pub fn decode_jpeg(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
             let c0 = &comps[0];
             let c1 = &comps[1];
             let c2 = &comps[2];
-            let c1_w = ((img_w * c1.h_samp + max_h - 1) / max_h)
-                .max(1)
-                .min(c1.stride_px);
-            let c1_h = ((img_h * c1.v_samp + max_v - 1) / max_v)
-                .max(1)
-                .min(c1.height_px);
-            let c2_w = ((img_w * c2.h_samp + max_h - 1) / max_h)
-                .max(1)
-                .min(c2.stride_px);
-            let c2_h = ((img_h * c2.v_samp + max_v - 1) / max_v)
-                .max(1)
-                .min(c2.height_px);
+            let c1_w = (img_w * c1.h_samp).div_ceil(max_h).max(1).min(c1.stride_px);
+            let c1_h = (img_h * c1.v_samp).div_ceil(max_v).max(1).min(c1.height_px);
+            let c2_w = (img_w * c2.h_samp).div_ceil(max_h).max(1).min(c2.stride_px);
+            let c2_h = (img_h * c2.v_samp).div_ceil(max_v).max(1).min(c2.height_px);
 
             for y in 0..img_h {
                 for x in 0..img_w {
@@ -1664,8 +1668,8 @@ pub fn encode_jpeg_rgba(
     write_dht(&mut out, 0x01, &STD_DC_CHROMA_BITS, &STD_DC_CHROMA_VALS);
     write_dht(&mut out, 0x11, &STD_AC_CHROMA_BITS, &STD_AC_CHROMA_VALS);
 
-    let mcu_cols = (w + 7) / 8;
-    let mcu_rows = (h + 7) / 8;
+    let mcu_cols = w.div_ceil(8);
+    let mcu_rows = h.div_ceil(8);
     let ri = (mcu_cols as u16).max(1);
     out.extend_from_slice(&[0xFF, 0xDD, 0x00, 0x04]);
     out.extend_from_slice(&ri.to_be_bytes());
@@ -1685,7 +1689,7 @@ pub fn encode_jpeg_rgba(
 
     for by in 0..mcu_rows {
         for bx in 0..mcu_cols {
-            if mcu_idx > 0 && mcu_idx < total_mcus && (mcu_idx % (ri as usize)) == 0 {
+            if mcu_idx > 0 && mcu_idx < total_mcus && mcu_idx.is_multiple_of(ri as usize) {
                 bw.flush_pad_ones();
                 let rst_num = (((mcu_idx / (ri as usize)) - 1) & 7) as u8;
                 bw.out.extend_from_slice(&[0xFF, 0xD0 + rst_num]);

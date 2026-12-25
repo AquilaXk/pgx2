@@ -1541,7 +1541,7 @@ pub fn eval_text_date_function(
             let sec = coerce_duration_seconds(args.first().ok_or(CalcError::Value)?)?;
             Ok(CalcValue::number(sec * 1000.0))
         }
-        _ => return Err(CalcError::Name),
+        _ => Err(CalcError::Name),
     })();
 
     let _ = format_clean_f64(0.0);

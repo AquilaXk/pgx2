@@ -267,8 +267,8 @@ fn lu_determinant(mut a: Vec<Vec<f64>>) -> Result<f64, CalcError> {
     for col in 0..n {
         let mut pivot_row = col;
         let mut max_abs = a[col][col].abs();
-        for r in (col + 1)..n {
-            let cand = a[r][col].abs();
+        for (r, row) in a.iter().enumerate().take(n).skip(col + 1) {
+            let cand = row[col].abs();
             if cand > max_abs {
                 max_abs = cand;
                 pivot_row = r;
@@ -282,16 +282,17 @@ fn lu_determinant(mut a: Vec<Vec<f64>>) -> Result<f64, CalcError> {
             sign = -sign;
         }
         let piv = a[col][col];
-        for r in (col + 1)..n {
-            let factor = a[r][col] / piv;
-            for c in col..n {
-                a[r][c] -= factor * a[col][c];
+        let pivot_vals: Vec<f64> = a[col][col..n].to_vec();
+        for row in a.iter_mut().take(n).skip(col + 1) {
+            let factor = row[col] / piv;
+            for (dst, &pv) in row[col..n].iter_mut().zip(pivot_vals.iter()) {
+                *dst -= factor * pv;
             }
         }
     }
     let mut det = sign;
-    for i in 0..n {
-        det *= a[i][i];
+    for (i, row) in a.iter().enumerate().take(n) {
+        det *= row[i];
     }
     if det.is_finite() {
         Ok(det)
@@ -306,15 +307,15 @@ fn gauss_jordan_inverse(mut a: Vec<Vec<f64>>) -> Result<CalcMatrix, CalcError> {
         return Err(CalcError::Value);
     }
     let mut inv = vec![vec![0.0f64; n]; n];
-    for i in 0..n {
-        inv[i][i] = 1.0;
+    for (i, row) in inv.iter_mut().enumerate().take(n) {
+        row[i] = 1.0;
     }
 
     for col in 0..n {
         let mut pivot_row = col;
         let mut max_abs = a[col][col].abs();
-        for r in (col + 1)..n {
-            let cand = a[r][col].abs();
+        for (r, row) in a.iter().enumerate().take(n).skip(col + 1) {
+            let cand = row[col].abs();
             if cand > max_abs {
                 max_abs = cand;
                 pivot_row = r;
@@ -348,12 +349,12 @@ fn gauss_jordan_inverse(mut a: Vec<Vec<f64>>) -> Result<CalcMatrix, CalcError> {
     }
 
     let mut out = Vec::with_capacity(n * n);
-    for r in 0..n {
-        for c in 0..n {
-            if !inv[r][c].is_finite() {
+    for row in inv.iter().take(n) {
+        for &val in row.iter().take(n) {
+            if !val.is_finite() {
                 return Err(CalcError::Num);
             }
-            out.push(CalcValue::number(inv[r][c]));
+            out.push(CalcValue::number(val));
         }
     }
     Ok(CalcMatrix::new(n, n, out))
@@ -432,7 +433,7 @@ pub fn eval_logic_lookup_function(
             }
         }
         "IFS" => {
-            if args.len() < 2 || args.len() % 2 != 0 {
+            if args.len() < 2 || !args.len().is_multiple_of(2) {
                 return Err(CalcError::Value);
             }
             let mut idx = 0usize;
@@ -984,12 +985,14 @@ pub fn eval_logic_lookup_function(
             let ga = matrix_to_f64_grid(&ma)?;
             let gb = matrix_to_f64_grid(&mb)?;
             let mut out = Vec::with_capacity(ma.rows * mb.cols);
-            for i in 0..ma.rows {
+            for row_a in ga.iter().take(ma.rows) {
                 for j in 0..mb.cols {
-                    let mut sum = 0.0f64;
-                    for k in 0..ma.cols {
-                        sum += ga[i][k] * gb[k][j];
-                    }
+                    let sum: f64 = row_a
+                        .iter()
+                        .zip(gb.iter())
+                        .take(ma.cols)
+                        .map(|(&va, row_b)| va * row_b[j])
+                        .sum();
                     out.push(CalcValue::number(sum));
                 }
             }
@@ -1074,8 +1077,8 @@ pub fn eval_logic_lookup_function(
                 let cols_cnt = kept.len();
                 let mut flat = Vec::with_capacity(m.rows * cols_cnt);
                 for r in 0..m.rows {
-                    for c in 0..cols_cnt {
-                        flat.push(kept[c][r].clone());
+                    for col_vals in kept.iter().take(cols_cnt) {
+                        flat.push(col_vals[r].clone());
                     }
                 }
                 Ok(mat_or_single_result(CalcMatrix::new(
@@ -1493,7 +1496,7 @@ pub fn eval_logic_lookup_function(
             }
             Ok(mat_or_single_result(CalcMatrix::new(m.rows, nc, flat)))
         }
-        _ => return Err(CalcError::Name),
+        _ => Err(CalcError::Name),
     })();
 
     let _ = col_index_to_letters(0);

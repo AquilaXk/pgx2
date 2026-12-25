@@ -174,7 +174,7 @@ fn pack_f64_vec_le(vals: &[f64]) -> Vec<u8> {
 
 fn unpack_f64_vec_le(bytes: &[u8]) -> Vec<f64> {
     let mut out = Vec::with_capacity(bytes.len() / 8);
-    for ch in bytes.chunks_exact(8) {
+    for ch in bytes.as_chunks::<8>().0 {
         let mut arr = [0u8; 8];
         arr.copy_from_slice(ch);
         out.push(f64::from_le_bytes(arr));

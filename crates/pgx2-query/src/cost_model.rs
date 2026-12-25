@@ -303,7 +303,7 @@ impl CostBasedQueryPlanner {
             weighted_cost: self.cost_model.combine_cost(bloom_latency, bloom_mem),
         };
 
-        let blocks = ((corpus_docs + 63) / 64).max(1) as f64;
+        let blocks = corpus_docs.div_ceil(64).max(1) as f64;
         let skip_frac = (1.0 - estimated_selectivity).clamp(0.0, 0.92);
         let wand_latency =
             blocks * term_cnt * self.cost_model.cpu_wand_block_us * (1.0 - 0.65 * skip_frac)

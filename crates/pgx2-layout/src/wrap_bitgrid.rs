@@ -160,8 +160,8 @@ impl FloatingWrapBitGrid {
             return;
         }
         let cw = cg.occupancy_words();
-        for i in 0..4 {
-            self.words[i] |= cw[i];
+        for (dst, &src) in self.words.iter_mut().zip(cw.iter()) {
+            *dst |= src;
         }
         self.or_summary = self.words[0] | self.words[1] | self.words[2] | self.words[3];
         self.contour_grid = Some(cg);

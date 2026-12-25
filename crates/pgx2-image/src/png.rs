@@ -308,11 +308,11 @@ pub fn decode_png(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
                 seen_ihdr = true;
             }
             b"PLTE" => {
-                if clen == 0 || clen % 3 != 0 || clen > 768 {
+                if clen == 0 || !clen.is_multiple_of(3) || clen > 768 {
                     return Err(ImageError::CorruptHeader("PNG malformed PLTE"));
                 }
                 palette.clear();
-                for rgb in payload.chunks_exact(3) {
+                for rgb in payload.as_chunks::<3>().0 {
                     palette.push([rgb[0], rgb[1], rgb[2]]);
                 }
             }
@@ -397,12 +397,12 @@ pub fn decode_png(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
         _ => return Err(ImageError::CorruptHeader("PNG invalid color_type")),
     };
     let bits_per_pixel = channels_per_px * (bit_depth as usize);
-    let bpp = ((bits_per_pixel + 7) / 8).max(1);
+    let bpp = bits_per_pixel.div_ceil(8).max(1);
 
     let w = width as usize;
     let h = height as usize;
     let expected_raw = if interlace == 0 {
-        let row_bytes = (w * bits_per_pixel + 7) / 8;
+        let row_bytes = (w * bits_per_pixel).div_ceil(8);
         h.saturating_mul(row_bytes + 1)
     } else {
         let mut sum = 0usize;
@@ -410,7 +410,7 @@ pub fn decode_png(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
             let pw = (w + ADAM7_X_STEP[pass] - 1 - ADAM7_X_ORIGIN[pass]) / ADAM7_X_STEP[pass];
             let ph = (h + ADAM7_Y_STEP[pass] - 1 - ADAM7_Y_ORIGIN[pass]) / ADAM7_Y_STEP[pass];
             if w > ADAM7_X_ORIGIN[pass] && h > ADAM7_Y_ORIGIN[pass] && pw > 0 && ph > 0 {
-                let rb = (pw * bits_per_pixel + 7) / 8;
+                let rb = (pw * bits_per_pixel).div_ceil(8);
                 sum = sum.saturating_add(ph * (rb + 1));
             }
         }
@@ -429,7 +429,7 @@ pub fn decode_png(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
     let mut cursor = 0usize;
 
     if interlace == 0 {
-        let row_bytes = (w * bits_per_pixel + 7) / 8;
+        let row_bytes = (w * bits_per_pixel).div_ceil(8);
         let mut prev_row = vec![0u8; row_bytes];
         let mut cur_row = vec![0u8; row_bytes];
         for y in 0..h {
@@ -447,12 +447,12 @@ pub fn decode_png(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
             if w <= ADAM7_X_ORIGIN[pass] || h <= ADAM7_Y_ORIGIN[pass] {
                 continue;
             }
-            let pw = (w - ADAM7_X_ORIGIN[pass] + ADAM7_X_STEP[pass] - 1) / ADAM7_X_STEP[pass];
-            let ph = (h - ADAM7_Y_ORIGIN[pass] + ADAM7_Y_STEP[pass] - 1) / ADAM7_Y_STEP[pass];
+            let pw = (w - ADAM7_X_ORIGIN[pass]).div_ceil(ADAM7_X_STEP[pass]);
+            let ph = (h - ADAM7_Y_ORIGIN[pass]).div_ceil(ADAM7_Y_STEP[pass]);
             if pw == 0 || ph == 0 {
                 continue;
             }
-            let row_bytes = (pw * bits_per_pixel + 7) / 8;
+            let row_bytes = (pw * bits_per_pixel).div_ceil(8);
             let mut prev_row = vec![0u8; row_bytes];
             let mut cur_row = vec![0u8; row_bytes];
             for py in 0..ph {
@@ -545,7 +545,7 @@ pub fn encode_png_rgba(
         return Err(ImageError::UnexpectedEof("encode_png_rgba pixel slice"));
     }
 
-    let all_opaque = rgba.chunks_exact(4).all(|px| px[3] == 255);
+    let all_opaque = rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255);
     let (color_type, bpp): (u8, usize) = if all_opaque { (2, 3) } else { (6, 4) };
     let row_len = w * bpp;
 
@@ -585,8 +585,8 @@ pub fn encode_png_rgba(
 
         let mut best_f = 0usize;
         let mut best_score = filter_sad_score(&candidates[0]);
-        for f in 1..5 {
-            let sc = filter_sad_score(&candidates[f]);
+        for (f, cand) in candidates.iter().enumerate().skip(1) {
+            let sc = filter_sad_score(cand);
             if sc < best_score {
                 best_score = sc;
                 best_f = f;

@@ -405,8 +405,8 @@ fn render_table_row_html(
 ) {
     out.push_str("<tr>");
     let tag = if is_hdr { "th" } else { "td" };
-    for c in 0..cols {
-        if covered[r][c] {
+    for (c, &is_cov) in covered[r].iter().enumerate().take(cols) {
+        if is_cov {
             continue;
         }
         let cell = tbl
@@ -677,7 +677,7 @@ fn collect_html_list_items(
     list_id: XmlNodeId,
     ordered: bool,
     depth: u8,
-    budget: &SecurityBudget,
+    _budget: &SecurityBudget,
     ir: &mut InteropDocumentIr,
 ) -> Result<(), InteropError> {
     for &ch in arena.children_of(list_id) {
@@ -700,7 +700,7 @@ fn collect_html_list_items(
                     li_child,
                     false,
                     depth.saturating_add(1),
-                    budget,
+                    _budget,
                     ir,
                 )?;
             } else if n.is_element_local("ol") {
@@ -716,7 +716,7 @@ fn collect_html_list_items(
                     li_child,
                     true,
                     depth.saturating_add(1),
-                    budget,
+                    _budget,
                     ir,
                 )?;
             } else {

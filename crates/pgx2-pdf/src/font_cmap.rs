@@ -287,16 +287,18 @@ impl PdfFontTable {
         loca_offsets.push(0);
         let notdef_glyf = encode_simple_truetype_glyph(&[rect_contour(80, 0, 520, 720)]);
         glyf_buf.extend_from_slice(&notdef_glyf);
-        while glyf_buf.len() % 4 != 0 {
+        while !glyf_buf.len().is_multiple_of(4) {
             glyf_buf.push(0);
         }
         loca_offsets.push(glyf_buf.len() as u32);
         hmtx_buf.extend_from_slice(&600u16.to_be_bytes());
         hmtx_buf.extend_from_slice(&80i16.to_be_bytes());
 
+        type ExtractedContours = (Vec<Vec<(i16, i16, bool)>>, u16);
+
         for &(cid, ch) in &self.cid_to_char {
             let mut used_real = None;
-            let try_extract = |face: &FontFace| -> Option<(Vec<Vec<(i16, i16, bool)>>, u16)> {
+            let try_extract = |face: &FontFace| -> Option<ExtractedContours> {
                 let real_gid = face.glyph_id(ch);
                 if real_gid == 0 {
                     return None;
@@ -344,7 +346,7 @@ impl PdfFontTable {
                 max_contours = max_contours.max(contours.len().min(65535) as u16);
                 let gbytes = encode_simple_truetype_glyph(&contours);
                 glyf_buf.extend_from_slice(&gbytes);
-                while glyf_buf.len() % 4 != 0 {
+                while !glyf_buf.len().is_multiple_of(4) {
                     glyf_buf.push(0);
                 }
             }
@@ -602,12 +604,12 @@ fn convert_design_outline_to_tt_contours(
                 let k2 = sp(c2);
                 let p3 = sp(p);
                 let q0 = (
-                    ((p0.0 as i32 * 1 + k1.0 as i32 * 3) / 4) as i16,
-                    ((p0.1 as i32 * 1 + k1.1 as i32 * 3) / 4) as i16,
+                    (((p0.0 as i32) + k1.0 as i32 * 3) / 4) as i16,
+                    (((p0.1 as i32) + k1.1 as i32 * 3) / 4) as i16,
                 );
                 let q1 = (
-                    ((k2.0 as i32 * 3 + p3.0 as i32 * 1) / 4) as i16,
-                    ((k2.1 as i32 * 3 + p3.1 as i32 * 1) / 4) as i16,
+                    ((k2.0 as i32 * 3 + (p3.0 as i32)) / 4) as i16,
+                    ((k2.1 as i32 * 3 + (p3.1 as i32)) / 4) as i16,
                 );
                 let mid = (
                     ((q0.0 as i32 + q1.0 as i32) / 2) as i16,
@@ -651,7 +653,7 @@ fn synthesize_procedural_unicode_contours(ch: char, width_1000: u16) -> Vec<Vec<
         let mid_y = if has_jong { 320i16 } else { 80i16 };
 
         out.push(rect_contour(90, top_y - 70, 440, top_y));
-        if cho % 2 == 0 {
+        if cho.is_multiple_of(2) {
             out.push(rect_contour(90, mid_y + 60, 165, top_y));
         } else {
             out.push(rect_contour(365, mid_y + 60, 440, top_y));

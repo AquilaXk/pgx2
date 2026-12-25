@@ -277,6 +277,43 @@ pub fn paginate_page_layout_mode(
         }
     }
 
+    for tbl in &meta.tables {
+        let (page_index, x_pt, y_pt) = tbl.ext.floating_pos_pt.unwrap_or((
+            0,
+            meta.setup.left_margin_pt,
+            meta.setup.top_margin_pt,
+        ));
+        let tp = (page_index as usize).min(pages.len().saturating_sub(1));
+        let col_widths: Vec<FpPt> = tbl
+            .col_widths_pt
+            .iter()
+            .map(|&w| FpPt::from_f32(w))
+            .collect();
+        let mut rows_out = Vec::with_capacity(tbl.rows as usize);
+        for r in 0..tbl.rows {
+            let rh_pt = tbl
+                .ext
+                .row_heights_pt
+                .get(r as usize)
+                .copied()
+                .unwrap_or(tbl.default_row_height_pt)
+                .max(18.0);
+            rows_out.push(crate::build_rendered_table_row(
+                tbl,
+                r,
+                FpPt::from_f32(rh_pt),
+            ));
+        }
+        if !rows_out.is_empty() {
+            pages[tp].primitives.push(PagePrimitive::TableSlice {
+                x: FpPt::from_f32(x_pt),
+                y: FpPt::from_f32(y_pt),
+                col_widths,
+                rows: rows_out,
+            });
+        }
+    }
+
     for ch_item in &meta.charts {
         let tp = match ch_item.anchor {
             ShapeAnchor::PageFloating { page_index } => {
@@ -596,9 +633,7 @@ pub fn enhance_word_processing_scene(
                     ..fallback_para_style()
                 };
                 let mut inputs = Vec::with_capacity(located_entries.len());
-                for ((entry, sec_i, page_i), mark) in
-                    located_entries.into_iter().zip(marks.into_iter())
-                {
+                for ((entry, sec_i, page_i), mark) in located_entries.into_iter().zip(marks) {
                     let label = format!("[{}] {}", mark, entry.text);
                     let shaped = shape_paragraph_unmemoized(
                         &label,
@@ -983,7 +1018,11 @@ pub fn enhance_word_processing_scene(
 
     let mut chapter_by_body_page = vec![String::new(); pages.len()];
     let mut running_chap = String::new();
-    for p_idx in 0..pages.len() {
+    for (p_idx, chap_slot) in chapter_by_body_page
+        .iter_mut()
+        .enumerate()
+        .take(pages.len())
+    {
         for cand in &candidates {
             if let pgx2_model::HeadingSourceOrigin::BodyParagraph {
                 paragraph_index, ..
@@ -998,7 +1037,7 @@ pub fn enhance_word_processing_scene(
                 }
             }
         }
-        chapter_by_body_page[p_idx] = running_chap.clone();
+        *chap_slot = running_chap.clone();
     }
 
     let doc_title = candidates

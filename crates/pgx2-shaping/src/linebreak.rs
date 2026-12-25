@@ -137,7 +137,7 @@ impl BreakClass {
             0xAC00..=0xD7A3 => match policy {
                 CjkLineWrapPolicy::KoreanKeepAllWord => Self::AL,
                 _ => {
-                    if (u - 0xAC00) % 28 == 0 {
+                    if (u - 0xAC00).is_multiple_of(28) {
                         Self::H2
                     } else {
                         Self::H3

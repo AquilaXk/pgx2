@@ -440,8 +440,7 @@ impl BlockMaxWandCorpusIndex {
             let idf = (1.0 + (n_f64 - df_f64 + 0.5) / (df_f64 + 0.5)).ln();
 
             let mut list_max = 0.0f64;
-            let mut blocks =
-                Vec::with_capacity((postings.len() + WAND_BLOCK_DOCS - 1) / WAND_BLOCK_DOCS);
+            let mut blocks = Vec::with_capacity(postings.len().div_ceil(WAND_BLOCK_DOCS));
 
             for chunk in postings.chunks(WAND_BLOCK_DOCS) {
                 let mut b_max = 0.0f64;

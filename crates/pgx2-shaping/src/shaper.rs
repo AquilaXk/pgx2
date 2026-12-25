@@ -382,9 +382,7 @@ impl ShapingWordCache {
     }
 
     pub fn clear(&mut self) {
-        for s in &mut self.slots {
-            *s = None;
-        }
+        self.slots.fill(None);
         self.hits = 0;
         self.misses = 0;
     }
@@ -445,6 +443,7 @@ impl TextShaper {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn shape_line_with_registry(
         text: &str,
         base_utf16: u32,

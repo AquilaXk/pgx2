@@ -67,14 +67,13 @@ pub fn find_word_hyphenation_points(word: &str, base_utf16: u32) -> Vec<HyphenBr
             && !matches!(c0, b'l' | b's' | b'z')
             && bytes[..i].iter().any(|&b| is_ascii_vowel(b))
             && bytes[i..].iter().any(|&b| is_ascii_vowel(b))
+            && !out.iter().any(|h| h.char_index == i)
         {
-            if !out.iter().any(|h| h.char_index == i) {
-                out.push(HyphenBreakCandidate {
-                    char_index: i,
-                    utf16_offset: u16_offs[i],
-                    is_explicit_soft_hyphen: false,
-                });
-            }
+            out.push(HyphenBreakCandidate {
+                char_index: i,
+                utf16_offset: u16_offs[i],
+                is_explicit_soft_hyphen: false,
+            });
         }
     }
 

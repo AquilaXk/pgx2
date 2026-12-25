@@ -262,10 +262,12 @@ fn suite_58_exif_8_way_orientation_color_adjustments_and_lanczos2_resamplers() {
     assert!((premul[0] as i32 - 200).abs() <= 4);
 
     let src = synthetic_circle_rgba(80, 80);
-    let mut adj = ImageAdjustments::default();
-    adj.exposure_ev = 0.15;
-    adj.contrast = 0.1;
-    adj.saturation = 1.1;
+    let adj = ImageAdjustments {
+        exposure_ev: 0.15,
+        contrast: 0.1,
+        saturation: 1.1,
+        ..ImageAdjustments::default()
+    };
     let adjusted = apply_image_adjustments(&src, &adj);
     assert_ne!(adjusted.rgba, src.rgba);
 
@@ -422,14 +424,14 @@ fn suite_63_nonconvex_diamond_contour_wrap_shapes_korean_lines_tighter_than_aabb
         .iter()
         .find(|l| {
             let y = l.y.to_f32();
-            y >= 74.0 && y <= 96.0
+            (74.0..=96.0).contains(&y)
         })
         .expect("line near diamond top apex");
     let mid_line = lines
         .iter()
         .find(|l| {
             let y = l.y.to_f32();
-            y >= 148.0 && y <= 172.0
+            (148.0..=172.0).contains(&y)
         })
         .expect("line near diamond widest equator");
 
@@ -504,14 +506,14 @@ fn suite_64_transparent_png_alpha_channel_silhouette_wraps_body_text_and_embeds_
         .iter()
         .find(|l| {
             let y = l.y.to_f32();
-            y >= 86.0 && y <= 102.0
+            (86.0..=102.0).contains(&y)
         })
         .expect("line near circle top");
     let center_chord = lines
         .iter()
         .find(|l| {
             let y = l.y.to_f32();
-            y >= 158.0 && y <= 182.0
+            (158.0..=182.0).contains(&y)
         })
         .expect("line near circle equator");
 

@@ -250,7 +250,7 @@ pub struct BreakChainBitset {
 impl BreakChainBitset {
     pub fn from_descriptors(descs: &[ParagraphMetricDescriptor]) -> Self {
         let n = descs.len();
-        let words = (n + 63) / 64;
+        let words = n.div_ceil(64);
         let mut out = Self {
             count: n,
             keep_next_words: vec![0u64; words],
@@ -1030,10 +1030,12 @@ mod tests {
 
     #[test]
     fn oversized_footnote_splits_across_pages_with_continuation_rule() {
-        let mut policy = FootnoteLayoutPolicy::default();
-        policy.max_page_height_ratio = 0.25;
-        policy.allow_cross_page_split = true;
-        policy.mark_format = FootnoteMarkFormat::TypographicSymbols;
+        let policy = FootnoteLayoutPolicy {
+            max_page_height_ratio: 0.25,
+            allow_cross_page_split: true,
+            mark_format: FootnoteMarkFormat::TypographicSymbols,
+            ..FootnoteLayoutPolicy::default()
+        };
 
         let entry = FootnoteEntry {
             attachment_id: ObjectId(51),

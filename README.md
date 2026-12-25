@@ -12,8 +12,8 @@
 | Metric | Live Verified Value |
 | :--- | :--- |
 | Workspace Crates | `27` (`0` external crates in `Cargo.lock`) |
-| Production Rust LOC (non-blank, non-comment) | `111,412` LOC (`0` `unsafe`, `0` prod `.unwrap()`) |
-| Test Rust LOC (unit + conformance + integration) | `13,884` LOC (`305` passing tests, `0` failed under `RUSTFLAGS="-D warnings"`) |
+| Production Rust LOC (non-blank, non-comment) | `112,067` LOC (`0` `unsafe`, `0` prod `.unwrap()`) |
+| Test Rust LOC (unit + conformance + integration) | `14,102` LOC (`306` passing tests, `0` failed under `RUSTFLAGS="-D warnings"`) |
 | Verified Real `.pages` Corpus | `23` SHA-256 verified fixtures (`6` MIT + `10` Apache-2.0 `apache/tika` + `7` native Apple Pages 14.5 fixtures incl. `.iwpv2`, `.template`, directory bundle, Page Layout, Pages '09) |
 | Clean-Room Gate | `pgx2-cli verify-cleanroom .` (`CLEANROOM_OK`) |
 | Fuzz Robustness | `512`-iteration deterministic mutation fuzzer: `0` panics |
@@ -29,12 +29,14 @@ Every comparison triptych (`[Apple Pages Ref | pgx2-raster Live | 4x Diff]`) in 
 | `emoji.pages` | `preview.jpg` | `0.9865` | `0.1493` | `99.20%` | `1.01` | `0.2733` |
 | `native_pages/native_page_layout.pages` | `preview.jpg` | `0.9749` | `0.4469` | `98.21%` | `2.29` | `0.5411` |
 | `native_pages/native_korean_typography.pages` | `preview.jpg` | `0.9494` | `0.2227` | `97.17%` | `3.09` | `0.3616` |
-| `native_pages/native_wp_korean_table_image.pages` | `preview.jpg` | `0.8801` | `0.4417` | `90.44%` | `7.11` | `0.5080` |
-| `native_pages/native_dir_bundle.pages/` | `preview.jpg` | `0.8801` | `0.4417` | `90.44%` | `7.11` | `0.5080` |
+| `native_pages/native_wp_korean_table_image.pages` | `preview.jpg` | `0.8989` | `0.5313` | `90.60%` | `6.62` | `0.6899` |
+| `native_pages/native_dir_bundle.pages/` | `preview.jpg` | `0.8989` | `0.5313` | `90.60%` | `6.62` | `0.6899` |
+| `native_pages/native_wp_legacy09.pages` | `qlmanage` | `0.8940` | `0.5247` | `92.40%` | `6.62` | `0.6642` |
+| `apache_tika/testPagesLayout.pages` | `QuickLook/Preview.pdf` | `0.9059` | `0.2976` | `91.48%` | `6.25` | `0.7071` |
 | `formatting.pages` | `preview.jpg` | `0.8216` | `0.1013` | `90.62%` | `11.48` | `0.2235` |
 | `kitchen-sink.pages` | `preview.jpg` | `0.7228` | `0.0403` | `86.06%` | `17.36` | `0.1753` |
-| `iwaread_go-magnetar.pages` | `preview.jpg` | `0.6381` | `0.1517` | `80.65%` | `21.61` | `0.1868` |
-| **Full 20-fixture parity mean** (incl. 9 Pages '09/2013 `apache_tika` + 5 native) | mixed | `0.7627` | `0.1987` | `86.32%` | `14.74` | `0.2546` |
+| `iwaread_go-magnetar.pages` | `preview.jpg` | `0.6412` | `0.1491` | `81.02%` | `20.99` | `0.1889` |
+| **Full 20-fixture parity mean** (incl. 9 Pages '09/2013 `apache_tika` + 5 native) | mixed | `0.7663` | `0.2200` | `86.55%` | `14.03` | `0.3382` |
 
 ## Bit-Level Optimizations & Cost-Based Query Optimizer (`pgx2-cli bench`)
 
@@ -94,7 +96,7 @@ let (pdf_bytes, _, _) = editor.export_pdf_bytes(Some("Quarterly Report"))?;
 
 # Verification & benchmarks
 cargo fmt --all -- --check
-RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets --locked -- -D clippy::correctness -D clippy::suspicious -D clippy::perf -A clippy::style -A clippy::complexity
+cargo clippy --workspace --all-targets --locked -- -D warnings
 RUSTFLAGS="-D warnings" cargo test --workspace --locked
 ./target/release/pgx2-cli verify-cleanroom .
 ./target/release/pgx2-cli audit-easyoffice

@@ -93,9 +93,9 @@ impl XmlArena {
                 return Err(XmlParseError::UnexpectedEof("dangling '<'"));
             }
 
-            if bytes[pos..].starts_with(&[b'<', b'!', b'-', b'-']) {
+            if bytes[pos..].starts_with(b"<!--") {
                 pos += 4;
-                let end_comment = find_subslice(&bytes[pos..], &[b'-', b'-', b'>'])
+                let end_comment = find_subslice(&bytes[pos..], b"-->")
                     .ok_or(XmlParseError::UnexpectedEof("unclosed XML comment"))?;
                 pos += end_comment + 3;
                 continue;

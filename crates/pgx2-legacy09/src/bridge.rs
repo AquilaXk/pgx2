@@ -600,6 +600,83 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
         doc.upsert_equation(peq).map_err(Legacy09Error::Model)?;
     }
 
+    for tbl09 in &doc09.floating_tables {
+        let (page_idx, x_pt, y_pt) = tbl09.floating_pos_pt.unwrap_or((0, 72.0, 72.0));
+        let att_id = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
+        let info_id = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
+        let model_id = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
+        let tile_id = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
+        let str_id = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
+
+        let mut cells = BTreeMap::new();
+        for (&(r, c), cell09) in &tbl09.cells {
+            cells.insert(
+                (r, c),
+                TableCell {
+                    value: cell09.value.clone(),
+                    align: cell09.align,
+                    shaded: cell09.is_header,
+                    bold: cell09.bold,
+                    ..TableCell::default()
+                },
+            );
+        }
+        let ext = pgx2_model::TableRichMetadata {
+            floating_pos_pt: Some((page_idx, x_pt, y_pt)),
+            ..pgx2_model::TableRichMetadata::default()
+        };
+        let ptbl = PagesTable {
+            attachment_id: att_id,
+            table_info_id: info_id,
+            table_model_id: model_id,
+            tile_id,
+            string_table_id: str_id,
+            anchor_utf16: 0,
+            name: tbl09.name.clone(),
+            rows: tbl09.rows,
+            cols: tbl09.cols,
+            header_rows: tbl09.header_rows,
+            repeat_header_rows: true,
+            col_widths_pt: tbl09.col_widths_pt.clone(),
+            default_row_height_pt: tbl09.default_row_height_pt,
+            cells,
+            ext,
+        };
+        doc.register_floating_table(&ptbl, page_idx)
+            .map_err(Legacy09Error::Model)?;
+    }
+
+    for (idx, img09) in doc09.floating_images.iter().enumerate() {
+        let (page_idx, x_pt, y_pt) = img09.floating_pos_pt.unwrap_or((0, 72.0, 72.0));
+        let fname = img09
+            .file_path
+            .rsplit('/')
+            .next()
+            .unwrap_or(&img09.file_path)
+            .to_string();
+        if let Some(img_bytes) = doc09
+            .media_assets
+            .get(&img09.file_path)
+            .or_else(|| doc09.media_assets.get(&fname))
+            .cloned()
+        {
+            let data_id = doc
+                .register_media_asset(&fname, img_bytes)
+                .map_err(Legacy09Error::Model)?;
+            doc.register_floating_image(
+                &fname,
+                data_id,
+                page_idx,
+                x_pt,
+                y_pt,
+                img09.width_pt,
+                img09.height_pt,
+                100 + idx as u32,
+            )
+            .map_err(Legacy09Error::Model)?;
+        }
+    }
+
     if doc09.facing_pages {
         let inner = doc09
             .facing_inner_margin_pt
@@ -624,12 +701,33 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
         let storage_id = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
         let style_id = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
 
-        let gs = sh09
+        let mut gs = sh09
             .graphic_style_ref
             .as_deref()
             .and_then(|r| doc09.resolve_graphic_style(r))
             .cloned()
             .unwrap_or_default();
+        if let Some(mut parent_key) = gs.parent_ident.clone() {
+            for _ in 0..6 {
+                let Some(parent_gs) = doc09.resolve_graphic_style(&parent_key) else {
+                    break;
+                };
+                if gs.fill_color.is_none() {
+                    gs.fill_color = parent_gs.fill_color;
+                }
+                if gs.stroke_color.is_none() && gs.stroke_width_pt <= 0.0 {
+                    gs.stroke_color = parent_gs.stroke_color;
+                    gs.stroke_width_pt = parent_gs.stroke_width_pt;
+                }
+                if !gs.has_shadow {
+                    gs.has_shadow = parent_gs.has_shadow;
+                }
+                match &parent_gs.parent_ident {
+                    Some(next) if next != &parent_key => parent_key = next.clone(),
+                    _ => break,
+                }
+            }
+        }
         let ls = sh09
             .layout_style_ref
             .as_deref()
@@ -967,6 +1065,7 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
                 col_widths_pt: tbl.col_widths_pt.clone(),
                 default_row_height_pt: tbl.default_row_height_pt,
                 cells,
+                floating_pos_pt: tbl.ext.floating_pos_pt,
             },
         );
     }
@@ -986,6 +1085,7 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
                 display_name: img.file_name.clone(),
                 width_pt: img.width_pt,
                 height_pt: img.height_pt,
+                floating_pos_pt: None,
             },
         );
     }
@@ -1055,6 +1155,7 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
             Pages09GraphicStyle {
                 id: gs_id.clone(),
                 ident: gs_id.clone(),
+                parent_ident: None,
                 fill_color: sh.fill_color,
                 stroke_color: sh.stroke_color,
                 stroke_width_pt: sh.stroke_width_pt,
@@ -1132,6 +1233,7 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
                 Pages09GraphicStyle {
                     id: gs_id.clone(),
                     ident: gs_id.clone(),
+                    parent_ident: None,
                     fill_color: lf.fill_rgba,
                     stroke_color: lf.stroke_rgba,
                     stroke_width_pt: lf.stroke_width_pt,

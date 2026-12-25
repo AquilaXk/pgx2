@@ -108,9 +108,9 @@ impl ColumnLayoutSpec {
                     };
                 let mut out = Vec::with_capacity(n);
                 let mut cur_x = 0i32;
-                for i in 0..n {
-                    let w_q26 = ((widths_pt[i] * ratio * (scale_q26 as f32)).round() as i32)
-                        .max(scale_q26 * 24);
+                for (i, &w_pt) in widths_pt.iter().enumerate().take(n) {
+                    let w_q26 =
+                        ((w_pt * ratio * (scale_q26 as f32)).round() as i32).max(scale_q26 * 24);
                     out.push((cur_x, w_q26));
                     let g_pt = gaps_pt.get(i).copied().unwrap_or(18.0);
                     let g_q26 = (g_pt * ratio * (scale_q26 as f32)).round() as i32;

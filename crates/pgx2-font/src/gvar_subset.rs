@@ -373,9 +373,7 @@ fn unpack_deltas(raw: &[u8], pos: &mut usize, count: usize) -> Option<Vec<i32>> 
         let run_len = ((ctrl & DELTA_RUN_COUNT_MASK) as usize) + 1;
         let cap = (count - out.len()).min(run_len);
         if (ctrl & DELTAS_ARE_ZERO) != 0 {
-            for _ in 0..cap {
-                out.push(0);
-            }
+            out.extend(std::iter::repeat_n(0, cap));
         } else if (ctrl & DELTAS_ARE_WORDS) != 0 {
             for _ in 0..cap {
                 let v = be_i16_at(raw, *pos)? as i32;

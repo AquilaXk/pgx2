@@ -15,14 +15,14 @@ pub fn adler32_fast(data: &[u8]) -> u32 {
         let (chunk, rest) = rem.split_at(chunk_len);
         rem = rest;
 
-        let mut chunks16 = chunk.chunks_exact(16);
-        for c in &mut chunks16 {
+        let (chunks16, rem16) = chunk.as_chunks::<16>();
+        for c in chunks16 {
             for &byte in c {
                 a += byte as u32;
                 b += a;
             }
         }
-        for &byte in chunks16.remainder() {
+        for &byte in rem16 {
             a += byte as u32;
             b += a;
         }
@@ -76,15 +76,15 @@ pub fn crc32_png_pair(tag: &[u8; 4], payload: &[u8]) -> u32 {
 
 #[inline]
 fn crc32_png_update(mut crc: u32, data: &[u8]) -> u32 {
-    let mut chunks = data.chunks_exact(4);
-    for c in &mut chunks {
+    let (chunks, rem) = data.as_chunks::<4>();
+    for c in chunks {
         let word = u32::from_le_bytes([c[0], c[1], c[2], c[3]]) ^ crc;
         crc = CRC32_TABLES[3][(word & 0xFF) as usize]
             ^ CRC32_TABLES[2][((word >> 8) & 0xFF) as usize]
             ^ CRC32_TABLES[1][((word >> 16) & 0xFF) as usize]
             ^ CRC32_TABLES[0][((word >> 24) & 0xFF) as usize];
     }
-    for &b in chunks.remainder() {
+    for &b in rem {
         crc = (crc >> 8) ^ CRC32_TABLES[0][((crc ^ (b as u32)) & 0xFF) as usize];
     }
     crc
@@ -532,7 +532,7 @@ pub fn zlib_decompress(
     if (cmf & 0x0F) != 8 || (cmf >> 4) > 7 {
         return Err(ImageError::CorruptHeader("zlib invalid CM/CINFO"));
     }
-    if (((cmf as u16) << 8) | (flg as u16)) % 31 != 0 {
+    if !(((cmf as u16) << 8) | (flg as u16)).is_multiple_of(31) {
         return Err(ImageError::CorruptHeader("zlib FCHECK parity failed"));
     }
     if (flg & 0x20) != 0 {
@@ -618,8 +618,8 @@ fn encode_fixed_lit_len(bw: &mut BitWriterLsb, sym: u16) {
 #[inline]
 fn find_len_code(length: usize) -> (u16, u32, u8) {
     let mut idx = 0usize;
-    for i in 0..LEN_BASE.len() {
-        if (LEN_BASE[i] as usize) <= length {
+    for (i, &base) in LEN_BASE.iter().enumerate() {
+        if (base as usize) <= length {
             idx = i;
         } else {
             break;
@@ -635,8 +635,8 @@ fn find_len_code(length: usize) -> (u16, u32, u8) {
 #[inline]
 fn find_dist_code(dist: usize) -> (u32, u32, u8) {
     let mut idx = 0usize;
-    for i in 0..DIST_BASE.len() {
-        if (DIST_BASE[i] as usize) <= dist {
+    for (i, &base) in DIST_BASE.iter().enumerate() {
+        if (base as usize) <= dist {
             idx = i;
         } else {
             break;

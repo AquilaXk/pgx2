@@ -182,10 +182,10 @@ pub fn resample_rgba_image(
         ResampleFilter::BoxArea => {
             for dy in 0..dh {
                 let sy0 = (dy * sh) / dh;
-                let sy1 = (((dy + 1) * sh + dh - 1) / dh).max(sy0 + 1).min(sh);
+                let sy1 = ((dy + 1) * sh).div_ceil(dh).max(sy0 + 1).min(sh);
                 for dx in 0..dw {
                     let sx0 = (dx * sw) / dw;
-                    let sx1 = (((dx + 1) * sw + dw - 1) / dw).max(sx0 + 1).min(sw);
+                    let sx1 = ((dx + 1) * sw).div_ceil(dw).max(sx0 + 1).min(sw);
                     let mut acc = [0u64; 4];
                     let mut cnt = 0u64;
                     for sy in sy0..sy1 {

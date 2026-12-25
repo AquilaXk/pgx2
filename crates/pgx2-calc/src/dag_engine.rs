@@ -17,7 +17,7 @@ pub struct DirtyCellBitset {
 impl DirtyCellBitset {
     pub fn new(rows: u32, cols: u32) -> Self {
         let total = (rows as usize).saturating_mul(cols as usize);
-        let word_len = (total + 63) / 64;
+        let word_len = total.div_ceil(64);
         Self {
             rows,
             cols,
@@ -72,9 +72,7 @@ impl DirtyCellBitset {
     }
 
     pub fn clear_all(&mut self) {
-        for w in &mut self.words {
-            *w = 0;
-        }
+        self.words.fill(0);
     }
 
     #[inline]
@@ -83,13 +81,13 @@ impl DirtyCellBitset {
         let b = idx & 63;
         self.words
             .get(w)
-            .map_or(false, |word| (*word & (1u64 << b)) != 0)
+            .is_some_and(|word| (*word & (1u64 << b)) != 0)
     }
 
     #[inline]
     pub fn is_dirty(&self, coord: CellCoord) -> bool {
         self.linear_index(coord)
-            .map_or(false, |idx| self.is_dirty_linear(idx))
+            .is_some_and(|idx| self.is_dirty_linear(idx))
     }
 
     pub fn count_ones(&self) -> usize {

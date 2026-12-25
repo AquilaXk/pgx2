@@ -122,8 +122,9 @@ impl CalcMatrix {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum CalcValue {
+    #[default]
     Empty,
     Number(f64),
     Text(String),
@@ -132,12 +133,6 @@ pub enum CalcValue {
     DurationSec(f64),
     Array(CalcMatrix),
     Error(CalcError),
-}
-
-impl Default for CalcValue {
-    fn default() -> Self {
-        CalcValue::Empty
-    }
 }
 
 impl CalcValue {

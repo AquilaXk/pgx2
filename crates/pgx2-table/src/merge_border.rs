@@ -86,7 +86,7 @@ impl MergeOccupancyMap {
         Self {
             rows,
             cols,
-            occupied_words: vec![0u64; (total + 63) / 64],
+            occupied_words: vec![0u64; total.div_ceil(64)],
             regions_by_origin: BTreeMap::new(),
             covered_to_origin: BTreeMap::new(),
         }
@@ -104,7 +104,7 @@ impl MergeOccupancyMap {
     #[inline]
     fn is_occupied(&self, coord: CellCoord) -> bool {
         self.bit_pos(coord)
-            .map_or(false, |(w, m)| (self.occupied_words[w] & m) != 0)
+            .is_some_and(|(w, m)| (self.occupied_words[w] & m) != 0)
     }
 
     pub fn add_merge(&mut self, region: MergeRegion) -> Result<(), MergeConflictError> {

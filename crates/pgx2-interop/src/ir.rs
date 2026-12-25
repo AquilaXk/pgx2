@@ -422,7 +422,7 @@ impl InteropDocumentIr {
                 };
 
                 let norm_ch = if ch == '\u{00A0}' { ' ' } else { ch };
-                let can_merge = spans.last().map_or(false, |prev| {
+                let can_merge = spans.last().is_some_and(|prev| {
                     prev.footnote_id.is_none()
                         && prev.bold == next_span.bold
                         && prev.italic == next_span.italic

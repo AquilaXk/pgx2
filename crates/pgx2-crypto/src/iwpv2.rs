@@ -28,7 +28,7 @@ pub fn fill_os_csprng(out: &mut [u8]) -> Result<(), CryptoError> {
             .map_err(|_| CryptoError::EntropyUnavailable("failed to open /dev/urandom"))?;
         f.read_exact(out)
             .map_err(|_| CryptoError::EntropyUnavailable("short read from /dev/urandom"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(unix))]
     {
@@ -349,7 +349,8 @@ fn verify_and_decrypt_single_envelope(
     envelope: &[u8],
     has_nonce_prefix: bool,
 ) -> Result<Vec<u8>, CryptoError> {
-    let min_len = if has_nonce_prefix { 52 } else { 52 };
+    let _ = has_nonce_prefix;
+    let min_len = 52;
     if envelope.len() < min_len {
         return Err(CryptoError::MalformedEncryptedMember(
             "encrypted member shorter than 52-byte envelope",
@@ -359,7 +360,7 @@ fn verify_and_decrypt_single_envelope(
     let signed_prefix = &envelope[..cipher_end];
     let cipher_slice = &envelope[16..cipher_end];
     let provided_mac = &envelope[cipher_end..];
-    if cipher_slice.is_empty() || cipher_slice.len() % 16 != 0 {
+    if cipher_slice.is_empty() || !cipher_slice.len().is_multiple_of(16) {
         return Err(CryptoError::MalformedEncryptedMember(
             "encrypted member body is not 16-byte block aligned",
         ));
@@ -654,12 +655,14 @@ pub fn inspect_encrypted_zip_entries(
     }))
 }
 
+pub type DecryptedZipEntriesResult = (Vec<(String, Vec<u8>)>, DecryptionStats);
+
 pub fn decrypt_zip_entries_selective<F>(
     entries: &[(String, Vec<u8>)],
     password: &str,
     budget: &SecurityBudget,
     mut should_decrypt_member: F,
-) -> Result<(Vec<(String, Vec<u8>)>, DecryptionStats), CryptoError>
+) -> Result<DecryptedZipEntriesResult, CryptoError>
 where
     F: FnMut(&str) -> bool,
 {
@@ -721,7 +724,7 @@ pub fn decrypt_zip_entries_all(
     entries: &[(String, Vec<u8>)],
     password: &str,
     budget: &SecurityBudget,
-) -> Result<(Vec<(String, Vec<u8>)>, DecryptionStats), CryptoError> {
+) -> Result<DecryptedZipEntriesResult, CryptoError> {
     decrypt_zip_entries_selective(entries, password, budget, |_| true)
 }
 
@@ -808,7 +811,7 @@ pub fn encode_hex_lower(bytes: &[u8]) -> String {
 
 pub fn decode_hex(hex: &str) -> Result<Vec<u8>, CryptoError> {
     let bytes = hex.as_bytes();
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return Err(CryptoError::InvalidHex("odd hex length"));
     }
     let mut out = Vec::with_capacity(bytes.len() / 2);
