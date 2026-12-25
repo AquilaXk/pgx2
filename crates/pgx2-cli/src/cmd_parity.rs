@@ -217,7 +217,20 @@ pub(crate) fn run_render_diff(
     Ok(())
 }
 
-/// Runs deterministic end-to-end benchmarks and prints a machine-readable JSON summary.
+fn median_us(samples: &mut [u128]) -> f64 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    samples.sort_unstable();
+    let mid = samples.len() / 2;
+    if samples.len() % 2 == 1 {
+        samples[mid] as f64
+    } else {
+        ((samples[mid - 1] + samples[mid]) as f64) * 0.5
+    }
+}
+
+/// Runs deterministic end-to-end benchmarks with 1 warm-up pass and median-of-N timings.
 pub(crate) fn run_bench_json(in_opt: Option<&Path>, iterations: usize) -> Result<(), String> {
     let iters = iterations.clamp(1, 50);
     let sample_bytes = match in_opt {
@@ -226,96 +239,144 @@ pub(crate) fn run_bench_json(in_opt: Option<&Path>, iterations: usize) -> Result
     };
     let budget = SecurityBudget::strict_default();
 
-    let t_parse = Instant::now();
+    let _ = Editor::open_bytes_with_budget(&sample_bytes, &budget).map_err(|e| e.to_string())?;
+    let mut parse_samples = Vec::with_capacity(iters);
     for _ in 0..iters {
+        let t0 = Instant::now();
         let _ =
             Editor::open_bytes_with_budget(&sample_bytes, &budget).map_err(|e| e.to_string())?;
+        parse_samples.push(t0.elapsed().as_micros());
     }
-    let parse_avg_us = (t_parse.elapsed().as_micros() as f64) / (iters as f64);
+    let parse_med_us = median_us(&mut parse_samples);
 
     let mut ed =
         Editor::open_bytes_with_budget(&sample_bytes, &budget).map_err(|e| e.to_string())?;
-    let t_layout = Instant::now();
-    let mut page_count = 0usize;
+    let (warm_scene, _) = ed.layout(Dpi::Css96).map_err(|e| e.to_string())?;
+    let mut page_count = warm_scene.pages.len();
+    let mut layout_samples = Vec::with_capacity(iters);
     for _ in 0..iters {
+        let t0 = Instant::now();
         let (scene, _) = ed.layout(Dpi::Css96).map_err(|e| e.to_string())?;
         page_count = scene.pages.len();
+        layout_samples.push(t0.elapsed().as_micros());
     }
-    let layout_avg_us = (t_layout.elapsed().as_micros() as f64) / (iters as f64);
+    let layout_med_us = median_us(&mut layout_samples);
 
     let mut index = pgx2::BlockMaxWandCorpusIndex::new();
     let _ = index.index_pages_document("sample.pages", &mut ed.session.doc, &budget);
-    let t_query = Instant::now();
-    let mut query_hits = 0usize;
+    let (warm_hits, _, _) = ed.search_corpus_block_max_wand(&mut index, "Quarterly", 5);
+    let mut query_hits = warm_hits.len();
+    let mut query_samples = Vec::with_capacity(iters);
     for _ in 0..iters {
+        let t0 = Instant::now();
         let (hits, _, _) = ed.search_corpus_block_max_wand(&mut index, "Quarterly", 5);
         query_hits = hits.len();
+        query_samples.push(t0.elapsed().as_micros());
     }
-    let query_avg_us = (t_query.elapsed().as_micros() as f64) / (iters as f64);
+    let query_med_us = median_us(&mut query_samples);
 
-    let t_png = Instant::now();
-    let mut png_bytes = 0usize;
+    let (warm_png, _) = ed
+        .render_page_png_bytes(0, Dpi::Css96)
+        .map_err(|e| e.to_string())?;
+    let mut png_bytes = warm_png.len();
+    let mut png_samples = Vec::with_capacity(iters);
     for _ in 0..iters {
+        let t0 = Instant::now();
         let (png, _) = ed
             .render_page_png_bytes(0, Dpi::Css96)
             .map_err(|e| e.to_string())?;
         png_bytes = png.len();
+        png_samples.push(t0.elapsed().as_micros());
     }
-    let png_avg_us = (t_png.elapsed().as_micros() as f64) / (iters as f64);
+    let png_med_us = median_us(&mut png_samples);
 
-    let t_pdf = Instant::now();
-    let mut pdf_bytes = 0usize;
+    let (warm_pdf, _, _) = ed
+        .export_pdf_bytes(Some("PGX2 Benchmark"))
+        .map_err(|e| e.to_string())?;
+    let mut pdf_bytes = warm_pdf.len();
+    let mut pdf_samples = Vec::with_capacity(iters);
     for _ in 0..iters {
+        let t0 = Instant::now();
         let (pdf, _, _) = ed
             .export_pdf_bytes(Some("PGX2 Benchmark"))
             .map_err(|e| e.to_string())?;
         pdf_bytes = pdf.len();
+        pdf_samples.push(t0.elapsed().as_micros());
     }
-    let pdf_avg_us = (t_pdf.elapsed().as_micros() as f64) / (iters as f64);
+    let pdf_med_us = median_us(&mut pdf_samples);
 
-    let t_docx = Instant::now();
-    let mut docx_bytes = 0usize;
+    let (warm_docx, _) = ed
+        .export_docx_bytes(Some("PGX2 Benchmark"))
+        .map_err(|e| e.to_string())?;
+    let mut docx_bytes = warm_docx.len();
+    let mut docx_samples = Vec::with_capacity(iters);
     for _ in 0..iters {
+        let t0 = Instant::now();
         let (docx, _) = ed
             .export_docx_bytes(Some("PGX2 Benchmark"))
             .map_err(|e| e.to_string())?;
         docx_bytes = docx.len();
+        docx_samples.push(t0.elapsed().as_micros());
     }
-    let docx_avg_us = (t_docx.elapsed().as_micros() as f64) / (iters as f64);
+    let docx_med_us = median_us(&mut docx_samples);
 
-    let t_html = Instant::now();
-    let mut html_bytes = 0usize;
+    let (warm_html, _) = ed
+        .export_html5(Some("PGX2 Benchmark"))
+        .map_err(|e| e.to_string())?;
+    let mut html_bytes = warm_html.len();
+    let mut html_samples = Vec::with_capacity(iters);
     for _ in 0..iters {
+        let t0 = Instant::now();
         let (html, _) = ed
             .export_html5(Some("PGX2 Benchmark"))
             .map_err(|e| e.to_string())?;
         html_bytes = html.len();
+        html_samples.push(t0.elapsed().as_micros());
     }
-    let html_avg_us = (t_html.elapsed().as_micros() as f64) / (iters as f64);
+    let html_med_us = median_us(&mut html_samples);
 
     println!(
-        "{{\"fileBytes\":{},\"pages\":{},\"iterations\":{},\"parse\":{{\"avgUs\":{:.2},\"avgMs\":{:.3}}},\"layout\":{{\"avgUs\":{:.2},\"avgMs\":{:.3}}},\"query\":{{\"avgUs\":{:.2},\"hits\":{}}},\"export\":{{\"png96dpi\":{{\"avgUs\":{:.2},\"avgMs\":{:.3},\"bytes\":{}}},\"pdf\":{{\"avgUs\":{:.2},\"avgMs\":{:.3},\"bytes\":{}}},\"docx\":{{\"avgUs\":{:.2},\"avgMs\":{:.3},\"bytes\":{}}},\"html5\":{{\"avgUs\":{:.2},\"avgMs\":{:.3},\"bytes\":{}}}}}}}",
+        "{{\"fileBytes\":{},\"pages\":{},\"iterations\":{},\"warmup\":1,\"statistic\":\"median\",\"parse\":{{\"avgUs\":{:.2},\"medianUs\":{:.2},\"avgMs\":{:.3}}},\"layout\":{{\"avgUs\":{:.2},\"medianUs\":{:.2},\"avgMs\":{:.3}}},\"query\":{{\"avgUs\":{:.2},\"medianUs\":{:.2},\"hits\":{}}},\"export\":{{\"png96dpi\":{{\"avgUs\":{:.2},\"medianUs\":{:.2},\"avgMs\":{:.3},\"bytes\":{}}},\"pdf\":{{\"avgUs\":{:.2},\"medianUs\":{:.2},\"avgMs\":{:.3},\"bytes\":{}}},\"docx\":{{\"avgUs\":{:.2},\"medianUs\":{:.2},\"avgMs\":{:.3},\"bytes\":{}}},\"html5\":{{\"avgUs\":{:.2},\"medianUs\":{:.2},\"avgMs\":{:.3},\"bytes\":{}}}}}}}",
         sample_bytes.len(),
         page_count,
         iters,
-        parse_avg_us,
-        parse_avg_us / 1000.0,
-        layout_avg_us,
-        layout_avg_us / 1000.0,
-        query_avg_us,
+        parse_med_us,
+        parse_med_us,
+        parse_med_us / 1000.0,
+        layout_med_us,
+        layout_med_us,
+        layout_med_us / 1000.0,
+        query_med_us,
+        query_med_us,
         query_hits,
-        png_avg_us,
-        png_avg_us / 1000.0,
+        png_med_us,
+        png_med_us,
+        png_med_us / 1000.0,
         png_bytes,
-        pdf_avg_us,
-        pdf_avg_us / 1000.0,
+        pdf_med_us,
+        pdf_med_us,
+        pdf_med_us / 1000.0,
         pdf_bytes,
-        docx_avg_us,
-        docx_avg_us / 1000.0,
+        docx_med_us,
+        docx_med_us,
+        docx_med_us / 1000.0,
         docx_bytes,
-        html_avg_us,
-        html_avg_us / 1000.0,
+        html_med_us,
+        html_med_us,
+        html_med_us / 1000.0,
         html_bytes
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn median_us_handles_empty_odd_and_even_samples() {
+        assert_eq!(median_us(&mut []), 0.0);
+        assert_eq!(median_us(&mut [90, 10, 50]), 50.0);
+        assert_eq!(median_us(&mut [100, 20, 40, 80]), 60.0);
+    }
 }

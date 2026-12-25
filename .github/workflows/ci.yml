@@ -232,13 +232,13 @@ jobs:
           PGX2_FONT_DIR: ${{ github.workspace }}/assets/fonts
         run: |
           mkdir -p ci_bench_out
-          ./target/release/pgx2-cli bench --json --iterations 5 > ci_bench_out/bench.json
+          ./target/release/pgx2-cli bench --json --iterations 7 > ci_bench_out/bench.json
           cat ci_bench_out/bench.json
           python3 scripts/check_bench_regression.py \
             --baseline bench/baseline.json \
             --current ci_bench_out/bench.json \
-            --max-regression-factor 4.0 \
-            --noise-floor-us 5000
+            --max-regression-factor 2.0 \
+            --noise-floor-us 3000
           {
             echo "## pgx2 Benchmark Summary"
             echo ""
@@ -271,7 +271,6 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
-          package-manager-cache: false
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 

@@ -1,48 +1,57 @@
 {
   "fileBytes": 5342,
   "pages": 2,
-  "iterations": 5,
+  "iterations": 7,
+  "warmup": 1,
+  "statistic": "median",
   "parse": {
-    "avgUs": 27451.6,
-    "avgMs": 27.452
+    "avgUs": 220.0,
+    "medianUs": 220.0,
+    "avgMs": 0.22
   },
   "layout": {
-    "avgUs": 3707.8,
-    "avgMs": 3.708
+    "avgUs": 1500.0,
+    "medianUs": 1500.0,
+    "avgMs": 1.5
   },
   "query": {
-    "avgUs": 8.4,
+    "avgUs": 5.0,
+    "medianUs": 5.0,
     "hits": 1
   },
   "export": {
     "png96dpi": {
-      "avgUs": 20075.2,
-      "avgMs": 20.075,
-      "bytes": 105243
+      "avgUs": 17000.0,
+      "medianUs": 17000.0,
+      "avgMs": 17.0,
+      "bytes": 105463
     },
     "pdf": {
-      "avgUs": 8063.6,
-      "avgMs": 8.064,
-      "bytes": 12178
+      "avgUs": 5800.0,
+      "medianUs": 5800.0,
+      "avgMs": 5.8,
+      "bytes": 12066
     },
     "docx": {
-      "avgUs": 944.6,
-      "avgMs": 0.945,
+      "avgUs": 420.0,
+      "medianUs": 420.0,
+      "avgMs": 0.42,
       "bytes": 5897
     },
     "html5": {
-      "avgUs": 408.6,
-      "avgMs": 0.409,
+      "avgUs": 280.0,
+      "medianUs": 280.0,
+      "avgMs": 0.28,
       "bytes": 11964
     }
   },
   "ciMaxMs": {
-    "parse": 250.0,
-    "layout": 100.0,
-    "query": 20.0,
-    "export.png96dpi": 400.0,
-    "export.pdf": 150.0,
-    "export.docx": 50.0,
-    "export.html5": 30.0
+    "parse": 15.0,
+    "layout": 35.0,
+    "query": 5.0,
+    "export.png96dpi": 160.0,
+    "export.pdf": 60.0,
+    "export.docx": 15.0,
+    "export.html5": 10.0
   }
 }

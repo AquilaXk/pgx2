@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 CLI_BIN="${PGX2_CLI:-${REPO_ROOT}/target/release/pgx2-cli}"
+DIAGNOSTIC_ONLY=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -11,14 +12,26 @@ while [[ $# -gt 0 ]]; do
       CLI_BIN="$2"
       shift 2
       ;;
+    --diagnostic-only)
+      DIAGNOSTIC_ONLY=1
+      shift
+      ;;
     -h|--help)
       cat <<'USAGE'
-Usage: scripts/verify_pages_reopen_macos.sh [--cli /path/to/pgx2-cli]
+Usage: scripts/verify_pages_reopen_macos.sh [--cli /path/to/pgx2-cli] [--diagnostic-only]
 
 Local macOS host verification that tests whether pgx2-generated and
 pgx2-roundtripped .pages archives reopen cleanly in /Applications/Pages.app
-without error dialogs. Portable CI uses verify_iwa_structural_roundtrip in
-pgx2-corpus instead.
+without error dialogs, plus macOS QuickLook (`qlmanage -t`) preview validation
+and strict archive structural validation (`pgx2-cli validate --strict`).
+
+Fail-closed policy:
+- By default, returns non-zero (exit 2) if macOS, /Applications/Pages.app, or
+  interactive AppleEvents GUI automation is unavailable (NEVER reports fake
+  SKIP=success in headless CI).
+- Pass --diagnostic-only ONLY for informational non-gating diagnostics when GUI
+  automation is unavailable; even in diagnostic mode, roundtrip/validate/qlmanage
+  failures still fail closed with exit 1.
 USAGE
       exit 0
       ;;
@@ -29,14 +42,19 @@ USAGE
   esac
 done
 
-if [[ "$(uname -s)" != "Darwin" ]]; then
-  echo "SKIP: macOS is required for Pages.app reopen verification."
-  exit 0
-fi
+fail_or_diag_unavailable() {
+  local reason="$1"
+  if [[ "${DIAGNOSTIC_ONLY}" -eq 1 ]]; then
+    echo "DIAGNOSTIC_UNVERIFIED (NOT CI PASS): ${reason}" >&2
+    exit 0
+  fi
+  echo "FAIL_CLOSED: ${reason}" >&2
+  echo "  Pages.app reopen did NOT execute. Run from an interactive macOS desktop terminal with Automation permission, or pass --diagnostic-only for non-gating diagnostics." >&2
+  exit 2
+}
 
-if [[ ! -d "/Applications/Pages.app" ]]; then
-  echo "SKIP: /Applications/Pages.app is not installed on this host."
-  exit 0
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  fail_or_diag_unavailable "macOS is required for Pages.app reopen verification."
 fi
 
 if [[ ! -x "${CLI_BIN}" ]]; then
@@ -44,11 +62,9 @@ if [[ ! -x "${CLI_BIN}" ]]; then
   exit 1
 fi
 
-PAGES_VER="$(defaults read /Applications/Pages.app/Contents/Info CFBundleShortVersionString 2>/dev/null || echo unknown)"
 TMP_DIR="$(mktemp -d /tmp/pgx2-pages-reopen.XXXXXX)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
-echo "Pages.app version: ${PAGES_VER}"
 echo "CLI binary: ${CLI_BIN}"
 echo "Work dir: ${TMP_DIR}"
 
@@ -66,15 +82,51 @@ CASES=(
   "${TMP_DIR}/rt_kitchen_sink.pages"
 )
 
+ROUNDTRIP_CASES=(
+  "${TMP_DIR}/rt_sample_content.pages"
+  "${TMP_DIR}/rt_native_korean.pages"
+  "${TMP_DIR}/rt_native_table_img.pages"
+  "${TMP_DIR}/rt_kitchen_sink.pages"
+)
+
+echo "Stage 1: Strict archive structural validation (pgx2-cli validate --strict)"
+for f in "${CASES[@]}"; do
+  base="$(basename "$f")"
+  "${CLI_BIN}" validate "$f" --strict --json >/dev/null
+  echo "  VALIDATE_OK  ${base}"
+done
+
+echo "Stage 2: macOS QuickLook preview generation (qlmanage -t) on round-tripped real .pages"
+QL_DIR="${TMP_DIR}/ql_out"
+mkdir -p "${QL_DIR}"
+for f in "${ROUNDTRIP_CASES[@]}"; do
+  base="$(basename "$f")"
+  if ! python3 -c 'import subprocess, sys; subprocess.run(sys.argv[1:], check=True, timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)' qlmanage -t -s 800 -o "${QL_DIR}" "$f"; then
+    echo "  FAIL  qlmanage failed or timed out on ${base}" >&2
+    exit 1
+  fi
+  if [[ ! -s "${QL_DIR}/${base}.png" ]]; then
+    echo "  FAIL  qlmanage produced no thumbnail for ${base}" >&2
+    exit 1
+  fi
+  echo "  QUICKLOOK_OK ${base} -> $(wc -c < "${QL_DIR}/${base}.png" | tr -d ' ') bytes"
+done
+
+if [[ ! -d "/Applications/Pages.app" ]]; then
+  fail_or_diag_unavailable "/Applications/Pages.app is not installed on this host."
+fi
+
+PAGES_VER="$(defaults read /Applications/Pages.app/Contents/Info CFBundleShortVersionString 2>/dev/null || echo unknown)"
+echo "Pages.app version: ${PAGES_VER}"
+
+if ! osascript -e 'tell application "Pages" to launch' >/dev/null 2>&1; then
+  fail_or_diag_unavailable "macOS GUI AppleEvents automation for Pages.app (${PAGES_VER}) is unavailable in this headless/non-interactive session."
+fi
+
 PASS_COUNT=0
 FAIL_COUNT=0
 
-if ! osascript -e 'tell application "Pages" to launch' >/dev/null 2>&1; then
-  echo "SKIP: macOS GUI AppleEvents automation for Pages.app (${PAGES_VER}) is unavailable in this headless/non-interactive session."
-  echo "      Run this script from an interactive macOS desktop terminal with Automation permission, or rely on portable CI structural roundtrip validation (verify_iwa_structural_roundtrip)."
-  exit 0
-fi
-
+echo "Stage 3: Interactive /Applications/Pages.app AppleEvents reopen check"
 for f in "${CASES[@]}"; do
   base="$(basename "$f")"
   if out="$(osascript - "$f" <<'APPLESCRIPT' 2>&1
