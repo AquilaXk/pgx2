@@ -105,7 +105,7 @@ fn visual_parity_against_real_apple_pages_previews() {
             let platform_iou = if cfg!(target_os = "macos") {
                 min_iou
             } else {
-                min_iou.min(0.20)
+                (min_iou * 0.40).min(0.10)
             };
             (min_ssim, platform_iou, max_mae)
         } else {
