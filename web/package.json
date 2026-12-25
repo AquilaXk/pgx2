@@ -1,5 +1,5 @@
 {
-  "name": "pgx2-wasm",
+  "name": "@aquilaxk/pgx2-wasm",
   "version": "1.0.0",
   "type": "module",
   "license": "MIT",
@@ -50,6 +50,7 @@
     "dev-server.mjs",
     "PROVENANCE.json",
     "verify-provenance.mjs",
+    "README.md",
     "LICENSE"
   ],
   "scripts": {
@@ -60,7 +61,7 @@
     "pack:check": "npm pack --dry-run"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=24.0.0"
   },
   "keywords": [
     "pages",
@@ -69,5 +70,20 @@
     "webassembly",
     "document-engine",
     "renderer"
-  ]
+  ],
+  "author": "AquilaXk",
+  "homepage": "https://github.com/AquilaXk/pgx2#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AquilaXk/pgx2.git",
+    "directory": "web"
+  },
+  "bugs": {
+    "url": "https://github.com/AquilaXk/pgx2/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "registry": "https://registry.npmjs.org/"
+  }
 }

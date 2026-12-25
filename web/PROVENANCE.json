@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "package": "pgx2-wasm",
+  "package": "@aquilaxk/pgx2-wasm",
   "version": "1.0.0",
   "license": "MIT",
   "commit": "c60c7d875281cde8edf41476866014712be97ef9",

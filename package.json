@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "description": "Root npm delegation scripts for pgx2-wasm",
+  "description": "Root npm delegation scripts for @aquilaxk/pgx2-wasm",
   "scripts": {
     "dev": "npm --prefix web run dev",
     "build": "npm --prefix web run build",
@@ -13,6 +13,6 @@
     "pack:check": "npm --prefix web run pack:check"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=24.0.0"
   }
 }

@@ -9,6 +9,11 @@ on:
         description: "Release tag override (e.g. v1.0.0)"
         required: false
         default: ""
+      dry_run:
+        description: "Run verification and dry-run packaging only (do not publish to npm)"
+        required: true
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -104,10 +109,11 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version: "24"
+          package-manager-cache: false
 
       - uses: Swatinem/rust-cache@v2
 
@@ -163,7 +169,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           python3 - <<'PY'
-          import datetime, hashlib, json, os, pathlib, subprocess
+          import datetime, hashlib, json, os, pathlib, subprocess, urllib.parse
 
           tag = os.environ["RELEASE_TAG"]
           meta = json.loads(
@@ -188,7 +194,7 @@ jobs:
               "type": "library",
               "name": web_pkg["name"],
               "version": web_pkg["version"],
-              "purl": f"pkg:npm/{web_pkg['name']}@{web_pkg['version']}",
+              "purl": f"pkg:npm/{urllib.parse.quote(web_pkg['name'], safe='/')}@{web_pkg['version']}",
               "licenses": [{"license": {"id": web_pkg.get("license") or "MIT"}}],
               "hashes": [{"alg": "SHA-256", "content": wasm_sha}],
           })
@@ -230,35 +236,58 @@ jobs:
             --generate-notes
 
   publish-npm:
-    name: Publish pgx2-wasm to npm (with Provenance)
+    name: Publish @aquilaxk/pgx2-wasm to npm (OIDC)
     needs: [build-wasm, publish]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@aquilaxk/pgx2-wasm
     permissions:
       contents: read
       id-token: write
-    env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
-      - name: Check NPM_TOKEN Secret
-        shell: bash
-        run: |
-          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            echo "NPM_TOKEN secret is not set; skipping npm publish."
-          fi
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        if: env.NODE_AUTH_TOKEN != ''
-
-      - name: Setup Node.js 22 for npm Registry
-        if: env.NODE_AUTH_TOKEN != ''
+      - name: Setup Node.js 24
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
-          registry-url: "https://registry.npmjs.org"
+          node-version: "24"
+          package-manager-cache: false
 
-      - name: Verify Provenance & Publish Package to npm
-        if: env.NODE_AUTH_TOKEN != ''
+      - name: Verify npm CLI supports OIDC Trusted Publishing (>= 11.5.1)
+        run: |
+          node -e '
+            const ver = require("node:child_process").execFileSync("npm", ["--version"], { encoding: "utf8" }).trim();
+            const [maj, min, pat] = ver.split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            if (!ok) { console.error(`npm >= 11.5.1 is required for OIDC Trusted Publishing, got ${ver}`); process.exit(1); }
+            console.log(`npm ${ver} supports OIDC Trusted Publishing and provenance.`);
+          '
+
+      - name: Verify Committed Provenance & Dry-Run Pack
         run: |
           npm run verify:provenance
-          (cd web && npm publish --provenance --access public)
+          npm run pack:check
+
+      - name: Publish @aquilaxk/pgx2-wasm to npm with provenance
+        working-directory: web
+        env:
+          # Leave NPM_TOKEN unset when npm Trusted Publishing (OIDC) is configured.
+          # Only set NPM_TOKEN temporarily if bootstrapping a brand-new package via CI.
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            cfg="$(mktemp)"
+            chmod 600 "$cfg"
+            trap 'rm -f "$cfg"' EXIT
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$cfg"
+            export NPM_CONFIG_USERCONFIG="$cfg"
+          fi
+          npm publish --provenance --access public
