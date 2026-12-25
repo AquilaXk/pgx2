@@ -16,7 +16,7 @@ use pgx2_model::{CellAlign, TextAlignment};
 
 fn rich_multilingual_ir() -> InteropDocumentIr {
     let mut ir = InteropDocumentIr {
-        title: "Clean-Room Interop Conformance 2026".to_string(),
+        title: "Pure-Rust Interop Conformance 2026".to_string(),
         language: "ko".to_string(),
         header_text: "PGX2 Header".to_string(),
         footer_text: "PGX2 Footer".to_string(),

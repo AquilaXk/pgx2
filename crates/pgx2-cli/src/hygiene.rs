@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Cleanroom repository hygiene, zero-dependency, and SHA-256 manifest verifier.
+//! Repository hygiene, zero-dependency, and SHA-256 manifest verifier.
 
 use pgx2::sha256_digest;
 use std::fs;
@@ -24,7 +24,7 @@ pub(crate) fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Resu
         let entry = entry?;
         let path = entry.path();
         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if name == "target" || name == ".git" {
+            if name == "target" || name == ".git" || name == "node_modules" || name == "coverage" {
                 continue;
             }
         }
@@ -37,7 +37,7 @@ pub(crate) fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Resu
     Ok(())
 }
 
-pub(crate) struct CleanroomAuditReport {
+pub(crate) struct HygieneAuditReport {
     pub(crate) files_audited: usize,
     pub(crate) rust_files: usize,
     pub(crate) prod_code_loc: usize,
@@ -212,9 +212,9 @@ fn strip_double_quoted_literals(line: &str) -> String {
     out
 }
 
-pub(crate) fn verify_cleanroom(root: &Path) -> Result<CleanroomAuditReport, String> {
+pub(crate) fn verify_hygiene(root: &Path) -> Result<HygieneAuditReport, String> {
     for required in &[
-        "CLEANROOM_CHARTER.md",
+        "docs/ARCHITECTURE_SPEC.md",
         "PROVENANCE.md",
         "Cargo.lock",
         "fixtures/samples/THIRD_PARTY_NOTICES.md",
@@ -383,7 +383,7 @@ pub(crate) fn verify_cleanroom(root: &Path) -> Result<CleanroomAuditReport, Stri
             }
         }
     }
-    Ok(CleanroomAuditReport {
+    Ok(HygieneAuditReport {
         files_audited: files.len(),
         rust_files,
         prod_code_loc,

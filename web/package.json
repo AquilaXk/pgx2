@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "license": "MIT",
-  "description": "Clean-room IWA (.pages) archive WASM engine, Zero-Copy RGBA8/PGXW Canvas2D/WebGPU renderer, and host office shell embed contract",
+  "description": "Pure-Rust IWA (.pages) archive WASM engine, Zero-Copy RGBA8/PGXW Canvas2D/WebGPU renderer, and host office shell embed contract",
   "main": "./src/index.js",
   "types": "./src/index.d.ts",
   "exports": {

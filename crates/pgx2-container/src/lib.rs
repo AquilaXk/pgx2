@@ -1592,7 +1592,7 @@ mod tests {
     fn slice_by_4_crc32_matches_ieee_standard_check_value() {
         assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
         assert_eq!(crc32_ieee(b""), 0x0000_0000);
-        assert_eq!(crc32_ieee(b"pgx2-cleanroom-iwa-pages"), 0x4086E2B1);
+        assert_eq!(crc32_ieee(b"pgx2-pure-rust-iwa-pages"), 0x4CB7_399D);
     }
 
     #[test]

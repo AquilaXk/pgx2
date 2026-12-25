@@ -1,6 +1,6 @@
 # Third-Party Black-Box Sample Documents (`fixtures/samples/`)
 
-All third-party `.pages` binary documents in `fixtures/samples/` are unmodified black-box conformance test inputs distributed under permissive **MIT** or **Apache-2.0** licenses by their respective upstream authors. Zero source code or `.proto` definitions from these repositories were copied into `pgx2`. All digests are verified by `pgx2-cli verify-cleanroom` against `fixtures/samples/MANIFEST.sha256.tsv`.
+All third-party `.pages` binary documents in `fixtures/samples/` are unmodified black-box conformance test inputs distributed under permissive **MIT** or **Apache-2.0** licenses by their respective upstream authors. Zero source code or `.proto` definitions from these repositories were copied into `pgx2`. All digests are verified by `pgx2-cli verify-hygiene` against `fixtures/samples/MANIFEST.sha256.tsv`.
 
 ## 1. `Cocoanetics/SwiftText` (MIT License)
 

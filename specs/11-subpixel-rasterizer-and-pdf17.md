@@ -1,6 +1,6 @@
-# Clean-Room Specification 11: Pure-Rust 4x4 Subpixel POPCNT Rasterizer, Parallel PNG & Native PDF 1.7 Writer (Wave 7 / v0.11.0)
+# Architecture Specification 11: Pure-Rust 4x4 Subpixel POPCNT Rasterizer, Parallel PNG & Native PDF 1.7 Writer (Wave 7 / v0.11.0)
 
-## 1. Scope & Clean-Room Provenance
+## 1. Scope & Engineering Provenance
 - **Zero-3P & Memory Safety**: `pgx2-raster` and `pgx2-pdf` are authored from public computer graphics literature ( Foley/van Dam scanline AET, De Casteljau Bezier subdivision, Porter-Duff 1984 premultiplied compositing), W3C PNG / RFC 1950-1951 (via `pgx2-image`), and ISO 32000-1:2008 (PDF 1.7 public specification). Zero external crates, `#![forbid(unsafe_code)]`, zero `.proto` files, zero comments in `.rs` files.
 - **ABI & Manifest**: `pgx2 v0.11.0`, ABI `0x000B_0000`, `active_wave = 7`.
 
@@ -16,7 +16,7 @@
 
 ## 3. `pgx2-pdf`: Native ISO 32000-1 PDF 1.7 Document Writer & Validator
 1. **Object Graph & Cross-Reference Stream (`objects.rs`)**:
-   - Binary header `%PDF-1.7\n%\xE2\xE3\xCF\xD3\n`, indirect object table, Flate-compressed streams (`/Filter /FlateDecode`), exact byte-offset `xref` table, `trailer`, `startxref`, and `%%EOF`, paired with a clean-room `Pdf17Inspector` parser/validator.
+   - Binary header `%PDF-1.7\n%\xE2\xE3\xCF\xD3\n`, indirect object table, Flate-compressed streams (`/Filter /FlateDecode`), exact byte-offset `xref` table, `trailer`, `startxref`, and `%%EOF`, paired with a pure-Rust `Pdf17Inspector` parser/validator.
 2. **Fonts, Unicode ToUnicode CMap & Deduped XObjects (`font_cmap.rs`, `content_stream.rs`)**:
    - Standard Base-14 Latin fonts (`/F1` Helvetica, `/F2` Helvetica-Bold, `/F3` Times-Italic) plus `/F4` Type0 `/Identity-H` CIDFontType2 with `/ToUnicode` CMap stream so Korean Hangul, CJK, and mathematical Unicode text remain searchable and copyable.
    - FNV-1a 64 content-addressed `/XObject` `/Image` (+ `/SMask` soft alpha) deduplication across pages.

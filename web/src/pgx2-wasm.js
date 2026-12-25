@@ -121,6 +121,18 @@ export class Pgx2WasmModule {
     }
     return new Pgx2Session(this, handle);
   }
+
+  /** Create a new session pre-populated with the built-in rich synthetic sample document. */
+  createSample() {
+    const session = this.createSession();
+    try {
+      session.createSample();
+      return session;
+    } catch (err) {
+      session.free();
+      throw err;
+    }
+  }
 }
 
 export class Pgx2Session {
@@ -201,6 +213,17 @@ export class Pgx2Session {
     this.assertOpen();
     this.mod.syncHostClock();
     this.checkRc(this.mod.exports.pgx2_create_blank(this.handle), "pgx2_create_blank");
+  }
+
+  /** Initialize a rich multi-feature synthetic sample `.pages` document in this session. */
+  createSample() {
+    this.assertOpen();
+    this.mod.syncHostClock();
+    const pageCount = this.checkRc(
+      this.mod.exports.pgx2_create_sample(this.handle),
+      "pgx2_create_sample"
+    );
+    return { pageCount };
   }
 
   /** Number of paginated pages in the currently open document. */

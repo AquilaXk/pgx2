@@ -51,48 +51,55 @@ jobs:
             archive: zip
             cross_apt: ""
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Install Linux ARM64 Cross Linker
         if: matrix.cross_apt != ''
+        env:
+          CROSS_APT: ${{ matrix.cross_apt }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ${{ matrix.cross_apt }}
+          sudo apt-get install -y --no-install-recommends "$CROSS_APT"
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Build pgx2-cli
         shell: bash
         env:
+          BUILD_TARGET: ${{ matrix.target }}
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: cargo build --release --locked --target ${{ matrix.target }} -p pgx2-cli
+        run: cargo build --release --locked --target "$BUILD_TARGET" -p pgx2-cli
 
       - name: Package Archive
         shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          BUILD_TARGET: ${{ matrix.target }}
+          ARCHIVE_FMT: ${{ matrix.archive }}
         run: |
-          TAG="${{ inputs.tag || github.ref_name }}"
-          NAME="pgx2-${TAG}-${{ matrix.target }}"
+          TAG="$RELEASE_TAG"
+          NAME="pgx2-${TAG}-${BUILD_TARGET}"
           mkdir -p "dist/${NAME}"
           EXT=""
-          if [[ "${{ matrix.target }}" == *windows* ]]; then EXT=".exe"; fi
-          cp "target/${{ matrix.target }}/release/pgx2-cli${EXT}" "dist/${NAME}/"
+          if [[ "$BUILD_TARGET" == *windows* ]]; then EXT=".exe"; fi
+          cp "target/${BUILD_TARGET}/release/pgx2-cli${EXT}" "dist/${NAME}/"
           cp README.md "dist/${NAME}/"
           for f in LICENSE THIRD_PARTY_NOTICES.md CHANGELOG.md; do
             [ -f "$f" ] && cp "$f" "dist/${NAME}/"
           done
           mkdir -p release-assets
-          if [[ "${{ matrix.archive }}" == "tar.gz" ]]; then
+          if [[ "$ARCHIVE_FMT" == "tar.gz" ]]; then
             tar -C dist -czf "release-assets/${NAME}.tar.gz" "${NAME}"
           else
             (cd dist && 7z a "../release-assets/${NAME}.zip" "${NAME}")
           fi
 
-      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: asset-${{ matrix.target }}
           path: release-assets/*
@@ -102,10 +109,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Install Rust + wasm32 target
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: wasm32-unknown-unknown
 
@@ -115,7 +122,7 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Verify Committed Provenance, Compile Fresh WASM & Run E2E Suite
         env:
@@ -129,8 +136,10 @@ jobs:
           node web/dev-server.mjs --check
 
       - name: Package WASM Bundle, Standalone .wasm & npm Tarball
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          TAG="${{ inputs.tag || github.ref_name }}"
+          TAG="$RELEASE_TAG"
           mkdir -p release-assets
           (cd web && npm pack --pack-destination ../release-assets)
           cp web/dist/pgx2_wasm.wasm "release-assets/pgx2-${TAG}-pgx2_wasm.wasm"
@@ -142,7 +151,7 @@ jobs:
           cp README.md LICENSE THIRD_PARTY_NOTICES.md "dist/${NAME}/"
           tar -C dist -czf "release-assets/${NAME}.tar.gz" "${NAME}"
 
-      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: asset-wasm32
           path: release-assets/*
@@ -154,12 +163,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Install Rust toolchain (for cargo metadata)
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: release-assets
           merge-multiple: true
@@ -229,10 +238,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "${{ github.ref_name }}" \
+          gh release create "$RELEASE_TAG" \
             release-assets/* \
-            --title "pgx2 ${{ github.ref_name }}" \
+            --title "pgx2 ${RELEASE_TAG}" \
             --generate-notes
 
   publish-npm:
@@ -251,7 +261,7 @@ jobs:
       id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
 
@@ -279,8 +289,6 @@ jobs:
       - name: Publish @aquilaxk/pgx2-wasm to npm with provenance
         working-directory: web
         env:
-          # Leave NPM_TOKEN unset when npm Trusted Publishing (OIDC) is configured.
-          # Only set NPM_TOKEN temporarily if bootstrapping a brand-new package via CI.
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ -n "${NPM_TOKEN:-}" ]; then

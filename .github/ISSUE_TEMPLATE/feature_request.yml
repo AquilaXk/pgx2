@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose a new feature, format capability, CLI subcommand, or SDK improvement for pgx2.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What workflow or document capability is currently missing or hard to achieve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the API, CLI subcommand, WASM method, or format behavior you would like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Compatibility & Constraints (Optional)
+      description: Note any zero-dependency, WASM-safety, or determinism constraints to keep in mind.

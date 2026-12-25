@@ -201,7 +201,7 @@ impl EngineCapabilityManifest {
             ],
             commands: vec![
                 CliCommandSpec {
-                    name: "verify-cleanroom",
+                    name: "verify-hygiene",
                     wave_introduced: 0,
                     summary: "Verify 0 .proto schemas, 0 unsafe blocks, 0 comments, 0 external crates",
                 },

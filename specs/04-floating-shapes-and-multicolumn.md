@@ -1,6 +1,6 @@
 # Spec 04: Floating Drawable Shapes and Multi-Column Section Layout
 
-## 1. Scope and Clean-Room Provenance
+## 1. Scope and Engineering Provenance
 
 This specification documents the empirically observed wire layout of modern IWA (`.pages`) archives across the permissive upstream corpus for multi-column sections and floating text boxes, together with the `pgx2` v0.4.0 bit-level wrap-collision and 2D spatial query algorithms. Zero `.proto` schemas or external source files were copied.
 

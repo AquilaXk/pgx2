@@ -253,16 +253,16 @@ mod tests {
         let budget = SecurityBudget::strict_default();
         let enc_a = encrypt_zip_entries_os_random(
             &orig,
-            "Pgx2CleanRoom#2026",
-            Some("cleanroom-hint"),
+            "Pgx2PureRust#2026",
+            Some("spec-hint"),
             1_200,
             &budget,
         )
         .unwrap();
         let enc_b = encrypt_zip_entries_os_random(
             &orig,
-            "Pgx2CleanRoom#2026",
-            Some("cleanroom-hint"),
+            "Pgx2PureRust#2026",
+            Some("spec-hint"),
             1_200,
             &budget,
         )
@@ -276,7 +276,7 @@ mod tests {
             .unwrap()
             .expect("encrypted summary");
         assert_eq!(summary.pbkdf2_iterations, 1_200);
-        assert_eq!(summary.password_hint.as_deref(), Some("cleanroom-hint"));
+        assert_eq!(summary.password_hint.as_deref(), Some("spec-hint"));
         assert_eq!(summary.encrypted_members.len(), 3);
         assert_eq!(summary.cleartext_members.len(), 4);
 
@@ -284,19 +284,19 @@ mod tests {
         let last_idx = tampered[1].1.len() - 1;
         tampered[1].1[last_idx] ^= 0x01;
         assert!(matches!(
-            decrypt_zip_entries_all(&tampered, "Pgx2CleanRoom#2026", &budget),
+            decrypt_zip_entries_all(&tampered, "Pgx2PureRust#2026", &budget),
             Err(CryptoError::IntegrityCheckFailed(_))
         ));
 
         let mut body_tampered = enc_a.clone();
         body_tampered[0].1[20] ^= 0x80;
         assert!(matches!(
-            decrypt_zip_entries_all(&body_tampered, "Pgx2CleanRoom#2026", &budget),
+            decrypt_zip_entries_all(&body_tampered, "Pgx2PureRust#2026", &budget),
             Err(CryptoError::IntegrityCheckFailed(_))
         ));
 
         let (sel, sel_stats) =
-            decrypt_zip_entries_selective(&enc_a, "Pgx2CleanRoom#2026", &budget, |name| {
+            decrypt_zip_entries_selective(&enc_a, "Pgx2PureRust#2026", &budget, |name| {
                 name == "Index/Document.iwa"
             })
             .unwrap();
@@ -308,7 +308,7 @@ mod tests {
             .any(|(n, d)| n == "Index/Document.iwa" && d == &orig[0].1));
 
         let (all, all_stats) =
-            decrypt_zip_entries_all(&enc_a, "Pgx2CleanRoom#2026", &budget).unwrap();
+            decrypt_zip_entries_all(&enc_a, "Pgx2PureRust#2026", &budget).unwrap();
         assert_eq!(all_stats.decrypted_members, 3);
         assert_eq!(all_stats.pruned_encrypted_members, 0);
         assert_eq!(all, orig);

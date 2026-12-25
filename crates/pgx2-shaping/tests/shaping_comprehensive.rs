@@ -38,7 +38,7 @@ fn bidi_paragraph_respects_explicit_ltr_rtl_and_auto_base_directions() {
     let forced_ltr = BidiParagraph::analyze(&hebrew, ParagraphDirection::LeftToRight);
     assert_eq!(forced_ltr.base_level, 0);
 
-    let latin: Vec<char> = "Clean room typography".chars().collect();
+    let latin: Vec<char> = "Pure Rust typography".chars().collect();
     let auto_ltr = BidiParagraph::analyze(&latin, ParagraphDirection::Auto);
     assert_eq!(auto_ltr.base_level, 0);
 
@@ -254,7 +254,7 @@ fn word_hyphenation_finds_valid_interior_splits_and_ignores_short_words() {
 
 #[test]
 fn multi_priority_justification_distributes_positive_slack() {
-    let text = "Clean room layout engine";
+    let text = "Pure Rust layout engine";
     let chars: Vec<char> = text.chars().collect();
     let glyphs: Vec<ShapedGlyph> = chars
         .iter()
@@ -298,7 +298,7 @@ fn vertical_layout_flows_columns_and_emits_valid_svg() {
         column_gap: Q26Pt::from_pt_f32(6.0),
         enable_tate_chu_yoko_2digit: true,
     };
-    let text = "세로쓰기 26년 클린룸 조판 테스트 문장입니다.「괄호」";
+    let text = "세로쓰기 26년 순수 Rust 조판 테스트 문장입니다.「괄호」";
     let res = layout_vertical_paragraph(text, 0, face, None, &params);
     assert!(!res.columns.is_empty());
     let svg = render_vertical_layout_svg(&res, face, params.font_size, 96, false);

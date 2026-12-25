@@ -415,7 +415,7 @@ def main() -> int:
 
     pages_files: List[pathlib.Path] = []
     for p in sorted(fixtures_dir.rglob("*.pages")):
-        if "encrypted" in p.name.lower() or "pwd" in p.name.lower():
+        if "encrypted" in p.name.lower() or "pwd" in p.name.lower() or "synthetic" in p.parts:
             continue
         pages_files.append(p)
 

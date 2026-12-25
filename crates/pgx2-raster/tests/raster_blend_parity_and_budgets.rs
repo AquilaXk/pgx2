@@ -149,7 +149,7 @@ fn parallel_png_determinism_blur_strokes_and_popcnt_parity() {
     let text = (0..60)
         .map(|i| {
             format!(
-                "Paragraph {}: Clean-room parallel page rasterizer check.",
+                "Paragraph {}: Pure-Rust parallel page rasterizer check.",
                 i + 1
             )
         })

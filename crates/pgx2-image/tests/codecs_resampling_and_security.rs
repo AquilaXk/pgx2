@@ -166,7 +166,7 @@ fn exif_orientations_resampling_crop_and_color_ops() {
     );
     assert_ne!(pixel_fingerprint_fnv1a64(&adj), fp_orig);
 
-    let raw_data = b"cleanroom-pgx2-image-base64-zlib-test".repeat(32);
+    let raw_data = b"pure-rust-pgx2-image-base64-zlib-test".repeat(32);
     let b64 = encode_base64(&raw_data);
     assert_eq!(decode_base64(&b64).unwrap(), raw_data);
     let uri = format_data_uri("image/png", &raw_data);

@@ -2,7 +2,7 @@
 
 //! Wave 1-5 interleaved performance benchmarks for `pgx2-cli`.
 
-use crate::cleanroom::resolve_korean_fonts;
+use crate::hygiene::resolve_korean_fonts;
 use pgx2::pgx2_container::{crc32_ieee, read_zip_entries};
 use pgx2::pgx2_crypto::{pbkdf2_hmac_sha1_midstate, pbkdf2_hmac_sha1_naive};
 use pgx2::pgx2_edit::BitRankUtfIndex;
@@ -66,7 +66,7 @@ pub(crate) fn median_u128(mut v: Vec<u128>) -> (u128, u128, u128) {
 }
 
 pub(crate) fn run_interleaved_benchmarks() -> Result<(), String> {
-    let unit = "클린룸 Rust 애플 Pages 문서 편집기 엔진 pgx2 비트 최적화 및 쿼리 플래너 성능 기준선 측정 문단입니다. 🦀 ABC 12345!\n";
+    let unit = "순수 Rust IWA (.pages) 문서 편집기 엔진 pgx2 비트 최적화 및 쿼리 플래너 성능 기준선 측정 문단입니다. 🦀 ABC 12345!\n";
     let large_text = unit.repeat(2000);
     let raw_bytes = large_text.as_bytes();
 
@@ -288,7 +288,7 @@ pub(crate) fn run_interleaved_benchmarks() -> Result<(), String> {
             let sample_paras: Vec<String> = (0..180)
                 .map(|i| {
                     format!(
-                        "{}절: 클린룸 OpenType GSUB GPOS 조판과 2048슬롯 단어 캐시 AVATAR office 성능 측정입니다.",
+                        "{}절: 순수 Rust OpenType GSUB GPOS 조판과 2048슬롯 단어 캐시 AVATAR office 성능 측정입니다.",
                         (i % 12) + 1
                     )
                 })
@@ -333,7 +333,7 @@ pub(crate) fn run_interleaved_benchmarks() -> Result<(), String> {
                 assert_eq!(adv_cold, adv_warm);
             }
 
-            let outline_gids: Vec<u16> = "클린룸애플문서엔진조판베지어곡선ABCDEFGH12345"
+            let outline_gids: Vec<u16> = "순수러스트문서엔진조판베지어곡선ABCDEFGH12345"
                 .chars()
                 .map(|c| face.glyph_id(c))
                 .filter(|&g| g != 0)

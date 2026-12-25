@@ -12,7 +12,7 @@
 - **Container Format Classification (`ContainerFormatKind`)**:
   - Classifies raw byte streams or bundle paths without full decompression into `ModernIwaFlatZip`, `ModernIwaNestedZip`, `ModernIwaPackageDir`, `EncryptedIwpv2Zip`, `LegacyPages09XmlZip`, `LegacyPages09XmlGzZip`, `LegacyPages09PackageDir`, or `MacOsAlias`.
 
-## 2. Clean-Room `.iwpv2` Cryptographic Specification (`pgx2-crypto`)
+## 2. Pure-Rust `.iwpv2` Cryptographic Specification (`pgx2-crypto`)
 - **Primitives**:
   - FIPS 180-4 SHA-1 (`20`-byte digest, `64`-byte block) with **Midstate Caching (`Sha1Midstate`)**: precomputes the 5-word `(h0..h4)` state after compressing `key ^ ipad` (`0x36`) and `key ^ opad` (`0x5C`), reducing 100,000-iteration PBKDF2-HMAC-SHA1 from `400,000` to `200,002` SHA-1 block compressions.
   - FIPS 180-4 SHA-256 (`32`-byte digest, `64`-byte block), `HmacSha1`, `HmacSha256`, RFC 8018 `pbkdf2_hmac_sha1` and `pbkdf2_hmac_sha256`.
@@ -38,10 +38,10 @@
 - **Selective Member Decryption (Query Optimizer Integration)**:
   - Encrypted `.pages` archives encrypt each ZIP member independently. On metadata, text-only, or single-page viewport queries, `pgx2-query` decrypts only required `Index/*.iwa` members and prunes AES-CBC decryption of unreferenced `Index/Tables/*.iwa` and `Data/*` blobs.
 
-## 3. Clean-Room Legacy Pages `'09` XML Specification (`pgx2-legacy09`)
+## 3. Pure-Rust Legacy Pages `'09` XML Specification (`pgx2-legacy09`)
 - **Compression (`gzip` & DEFLATE)**:
   - Pages `'09` bundles store `index.xml.gz` (RFC 1952 gzip wrapping RFC 1951 DEFLATE) or uncompressed `index.xml`, either inside a single-file ZIP archive or a `.pages/` bundle directory.
-  - Clean-room SWAR LZ77 hash-chain DEFLATE encoder + RFC 1952 gzip wrapper/unwrapper verifies `0x1F 0x8B 0x08` header, optional `FEXTRA`/`FNAME`/`FCOMMENT`/`FHCRC` flags, IEEE CRC-32, and 32-bit `ISIZE`.
+  - Pure-Rust SWAR LZ77 hash-chain DEFLATE encoder + RFC 1952 gzip wrapper/unwrapper verifies `0x1F 0x8B 0x08` header, optional `FEXTRA`/`FNAME`/`FCOMMENT`/`FHCRC` flags, IEEE CRC-32, and 32-bit `ISIZE`.
 - **Pages `'09` XML Schema Hierarchy (`sl`, `sf`, `sfa`, `xsi` namespaces)**:
   - Root `<sl:document>` containing:
     - `<sl:slprint-info sl:page-width="..." sl:page-height="...">` and `<sf:page-margins sf:top="..." sf:left="..." sf:bottom="..." sf:right="..." sf:header="..." sf:footer="..."/>`.

@@ -1,11 +1,15 @@
 [package]
 name = "pgx2"
-description = "Clean-room pure-Rust IWA (.pages) archive document engine facade"
+description = "Pure-Rust IWA (.pages) archive document engine facade"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 [dependencies]
 pgx2-contracts.workspace = true
 pgx2-crypto.workspace = true

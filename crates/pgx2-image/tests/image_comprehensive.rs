@@ -130,7 +130,7 @@ fn tiff_uncompressed_and_deflate_encode_decode_roundtrip() {
 
 #[test]
 fn zlib_and_deflate_compress_decompress_roundtrip_and_checksums() {
-    let payload = b"Clean-room zlib & CRC32 test payload 0123456789! ".repeat(80);
+    let payload = b"Pure-Rust zlib & CRC32 test payload 0123456789! ".repeat(80);
     let z = zlib_compress(&payload);
     let back = zlib_decompress(&z, payload.len(), payload.len() * 2).unwrap();
     assert_eq!(back, payload);
@@ -160,7 +160,7 @@ fn base64_encode_decode_and_data_uri_roundtrip() {
         b"f".as_slice(),
         b"fo".as_slice(),
         b"foo".as_slice(),
-        b"CleanRoomBase64!@#\x00\xFF".as_slice(),
+        b"PureRustBase64!@#\x00\xFF".as_slice(),
     ] {
         let enc = encode_base64(raw);
         let dec = decode_base64(&enc).unwrap();

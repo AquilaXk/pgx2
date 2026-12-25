@@ -10,7 +10,7 @@ use pgx2_model::{CellAlign, PagesDocument, TextAlignment};
 
 fn build_sample_ir() -> InteropDocumentIr {
     let mut ir = InteropDocumentIr {
-        title: "Clean-Room Interop Spec".to_string(),
+        title: "Pure-Rust Interop Spec".to_string(),
         language: "ko".to_string(),
         header_text: "Header Text".to_string(),
         footer_text: "Footer Text".to_string(),

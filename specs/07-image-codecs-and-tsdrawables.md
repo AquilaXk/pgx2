@@ -1,6 +1,6 @@
 # Spec 07: Pure-Rust Image Codecs (`pgx2-image`) & `TSDrawables` Vector / Contour-Wrap Engine (`pgx2-drawable`)
 
-## 1. Scope & Clean-Room Provenance
+## 1. Scope & Engineering Provenance
 
 This specification defines Wave 3 (`v0.7.0`, ABI `0x0007_0000`) of the `pgx2` headless IWA (`.pages`) archive engine. All codecs, data structures, and geometric algorithms are derived strictly from public specifications:
 - W3C PNG Specification (ISO/IEC 15948), RFC 1950 (`zlib` + Adler-32), and RFC 1951 (`DEFLATE`).
@@ -12,13 +12,13 @@ This specification defines Wave 3 (`v0.7.0`, ABI `0x0007_0000`) of the `pgx2` he
 Constraints:
 - `#![forbid(unsafe_code)]` in every `.rs` file.
 - Zero third-party crates (`Zero-3P`).
-- Zero `.proto` schemas and zero comments (`//` or `/*`) in `.rs` files (`pgx2-cli verify-cleanroom .`).
+- Zero `.proto` schemas and zero comments (`//` or `/*`) in `.rs` files (`pgx2-cli verify-hygiene .`).
 
 ## 2. Empirical Findings Across the 6 Real `.pages` Sample Fixtures
 
 Direct binary inspection of the permissive upstream corpus archives established:
 1. Every archive contains 3 Apple CoreGraphics-encoded JPEG assets (`preview.jpg` at `724 x 1024`, `preview-web.jpg` at `159 x 225`, and `preview-micro.jpg` at `38 x 54`; 18 real JPEGs total).
-2. All 18 real JPEGs use `SOF0` 8-bit 3-component `YCbCr` `4:2:0` (`Y = 2x2`, `Cb = 1x1`, `Cr = 1x1`), `APP0` (JFIF), `APP1` (EXIF/XMP), `APP2` (ICC profile), `APP13` (IPTC), four `DHT` tables, two `DQT` tables, and **`0xFFDD` (`DRI`) with `restart_interval = 46` MCUs** (one MCU row per `RST0..RST7` marker). Clean-room JPEG entropy decoding must reset DC predictors and byte-align on `0xFFD0..0xFFD7` while unstuffing `0xFF00`.
+2. All 18 real JPEGs use `SOF0` 8-bit 3-component `YCbCr` `4:2:0` (`Y = 2x2`, `Cb = 1x1`, `Cr = 1x1`), `APP0` (JFIF), `APP1` (EXIF/XMP), `APP2` (ICC profile), `APP13` (IPTC), four `DHT` tables, two `DQT` tables, and **`0xFFDD` (`DRI`) with `restart_interval = 46` MCUs** (one MCU row per `RST0..RST7` marker). Pure-Rust JPEG entropy decoding must reset DC predictors and byte-align on `0xFFD0..0xFFD7` while unstuffing `0xFF00`.
 3. Embedded document media assets live under `Data/<filename>` and are indexed in `Index/Metadata.iwa` (`MSG_PACKAGE_METADATA = 11006`, field `#4` `TSP.DataInfo`: `#1` identifier, `#2` 20-byte digest, `#3` filename) and referenced by `TSD.ImageArchive` (`MSG_IMAGE = 3005`).
 
 ## 3. Low-Level Bit, SIMD-Style SWAR & Query Optimizer Designs

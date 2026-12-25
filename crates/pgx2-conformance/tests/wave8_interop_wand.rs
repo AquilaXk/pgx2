@@ -66,7 +66,7 @@ fn suite_133_wave8_docx_ooxml_omml_bidirectional_roundtrip() {
         .header_footer("PGX2 OOXML 머리글", "바닥글 {page}/{pages}")
         .heading1("1장 OOXML WordprocessingML 및 OMML 수식 상호운용성")
         .rich_paragraph(vec![
-            Span::plain("클린룸 한글 본문과 "),
+            Span::plain("순수 Rust 한글 본문과 "),
             Span::bold("굵은 강조 "),
             Span::link("내부 참조 링크", "urn:pgx2:spec:wave8"),
         ])
@@ -218,7 +218,7 @@ fn suite_137_wave8_bloom256_and_block_max_wand_exact_bm25_topk_parity() {
     ));
 
     let mut bf = Bloom256::empty();
-    bf.insert_token("pgx2_cleanroom_token");
+    bf.insert_token("pgx2_pure_rust_token");
     assert!(bf.words.iter().any(|&w| w != 0));
 }
 

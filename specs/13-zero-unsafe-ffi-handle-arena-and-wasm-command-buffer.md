@@ -1,6 +1,6 @@
 # Spec 13: Zero-Unsafe Generational Handle Arena C-ABI FFI & `wasm32` Command Buffer (`v0.13.0`)
 
-## 1. Scope & Clean-Room Invariants
+## 1. Scope & Engineering Invariants
 Wave 9 introduces two target-neutral host embedding crates while strictly preserving `#![forbid(unsafe_code)]`, zero external third-party crates, zero `.proto` files, and `Send + Sync` thread safety across the entire workspace:
 
 1. `pgx2-ffi`: A zero-`unsafe` generational `u64` handle arena (`32-bit slot_index | 32-bit generation`) exposing opaque integer handles across host boundaries (Rust, Swift, Kotlin/JVM, Python ctypes, and C11 via generated `pgx2.h` declarations) without raw pointer dereferencing, use-after-free, or ABA slot aliasing.

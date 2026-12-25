@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn uax14_kinsoku_prohibits_line_start_closing_punctuation_and_solves_knuth_plass() {
-        let sample = "클린룸 조판, 『세로쓰기』!";
+        let sample = "순수 Rust 조판, 『세로쓰기』!";
         let brks = analyze_line_break_opportunities(sample, CjkLineWrapPolicy::CjkStrictKinsoku);
         let chars: Vec<char> = sample.chars().collect();
         for (idx, &ch) in chars.iter().enumerate().skip(1) {
@@ -117,6 +117,36 @@ mod tests {
         let segs = solve_knuth_plass_breaks(&advs, &spaces, &brks, 5000);
         assert!(segs.len() >= 2);
         assert_eq!(segs.last().unwrap().end_idx, chars.len());
+    }
+
+    #[test]
+    fn live_shaper_applies_bundled_carlito_kerning_and_word_cache() {
+        let budget = SecurityBudget::strict_default();
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("assets")
+            .join("fonts")
+            .join("Carlito-Regular.ttf");
+        if bundled.exists() {
+            let face = FontFace::load_path(&bundled, 0, &budget).unwrap();
+            let mut cache = ShapingWordCache::new();
+            let feats = OpenTypeFeatureSet::standard_horizontal();
+            let line = TextShaper::shape_line_single_face(
+                "AVATAR AVATAR",
+                0,
+                &face,
+                Q26Pt::from_int_pt(24),
+                &feats,
+                ParagraphDirection::LeftToRight,
+                &mut cache,
+            );
+            assert!(
+                line.word_cache_hits >= 1,
+                "expected repeated word cache hit on bundled Carlito"
+            );
+            assert!(line.total_advance.0 > 0);
+        }
     }
 
     #[cfg(target_os = "macos")]

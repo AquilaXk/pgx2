@@ -490,7 +490,7 @@ impl PagesDocument {
 
         pkg.raw_assets.insert(
             "Metadata/DocumentIdentifier".to_string(),
-            b"PGX2-CLEANROOM-0000-0001".to_vec(),
+            b"PGX2-ENGINE-0000-0001".to_vec(),
         );
 
         Self::from_package(pkg)

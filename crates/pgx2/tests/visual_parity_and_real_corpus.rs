@@ -706,7 +706,7 @@ fn all_apache_tika_and_template_fixtures_open_or_classify_cleanly() {
 fn dx_fluent_builder_render_options_and_structured_error_context() {
     let mut doc_ed = PagesBuilder::a4_korean()
         .heading1("PGX2 Fluent DX API Report")
-        .paragraph("Clean-room Rust engine with Korean 한글 and English typography.")
+        .paragraph("Pure-Rust engine with Korean 한글 and English typography.")
         .heading2("Quarterly Metrics")
         .paragraph("Revenue reached 2,650 KRW with zero external dependencies.")
         .build_editor()

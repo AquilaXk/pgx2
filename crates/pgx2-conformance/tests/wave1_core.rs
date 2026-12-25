@@ -723,7 +723,7 @@ fn suite_19_bresenham_justify_glue_and_noto_opentype_ttc_subpixel_precision() {
 #[test]
 fn suite_20_character_formatting_hyperlink_and_explicit_footnote_deletion() {
     let doc =
-        PagesDocument::new_blank_korean_a4("클린룸 엔진 하이퍼링크 및 문자 서식 테스트").unwrap();
+        PagesDocument::new_blank_korean_a4("러스트 엔진 하이퍼링크 및 문자 서식 테스트").unwrap();
     let mut ed = Editor::from_session(EditorSession::new(doc), LayoutConfig::default());
 
     ed.session
@@ -1172,14 +1172,9 @@ fn suite_27_nist_sha_aes_rfc3394_and_midstate_pbkdf2_equivalence() {
 
     let mut k_fast = [0u8; 32];
     let mut k_naive = [0u8; 32];
-    pbkdf2_hmac_sha1_midstate(
-        b"CleanRoomPass!2026",
-        b"PagesSalt0123456",
-        2048,
-        &mut k_fast,
-    );
+    pbkdf2_hmac_sha1_midstate(b"PureRustPass!2026", b"PagesSalt0123456", 2048, &mut k_fast);
     pbkdf2_hmac_sha1_naive(
-        b"CleanRoomPass!2026",
+        b"PureRustPass!2026",
         b"PagesSalt0123456",
         2048,
         &mut k_naive,
@@ -1198,7 +1193,7 @@ fn suite_27_nist_sha_aes_rfc3394_and_midstate_pbkdf2_equivalence() {
         .try_into()
         .unwrap();
     let iv: [u8; 16] = [0x11; 16];
-    let msg = b"IWA (.pages) clean-room AES-128-CBC and AES-256-CBC PKCS7 payload check!";
+    let msg = b"IWA (.pages) pure-Rust AES-128-CBC and AES-256-CBC PKCS7 payload check!";
     let ct128 = aes128_cbc_encrypt_pkcs7(&k128, &iv, msg);
     assert_eq!(aes128_cbc_decrypt_pkcs7(&k128, &iv, &ct128).unwrap(), msg);
 
@@ -1413,7 +1408,7 @@ fn suite_33_pages09_official_schema_multicolumn_table_footnote_link_and_rotated_
     let mut xml = String::new();
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     xml.push_str("<sl:document xmlns:sfa=\"http://developer.apple.com/namespaces/sfa\" xmlns:sf=\"http://developer.apple.com/namespaces/sf\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:sl=\"http://developer.apple.com/namespaces/sl\" sl:version=\"72007061400\">\n");
-    xml.push_str("  <sf:metadata><sf:title><sf:string sfa:string=\"Pages 09 Clean-Room Full Schema\"/></sf:title><sf:authors><sf:array-element><sf:string sfa:string=\"pgx2\"/></sf:array-element></sf:authors></sf:metadata>\n");
+    xml.push_str("  <sf:metadata><sf:title><sf:string sfa:string=\"Pages 09 Pure-Rust Full Schema\"/></sf:title><sf:authors><sf:array-element><sf:string sfa:string=\"pgx2\"/></sf:array-element></sf:authors></sf:metadata>\n");
     xml.push_str("  <sl:slprint-info sfa:ID=\"SLPrintInfo-0\" sl:page-width=\"595.28\" sl:page-height=\"841.89\" sl:page-scale=\"1\"><sf:page-margins sfa:ID=\"SFWPMargins-0\" sf:top=\"56\" sf:left=\"54\" sf:bottom=\"56\" sf:right=\"54\" sf:header=\"28\" sf:footer=\"28\"/></sl:slprint-info>\n");
     xml.push_str("  <sf:stylesheet sfa:ID=\"SFSStylesheet-1\"><sf:styles>\n");
     xml.push_str("    <sf:paragraphstyle sfa:ID=\"p-body\" sf:ident=\"paragraph-style-default\" sf:name=\"Body\"/>\n");

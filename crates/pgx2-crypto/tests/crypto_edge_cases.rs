@@ -45,7 +45,7 @@ fn aes128_and_aes256_cbc_and_rfc3394_key_wrap_roundtrip_and_tamper_reject() {
         b"".as_slice(),
         b"A".as_slice(),
         b"0123456789ABCDEF".as_slice(),
-        b"Clean-room AES-CBC PKCS7 padding verification payload!".as_slice(),
+        b"Pure-Rust AES-CBC PKCS7 padding verification payload!".as_slice(),
     ] {
         let ct128 = aes128_cbc_encrypt_pkcs7(&k128, &iv, plain);
         let pt128 = aes128_cbc_decrypt_pkcs7(&k128, &iv, &ct128).unwrap();

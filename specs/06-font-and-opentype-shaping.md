@@ -1,13 +1,13 @@
-# Spec 06: Clean-Room Font Engine (`pgx2-font`) & OpenType / AAT Shaping (`pgx2-shaping`)
+# Spec 06: Pure-Rust Font Engine (`pgx2-font`) & OpenType / AAT Shaping (`pgx2-shaping`)
 
-## 1. Scope & Clean-Room Provenance
+## 1. Scope & Engineering Provenance
 
 This specification defines Wave 2 (`v0.6.0`) of the `pgx2` headless IWA (`.pages`) archive engine. All structures and algorithms are derived strictly from public ISO/IEC 14496-22 (OpenType 1.9), Technical Notes #5176 (CFF) and #5177 (Type 2 CharStrings), public TrueType / AAT table specifications (`kern`, `morx`, `trak`), and Unicode Technical Standards UAX #9 (Bidirectional Algorithm), UAX #14 (Line Breaking), UAX #24 (Script Property), UAX #29 (Text Segmentation), and UAX #50 (Vertical Text Layout), plus empirical header inspection of locally installed OS fonts.
 
 Constraints:
 - `#![forbid(unsafe_code)]` across every module.
 - Zero third-party crates (`Zero-3P`).
-- Zero comments in `.rs` files (enforced by `pgx2-cli verify-cleanroom .`).
+- Zero comments in `.rs` files (enforced by `pgx2-cli verify-hygiene .`).
 
 ## 2. Empirical Font Dialect Requirements on Apple Platforms
 

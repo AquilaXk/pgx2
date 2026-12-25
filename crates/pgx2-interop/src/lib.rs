@@ -38,7 +38,7 @@ mod tests {
 
     fn sample_rich_ir() -> InteropDocumentIr {
         let mut ir = InteropDocumentIr {
-            title: "Wave 8 클린룸 상호운용성 테스트".to_string(),
+            title: "Wave 8 순수 Rust 상호운용성 테스트".to_string(),
             language: "ko".to_string(),
             header_text: "PGX2 OOXML / HTML5 / EPUB 3.3".to_string(),
             footer_text: "Page Footer 2026".to_string(),

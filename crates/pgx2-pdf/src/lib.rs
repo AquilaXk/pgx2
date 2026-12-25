@@ -28,7 +28,7 @@ mod tests {
     #[test]
     fn exports_searchable_korean_and_english_pdf17_and_passes_xref_inspector() {
         let body =
-            "클린룸 PDF 1.7 네이티브 내보내기 검증\nIWA Vector Engine 2026 수식 ± √ ∑ 테스트";
+            "러스트 PDF 1.7 네이티브 내보내기 검증\nIWA Vector Engine 2026 수식 ± √ ∑ 테스트";
         let mut doc = PagesDocument::new_blank_korean_a4(body).unwrap();
         let scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
         let links = vec![HyperlinkSpan {
@@ -40,7 +40,7 @@ mod tests {
 
         let budget = SecurityBudget::strict_default();
         let cfg = PdfExportConfig {
-            title: "클린룸 테스트 문서".to_string(),
+            title: "순수 Rust 테스트 문서".to_string(),
             ..PdfExportConfig::default()
         };
         let (pdf_bytes, stats) = export_scene_to_pdf17(&scene, &links, &cfg, &budget).unwrap();
@@ -55,7 +55,7 @@ mod tests {
         assert_eq!(report.verified_object_offsets, report.xref_entry_count - 1);
         assert_eq!(report.link_annotation_count, 1);
         assert!(report.has_tounicode_cmap);
-        assert!(report.extracted_unicode_text.contains("클린룸"));
+        assert!(report.extracted_unicode_text.contains("러스트"));
         assert!(report.extracted_unicode_text.contains("내보내기"));
         assert!(report.extracted_unicode_text.contains("IWA Vector Engine"));
     }

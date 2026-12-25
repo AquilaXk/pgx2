@@ -1,17 +1,76 @@
 #![forbid(unsafe_code)]
 
-//! Clean-room pure-Rust IWA (`.pages`) archive document engine facade.
+//! Pure-Rust IWA (`.pages`) archive document engine facade.
+//!
+//! # Examples
+//!
+//! Build and serialize a `.pages` ZIP archive:
 //!
 //! ```
 //! use pgx2::prelude::*;
 //!
 //! let mut editor = DocumentBuilder::a4_korean()
 //!     .heading1("Architecture Summary")
-//!     .paragraph("Clean-room pure-Rust IWA (.pages) document engine.")
+//!     .paragraph("Pure-Rust IWA (.pages) document engine.")
 //!     .build_editor()
 //!     .expect("build editor");
 //! let bytes = editor.save_pages_bytes().expect("save .pages zip");
 //! assert!(bytes.starts_with(b"PK\x03\x04"));
+//! ```
+//!
+//! Render a page to PNG and export ISO 32000-1 PDF 1.7:
+//!
+//! ```
+//! use pgx2::prelude::*;
+//! use pgx2::RenderOptions;
+//!
+//! let mut editor = DocumentBuilder::a4_korean()
+//!     .heading1("Quarterly Brief")
+//!     .paragraph("Deterministic typography with 한글, English, and math.")
+//!     .build_editor()
+//!     .expect("build editor");
+//! let pngs = editor
+//!     .render_pages_png(&RenderOptions::default().with_dpi(72).with_procedural_fallback(true))
+//!     .expect("render png");
+//! assert_eq!(pngs.len(), 1);
+//! assert!(pngs[0].starts_with(b"\x89PNG\r\n\x1a\n"));
+//! let (pdf, stats, _) = editor.export_pdf_bytes(Some("Brief")).expect("export pdf");
+//! assert!(pdf.starts_with(b"%PDF-1.7\n"));
+//! assert_eq!(stats.page_count, 1);
+//! ```
+//!
+//! Evaluate table formulas and inspect equations:
+//!
+//! ```
+//! use pgx2::prelude::*;
+//!
+//! let mut editor = DocumentBuilder::a4_korean()
+//!     .heading1("Ledger")
+//!     .table(2, |t| {
+//!         t.name("Summary")
+//!             .header_row(&[("Item", CellAlign::Auto), ("Amount", CellAlign::Right)])
+//!             .row_cells(vec![TableCell::text("Core"), TableCell::number(400.0)])
+//!             .row_cells(vec![TableCell::text("WASM"), TableCell::number(600.0)])
+//!             .row_cells(vec![TableCell::text("Total"), TableCell::number(0.0)])
+//!             .formula(3, 1, "=SUM(B2:B3)");
+//!     })
+//!     .display_equation(r"E = mc^2", 14.0)
+//!     .build_editor()
+//!     .expect("build editor");
+//! let tbl = editor.inspect_tables(true).expect("inspect tables");
+//! assert_eq!(tbl.evaluated_formula_cells, 1);
+//! let eq = editor.inspect_equations().expect("inspect equations");
+//! assert_eq!(eq.equation_count, 1);
+//! ```
+//!
+//! Generate and round-trip the built-in rich synthetic sample document:
+//!
+//! ```
+//! use pgx2::{build_sample_pages_bytes, Editor};
+//!
+//! let bytes = build_sample_pages_bytes().expect("build sample bytes");
+//! let mut reopened = Editor::open_bytes(&bytes).expect("reopen sample");
+//! assert!(!reopened.session.snapshot().text.is_empty());
 //! ```
 
 mod builder;
@@ -395,6 +454,127 @@ impl LayoutInspectionReport {
     }
 }
 
+/// Builds a rich multi-feature synthetic `.pages` document in memory containing headings,
+/// multilingual paragraphs (English, Korean, emoji), a formula-backed table, a live-bound
+/// dual-axis vector chart, inline and display LaTeX equations, a footnote, callout, and lists.
+pub fn build_sample_editor() -> Result<Editor, Pgx2Diagnostic> {
+    let mut b = DocumentBuilder::a4_korean()
+        .margins_pt(54.0, 54.0, 56.0, 56.0)
+        .header_footer("pgx2 IWA (.pages) Sample Report", "Page {page} / {pages}")
+        .heading1("pgx2 Quarterly Architecture & Typesetting Sample")
+        .paragraph_with_footnote(
+            "This synthetic sample exercises pure-Rust IWA (.pages) archive serialization, multilingual typography (한글, English, and emoji), formula-backed tables, vector charts, and TeX/MathML equation typesetting",
+            "Generated deterministically by pgx2::build_sample_editor() with zero external dependencies.",
+            " across native CLI and WebAssembly runtimes.",
+            TextAlignment::Justified,
+        )
+        .callout(
+            "Deterministic Engine Guarantees",
+            "Zero external crates, #![forbid(unsafe_code)], schema-free Protocol Buffers v2 wire preservation, and 0-LSB Native-to-WASM pixel parity.",
+        )
+        .heading2("1. Financial Summary Table (Live Formula Recalculation)")
+        .table(3, |t| {
+            t.name("QuarterlyLedger")
+                .column_widths_pt(&[180.0, 140.0, 140.0])
+                .row_height_pt(22.0)
+                .header_row(&[
+                    ("Segment", CellAlign::Auto),
+                    ("Q1 Revenue", CellAlign::Right),
+                    ("Q2 Revenue", CellAlign::Right),
+                ])
+                .footer_rows(1)
+                .row_cells(vec![
+                    TableCell::text("Core Engine"),
+                    TableCell::number(1250.0),
+                    TableCell::number(1620.0),
+                ])
+                .row_cells(vec![
+                    TableCell::text("WASM Runtime"),
+                    TableCell::number(890.0),
+                    TableCell::number(1180.0),
+                ])
+                .row_cells(vec![
+                    TableCell::text("PDF & Interop"),
+                    TableCell::number(640.0),
+                    TableCell::number(910.0),
+                ])
+                .row_cells(vec![
+                    TableCell::text("Total"),
+                    TableCell::number(0.0),
+                    TableCell::number(0.0),
+                ])
+                .formula(4, 1, "=SUM(B2:B4)")
+                .formula(4, 2, "=SUM(C2:C4)")
+                .format(
+                    4,
+                    1,
+                    CellDataFormat::Currency {
+                        symbol: "$".to_string(),
+                        decimals: 0,
+                        thousands_sep: true,
+                        neg_style: pgx2_table::NegativeNumberStyle::RedParentheses,
+                    },
+                )
+                .format(
+                    4,
+                    2,
+                    CellDataFormat::Currency {
+                        symbol: "$".to_string(),
+                        decimals: 0,
+                        thousands_sep: true,
+                        neg_style: pgx2_table::NegativeNumberStyle::RedParentheses,
+                    },
+                );
+        })
+        .heading2("2. Bound Vector Chart & Mathematical Typesetting");
+
+    if let Some(s1) = ChartSeries::from_table_range("Q1", "'QuarterlyLedger'::B2:B4") {
+        if let Some(s2) = ChartSeries::from_table_range("Q2", "'QuarterlyLedger'::C2:C4") {
+            b = b.chart(
+                "Quarterly Segment Performance",
+                ChartKind::DualAxisCombo,
+                420.0,
+                220.0,
+                |c| {
+                    c.bind_categories("'QuarterlyLedger'::A2:A4")
+                        .primary_y_format("$", "", 0)
+                        .add_series(s1.with_data_labels(true))
+                        .add_series(s2.with_data_labels(true));
+                },
+            );
+        }
+    }
+
+    b.paragraph_with_inline_equation(
+        "The Gaussian integral identity ",
+        r"\int_{0}^{\infty} e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}",
+        " and the quadratic formula below are typeset using TeX Appendix G metrics.",
+        11.0,
+    )
+    .display_equation(r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}", 14.0)
+    .heading2("3. Multilingual & Structured Lists")
+    .paragraph("한글 조판(Kinsoku 줄바꿈), English kerning, and structured outline lists stay deterministic across platforms.")
+    .numbered_list(
+        1,
+        &[
+            "Parse & validate container bounds via SecurityBudget.",
+            "Paginate text, tables, charts, and equations in fixed-point Q26.6.",
+            "Rasterize 4x4 POPCNT subpixel RGBA8 frames or emit ISO 32000-1 PDF 1.7.",
+        ],
+    )
+    .bullet_list(&[
+        "Lossless IWA wire round-trip preservation",
+        "Cross-format export to PDF 1.7, DOCX, HTML5, and EPUB 3.3",
+    ])
+    .build_editor()
+}
+
+/// Builds and serializes the default rich synthetic `.pages` sample archive bytes.
+pub fn build_sample_pages_bytes() -> Result<Vec<u8>, Pgx2Diagnostic> {
+    let mut editor = build_sample_editor()?;
+    editor.flush_and_save_pages_bytes()
+}
+
 #[cfg(test)]
 mod tests {
     use super::prelude::*;
@@ -402,7 +582,7 @@ mod tests {
     #[test]
     fn ergonomic_dx_builder_multicolumn_floating_box_and_roundtrip() {
         let mut editor = DocumentBuilder::a4_korean()
-            .header_footer("pgx2 클린룸 문서 엔진", "{page} / {pages}")
+            .header_footer("pgx2 순수 Rust 문서 엔진", "{page} / {pages}")
             .heading1("1. DX 빌더 검증")
             .paragraph_justified("플루언트 빌더 API와 쿼리 옵티마이저 구간 병합을 테스트합니다.")
             .section_break_columns("2단 본문 섹션", SectionStartKind::ContinuousSamePage, 2, 18.0, true)
@@ -674,7 +854,7 @@ mod tests {
         assert!(batch[0].0.starts_with(b"\x89PNG\r\n\x1a\n"));
 
         let (pdf_bytes, pstats, pplan) = editor
-            .export_pdf_bytes(Some("Wave 7 Clean-Room PDF"))
+            .export_pdf_bytes(Some("Wave 7 Pure-Rust PDF"))
             .unwrap();
         assert!(pdf_bytes.starts_with(b"%PDF-1.7\n"));
         assert_eq!(pstats.page_count, 1);

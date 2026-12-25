@@ -1,4 +1,4 @@
-# Clean-room dependency and license policy for pgx2 (0 external crates).
+# Pure-Rust zero-dependency and license policy for pgx2 (0 external crates).
 [graph]
 all-features = false
 no-default-features = false

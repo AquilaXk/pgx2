@@ -1,6 +1,6 @@
 [package]
 name = "pgx2-interop"
-description = "Clean-room DOCX, HTML5, and Markdown import/export converters for pgx2"
+description = "Pure-Rust DOCX, HTML5, and Markdown import/export converters for pgx2"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

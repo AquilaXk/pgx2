@@ -230,7 +230,7 @@ fn suite_74_eleven_page_number_formats_section_restarts_and_smart_fields() {
         section_page_count: 8,
         section_name: "본문 섹션".to_string(),
         chapter_title: "제1장 서론".to_string(),
-        document_title: "클린룸 백서".to_string(),
+        document_title: "순수 Rust 백서".to_string(),
         iso_date: "2026-12-23".to_string(),
         ..SmartFieldContext::default()
     };
@@ -240,7 +240,7 @@ fn suite_74_eleven_page_number_formats_section_restarts_and_smart_fields() {
     );
     assert_eq!(
         expanded,
-        "클린룸 백서 | 본문 섹션 | 제1장 서론 | 1/8 (총 10)"
+        "순수 Rust 백서 | 본문 섹션 | 제1장 서론 | 1/8 (총 10)"
     );
 }
 

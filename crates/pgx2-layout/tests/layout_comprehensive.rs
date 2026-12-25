@@ -40,7 +40,7 @@ fn paginate_document_cached_reuses_memo_and_fast_relayout_matches_full() {
     let text = (0..30)
         .map(|i| {
             format!(
-                "Paragraph {} with repeatable clean-room layout content.",
+                "Paragraph {} with repeatable pure-Rust layout content.",
                 i + 1
             )
         })

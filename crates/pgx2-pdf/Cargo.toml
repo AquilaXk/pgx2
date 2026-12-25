@@ -1,6 +1,6 @@
 [package]
 name = "pgx2-pdf"
-description = "Clean-room PDF 1.7 vector and TrueType-subset exporter for pgx2 scenes"
+description = "Pure-Rust PDF 1.7 vector and TrueType-subset exporter for pgx2 scenes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -175,12 +175,12 @@ fn statistical_regression_variance_and_multi_criteria_aggregations() {
 #[test]
 fn text_search_replace_exact_rept_and_calendar_date_functions() {
     assert_eq!(
-        eval_single("=FIND(\"Room\", \"CleanRoom\")"),
-        CalcValue::Number(6.0)
+        eval_single("=FIND(\"Rust\", \"PureRust\")"),
+        CalcValue::Number(5.0)
     );
     assert_eq!(
-        eval_single("=SEARCH(\"room\", \"CleanRoom\")"),
-        CalcValue::Number(6.0)
+        eval_single("=SEARCH(\"rust\", \"PureRust\")"),
+        CalcValue::Number(5.0)
     );
     assert_eq!(
         eval_single("=REPLACE(\"abcdef\", 2, 3, \"XY\")"),
@@ -206,8 +206,8 @@ fn text_search_replace_exact_rept_and_calendar_date_functions() {
         CalcValue::Text("PGX2".to_string())
     );
     assert_eq!(
-        eval_single("=PROPER(\"clean room engine\")"),
-        CalcValue::Text("Clean Room Engine".to_string())
+        eval_single("=PROPER(\"pure rust engine\")"),
+        CalcValue::Text("Pure Rust Engine".to_string())
     );
     assert_eq!(
         eval_single("=DAY(EOMONTH(DATE(2024, 2, 10), 0))"),

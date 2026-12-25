@@ -321,11 +321,12 @@ test("3. Host office shell MessagePort RPC contract + host-fonts-v1 + 64 MiB gua
     // Genuine integrated host-fonts-v1 canonical wire schema ({ schemaVersion: 1, reason: 'shell_fonts', requestId, op, list, data })
     // plus backward-compatible fallback on the SAME Pgx2EmbedBridge MessagePort!
     const fontCand = [
+      path.join(repoDir, "assets/fonts/Carlito-Regular.ttf"),
       "/System/Library/Fonts/Supplemental/Arial.ttf",
       "/System/Library/Fonts/HelveticaNeue.ttc",
       "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     ].find((p) => fs.existsSync(p));
-    assert.ok(fontCand, "expected at least one system TTF/TTC font for host-fonts-v1 test");
+    assert.ok(fontCand, "expected bundled Carlito or system TTF/TTC font for host-fonts-v1 test");
     const fontBytes = fs.readFileSync(fontCand);
 
     const origOnMsg = hostPort.onmessage;
@@ -447,8 +448,9 @@ test("4. 100.000% 0-LSB Native CLI PNG == Browser WASM RGBA8 pixel parity", asyn
     fs.mkdirSync(emptyFontDir, { recursive: true });
     const nativePngPath = path.join(tmpDir, "native.png");
 
-    // Pick a deterministic single TTF if available so we test real TrueType outline parity too!
+    // Prefer bundled OFL Carlito font so native CLI and WASM share 100% identical TrueType outlines across all OSes.
     const ttfCand = [
+      path.join(repoDir, "assets/fonts/Carlito-Regular.ttf"),
       "/System/Library/Fonts/Supplemental/Arial.ttf",
       "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
       "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -532,5 +534,21 @@ test("5. CSP-safe dev-server (--check), WebGPU renderer fallback, & React/Vue/We
     assert.ok(!html.includes("https://"), "index.html must contain 0 external CDN URLs");
   } finally {
     await new Promise((resolve) => srv.close(resolve));
+  }
+});
+
+test("6. WASM createSample() produces rich multi-feature .pages archive and renders cleanly", async () => {
+  const mod = await loadPgx2Wasm();
+  const session = mod.createSample();
+  try {
+    assert.ok(session.pageCount() >= 1);
+    const frame = session.renderPageRgbaZeroCopy(0, 96);
+    assert.ok(frame.width > 500 && frame.height > 700);
+    const saved = session.exportPages();
+    assert.equal(mod.verifyBytes(saved), true);
+    const pdf = session.exportPdf();
+    assert.equal(Buffer.from(pdf.subarray(0, 5)).toString("ascii"), "%PDF-");
+  } finally {
+    session.free();
   }
 });

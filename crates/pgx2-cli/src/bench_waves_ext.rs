@@ -376,7 +376,7 @@ pub(crate) fn run_wave8_interop_wand_benchmarks() -> Result<(), String> {
     for i in 0..2048usize {
         let body = if i % 97 == 0 {
             format!(
-                "애플 Pages 클린룸 엔진 비파괴 IWA 라운드트립 및 IEEE BID128 고정밀 테이블 코퍼스 타깃 문서 {}.",
+                "IWA (.pages) 순수 Rust 엔진 비파괴 라운드트립 및 IEEE BID128 고정밀 테이블 코퍼스 타깃 문서 {}.",
                 i
             )
         } else {

@@ -1,6 +1,6 @@
 [package]
 name = "pgx2-raster"
-description = "Clean-room 4x4 POPCNT antialiasing CPU rasterizer and dirty-tile compositor"
+description = "Pure-Rust 4x4 POPCNT antialiasing CPU rasterizer and dirty-tile compositor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

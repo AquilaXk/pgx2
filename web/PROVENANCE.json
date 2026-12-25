@@ -3,7 +3,7 @@
   "package": "@aquilaxk/pgx2-wasm",
   "version": "1.0.0",
   "license": "MIT",
-  "commit": "c60c7d875281cde8edf41476866014712be97ef9",
+  "commit": "b723253f841e7a77a2fc8ccdcbb999293cd2b82b",
   "rustToolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "target": "wasm32-unknown-unknown",
   "rustflags": "--remap-path-prefix=$WORKSPACE=/pgx2",
@@ -11,8 +11,8 @@
   "artifacts": [
     {
       "path": "dist/pgx2_wasm.wasm",
-      "bytes": 3849451,
-      "sha256": "93d5e6693b114d41363c67b5b659d9d46d89b97ad74f2af66bd34c02f9e06424"
+      "bytes": 3874221,
+      "sha256": "b7866d35233e7e43994d7e54b170310eaf67afea2295d6523f2346b183b49f4a"
     },
     {
       "path": "src/index.js",
@@ -26,13 +26,13 @@
     },
     {
       "path": "src/pgx2-wasm.js",
-      "bytes": 12914,
-      "sha256": "089d9e58e23c82594ae88bcfb8320ba5347f65f6d1f8053cf6d680312ef5a449"
+      "bytes": 13523,
+      "sha256": "877d669863df3ae17cc24829753f441e5f9a3c0b47a9897180fb4e64fc941761"
     },
     {
       "path": "src/pgx2-wasm.d.ts",
-      "bytes": 2259,
-      "sha256": "fd24952b12fcf11121ef0551446d786d5a83f635e22cee970a39d530991e686b"
+      "bytes": 2331,
+      "sha256": "3b648c323e28f21ceca210686ddf14097ea7390a9ee29ad045c79acbb3c3b642"
     },
     {
       "path": "src/renderer.js",
@@ -106,8 +106,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 2214,
-      "sha256": "4a95b3a576c55fe208f7bda2201ee080f27d52b995d8107ca67dba4f0f762385"
+      "bytes": 2213,
+      "sha256": "11e4713dde284fd84c7fc0c514a23859e130dcd195f2b1238fd36f6e3bb1360e"
     },
     {
       "path": "studio.css",

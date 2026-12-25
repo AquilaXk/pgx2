@@ -161,6 +161,18 @@ pub extern "C" fn pgx2_create_blank(handle: u32) -> i32 {
     })
 }
 
+/// Creates a rich multi-feature synthetic sample `.pages` document in the given session.
+#[no_mangle]
+pub extern "C" fn pgx2_create_sample(handle: u32) -> i32 {
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.create_sample() {
+            Ok(pc) => pc as i32,
+            Err(_) => -2,
+        },
+        None => -1,
+    })
+}
+
 /// Returns the laid-out page count of the open document.
 #[no_mangle]
 pub extern "C" fn pgx2_page_count(handle: u32) -> i32 {

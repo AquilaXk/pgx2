@@ -192,11 +192,11 @@ fn workbook_text_and_date_functions_handle_unicode_and_calendar_math() {
     let s = wb.add_sheet("TextDate", 20, 2).unwrap();
     wb.set_formula(s, CellCoord::new(0, 0), "=LEN(\"한글ABC\")")
         .unwrap();
-    wb.set_formula(s, CellCoord::new(1, 0), "=LEFT(\"CleanRoom\", 5)")
+    wb.set_formula(s, CellCoord::new(1, 0), "=LEFT(\"PureRustX\", 5)")
         .unwrap();
-    wb.set_formula(s, CellCoord::new(2, 0), "=RIGHT(\"CleanRoom\", 4)")
+    wb.set_formula(s, CellCoord::new(2, 0), "=RIGHT(\"PureRustX\", 4)")
         .unwrap();
-    wb.set_formula(s, CellCoord::new(3, 0), "=MID(\"CleanRoom\", 3, 3)")
+    wb.set_formula(s, CellCoord::new(3, 0), "=MID(\"PureRustX\", 3, 3)")
         .unwrap();
     wb.set_formula(s, CellCoord::new(4, 0), "=UPPER(\"pgx2\")")
         .unwrap();
@@ -230,15 +230,15 @@ fn workbook_text_and_date_functions_handle_unicode_and_calendar_math() {
     );
     assert_eq!(
         wb.get_value(s, CellCoord::new(1, 0)),
-        CalcValue::Text("Clean".to_string())
+        CalcValue::Text("PureR".to_string())
     );
     assert_eq!(
         wb.get_value(s, CellCoord::new(2, 0)),
-        CalcValue::Text("Room".to_string())
+        CalcValue::Text("ustX".to_string())
     );
     assert_eq!(
         wb.get_value(s, CellCoord::new(3, 0)),
-        CalcValue::Text("ean".to_string())
+        CalcValue::Text("reR".to_string())
     );
     assert_eq!(
         wb.get_value(s, CellCoord::new(4, 0)),

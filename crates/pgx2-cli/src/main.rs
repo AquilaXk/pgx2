@@ -4,16 +4,18 @@
 
 mod bench_waves;
 mod bench_waves_ext;
-mod cleanroom;
 mod cmd_ops;
+mod cmd_parity;
+mod hygiene;
 
 use bench_waves::{run_interleaved_benchmarks, run_wave5_table_calc_benchmarks};
 use bench_waves_ext::{
     run_wave6_chart_equation_benchmarks, run_wave7_raster_pdf_benchmarks,
     run_wave8_interop_wand_benchmarks, run_wave9_and_wave10_benchmarks,
 };
-use cleanroom::verify_cleanroom;
 use cmd_ops::*;
+use cmd_parity::{run_bench_json, run_init_sample, run_render_diff, run_roundtrip, run_validate};
+use hygiene::verify_hygiene;
 use pgx2::IWPV2_DEFAULT_ITERATIONS;
 use std::env;
 use std::fs;
@@ -40,12 +42,12 @@ fn main() {
 
 fn run_cli(args: &[String]) -> Result<(), String> {
     match args.get(1).map(|s| s.as_str()) {
-        Some("verify-cleanroom") => {
+        Some("verify-hygiene") => {
             let root = Path::new(args.get(2).map(|s| s.as_str()).unwrap_or("."));
-            match verify_cleanroom(root) {
+            match verify_hygiene(root) {
                 Ok(rep) => {
                     println!(
-                        "CLEANROOM_OK: audited {} files ({} .rs files, {} prod LOC, {} test LOC, {} SHA-256 verified fixtures, {} workspace crates in Cargo.lock), 0 .proto schemas, 0 unsafe blocks, 0 prod unwrap, 0 comments, 0 external crates",
+                        "HYGIENE_OK: audited {} files ({} .rs files, {} prod LOC, {} test LOC, {} SHA-256 verified fixtures, {} workspace crates in Cargo.lock), 0 .proto schemas, 0 unsafe blocks, 0 prod unwrap, 0 comments, 0 external crates",
                         rep.files_audited,
                         rep.rust_files,
                         rep.prod_code_loc,
@@ -55,19 +57,85 @@ fn run_cli(args: &[String]) -> Result<(), String> {
                     );
                     Ok(())
                 }
-                Err(e) => Err(format!("CLEANROOM_VIOLATION: {}", e)),
+                Err(e) => Err(format!("HYGIENE_VIOLATION: {}", e)),
             }
         }
+        Some("init-sample") => {
+            let mut out_path = PathBuf::from("sample.pages");
+            let mut idx = 2usize;
+            while idx < args.len() {
+                match args[idx].as_str() {
+                    "-o" | "--output" => {
+                        if let Some(val) = args.get(idx + 1) {
+                            out_path = PathBuf::from(val);
+                        }
+                        idx += 2;
+                    }
+                    other => {
+                        out_path = PathBuf::from(other);
+                        idx += 1;
+                    }
+                }
+            }
+            run_init_sample(&out_path).map_err(|e| format!("INIT_SAMPLE_FAILED: {}", e))
+        }
+        Some("roundtrip") => {
+            let in_p = Path::new(req_arg(args, 2, "in.pages")?);
+            let out_p = Path::new(req_arg(args, 3, "out.pages")?);
+            run_roundtrip(in_p, out_p).map_err(|e| format!("ROUNDTRIP_FAILED: {}", e))
+        }
+        Some("validate") => {
+            let in_p = Path::new(req_arg(args, 2, "in.pages")?);
+            let mut strict = false;
+            let mut emit_json = false;
+            for arg in args.iter().skip(3) {
+                match arg.as_str() {
+                    "--strict" => strict = true,
+                    "--json" => emit_json = true,
+                    _ => {}
+                }
+            }
+            run_validate(in_p, strict, emit_json).map_err(|e| format!("VALIDATE_FAILED: {}", e))
+        }
+        Some("render-diff") => {
+            let a_p = Path::new(req_arg(args, 2, "a.png")?);
+            let b_p = Path::new(req_arg(args, 3, "b.png")?);
+            let mut threshold_opt: Option<f64> = None;
+            let mut diff_out: Option<PathBuf> = None;
+            let mut idx = 4usize;
+            while idx < args.len() {
+                match args[idx].as_str() {
+                    "--threshold" => {
+                        if let Some(val) = args.get(idx + 1) {
+                            threshold_opt = val.parse::<f64>().ok();
+                        }
+                        idx += 2;
+                    }
+                    "--diff-out" => {
+                        if let Some(val) = args.get(idx + 1) {
+                            diff_out = Some(PathBuf::from(val));
+                        }
+                        idx += 2;
+                    }
+                    _ => idx += 1,
+                }
+            }
+            run_render_diff(a_p, b_p, threshold_opt, diff_out.as_deref())
+        }
         Some("--help" | "-h" | "help") => {
-            println!("pgx2-cli v1.0.0 — Clean-Room Pure-Rust IWA (.pages) Engine");
+            println!("pgx2-cli v1.0.0 — Pure-Rust IWA (.pages) Document Engine");
             println!("Commands:");
+            println!("  init-sample [-o <out.pages>]               Generate a rich synthetic multi-feature .pages sample");
+            println!("  roundtrip <in.pages> <out.pages>           Losslessly re-serialize a .pages archive");
+            println!("  validate <in.pages> [--strict] [--json]    Validate archive structure, layout, tables, charts, and equations");
             println!("  inspect <in.pages>                         Inspect archive format & encryption metadata");
             println!("  render|render-png <in.pages> <out> [opts]  Rasterize page(s) to PNG (--dpi N --font-dir DIR --font FILE --parallel)");
+            println!("  render-diff <a.png> <b.png> [opts]         Pixel diff JSON + optional diff PNG (--threshold PCT --diff-out OUT)");
             println!("  pdf|export-pdf <in.pages> <out.pdf>        Export ISO 32000-1 PDF 1.7 (--title STR --inspect)");
             println!("  diff <a.pages> [b.pages] [--dpi N]         Visual parity vs embedded preview.jpg or semantic diff of two .pages files");
             println!("  explain-query <dir> <query> [opts]         Cost-based query plan EXPLAIN & execution (--goal latency|memory|balanced --top-k N --conjunctive)");
-            println!("  verify-cleanroom [dir]                     Strict Cargo.lock, #![forbid(unsafe_code)], LOC, and SHA-256 manifest audit");
-            println!("  bench                                      Run interleaved micro-benchmarks across all subsystems");
+            println!("  verify-hygiene [dir]                       Strict Cargo.lock, #![forbid(unsafe_code)], LOC, and SHA-256 manifest audit");
+            println!("  bench [--json] [--iterations N]            Run subsystem micro-benchmarks or emit JSON summary");
             println!("  fuzz-corpus <seed.pages> [iters]           Run deterministic fail-closed mutation fuzzer");
             println!("  audit-host-readiness                       Run selective host-integration readiness audit");
             Ok(())
@@ -277,13 +345,40 @@ fn run_cli(args: &[String]) -> Result<(), String> {
             run_export_09(in_p, out_p).map_err(|e| format!("EXPORT_09_FAILED: {}", e))
         }
         Some("bench") => {
-            run_interleaved_benchmarks()?;
-            run_wave5_table_calc_benchmarks()?;
-            run_wave6_chart_equation_benchmarks()?;
-            run_wave7_raster_pdf_benchmarks()?;
-            run_wave8_interop_wand_benchmarks()?;
-            run_wave9_and_wave10_benchmarks()?;
-            Ok(())
+            let mut emit_json = false;
+            let mut iterations = 5usize;
+            let mut in_opt: Option<PathBuf> = None;
+            let mut idx = 2usize;
+            while idx < args.len() {
+                match args[idx].as_str() {
+                    "--json" => {
+                        emit_json = true;
+                        idx += 1;
+                    }
+                    "--iterations" => {
+                        if let Some(val) = args.get(idx + 1) {
+                            iterations = val.parse::<usize>().unwrap_or(5);
+                        }
+                        idx += 2;
+                    }
+                    other => {
+                        in_opt = Some(PathBuf::from(other));
+                        idx += 1;
+                    }
+                }
+            }
+            if emit_json {
+                run_bench_json(in_opt.as_deref(), iterations)
+                    .map_err(|e| format!("BENCH_JSON_FAILED: {}", e))
+            } else {
+                run_interleaved_benchmarks()?;
+                run_wave5_table_calc_benchmarks()?;
+                run_wave6_chart_equation_benchmarks()?;
+                run_wave7_raster_pdf_benchmarks()?;
+                run_wave8_interop_wand_benchmarks()?;
+                run_wave9_and_wave10_benchmarks()?;
+                Ok(())
+            }
         }
         Some("emit-c-header") => {
             let hdr = pgx2_ffi::emit_c11_header();
@@ -475,7 +570,7 @@ fn run_cli(args: &[String]) -> Result<(), String> {
                 .map_err(|e| format!("SHOWCASE_FAILED: {}", e))
         }
         _ => {
-            eprintln!("Usage: pgx2-cli <verify-cleanroom <dir> | roadmap | inspect <in.pages> | inspect-font <font.ttf|.otf|.ttc> [face_idx] | inspect-image <img_or_doc.pages> [--decode] | inspect-drawables <in.pages> [out.svg] | inspect-layout <in.pages> [--spread <out.svg>] | inspect-table <in.pages> [--eval] [--svg <out.svg>] | shape-text <font> <text> [pt] [out.svg] | encrypt <in.pages> <out.pages> <password> [hint] [iters] | decrypt <in.pages> <out.pages> <password> | migrate-09 <in_09.pages> <out_iwa.pages> | export-09 <in_iwa.pages> <out_09.pages> | render-png <in.pages> <out_dir_or_png> [--dpi 72|96|144|300] [--parallel] | export-pdf <in.pages> <out.pdf> [--title <str>] [--inspect] | bench | render-sample <in.pages> <out_dir> [dpi] | render-showcase <out.pages> <canvas.svg> <p1.svg> <p2.svg>>");
+            eprintln!("Usage: pgx2-cli <verify-hygiene <dir> | init-sample [-o <out.pages>] | roundtrip <in.pages> <out.pages> | validate <in.pages> [--strict] [--json] | render-diff <a.png> <b.png> [--threshold <pct>] [--diff-out <out.png>] | roadmap | inspect <in.pages> | render-png <in.pages> <out_dir_or_png> [--dpi 72|96|144|300] [--parallel] | export-pdf <in.pages> <out.pdf> [--title <str>] [--inspect] | bench [--json] [--iterations N]>");
             Err("EXIT:2".to_string())
         }
     }

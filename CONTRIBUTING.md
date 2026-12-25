@@ -1,6 +1,6 @@
 # Contributing to `pgx2`
 
-Thank you for your interest in contributing to `pgx2`. This repository is built under strict clean-room, zero-dependency, and memory-safety engineering invariants.
+Thank you for your interest in contributing to `pgx2`. This repository is built under strict spec-compliant, zero-dependency, and memory-safety engineering invariants.
 
 ## Core Invariants
 
@@ -9,8 +9,8 @@ Every pull request must preserve all of the following gates:
 1. **Zero External Dependencies (`Zero-3P`)**: `0` external crates in `Cargo.toml` and `Cargo.lock` (Rust `std` only across all 27 workspace crates) and `0` third-party runtime dependencies in `web/package.json`.
 2. **Memory Safety**: `#![forbid(unsafe_code)]` across all crates (with `#![cfg_attr(not(target_arch = "wasm32"), forbid(unsafe_code))]` on `pgx2-wasm` and `0` `unsafe` blocks or `unsafe fn`s anywhere in the workspace).
 3. **Fail-Closed Error Handling**: `0` production `.unwrap()`, `.expect()`, `todo!()`, or `unimplemented!()` calls; `0` public functions returning `Result<_, String>`.
-4. **Clean-Room Specification Boundary**: Never copy third-party source code or vendored `.proto` schemas. Author implementations strictly from `specs/` and public format standards.
-5. **Comment Hygiene**: Use `//!` and `///` rustdoc comments for documentation in `.rs` files; do not add non-doc comments that fail `pgx2-cli verify-cleanroom .`.
+4. **Specification Boundary**: Never copy third-party source code or vendored `.proto` schemas. Author implementations strictly from `specs/` and public format standards.
+5. **Comment Hygiene**: Use `//!` and `///` rustdoc comments for documentation in `.rs` files; do not add non-doc comments that fail `pgx2-cli verify-hygiene .`.
 
 ## Local Verification Commands
 
@@ -23,9 +23,9 @@ CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --locked -- -D warning
 CARGO_BUILD_JOBS=2 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 CARGO_BUILD_JOBS=2 cargo test --workspace --locked
 
-# Clean-room structural audit and host readiness audit
+# Repository hygiene audit and host readiness audit
 cargo build --release -p pgx2-cli --locked
-./target/release/pgx2-cli verify-cleanroom .
+./target/release/pgx2-cli verify-hygiene .
 ./target/release/pgx2-cli audit-host-readiness
 
 # Browser WASM provenance, E2E suite, dev server self-check, and tarball check

@@ -861,7 +861,118 @@ impl FontRegistry {
                 }
             }
         }
+        reg.load_bundled_fallback_fonts(budget);
         reg
+    }
+
+    fn load_bundled_fallback_fonts(&mut self, budget: &SecurityBudget) {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Ok(cwd) = std::env::current_dir() {
+            let d = cwd.join("assets").join("fonts");
+            if d.is_dir() {
+                dirs.push(d);
+            }
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            let mut cur = exe.parent();
+            for _ in 0..5 {
+                if let Some(p) = cur {
+                    let cand = p.join("assets").join("fonts");
+                    if cand.is_dir() && !dirs.contains(&cand) {
+                        dirs.push(cand);
+                    }
+                    cur = p.parent();
+                } else {
+                    break;
+                }
+            }
+        }
+        let manifest_cand = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("assets")
+            .join("fonts");
+        if manifest_cand.is_dir() && !dirs.contains(&manifest_cand) {
+            dirs.push(manifest_cand);
+        }
+        let before = self.faces.len();
+        for dir in dirs {
+            if self.load_font_dir(&dir, budget) > 0 {
+                break;
+            }
+        }
+        if self.faces.len() > before {
+            let mut reg_id = None;
+            let mut bold_id = None;
+            let mut italic_id = None;
+            let mut bold_italic_id = None;
+            for id in before..self.faces.len() {
+                let f = &self.faces[id];
+                match (f.is_bold(), f.is_italic()) {
+                    (false, false) => {
+                        if reg_id.is_none() {
+                            reg_id = Some(id);
+                        }
+                    }
+                    (true, false) => {
+                        if bold_id.is_none() {
+                            bold_id = Some(id);
+                        }
+                    }
+                    (false, true) => {
+                        if italic_id.is_none() {
+                            italic_id = Some(id);
+                        }
+                    }
+                    (true, true) => {
+                        if bold_italic_id.is_none() {
+                            bold_italic_id = Some(id);
+                        }
+                    }
+                }
+            }
+            if let Some(id) = reg_id {
+                for alias in [
+                    "helveticaneue",
+                    "helvetica",
+                    "arial",
+                    "calibri",
+                    "sansserif",
+                ] {
+                    self.alias_to_face.entry(alias.to_string()).or_insert(id);
+                }
+            }
+            if let Some(id) = bold_id {
+                for alias in [
+                    "helveticaneuebold",
+                    "helveticabold",
+                    "arialbold",
+                    "calibribold",
+                ] {
+                    self.alias_to_face.entry(alias.to_string()).or_insert(id);
+                }
+            }
+            if let Some(id) = italic_id {
+                for alias in [
+                    "helveticaneueitalic",
+                    "helveticaitalic",
+                    "arialitalic",
+                    "calibriitalic",
+                ] {
+                    self.alias_to_face.entry(alias.to_string()).or_insert(id);
+                }
+            }
+            if let Some(id) = bold_italic_id {
+                for alias in [
+                    "helveticaneuebolditalic",
+                    "helveticabolditalic",
+                    "arialbolditalic",
+                    "calibribolditalic",
+                ] {
+                    self.alias_to_face.entry(alias.to_string()).or_insert(id);
+                }
+            }
+        }
     }
 
     pub fn register_face(&mut self, face: FontFace) -> usize {

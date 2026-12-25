@@ -45,7 +45,7 @@ fn raw_snappy_handles_empty_short_incompressible_rle_and_long_backrefs() {
         .map(|i| (i.wrapping_mul(2654435761) >> 24) as u8)
         .collect();
     let long_match = [
-        b"IWA (.pages) clean-room snappy match ".repeat(40),
+        b"IWA (.pages) pure-Rust snappy match ".repeat(40),
         vec![0x7E; 128],
     ]
     .concat();

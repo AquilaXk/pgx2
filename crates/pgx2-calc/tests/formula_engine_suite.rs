@@ -138,7 +138,7 @@ fn unicode_korean_text_date_and_financial_functions_suite() {
     wb.set_value(
         s,
         CellCoord::new(0, 0),
-        CalcValue::Text("클린룸 Pages 엔진 2026".to_string()),
+        CalcValue::Text("순수러 Pages 엔진 2026".to_string()),
     );
     wb.set_formula(s, CellCoord::new(0, 1), "=LEN(A1)").unwrap();
     wb.set_formula(s, CellCoord::new(1, 1), "=LEFT(A1, 3)")
@@ -196,7 +196,7 @@ fn unicode_korean_text_date_and_financial_functions_suite() {
     assert_num_near(wb.get_value(s, CellCoord::new(0, 1)), 17.0, 1e-9, "LEN");
     assert_eq!(
         wb.get_value(s, CellCoord::new(1, 1)),
-        CalcValue::Text("클린룸".to_string())
+        CalcValue::Text("순수러".to_string())
     );
     assert_eq!(
         wb.get_value(s, CellCoord::new(2, 1)),
@@ -208,7 +208,7 @@ fn unicode_korean_text_date_and_financial_functions_suite() {
     );
     assert_eq!(
         wb.get_value(s, CellCoord::new(4, 1)),
-        CalcValue::Text("클린룸 Pages 엔진 v1.0".to_string())
+        CalcValue::Text("순수러 Pages 엔진 v1.0".to_string())
     );
     assert_eq!(
         wb.get_value(s, CellCoord::new(5, 1)),

@@ -1,0 +1,70 @@
+name: Bug Report
+description: Report a reproducible bug in pgx2 (parser, layout, rasterizer, PDF/DOCX/HTML/EPUB export, CLI, or WASM SDK).
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component / Crate
+      description: Which subsystem or crate is affected?
+      options:
+        - Container / Snappy / Wire (pgx2-container, pgx2-snappy, pgx2-wire)
+        - Crypto / Legacy '09 (pgx2-crypto, pgx2-legacy09)
+        - Document Model / Edit (pgx2-model, pgx2-edit)
+        - Font / Shaping (pgx2-font, pgx2-shaping)
+        - Image / Drawables (pgx2-image, pgx2-drawable)
+        - Tables / Calc / Charts / Equations (pgx2-table, pgx2-calc, pgx2-chart, pgx2-equation)
+        - Layout / Pagination (pgx2-layout)
+        - Rasterizer / PDF Export (pgx2-raster, pgx2-pdf)
+        - Interop (DOCX / HTML5 / EPUB 3.3)
+        - Query / Search (pgx2-query)
+        - CLI (pgx2-cli)
+        - FFI / WASM / npm SDK (@aquilaxk/pgx2-wasm)
+    validations:
+      required: true
+
+  - type: input
+    id: version_env
+    attributes:
+      label: pgx2 Version, OS & Runtime
+      description: OS/architecture, Rust toolchain version, or Node.js / browser runtime version.
+      placeholder: "pgx2 1.0.0 / Ubuntu 24.04 x86_64 / Rust 1.88 (or Node 24 / Chrome WASM)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal Reproduction Steps
+      description: Provide the exact CLI command, Rust snippet, or JS/WASM call that reproduces the bug.
+      placeholder: |
+        ```bash
+        pgx2-cli init-sample -o sample.pages
+        pgx2-cli render-png sample.pages out.png --dpi 96
+        ```
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: Describe what you expected to happen and what actually happened (include exit code or diagnostic code).
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error Output / Visual Diff JSON (Optional)
+      description: Paste output from `pgx2-cli inspect`, `pgx2-cli validate`, or `pgx2-cli render-diff`.
+      render: shell
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Verification
+      options:
+        - label: I verified this reproduces on the latest commit on `main` or latest release.
+          required: true

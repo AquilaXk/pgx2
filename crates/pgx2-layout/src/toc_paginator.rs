@@ -565,7 +565,7 @@ mod tests {
                 toc_id: ObjectId(990),
                 entry_index: i,
                 heading_level: if i % 3 == 0 { 1 } else { 2 },
-                display_title: format!("제{}절 클린룸 조판 엔진 설계", i + 1),
+                display_title: format!("제{}절 순수 Rust 조판 엔진 설계", i + 1),
                 anchor_id: format!("pgx2-h-b{}", i),
                 target_page_index: i / 2 + 2,
                 formatted_page_label: (i / 2 + 3).to_string(),

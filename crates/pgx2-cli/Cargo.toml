@@ -1,6 +1,6 @@
 [package]
 name = "pgx2-cli"
-description = "Command-line inspector, renderer, converter, and clean-room auditor for pgx2"
+description = "Command-line inspector, renderer, converter, and hygiene auditor for pgx2"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

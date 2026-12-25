@@ -146,7 +146,7 @@ fn suite_148_wave9_ffi_cancel_token_crypto_error_and_c11_header_contract() {
     assert_eq!(arena.release_handle(enc_h), Pgx2StatusCode::Ok);
 
     let hdr = emit_c11_header();
-    assert!(hdr.contains("#ifndef PGX2_CLEANROOM_FFI_H"));
+    assert!(hdr.contains("#ifndef PGX2_FFI_H"));
     assert!(hdr.contains(&format!("0x{:08X}U", PGX2_ABI_VERSION_HEX)));
     assert!(hdr.contains("pgx2_doc_open_bytes"));
     assert!(hdr.contains("pgx2_handle_release"));

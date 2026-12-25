@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="pgx2 logo">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#c2410c"/>
+      <stop offset="52%" stop-color="#ea580c"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="100%" stop-color="#fff7ed" stop-opacity="0.93"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fed7aa"/>
+      <stop offset="100%" stop-color="#fb923c"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bg)"/>
+  <rect x="6.75" y="6.75" width="114.5" height="114.5" rx="27.25" fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>
+
+  <path d="M28 28 C28 24.686 30.686 22 34 22 L66 22 L84 40 L84 96 C84 99.314 81.314 102 78 102 L34 102 C30.686 102 28 99.314 28 96 Z" fill="url(#paper)"/>
+  <path d="M66 22 L84 40 L70 40 C67.791 40 66 38.209 66 36 Z" fill="url(#fold)"/>
+
+  <rect x="38" y="42" width="22" height="5" rx="2.5" fill="#c2410c" fill-opacity="0.9"/>
+  <rect x="38" y="53" width="34" height="4.5" rx="2.25" fill="#ea580c" fill-opacity="0.48"/>
+  <rect x="38" y="63" width="27" height="4.5" rx="2.25" fill="#ea580c" fill-opacity="0.34"/>
+
+  <rect x="48" y="72" width="60" height="34" rx="11" fill="#0f172a"/>
+  <rect x="48.75" y="72.75" width="58.5" height="32.5" rx="10.25" fill="none" stroke="#fb923c" stroke-opacity="0.7" stroke-width="1.5"/>
+  <text x="78" y="95.5" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-weight="800" font-size="19" letter-spacing="-0.5" fill="#f8fafc">pgx2</text>
+</svg>

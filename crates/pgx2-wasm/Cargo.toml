@@ -1,6 +1,6 @@
 [package]
 name = "pgx2-wasm"
-description = "Clean-room WebAssembly cdylib C-ABI and PGXW incremental Canvas2D runtime for pgx2"
+description = "Pure-Rust WebAssembly cdylib C-ABI and PGXW incremental Canvas2D runtime for pgx2"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

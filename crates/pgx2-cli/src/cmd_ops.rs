@@ -2,7 +2,7 @@
 
 //! CLI subcommand implementations for inspect, render, export, migrate, diff, and query.
 
-use crate::cleanroom::{collect_files, resolve_korean_fonts};
+use crate::hygiene::{collect_files, resolve_korean_fonts};
 use pgx2::pgx2_container::read_zip_entries;
 use pgx2::prelude::*;
 use pgx2::{
@@ -763,7 +763,7 @@ pub(crate) fn run_export_09(in_path: &Path, out_path: &Path) -> Result<(), Strin
 pub(crate) fn print_roadmap() {
     let manifest = EngineCapabilityManifest::current();
     println!(
-        "PGX2 Production Clean-Room Engine v{} (ABI 0x{:08X}, active_wave={}/{})",
+        "PGX2 Production Pure-Rust Engine v{} (ABI 0x{:08X}, active_wave={}/{})",
         manifest.engine_version,
         manifest.abi_version_hex,
         manifest.active_wave,
@@ -864,11 +864,11 @@ pub(crate) fn run_render_showcase(
     let editor = DocumentBuilder::a4_korean()
         .margins_pt(54.0, 54.0, 56.0, 56.0)
         .header_footer(
-            "PGX2 v0.7 Clean-Room IWA (.pages) Engine (Wave 3: Pure-Rust Image Codecs & TSDrawables)",
+            "PGX2 Pure-Rust IWA (.pages) Engine (Image Codecs & TSDrawables)",
             "Page {page} of {pages}",
         )
         .system_korean_fonts(&reg_ttc, &bld_ttc)
-        .heading1("1. 클린룸 애플 Pages 엔진(pgx2 v0.7) 이미지 코덱·TSDrawables·비사각형 윤곽선 둘러싸기 통합 보고서")
+        .heading1("1. 순수 Rust IWA (.pages) 엔진(pgx2) 이미지 코덱·TSDrawables·비사각형 윤곽선 둘러싸기 통합 보고서")
         .paragraph_with_footnote(
             "본 문서는 외부 크레이트 의존성과 .proto 덤프 없이 순수 안전 Rust 17개 크레이트로 확장된 pgx2 v0.7(Wave 3) 엔진이 PNG/JPEG/TIFF/GIF/BMP 래스터 코덱과 24종 TSDrawables 벡터 도형 및 비사각형 윤곽선·알파 실루엣 줄바꿈을 96 PPI 픽셀 그리드에 직접 렌더링한 결과물입니다",
             "Wave 3에서 pgx2-image(5대 래스터 코덱 + EXIF 정규화 + 64비트 AlphaMaskBitGrid)와 pgx2-drawable(24종 프리셋 + Citardauq 베지어 AABB + ContourWrapBitGrid + 맨해튼 커넥터)이 통합되었습니다.",
@@ -911,7 +911,7 @@ pub(crate) fn run_render_showcase(
         .rich_paragraph(vec![
             Span::bold("전 세대 포맷 및 미디어 호환성: "),
             Span::plain("구형 Pages '09 번들과 암호화 .iwpv2 아카이브, Base64 Data-URI 래스터 및 벡터 클리핑 SVG 렌더링을 "),
-            Span::link("클린룸 적합성 스위트 68종", "https://github.com/AquilaXk/pgx2"),
+            Span::link("적합성 테스트 스위트", "https://github.com/AquilaXk/pgx2"),
             Span::plain("에서 전수 검증합니다."),
         ])
         .section_break_columns(

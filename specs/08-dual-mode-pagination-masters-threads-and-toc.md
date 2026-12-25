@@ -1,6 +1,6 @@
 # Spec 08: Dual-Mode WP/PageLayout Pagination, Section Masters, Linked Frames & TOC (`Wave 4` / `v0.8.0`)
 
-## 1. Scope & Clean-Room Invariants
+## 1. Scope & Engineering Invariants
 - **Wave 4 Target**: `pgx2 v0.8.0` (`abi_version_hex = 0x0008_0000`, `active_wave = 4`), advancing cumulative pure-Rust workspace volume from `59,756` LOC (`Wave 3`) toward `~80,000+` LOC with zero external crates (`Zero-3P`), `#![forbid(unsafe_code)]`, zero `.proto` files, and zero comments in `.rs` files.
 - **Architectural Problem**: Modern IWA archives (`TP.DocumentArchive` `10000`) operate in two distinct layout regimes controlled by field `#38` (`has_body: bool`):
   1. **Word-Processing Mode (`has_body = true`)**: Primary `TSWP.StorageArchive` (`2001`) flows continuously across multi-column `TP.SectionArchive` (`10011`) pages while anchoring inline/floating `TSD` drawables, linked `TSWP.ShapeInfoArchive` (`2011`) text threads, automatic `TSWP.TOCInfoArchive` tables of contents, and page-bottom footnotes / section-end or document-end endnotes.

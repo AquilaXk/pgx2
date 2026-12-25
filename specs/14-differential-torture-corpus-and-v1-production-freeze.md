@@ -1,7 +1,7 @@
 # Spec 14: Differential Torture Corpus, Fail-Closed Mutation Fuzzer & `v1.0.0` Production Freeze
 
 ## 1. Scope & `v1.0.0` Acceptance Bar
-Wave 10 freezes the clean-room IWA (`.pages`) archive engine at `v1.0.0` (ABI `0x0100_0000`, 27 workspace crates) by pairing the permissive upstream corpus `.pages` sample fixtures with `pgx2-corpus`, a deterministic structure-aware adversarial mutation fuzzer, differential roundtrip invariant verifier, and host office shell selective-layer integration auditor.
+Wave 10 freezes the pure-Rust IWA (`.pages`) archive engine at `v1.0.0` (ABI `0x0100_0000`, 27 workspace crates) by pairing the permissive upstream corpus `.pages` sample fixtures with `pgx2-corpus`, a deterministic structure-aware adversarial mutation fuzzer, differential roundtrip invariant verifier, and host office shell selective-layer integration auditor.
 
 ## 2. Deterministic Structure-Aware Mutation Operators (`pgx2-corpus`)
 Seeded by a deterministic `SplitMix64` PRNG, `MutationCampaign` exercises twelve adversarial fault classes across Snappy, Protobuf wire, ZIP container, `.iwpv2` HMAC-SHA1/AES-128-CBC envelopes, IEEE 754-2008 `BID128` cells, and XML/HTML5 parsers:

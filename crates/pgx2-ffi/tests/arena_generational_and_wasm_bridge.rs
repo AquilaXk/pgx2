@@ -71,7 +71,7 @@ fn generational_handle_arena_enforces_aba_safety_capacity_and_kind_checks() {
 fn c11_header_contains_frozen_abi_version_and_required_symbols() {
     let hdr = emit_c11_header();
     assert_eq!(PGX2_ABI_VERSION_HEX, 0x0100_0000);
-    assert!(hdr.contains("#ifndef PGX2_CLEANROOM_FFI_H"));
+    assert!(hdr.contains("#ifndef PGX2_FFI_H"));
     assert!(hdr.contains("0x01000000"));
     assert!(hdr.contains("Pgx2Handle") || hdr.contains("pgx2_handle") || hdr.contains("uint64_t"));
 }

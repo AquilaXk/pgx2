@@ -28,7 +28,7 @@ impl Default for PdfExportConfig {
     fn default() -> Self {
         Self {
             title: "Pages Document".to_string(),
-            author: "pgx2 Clean-Room Engine".to_string(),
+            author: "pgx2 Pure-Rust Engine".to_string(),
             subject: "ISO 32000-1 PDF 1.7 Export".to_string(),
             compress_streams: true,
             include_outlines: true,
@@ -461,7 +461,7 @@ pub fn export_scene_to_pdf17(
             (
                 "Creator".to_string(),
                 PdfValue::LiteralStr(format!(
-                    "pgx2 Clean-Room IWA (.pages) Engine v{}",
+                    "pgx2 Pure-Rust IWA (.pages) Engine v{}",
                     env!("CARGO_PKG_VERSION")
                 )),
             ),

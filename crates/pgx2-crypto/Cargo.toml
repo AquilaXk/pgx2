@@ -1,6 +1,6 @@
 [package]
 name = "pgx2-crypto"
-description = "Clean-room AES-CBC, PBKDF2-HMAC, and Apple IWPV2 encryption/decryption engine"
+description = "Pure-Rust AES-CBC, PBKDF2-HMAC, and IWPV2 encryption/decryption engine"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

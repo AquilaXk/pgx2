@@ -1,6 +1,6 @@
 [package]
 name = "pgx2-font"
-description = "Clean-room TrueType/OpenType/TTC parser, outline extractor, and font registry"
+description = "Pure-Rust TrueType/OpenType/TTC parser, outline extractor, and font registry"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

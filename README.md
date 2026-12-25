@@ -1,7 +1,11 @@
+<p align="center">
+  <img src="assets/pgx2-logo.svg" width="80" alt="pgx2">
+</p>
+
 <h1 align="center">pgx2</h1>
 
 <p align="center">
-  Zero-dependency, pure-Rust clean-room IWA (<code>.pages</code>) document engine with a WebAssembly browser SDK.
+  Zero-dependency, pure-Rust IWA (<code>.pages</code>) document engine with a WebAssembly browser SDK.
 </p>
 
 <p align="center">
@@ -15,10 +19,11 @@
 
 <p align="center">
   <a href="#quick-start"><b>Quick start</b></a> ·
-  <a href="#npm--webassembly-sdk"><b>npm SDK</b></a> ·
+  <a href="#api--cli"><b>API &amp; CLI</b></a> ·
+  <a href="#benchmarks--visual-parity"><b>Benchmarks</b></a> ·
   <a href="#architecture"><b>Architecture</b></a> ·
-  <a href="#development"><b>Development</b></a> ·
-  English | <a href="README.ko.md">한국어</a>
+  <a href="#documentation"><b>Docs</b></a> ·
+  <b>English</b> | <a href="README.ko.md">한국어</a>
 </p>
 
 `pgx2` (`v1.0.0`, ABI `0x0100_0000`) is a **27-crate**, 100% pure-Rust headless IWA (`.pages` / `.template`) document engine paired with a `wasm32-unknown-unknown` browser SDK (`@aquilaxk/pgx2-wasm`). Every crate compiles against Rust `std` alone with zero external dependencies and zero `unsafe` blocks.
@@ -28,10 +33,23 @@
 - **Zero external dependencies (`Zero-3P`).** `0` third-party crates in `Cargo.toml` and `Cargo.lock` across all 27 workspace crates (MSRV `1.88`) and `0` third-party runtime npm dependencies in `@aquilaxk/pgx2-wasm`.
 - **Memory and thread safety.** `0` `unsafe` blocks and `0` `unsafe fn` across all 27 crates (`#![forbid(unsafe_code)]` across 26 pure-Rust crates and safe `Mutex`-staged `wasm_abi.rs` with `#![cfg_attr(not(target_arch = "wasm32"), forbid(unsafe_code))]`), `0` `Rc`/`RefCell`, `0` production `.unwrap()`/`.expect()`/`todo!()`, and `27/27` `#[non_exhaustive]` `std::error::Error` types.
 - **Schema-free wire preservation.** Zero `.proto` codegen. Protocol Buffers v2 wire preservation (`ComponentSlot::Clean`, `ArchiveObject::untouched_frame`, `RawField::original_wire_bytes`) keeps unknown and future IWA archive fields intact on round-trip save.
-- **Headless layout, typography, and export.** TrueType/TTC/OpenType font loading (including `fvar`/`avar`/`gvar`/`hvar` variable fonts, `GSUB`/`GPOS`/BiDi shaping, and `COLR`/`CPAL`/`sbix` color emoji), dual-mode word-processing and page-layout pagination, `64x64` tile 4x4 POPCNT subpixel rasterizer, PDF 1.7 with `/FontFile2` subsetting, plus OOXML `.docx`, HTML5/MathML, and EPUB 3.3 interop.
-- **WebAssembly SDK and host embed contract.** `@aquilaxk/pgx2-wasm` ships a `wasm32-unknown-unknown` `cdylib` (`33` function exports, `0` imports, `64 MiB` cap) with zero-copy Canvas2D, `WebGpuPageRenderer` (WGSL with Canvas2D fallback), `PGXW` binary command stream, React/Vue 3/Web Component adapters, `19/19` host shell `MessagePort` RPCs, and `host-fonts-v1`.
+- **Headless layout, typography, and export.** TrueType/TTC/OpenType font loading (including `fvar`/`avar`/`gvar`/`hvar` variable fonts, `GSUB`/`GPOS`/BiDi shaping, `COLR`/`CPAL`/`sbix` color emoji, and bundled SIL OFL `Carlito` reference fonts), dual-mode word-processing and page-layout pagination, `64x64` tile 4x4 POPCNT subpixel rasterizer, deterministic PDF 1.7 with `/FontFile2` subsetting, plus OOXML `.docx`, HTML5/MathML, and EPUB 3.3 interop.
+- **WebAssembly SDK and host embed contract.** `@aquilaxk/pgx2-wasm` ships a `wasm32-unknown-unknown` `cdylib` (`34` function exports including `pgx2_create_sample`, `0` imports, `64 MiB` cap) with zero-copy Canvas2D, `WebGpuPageRenderer` (WGSL with Canvas2D fallback), `PGXW` binary command stream, React/Vue 3/Web Component adapters, `19/19` host shell `MessagePort` RPCs, and `host-fonts-v1`.
 - **Fails closed on untrusted input.** `SecurityBudget` enforces strict caps on ZIP entry count, compression inflation ratio, Snappy decompressed size, wire nesting depth, image dimensions, and transfer payloads. `.iwpv2` decryption uses PBKDF2-HMAC-SHA1, AES-128-CBC, and constant-time HMAC-SHA1 verification.
 - **Verified pixel parity and hot-path speed.** `100.000%` `0-LSB` pixel parity between native CLI PNG and browser WASM RGBA8, `0.7805` mean whole-page SSIM8 across the 20-fixture reference preview corpus, and bit-level speedups up to `10,402x` on lazy JPEG header probing and `2,639x` on 4x4 POPCNT subpixel rasterization.
+
+## Supported Formats & Outputs
+
+| Format / Output | Read | Write | Render | Notes / Standards |
+| :--- | :---: | :---: | :---: | :--- |
+| **IWA Archives** (`.pages`, `.template`) | Yes | Yes | Yes | Single-file ZIP & directory bundles; lossless Protocol Buffers v2 TLV wire & unknown-field preservation; Snappy (`0x00`) framing |
+| **Encrypted `.pages`** (`.iwpv2`) | Yes | Yes | Yes | PBKDF2-HMAC-SHA1, AES-128-CBC, constant-time HMAC-SHA1 verification, selective decryption |
+| **Legacy '09** (`.pages` XML/gzip) | Yes | Yes | Yes | `index.xml.gz` SWAR LZ77 gzip & `XmlArena` parser/writer + bidirectional IWA migration (`migrate-09` / `export-09`) |
+| **PDF 1.7** (`.pdf`) | — | Yes | Yes | Byte-reproducible ISO 32000-1 export with `/FontFile2` TrueType subsetting, `/ToUnicode` CMap, links, outlines & `Pdf17Inspector` |
+| **PNG / RGBA8 / SVG / `PGXW`** | PNG/JPEG/TIFF/GIF/BMP | Yes | Yes | `64x64` dirty-tile 4x4 POPCNT subpixel rasterizer, `render-diff` pixel/SSIM gate, `0-LSB` Native==WASM RGBA8, `PGXW` GPU/Canvas2D stream |
+| **OOXML `.docx` & OMML** | Yes | Yes | — | Bidirectional WordprocessingML + OMML equations, tables (`gridSpan`/`vMerge`), styles, hyperlinks, footnotes |
+| **HTML5 / MathML 3 & EPUB 3.3** | Yes | Yes | — | Standalone HTML5 + MathML 3 / SVG charts; W3C EPUB 3.3 OCF archive with uncompressed `mimetype` verification |
+| **Markdown / JSON / Corpus Search** | — | Yes | — | Structured Markdown, metadata JSON, `Bloom256` + Block-Max WAND BM25 cost-based corpus search (`explain-query`) |
 
 ## Quick start
 
@@ -44,13 +62,14 @@ git clone https://github.com/AquilaXk/pgx2.git
 cd pgx2
 cargo build --release --locked -p pgx2-cli
 
-# Inspect, render, export PDF, diff against embedded reference preview, decrypt, and explain queries
-./target/release/pgx2-cli inspect fixtures/samples/formatting.pages
-./target/release/pgx2-cli render fixtures/samples/formatting.pages /tmp/formatting_p1.png --dpi 96
-./target/release/pgx2-cli pdf fixtures/samples/emoji.pages /tmp/emoji.pdf
-./target/release/pgx2-cli diff fixtures/samples/sample-content.pages --dpi 96
-./target/release/pgx2-cli decrypt fixtures/samples/native_pages/native_encrypted_pwd.pages /tmp/dec.pages pgx2-fixture-pass
-./target/release/pgx2-cli explain-query fixtures/samples "footnote heading" --goal balanced
+# Generate a rich synthetic sample, validate, round-trip, render, diff, and export PDF
+./target/release/pgx2-cli init-sample -o /tmp/sample.pages
+./target/release/pgx2-cli validate /tmp/sample.pages --strict --json
+./target/release/pgx2-cli roundtrip /tmp/sample.pages /tmp/roundtrip.pages
+./target/release/pgx2-cli render-png /tmp/sample.pages /tmp/a.png --dpi 96
+./target/release/pgx2-cli render-png /tmp/roundtrip.pages /tmp/b.png --dpi 96
+./target/release/pgx2-cli render-diff /tmp/a.png /tmp/b.png --threshold 2.0 --diff-out /tmp/diff.png
+./target/release/pgx2-cli export-pdf /tmp/sample.pages /tmp/sample.pdf --inspect
 ```
 
 ### Rust library
@@ -61,7 +80,7 @@ use pgx2::{PagesBuilder, RenderOptions};
 
 let mut editor = PagesBuilder::a4_korean()
     .heading1("Quarterly Architecture Report")
-    .paragraph("Clean-room Rust typography with 한글, English, and emoji 😀.")
+    .paragraph("Pure-Rust typography with 한글, English, and emoji 😀.")
     .build_editor()?;
 
 let png_pages = editor.render_pages_png(&RenderOptions::default().with_dpi(96))?;
@@ -80,28 +99,24 @@ To launch the local CSP-safe browser studio (COOP/COEP headers, `default-src 'se
 npm run dev
 ```
 
-## npm & WebAssembly SDK
+## API & CLI
 
-[`@aquilaxk/pgx2-wasm`](web/README.md) wraps `web/dist/pgx2_wasm.wasm` with typed ESM entrypoints, zero-copy RGBA8 frame views over `WebAssembly.Memory`, `PGXW` binary vector streams, framework adapters, and a host shell `MessagePort` bridge.
+[`@aquilaxk/pgx2-wasm`](web/README.md) wraps `web/dist/pgx2_wasm.wasm` with typed ESM entrypoints, zero-copy RGBA8 frame views over `WebAssembly.Memory`, `PGXW` binary vector streams, `createSample()` synthetic document generation, framework adapters, and a host shell `MessagePort` bridge.
 
 ```ts
 import {
   loadPgx2Wasm,
   WebGpuPageRenderer,
-  Pgx2EmbedBridge,
 } from '@aquilaxk/pgx2-wasm';
 
 const mod = await loadPgx2Wasm();
-const session = mod.createSession();
+const session = mod.createSample();
 
 try {
-  const { pageCount } = session.openBytes(pagesBytes);
-  if (pageCount > 0) {
-    const frame = session.renderPageRgbaZeroCopy(0, 96);
-    const renderer = new WebGpuPageRenderer(canvas);
-    await renderer.init();
-    renderer.present(frame);
-  }
+  const frame = session.renderPageRgbaZeroCopy(0, 96);
+  const renderer = new WebGpuPageRenderer(canvas);
+  await renderer.init();
+  renderer.present(frame);
 
   session.replaceUtf16(0, 0, 'Reviewed\n');
   const pdfBytes = session.exportPdf();
@@ -111,7 +126,54 @@ try {
 }
 ```
 
-Subpath exports cover `@aquilaxk/pgx2-wasm/renderer`, `@aquilaxk/pgx2-wasm/embed/protocol`, `@aquilaxk/pgx2-wasm/embed/host-fonts`, `@aquilaxk/pgx2-wasm/adapters/react`, `@aquilaxk/pgx2-wasm/adapters/vue`, `@aquilaxk/pgx2-wasm/adapters/web-component`, and `@aquilaxk/pgx2-wasm/wasm`. See [web/README.md](web/README.md) for host embed RPC, `host-fonts-v1`, and provenance verification details.
+Subpath exports cover `@aquilaxk/pgx2-wasm`, `@aquilaxk/pgx2-wasm/renderer`, `@aquilaxk/pgx2-wasm/embed/protocol`, `@aquilaxk/pgx2-wasm/embed/host-fonts`, `@aquilaxk/pgx2-wasm/adapters/react`, `@aquilaxk/pgx2-wasm/adapters/vue`, `@aquilaxk/pgx2-wasm/adapters/web-component`, and `@aquilaxk/pgx2-wasm/wasm`.
+
+<details>
+<summary>CLI subcommand reference</summary>
+
+| Command | Purpose |
+| :--- | :--- |
+| `init-sample [-o <out.pages>]` | Generate a rich multi-feature synthetic `.pages` document (headings, table/formulas, chart, equations, CJK/Latin) |
+| `roundtrip <in.pages> <out.pages>` | Open and losslessly re-serialize a `.pages` archive |
+| `validate <in.pages> [--strict] [--json]` | Validate container bounds, layout pagination, tables, charts, and equations |
+| `inspect <in.pages>` | Inspect archive format, ZIP member count, and `.iwpv2` encryption metadata |
+| `render-png <in.pages> <out> [--dpi N --parallel]` | Rasterize page 0 or all pages in parallel to PNG (`--font-dir`, `--font`, `--no-system-fonts`) |
+| `render-diff <a.png> <b.png> [--threshold PCT --diff-out OUT]` | Pixel mismatch %, MAE, RMSE, PSNR, 8×8 SSIM JSON report + diff PNG (exits `2` if over threshold) |
+| `export-pdf <in.pages> <out.pdf> [--title STR --inspect]` | Export deterministic ISO 32000-1 PDF 1.7 with `/FontFile2` subsetting |
+| `diff <a.pages> [b.pages] [--dpi N]` | Compare render vs embedded `preview.jpg` or semantic diff two `.pages` archives |
+| `export-docx` / `import-docx` / `export-html` / `import-html` / `export-epub` / `import-epub` | Bidirectional OOXML `.docx`, HTML5/MathML, and EPUB 3.3 converters |
+| `encrypt` / `decrypt` / `migrate-09` / `export-09` | `.iwpv2` encryption/decryption and Legacy '09 XML bidirectional migration |
+| `explain-query` / `query-corpus` | Cost-based query plan `EXPLAIN` and `Bloom256` + Block-Max WAND corpus search |
+| `bench [--json] [--iterations N]` | Subsystem micro-benchmarks or machine-readable JSON benchmark summary |
+| `verify-hygiene [dir]` / `audit-host-readiness` / `fuzz-corpus` | Zero-3P/safety/manifest audit, host shell readiness check, and deterministic mutation fuzzer |
+
+</details>
+
+## Benchmarks & Visual Parity
+
+Full per-fixture parity tables, self-roundtrip visual gates, and hot-path benchmark details live in [docs/PIXEL_PARITY_REPORT.md](docs/PIXEL_PARITY_REPORT.md).
+
+- **Native CLI PNG == Browser WASM RGBA8 (`0-LSB`)**: `100.000%` (`0` differing bytes) verified in `npm test` using bundled SIL OFL `assets/fonts/Carlito-Regular.ttf`.
+- **Self-Roundtrip Visual Gate (`ci.yml`)**: `init-sample` → `roundtrip` → `render-png` → `render-diff --threshold 2.0` (`0.0000%` mismatch, `SSIM = 1.0000`) + `export-pdf` × 2 `cmp -s` byte reproducibility.
+- **Reference Viewer Corpus (`regression.yml`)**: `0.7805` mean whole-page SSIM8, `0.2677` mean foreground SSIM8, `87.23%` within-16, and `0.3854` Ink IoU across the 20-fixture reference preview corpus (`sample-content.pages`: `0.9975` SSIM8).
+
+<details>
+<summary>Hot-path benchmark highlights (<code>cargo bench -p pgx2 --bench pgx2_hotpaths --locked</code>)</summary>
+
+| Subsystem Benchmark | Baseline | Optimized | Measured Speedup / Gain |
+| :--- | :---: | :---: | :---: |
+| Lazy JPEG Header Probe (`18` real JPEGs) | `72,817 us` | `7 us` | **`10,402.4x`** |
+| 4x4 POPCNT Subpixel Rasterizer (`512p`) | `645,575.7 us` | `244.6 us` | **`2,639.48x`** |
+| Table Merge Bitset Slicer (`512` rows, `48` merges) | `21,444.8 us` | `47.8 us` | **`448.71x`** |
+| Calc Engine Dirty-DAG Recalc (`1,026` formulas) | `2,530.1 us` | `14.7 us` | **`172.02x`** |
+| Keystroke CoW In-Place Fast-Patch (`180` paras) | `1,076 us` | `61 us` | **`17.64x`** |
+| BNC v5 POPCNT Column Projection (`4,096` rows) | `1,855.4 us` | `144.9 us` | **`12.81x`** |
+| Wire Bitmask Projection (`366 KB` payload) | `12 us` | `< 1 us` | **`12.00x`** |
+| `BitRankUtfIndex` (`304 KB` UTF-8/16) | `282 us` (`7.30 MB`) | `95 us` (`114 KB`) | **`2.97x` speed, `64.0x` less RAM** |
+| FFI Generational Handle Arena Lookup | `748 us` | `167 us` | **`4.48x`** |
+| Snappy SWAR Decompression (`128 KiB` / `304 KiB`) | — | `24.3 us` / `30 us` | **`~5.4-10.1 GB/s`** |
+
+</details>
 
 ## Architecture
 
@@ -122,6 +184,9 @@ Subpath exports cover `@aquilaxk/pgx2-wasm/renderer`, `@aquilaxk/pgx2-wasm/embed
 
 ```text
 pgx2/
+├── assets/
+│   ├── pgx2-logo.svg        # Project SVG logo
+│   └── fonts/               # Bundled SIL OFL 1.1 Carlito reference fonts (cross-OS deterministic baseline)
 ├── crates/
 │   ├── pgx2-contracts/      # SecurityBudget fail-closed caps, Q26Pt/PgMicroPt geometry, capability manifest
 │   ├── pgx2-snappy/         # Snappy framing format (0x00) with SWAR backref copy
@@ -148,81 +213,41 @@ pgx2/
 │   ├── pgx2-wasm/           # wasm32-unknown-unknown cdylib & PGXW binary command stream
 │   ├── pgx2-corpus/         # Verified black-box corpus runner
 │   ├── pgx2/                # High-level facade crate & hot-path benchmark suite
-│   ├── pgx2-cli/            # Inspect, render, pdf, diff, decrypt, verify-cleanroom, bench CLI
+│   ├── pgx2-cli/            # init-sample, validate, render-diff, inspect, render, pdf, verify-hygiene, bench CLI
 │   └── pgx2-conformance/    # Differential conformance verifier & structured mutation fuzzer
+├── docs/                    # Architecture spec, pixel parity report, and policy decisions
+├── fixtures/samples/        # 76 SHA-256 verified manifest entries (33 .pages docs + 43 bundle members)
+├── specs/                   # Pure-Rust wire & architecture specifications (01..14)
+├── scripts/                 # build_all.sh, visual_diff_corpus.sh, visual_parity_apple_pages.py
 ├── web/                     # @aquilaxk/pgx2-wasm npm package, embed RPC, adapters, CSP-safe studio
-├── fixtures/samples/        # 66 SHA-256 verified black-box .pages fixtures & manifest
-├── specs/                   # Clean-room wire & architecture specifications
-├── scripts/                 # Visual parity & regression harnesses
-└── .github/workflows/       # CI, Security (Trivy + Semgrep), Regression, and Release (npm OIDC)
+└── .github/workflows/       # SHA-pinned CI, Security (Trivy + Semgrep), Regression, and Release (npm OIDC)
 ```
-
-</details>
-
-### Verified 27-crate metrics
-
-| Metric | Live Verified Value |
-| :--- | :--- |
-| Workspace Crates | `27` (`0` external crates in `Cargo.lock`, max `src/` file `<2,000` LOC, `0` `>2,000` LOC monoliths) |
-| Safety & API Hygiene | `0` `unsafe` blocks/fns, `0` prod `.unwrap()`/`.expect()`/`todo!()`, `0` `pub fn -> Result<_, String>`, `27/27` (`100%`) `#[non_exhaustive]` `std::error::Error` types, strict `RUSTDOCFLAGS="-D warnings"` passing |
-| Automated Test Suite | `600` Rust tests (`599` unit/integration/conformance/property/fuzz + `1` doctest, `0` failed, `0` ignored) + `5` Node/WASM E2E tests (`0` failed, `0` skipped, including `100.000%` `0-LSB` native CLI PNG == browser WASM RGBA8 parity) |
-| Browser WASM & npm Package | `@aquilaxk/pgx2-wasm@1.0.0` (`web/dist/pgx2_wasm.wasm`, `33` function exports, `0` imports, `0` host paths, `64 MiB` cap, `19/19` host shell RPCs + `host-fonts-v1`, WebGPU + zero-copy Canvas2D renderer, React/Vue/WebComponent adapters, `PROVENANCE.json` 24/24 SHA-256 verified, `dev-server.mjs --check` PASS) |
-| Verified Real `.pages` Corpus | `66` SHA-256 verified manifest entries (`23` top-level `.pages` fixtures + `43` sibling files inside `native_dir_bundle.pages/`) |
-| Clean-Room, Security & Rustdoc Gates | `pgx2-cli verify-cleanroom .` (`CLEANROOM_OK`), `pgx2-cli audit-host-readiness` (`HOST_INTEGRATION_AUDIT_OK`), `cargo clippy --workspace --all-targets --locked -- -D warnings` (PASS), `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked` (PASS), Trivy + Semgrep + SonarCloud CI |
-| Fuzz & Property Testing | Zero-3P deterministic delta-debugging shrinker + `512`-iteration structured mutation fuzzer (`crates/pgx2/tests/proptest_and_fuzz.rs`): `0` panics |
-
-<details>
-<summary>Visual parity vs reference viewer &amp; hot-path benchmarks</summary>
-
-Every comparison triptych (`[Reference Viewer | pgx2-raster Live | 4x Diff]`) is rendered live by `pgx2-raster` using locally installed TrueType/TTC/OpenType fonts and compared against embedded `preview.jpg`, `QuickLook/Preview.pdf`, or `qlmanage` renders in `.github/workflows/regression.yml` (enforced gates: `--min-ssim 0.775 --min-fg-ssim 0.260 --min-ink-iou 0.375 --min-w16 86.8 --min-fg-w16 12.8`):
-
-| Corpus Fixture Category | Reference Oracle | SSIM8 (Whole) | fgSSIM8 (Ink) | within16 | fg within16 | MAE (RGB) | Ink IoU |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `sample-content.pages` | `preview.jpg` | `0.9975` | `0.5304` | `99.78%` | `23.68%` | `0.27` | `0.6160` |
-| Permissive Upstream Sample A | `preview.jpg` | `0.9922` | `0.4468` | `99.37%` | `8.54%` | `0.62` | `0.4593` |
-| `emoji.pages` | `preview.jpg` | `0.9865` | `0.1493` | `99.20%` | `8.54%` | `1.01` | `0.2733` |
-| `native_pages/native_korean_typography.pages` | `preview.jpg` | `0.9789` | `0.6585` | `97.84%` | `18.74%` | `1.69` | `0.6145` |
-| `native_pages/native_page_layout.pages` | `preview.jpg` | `0.9749` | `0.4469` | `98.21%` | `13.47%` | `2.29` | `0.5411` |
-| Permissive Upstream Layout Fixture | `QuickLook/Preview.pdf` | `0.9442` | `0.5380` | `93.89%` | `23.55%` | `3.30` | `0.7986` |
-| `native_pages/native_wp_korean_table_image.pages` | `preview.jpg` | `0.9032` | `0.5444` | `90.71%` | `30.29%` | `6.38` | `0.7038` |
-| `native_pages/native_dir_bundle.pages/` | `preview.jpg` | `0.9032` | `0.5444` | `90.71%` | `30.29%` | `6.38` | `0.7038` |
-| `native_pages/native_wp_legacy09.pages` | `qlmanage` | `0.9028` | `0.5199` | `94.08%` | `54.85%` | `5.91` | `0.7188` |
-| `formatting.pages` | `preview.jpg` | `0.8204` | `0.0997` | `90.41%` | `5.60%` | `11.54` | `0.2109` |
-| `kitchen-sink.pages` | `preview.jpg` | `0.7508` | `0.1220` | `86.70%` | `5.57%` | `15.67` | `0.2339` |
-| **Full 20-fixture parity mean** | mixed | **`0.7805`** | **`0.2677`** | **`87.23%`** | **`13.25%`** | **`13.38`** | **`0.3854`** |
-
-Pure-Rust zero-dependency benchmark harness (`cargo bench -p pgx2 --bench pgx2_hotpaths --locked` and `pgx2-cli bench`):
-
-| Subsystem Benchmark | Baseline | Optimized | Measured Speedup / Gain |
-| :--- | :---: | :---: | :---: |
-| 4x4 POPCNT Subpixel Rasterizer (`512p`) | `645,575.7 us` | `244.6 us` | **`2,639.48x`** |
-| Lazy JPEG Header Probe (`18` real JPEGs) | `72,817 us` | `7 us` | **`10,402.4x`** |
-| Table Merge Bitset Slicer (`512` rows, `48` merges) | `21,444.8 us` | `47.8 us` | **`448.71x`** |
-| Calc Engine Dirty-DAG Recalc (`1,026` formulas) | `2,530.1 us` | `14.7 us` | **`172.02x`** |
-| Keystroke CoW In-Place Fast-Patch (`180` paras) | `1,076 us` | `61 us` | **`17.64x`** |
-| BNC v5 POPCNT Column Projection (`4,096` rows) | `1,855.4 us` | `144.9 us` | **`12.81x`** |
-| Wire Bitmask Projection (`366 KB` payload) | `12 us` | `< 1 us` | **`12.00x`** |
-| `BitRankUtfIndex` (`304 KB` UTF-8/16) | `282 us` (`7.30 MB`) | `95 us` (`114 KB`) | **`2.97x` speed, `64.0x` less RAM** |
-| `Bloom256` Batch-64 Bitwise Filter (`64K` docs) | `46 us` | `14 us` | **`3.29x`** |
-| Cost-Based Query Optimizer (`CostModel`) | `2 us` (full scan) | `1 us` (`BlockMaxWandTopK`) | **`2.00x`**, `38%` RAM reduction |
-| FFI Generational Handle Arena Lookup | `748 us` | `167 us` | **`4.48x`** |
-| Snappy SWAR Decompression (`128 KiB` / `304 KiB`) | — | `24.3 us` / `30 us` | **`~5.4-10.1 GB/s`** |
 
 </details>
 
 ## Development
 
+Run the full build, hygiene audit, visual parity gate, WASM build, and npm verification end-to-end:
+
 ```bash
-# Formatting, strict Clippy, strict Rustdoc, tests, and hot-path benchmarks
+./scripts/build_all.sh
+```
+
+Or run individual checks:
+
+```bash
+# Formatting, strict Clippy, strict Rustdoc, all-target tests, and doctests
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
-cargo test --workspace --locked
-cargo bench -p pgx2 --bench pgx2_hotpaths --locked
+cargo test --workspace --all-targets --locked
+cargo test --workspace --doc --locked
 
-# Clean-room structural audit and host readiness audit
-./target/release/pgx2-cli verify-cleanroom .
+# Repository hygiene audit, host readiness audit, and self-roundtrip visual diff suite
+cargo build --release --locked -p pgx2-cli
+./target/release/pgx2-cli verify-hygiene .
 ./target/release/pgx2-cli audit-host-readiness
+./scripts/visual_diff_corpus.sh
 
 # Browser WASM build, provenance check, E2E + 0-LSB parity, studio self-check, and tarball check
 npm run build
@@ -232,17 +257,21 @@ node web/dev-server.mjs --check
 npm run pack:check
 ```
 
-- **Clean-room and provenance gates.** `pgx2-cli verify-cleanroom .` audits all workspace files for zero `.proto` files, zero `unsafe` blocks, zero external crates, and SHA-256 fixture integrity. `npm run verify:provenance` verifies `web/PROVENANCE.json` fail-closed with zero host paths. See [PROVENANCE.md](PROVENANCE.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
-- **Static analysis and security scanning.** Continuous CI runs SonarCloud (`sonar-project.properties` with LCOV coverage), Trivy filesystem vulnerability/secret/misconfiguration scans (`trivy.yaml`), and Semgrep SAST (`p/rust`, `p/javascript`, `p/typescript`, `p/security-audit`, `p/secrets`) in `.github/workflows/security.yml`.
-- **Releases and npm Trusted Publishing.** Tagging `v*` triggers `.github/workflows/release.yml`, producing native binaries, WASM bundles, CycloneDX 1.5 SBOM, `SHA256SUMS.txt`, GitHub Release assets, and publishing `@aquilaxk/pgx2-wasm` to npm via OIDC Trusted Publishing with Sigstore provenance. See [CHANGELOG.md](CHANGELOG.md).
+## Documentation
+
+- [docs/ARCHITECTURE_SPEC.md](docs/ARCHITECTURE_SPEC.md): engineering invariants and index of all 14 subsystem specifications in `specs/`.
+- [docs/PIXEL_PARITY_REPORT.md](docs/PIXEL_PARITY_REPORT.md): visual parity metrics, `0-LSB` Native==WASM verification, bundled Carlito font baseline, and hot-path benchmarks.
+- [docs/policy-decisions.md](docs/policy-decisions.md): Zero-3P, memory-safety, bundled OFL font, and SHA-pinned supply-chain policies.
+- [web/README.md](web/README.md): `@aquilaxk/pgx2-wasm` API, host shell `MessagePort` RPC, `host-fonts-v1`, and provenance verification.
+- [PROVENANCE.md](PROVENANCE.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) · [SECURITY.md](SECURITY.md) · [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Feedback
 
-Found a bug or rendering mismatch? [Open an issue](https://github.com/AquilaXk/pgx2/issues/new). Questions, ideas, and integration notes go to [Discussions](https://github.com/AquilaXk/pgx2/discussions). If `pgx2` saves you time, a star helps others find it.
+Found a bug or rendering mismatch? [Open an issue](https://github.com/AquilaXk/pgx2/issues/new/choose). Questions, ideas, and integration notes go to [Discussions](https://github.com/AquilaXk/pgx2/discussions). If `pgx2` saves you time, a star helps others find it.
 
 ## Sponsor
 
-`pgx2` is free and open source. Sponsorship supports ongoing clean-room engine work and CI maintenance: [github.com/sponsors/AquilaXk](https://github.com/sponsors/AquilaXk).
+`pgx2` is free and open source. Sponsorship supports ongoing engine development and CI maintenance: [github.com/sponsors/AquilaXk](https://github.com/sponsors/AquilaXk).
 
 ### Supporters
 
@@ -256,5 +285,5 @@ Report a vulnerability privately as described in [SECURITY.md](SECURITY.md). Do 
 
 `pgx2` is distributed under the [MIT License](LICENSE).
 
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): black-box conformance fixture provenance, upstream license terms, and runtime font discovery notes.
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): bundled SIL OFL 1.1 Carlito font notice, conformance fixture provenance, and runtime font discovery notes.
 - [fixtures/samples/MANIFEST.sha256.tsv](fixtures/samples/MANIFEST.sha256.tsv): SHA-256 verification manifest for all corpus fixtures.

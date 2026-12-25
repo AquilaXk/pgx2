@@ -9,7 +9,7 @@
 - `TST.Tile` (`6002`): `#1 max_column` (`u32`), `#2 max_row` (`u32`), `#3 num_cells` (`u32`), `#4 num_rows` (`u32`), `#5 row_infos` (repeated `TST.TileRowInfo`), `#6 storage_version` (`5`).
 - `TST.TileRowInfo`:
   - `#1 tile_row_index` (`u32`), `#2 cell_count` (`u32`), `#5 storage_version` (`5`), `#6 cell_storage_buffer` (packed V5 binary cell records), `#7 cell_offsets` (510-byte array of 255 little-endian `u16` byte offsets; `0xFFFF` marks an empty column slot).
-  - Clean-room V5 cell record wire format inside `cell_storage_buffer`:
+  - Pure-Rust V5 cell record wire format inside `cell_storage_buffer`:
     - `+0`: `u8` packed flags (`bits[2:0]` cell kind: `0`=Empty, `1`=StringInternId, `2`=NumberF64, `3`=Bool; `bits[4:3]` horizontal alignment: `0`=Auto/Left, `1`=Center, `2`=Right; `bit[5]` has_span; `bit[6]` bold_emphasis; `bit[7]` shaded_bg).
     - `+1`: `u8` reserved / format flags.
     - `+2..+6` (optional if `has_span` bit 5 set): `u16` LE `row_span`, `u16` LE `col_span`.

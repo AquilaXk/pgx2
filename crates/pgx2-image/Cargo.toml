@@ -1,6 +1,6 @@
 [package]
 name = "pgx2-image"
-description = "Clean-room PNG, JPEG, GIF, WebP, BMP, and TIFF image decoder/encoder"
+description = "Pure-Rust PNG, JPEG, GIF, WebP, BMP, and TIFF image decoder/encoder"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

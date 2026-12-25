@@ -31,27 +31,30 @@ fn cli_help_and_roadmap_succeed() {
     assert!(h.status.success());
     let out = String::from_utf8_lossy(&h.stdout);
     assert!(out.contains("pgx2-cli"));
-    assert!(out.contains("verify-cleanroom"));
+    assert!(out.contains("verify-hygiene"));
+    assert!(out.contains("init-sample"));
+    assert!(out.contains("validate"));
+    assert!(out.contains("render-diff"));
 
     let r = Command::new(cli_bin()).arg("roadmap").output().unwrap();
     assert!(r.status.success());
 }
 
 #[test]
-fn cli_verify_cleanroom_and_audit_host_readiness_pass_on_workspace() {
+fn cli_verify_hygiene_and_audit_host_readiness_pass_on_workspace() {
     let root = repo_root();
     let v = Command::new(cli_bin())
-        .arg("verify-cleanroom")
+        .arg("verify-hygiene")
         .arg(&root)
         .output()
         .unwrap();
     assert!(
         v.status.success(),
-        "verify-cleanroom failed: {}",
+        "verify-hygiene failed: {}",
         String::from_utf8_lossy(&v.stderr)
     );
     let out = String::from_utf8_lossy(&v.stdout);
-    assert!(out.contains("CLEANROOM_OK"));
+    assert!(out.contains("HYGIENE_OK"));
     assert!(out.contains("0 unsafe blocks"));
 
     let a = Command::new(cli_bin())
@@ -60,6 +63,136 @@ fn cli_verify_cleanroom_and_audit_host_readiness_pass_on_workspace() {
         .unwrap();
     assert!(a.status.success());
     assert!(String::from_utf8_lossy(&a.stdout).contains("go=true"));
+}
+
+#[test]
+fn cli_init_sample_roundtrip_validate_render_diff_and_bench_json() {
+    let dir = temp_dir_for("parity_gate");
+    let sample = dir.join("sample.pages");
+    let rt = dir.join("roundtrip.pages");
+    let png_a = dir.join("a.png");
+    let png_b = dir.join("b.png");
+    let diff_png = dir.join("diff.png");
+
+    let r_init = Command::new(cli_bin())
+        .args(["init-sample", "-o", sample.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        r_init.status.success(),
+        "{}",
+        String::from_utf8_lossy(&r_init.stderr)
+    );
+    assert!(String::from_utf8_lossy(&r_init.stdout).contains("INIT_SAMPLE_OK"));
+
+    let r_val = Command::new(cli_bin())
+        .args(["validate", sample.to_str().unwrap(), "--strict", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        r_val.status.success(),
+        "{}",
+        String::from_utf8_lossy(&r_val.stderr)
+    );
+    assert!(String::from_utf8_lossy(&r_val.stdout).contains("\"valid\":true"));
+
+    let r_rt = Command::new(cli_bin())
+        .args(["roundtrip", sample.to_str().unwrap(), rt.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        r_rt.status.success(),
+        "{}",
+        String::from_utf8_lossy(&r_rt.stderr)
+    );
+
+    let r_pa = Command::new(cli_bin())
+        .args([
+            "render-png",
+            sample.to_str().unwrap(),
+            png_a.to_str().unwrap(),
+            "--dpi",
+            "72",
+            "--no-system-fonts",
+        ])
+        .output()
+        .unwrap();
+    assert!(r_pa.status.success());
+    let r_pb = Command::new(cli_bin())
+        .args([
+            "render-png",
+            rt.to_str().unwrap(),
+            png_b.to_str().unwrap(),
+            "--dpi",
+            "72",
+            "--no-system-fonts",
+        ])
+        .output()
+        .unwrap();
+    assert!(r_pb.status.success());
+
+    let r_diff = Command::new(cli_bin())
+        .args([
+            "render-diff",
+            png_a.to_str().unwrap(),
+            png_b.to_str().unwrap(),
+            "--threshold",
+            "2.0",
+            "--diff-out",
+            diff_png.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        r_diff.status.success(),
+        "{}",
+        String::from_utf8_lossy(&r_diff.stderr)
+    );
+    let diff_out = String::from_utf8_lossy(&r_diff.stdout);
+    assert!(diff_out.contains("\"passed\":true"));
+    assert!(diff_out.contains("\"ssim_approx\":"));
+    assert!(diff_png.is_file());
+
+    let alt = repo_root().join("fixtures/samples/kitchen-sink.pages");
+    let png_alt = dir.join("alt.png");
+    let r_alt = Command::new(cli_bin())
+        .args([
+            "render-png",
+            alt.to_str().unwrap(),
+            png_alt.to_str().unwrap(),
+            "--dpi",
+            "72",
+            "--no-system-fonts",
+        ])
+        .output()
+        .unwrap();
+    assert!(r_alt.status.success());
+    let r_fail = Command::new(cli_bin())
+        .args([
+            "render-diff",
+            png_a.to_str().unwrap(),
+            png_alt.to_str().unwrap(),
+            "--threshold",
+            "0.0",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(r_fail.status.code(), Some(2));
+
+    let r_bench = Command::new(cli_bin())
+        .args(["bench", "--json", "--iterations", "2"])
+        .output()
+        .unwrap();
+    assert!(
+        r_bench.status.success(),
+        "{}",
+        String::from_utf8_lossy(&r_bench.stderr)
+    );
+    let b_out = String::from_utf8_lossy(&r_bench.stdout);
+    assert!(b_out.contains("\"png96dpi\":"));
+    assert!(b_out.contains("\"pdf\":"));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

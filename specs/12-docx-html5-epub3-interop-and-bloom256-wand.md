@@ -1,6 +1,6 @@
 # Specification 12: DOCX/HTML5/EPUB 3 Bidirectional Interop & 3rd-Gen Bloom256 + Block-Max WAND Multi-Doc Query Engine (Wave 8, v0.12.0)
 
-## 1. Scope & Clean-Room Provenance
+## 1. Scope & Engineering Provenance
 
 This specification defines the Wave 8 (`v0.12.0`, ABI `0x000C_0000`) bidirectional document interoperability layer (`pgx2-interop`) and the 3rd-generation multi-document full-text & structural query engine (`pgx2-query::bloom_wand`). All designs are derived exclusively from public standards and academic literature:
 
@@ -27,7 +27,7 @@ This specification defines the Wave 8 (`v0.12.0`, ABI `0x000C_0000`) bidirection
 
 1. **DOCX (`pgx2_interop::docx`)**:
    - Export (`export_pages_to_docx`): Emits `[Content_Types].xml`, `_rels/.rels`, `word/document.xml`, `word/_rels/document.xml.rels`, `word/styles.xml`, `word/numbering.xml`, `word/footnotes.xml`, and `word/media/*` compressed with Deflate Method 8 (`pgx2_image::deflate_compress`) and IEEE CRC-32 (`pgx2_container::crc32_ieee_fast`). Translates `PagesDocument` headings (`Heading1..Heading6`), styled UTF-16 runs, ordered/bullet lists, hyperlinks, footnotes, TST tables (including merged spans, cell alignments, borders, and evaluated formula values), and `EquationKit` LaTeX ASTs into native OMML (`m:f`, `m:rad`, `m:sSup`, `m:sSub`, `m:sSubSup`, `m:nary`, `m:m`, `m:d`, `m:r`).
-   - Import (`import_docx_to_pages`): Parses OPC relationships, styles, footnotes, `<w:p>` paragraphs, `<w:r>` styled runs, `<w:hyperlink>`, `<w:tbl>` tables (`w:gridSpan`, `w:vMerge`), and `<m:oMath>` OMML equations back into a clean-room `PagesDocument`.
+   - Import (`import_docx_to_pages`): Parses OPC relationships, styles, footnotes, `<w:p>` paragraphs, `<w:r>` styled runs, `<w:hyperlink>`, `<w:tbl>` tables (`w:gridSpan`, `w:vMerge`), and `<m:oMath>` OMML equations back into a pure-Rust `PagesDocument`.
 2. **HTML5 (`pgx2_interop::html5`)**:
    - Export (`export_pages_to_html5`): Produces self-contained `<!DOCTYPE html>` with `@page` print CSS, `<nav role="doc-toc">`, semantic headings/lists/tables, inline SVG `TSCharts`, inline `<math>` MathML 3 (`data-latex`), Base64 data-URI images, and `<aside role="doc-endnotes">`.
    - Import (`import_html5_to_pages`): Reconstructs headings, character styling, hyperlinks, lists, tables, and `<math>` equations into `PagesDocument`.

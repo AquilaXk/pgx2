@@ -20,18 +20,18 @@ env:
 
 jobs:
   audit-and-lint:
-    name: Clean-Room Audit, Fmt, Clippy & Rustdoc
+    name: Hygiene Audit, Fmt, Clippy & Rustdoc
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Verify Zero-3P Cargo.lock & #![forbid(unsafe_code)] Policy
         run: |
@@ -80,20 +80,20 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --locked
 
-      - name: Run pgx2-cli verify-cleanroom
-        run: cargo run --locked -p pgx2-cli -- verify-cleanroom .
+      - name: Run pgx2-cli verify-hygiene
+        run: cargo run --locked -p pgx2-cli -- verify-hygiene .
 
   msrv-check:
     name: MSRV 1.88 Compilation Gate
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Install MSRV Rust 1.88
-        uses: dtolnay/rust-toolchain@1.88.0
+        uses: dtolnay/rust-toolchain@b0370f15e7a32973a9170f1a645263f87c5f1d19 # 1.88.0
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Check Workspace on MSRV 1.88
         run: cargo check --workspace --locked
@@ -107,15 +107,17 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Run Workspace Tests
-        run: cargo test --workspace --locked
+      - name: Run Workspace Tests (All Targets + Doctests)
+        run: |
+          cargo test --workspace --all-targets --locked
+          cargo test --workspace --doc --locked
 
       - name: Release-Mode Renderer & CLI Smoke Test
         shell: bash
@@ -124,15 +126,109 @@ jobs:
           cargo build --release -p pgx2-cli --locked
           ./target/release/pgx2-cli --help >/dev/null
 
+  visual-and-determinism-gate:
+    name: Visual Parity (<=2%) & Determinism Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build Release pgx2-cli
+        run: cargo build --release --locked -p pgx2-cli
+
+      - name: Self-Roundtrip Visual Diff (<= 2.0%), PDF Determinism & Validate Gate
+        env:
+          PGX2_FONT_DIR: ${{ github.workspace }}/assets/fonts
+        run: |
+          mkdir -p ci_gate_out/png_orig ci_gate_out/png_rt ci_gate_out/diff
+          ./target/release/pgx2-cli init-sample -o ci_gate_out/sample.pages
+          ./target/release/pgx2-cli roundtrip ci_gate_out/sample.pages ci_gate_out/roundtrip.pages
+          ./target/release/pgx2-cli validate ci_gate_out/sample.pages --strict --json
+          ./target/release/pgx2-cli validate ci_gate_out/roundtrip.pages --strict --json
+          ./target/release/pgx2-cli render-png ci_gate_out/sample.pages ci_gate_out/png_orig --dpi 96 --parallel
+          ./target/release/pgx2-cli render-png ci_gate_out/roundtrip.pages ci_gate_out/png_rt --dpi 96 --parallel
+
+          shopt -s nullglob
+          orig_pages=(ci_gate_out/png_orig/page_*.png)
+          rt_pages=(ci_gate_out/png_rt/page_*.png)
+          if [ "${#orig_pages[@]}" -eq 0 ]; then
+            echo "ERROR: No PNG pages rendered from sample.pages" >&2
+            exit 1
+          fi
+          if [ "${#orig_pages[@]}" -ne "${#rt_pages[@]}" ]; then
+            echo "ERROR: Page count mismatch: orig=${#orig_pages[@]} vs roundtrip=${#rt_pages[@]}" >&2
+            exit 1
+          fi
+          for img_a in "${orig_pages[@]}"; do
+            base="$(basename "$img_a")"
+            ./target/release/pgx2-cli render-diff "$img_a" "ci_gate_out/png_rt/${base}" --threshold 2.0 --diff-out "ci_gate_out/diff/${base}"
+          done
+
+          ./target/release/pgx2-cli export-pdf ci_gate_out/sample.pages ci_gate_out/out1.pdf --inspect
+          ./target/release/pgx2-cli export-pdf ci_gate_out/sample.pages ci_gate_out/out2.pdf
+          cmp -s ci_gate_out/out1.pdf ci_gate_out/out2.pdf
+          sha256sum ci_gate_out/out1.pdf ci_gate_out/out2.pdf
+
+      - name: Upload Visual Gate Artifacts on Failure
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: pgx2-visual-gate-artifacts
+          path: ci_gate_out/
+          retention-days: 7
+
+  bench-summary:
+    name: Benchmark Summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build Release pgx2-cli
+        run: cargo build --release --locked -p pgx2-cli
+
+      - name: Run pgx2-cli bench --json & Publish GitHub Step Summary
+        env:
+          PGX2_FONT_DIR: ${{ github.workspace }}/assets/fonts
+        run: |
+          mkdir -p ci_bench_out
+          ./target/release/pgx2-cli bench --json --iterations 5 > ci_bench_out/bench.json
+          cat ci_bench_out/bench.json
+          {
+            echo "## pgx2 Benchmark Summary"
+            echo ""
+            echo "- **Sample archive**: $(jq -r '.fileBytes' ci_bench_out/bench.json) bytes ($(jq -r '.pages' ci_bench_out/bench.json) pages, $(jq -r '.iterations' ci_bench_out/bench.json) iterations)"
+            echo ""
+            echo "| Stage | Metric | Value |"
+            echo "| --- | --- | ---: |"
+            echo "| Parse | Average | $(jq -r '.parse.avgMs' ci_bench_out/bench.json) ms ($(jq -r '.parse.avgUs' ci_bench_out/bench.json) µs) |"
+            echo "| Layout | Average | $(jq -r '.layout.avgMs' ci_bench_out/bench.json) ms ($(jq -r '.layout.avgUs' ci_bench_out/bench.json) µs) |"
+            echo "| Block-Max WAND Query | Average | $(jq -r '.query.avgUs' ci_bench_out/bench.json) µs ($(jq -r '.query.hits' ci_bench_out/bench.json) hits) |"
+            echo "| Export PNG (96 DPI) | Page 0 | $(jq -r '.export.png96dpi.avgMs' ci_bench_out/bench.json) ms ($(jq -r '.export.png96dpi.bytes' ci_bench_out/bench.json) B) |"
+            echo "| Export PDF 1.7 | Full Doc | $(jq -r '.export.pdf.avgMs' ci_bench_out/bench.json) ms ($(jq -r '.export.pdf.bytes' ci_bench_out/bench.json) B) |"
+            echo "| Export DOCX | Full Doc | $(jq -r '.export.docx.avgMs' ci_bench_out/bench.json) ms ($(jq -r '.export.docx.bytes' ci_bench_out/bench.json) B) |"
+            echo "| Export HTML5 | Full Doc | $(jq -r '.export.html5.avgMs' ci_bench_out/bench.json) ms ($(jq -r '.export.html5.bytes' ci_bench_out/bench.json) B) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   wasm-and-npm:
     name: WASM cdylib Build, Provenance & npm E2E
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Install Rust + wasm32 target
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: wasm32-unknown-unknown
 
@@ -142,20 +238,51 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Build Real pgx2_wasm.wasm cdylib & Release pgx2-cli
+      - name: Verify Committed WASM Provenance First
+        run: npm run verify:provenance
+
+      - name: Compile Fresh pgx2_wasm.wasm cdylib & Release pgx2-cli
         run: |
           cargo build --release -p pgx2-wasm --target wasm32-unknown-unknown --locked
           test -f target/wasm32-unknown-unknown/release/pgx2_wasm.wasm
           cargo build --release -p pgx2-cli --locked
 
-      - name: Verify Provenance, Run npm test, dev-server --check & npm pack --dry-run
+      - name: Run npm E2E (0-LSB Parity), dev-server --check, pack:check & Standalone ESM Exports Check
         run: |
-          npm run verify:provenance
           npm test
           node web/dev-server.mjs --check
           npm run pack:check
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import path from "node:path";
+            const pkg = JSON.parse(fs.readFileSync("./web/package.json", "utf8"));
+            const keys = Object.keys(pkg.exports);
+            if (keys.length !== 8) {
+              throw new Error(`Expected 8 package exports, got ${keys.length}`);
+            }
+            for (const key of keys) {
+              const entry = pkg.exports[key];
+              if (typeof entry === "string") {
+                const full = path.resolve("./web", entry);
+                const bytes = fs.readFileSync(full);
+                if (bytes.byteLength < 8 || bytes[0] !== 0x00 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d) {
+                  throw new Error(`Export ${key} (${entry}) is not a valid WebAssembly binary`);
+                }
+              } else {
+                const mod = await import(path.resolve("./web", entry.import));
+                if (Object.keys(mod).length === 0) {
+                  throw new Error(`Export ${key} (${entry.import}) exported 0 symbols`);
+                }
+                const dtsPath = path.resolve("./web", entry.types);
+                if (!fs.existsSync(dtsPath)) {
+                  throw new Error(`Missing type declaration for ${key}: ${dtsPath}`);
+                }
+              }
+            }
+            console.log(`OK: verified all ${keys.length} standalone ESM/WASM exports`);
+          '
 
   sonar:
     name: SonarCloud Analysis & LCOV Coverage
@@ -171,23 +298,25 @@ jobs:
             echo "SONAR_TOKEN secret is not set; skipping SonarCloud scan."
           fi
 
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         if: env.SONAR_TOKEN != ''
         with:
           fetch-depth: 0
 
       - name: Install Rust Toolchain & llvm-tools-preview
         if: env.SONAR_TOKEN != ''
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: llvm-tools-preview, clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: env.SONAR_TOKEN != ''
 
       - name: Install cargo-llvm-cov
         if: env.SONAR_TOKEN != ''
-        uses: taiki-e/install-action@cargo-llvm-cov
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        with:
+          tool: cargo-llvm-cov
 
       - name: Generate LCOV Coverage Report
         if: env.SONAR_TOKEN != ''
@@ -197,7 +326,7 @@ jobs:
 
       - name: SonarCloud Scan
         if: env.SONAR_TOKEN != ''
-        uses: SonarSource/sonarqube-scan-action@e805d875275f728fac1885b413934be6d7c63f65 # v8.4.1
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

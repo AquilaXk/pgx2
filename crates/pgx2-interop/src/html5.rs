@@ -55,7 +55,7 @@ pub fn export_ir_to_html5(ir: &InteropDocumentIr) -> (String, Html5ExportStats) 
     let mut html = String::with_capacity(16_384);
     html.push_str("<!DOCTYPE html>\n<html lang=\"");
     html.push_str(&escape_xml_attr(&ir.language));
-    html.push_str("\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<meta name=\"generator\" content=\"pgx2 Clean-Room Engine v0.12.0\">\n<title>");
+    html.push_str("\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<meta name=\"generator\" content=\"pgx2 Pure-Rust Engine v1.0.0\">\n<title>");
     html.push_str(&escape_xml_text(&ir.title));
     html.push_str("</title>\n<style>\n");
     html.push_str(&build_html5_stylesheet(ir));

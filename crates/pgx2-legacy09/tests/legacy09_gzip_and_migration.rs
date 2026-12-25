@@ -64,7 +64,7 @@ fn real_pages09_fixtures_parse_migrate_and_roundtrip_to_pages09() {
 #[test]
 fn gzip_crc_mismatch_bomb_and_xml_nesting_fail_closed() {
     let budget = SecurityBudget::strict_default();
-    let payload = "Pages '09 clean-room gzip roundtrip payload 한글 테스트!"
+    let payload = "Pages '09 pure-Rust gzip roundtrip payload 한글 테스트!"
         .as_bytes()
         .repeat(200);
     let gz = gzip_compress_bytes(&payload);

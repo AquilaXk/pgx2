@@ -13,7 +13,7 @@ fn pdf17_export_multi_page_structure_and_determinism() {
     let mut body = String::new();
     for i in 0..85 {
         body.push_str(&format!(
-            "Paragraph {}: Clean-room PDF 1.7 vector layout and font embedding check.\n",
+            "Paragraph {}: Pure-Rust PDF 1.7 vector layout and font embedding check.\n",
             i + 1
         ));
     }

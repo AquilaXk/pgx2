@@ -882,8 +882,8 @@ pub fn naive_linear_handle_scan(table: &[(u64, u64)], needle: u64) -> Option<u64
 pub fn emit_c11_header() -> String {
     let manifest = EngineCapabilityManifest::current();
     let mut h = String::with_capacity(3200);
-    h.push_str("#ifndef PGX2_CLEANROOM_FFI_H\n");
-    h.push_str("#define PGX2_CLEANROOM_FFI_H\n\n");
+    h.push_str("#ifndef PGX2_FFI_H\n");
+    h.push_str("#define PGX2_FFI_H\n\n");
     h.push_str("#include <stddef.h>\n");
     h.push_str("#include <stdint.h>\n\n");
     h.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");

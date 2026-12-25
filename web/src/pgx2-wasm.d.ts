@@ -29,6 +29,7 @@ export declare class Pgx2WasmModule {
   syncHostClock(): void;
   verifyBytes(bytes: Uint8Array): boolean;
   createSession(): Pgx2Session;
+  createSample(): Pgx2Session;
 }
 
 export interface Pgx2CaretRect {
@@ -59,6 +60,7 @@ export declare class Pgx2Session {
   registerFontBytes(family: string, bytes: Uint8Array, faceIndex?: number): void;
   openBytes(bytes: Uint8Array): { pageCount: number };
   createBlank(): void;
+  createSample(): { pageCount: number };
   pageCount(): number;
   renderPageRgbaZeroCopy(pageIndex?: number, dpi?: number): Pgx2ZeroCopyFrame;
   renderPageRgba(pageIndex?: number, dpi?: number): { width: number; height: number; rgba: Uint8Array };

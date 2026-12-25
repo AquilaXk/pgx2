@@ -428,7 +428,7 @@ fn build_epub_opf_xml(
     w.text_elem("dc:identifier", &[("id", "pub-id")], uid);
     w.text_elem("dc:title", &[], title);
     w.text_elem("dc:language", &[], lang);
-    w.text_elem("dc:creator", &[], "pgx2 Clean-Room Engine");
+    w.text_elem("dc:creator", &[], "pgx2 Pure-Rust Engine");
     w.text_elem(
         "meta",
         &[("property", "dcterms:modified")],

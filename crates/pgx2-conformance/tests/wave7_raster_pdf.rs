@@ -173,7 +173,7 @@ fn suite_119_vector_stroke_dash_cap_join_and_3pass_gaussian_shadow() {
 #[test]
 fn suite_120_procedural_hangul_jamo_math_glyphs_and_svg_chart_equation_raster() {
     let mut editor = DocumentBuilder::a4_korean()
-        .heading1("클린룸 한글 자모 벡터 글리프 및 차트 수식 래스터 검증")
+        .heading1("순수 Rust 한글 자모 벡터 글리프 및 차트 수식 래스터 검증")
         .table(2, |t| {
             t.name("지표")
                 .header_row(&[("항목", CellAlign::Center), ("값", CellAlign::Right)])

@@ -261,6 +261,25 @@ impl WasmDocSession {
         Ok(1)
     }
 
+    /// Creates a rich multi-feature synthetic sample `.pages` document in the session
+    /// and returns its laid-out page count.
+    pub fn create_sample(&mut self) -> Result<usize, WasmSessionError> {
+        self.clear_error();
+        let mut ed = pgx2::build_sample_editor()
+            .map_err(|e| self.fail(WasmSessionError::Engine(e.to_string())))?;
+        self.apply_font_registry(&mut ed);
+        let (scene, _) = ed
+            .layout(Dpi::Css96)
+            .map_err(|e| self.fail(WasmSessionError::Engine(e.to_string())))?;
+        let count = scene.pages.len().max(1);
+        self.editor = Some(ed);
+        self.viewport = WasmIncrementalViewport::new(96);
+        self.caret_utf16 = 0;
+        self.revision += 1;
+        self.dirty = false;
+        Ok(count)
+    }
+
     /// Returns the laid-out page count of the currently open document.
     pub fn page_count(&mut self) -> Result<usize, WasmSessionError> {
         self.clear_error();

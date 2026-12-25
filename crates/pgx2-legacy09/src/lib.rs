@@ -76,7 +76,7 @@ mod tests {
 
     #[test]
     fn swar_deflate_and_rfc1952_gzip_roundtrip_large_korean_xml() {
-        let sample = "<sl:document><sf:p>클린룸 Pages '09 index.xml.gz SWAR LZ77 압축 및 복원 검증 문단입니다!</sf:p></sl:document>\n"
+        let sample = "<sl:document><sf:p>순수 Rust Pages '09 index.xml.gz SWAR LZ77 압축 및 복원 검증 문단입니다!</sf:p></sl:document>\n"
             .repeat(600);
         let gz = gzip_compress_bytes(sample.as_bytes());
         assert!(gz.len() < sample.len() / 10);

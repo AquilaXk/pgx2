@@ -518,7 +518,7 @@ mod tests {
     #[test]
     fn swar_multi_chunk_korean_roundtrip_and_stream_inspection() {
         let unit =
-            "클린룸 Rust 애플 Pages 문서 편집기 엔진 pgx2 SWAR 64비트 매칭 검증 문장입니다.\n";
+            "순수 Rust IWA (.pages) 문서 편집기 엔진 pgx2 SWAR 64비트 매칭 검증 문장입니다.\n";
         let payload = unit.repeat(2400).into_bytes();
         let framed = compress_iwa_chunks(&payload);
         let stats = inspect_iwa_stream(&framed, DEFAULT_MAX_STREAM_BYTES).unwrap();

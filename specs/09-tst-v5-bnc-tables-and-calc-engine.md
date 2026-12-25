@@ -1,8 +1,8 @@
 # Spec 09: Full V5 BNC Table Engine (`pgx2-table`) & TSCalculationEngine 250+ Formula DAG (`pgx2-calc`)
 
-## 1. Scope & Clean-Room Invariants (Wave 5 — `pgx2 v0.9.0`, ABI `0x0009_0000`)
+## 1. Scope & Engineering Invariants (Wave 5 — `pgx2 v0.9.0`, ABI `0x0009_0000`)
 
-Wave 5 upgrades `pgx2` from basic rectangular text/number tables to a complete production clean-room IWA (`TST` + `TSCE`) table and spreadsheet engine across two new pure-Rust crates (`pgx2-table` and `pgx2-calc`), zero external dependencies (`Zero-3P`), `#![forbid(unsafe_code)]`, zero `.proto` files, and zero source comments.
+Wave 5 upgrades `pgx2` from basic rectangular text/number tables to a complete production pure-Rust IWA (`TST` + `TSCE`) table and spreadsheet engine across two new pure-Rust crates (`pgx2-table` and `pgx2-calc`), zero external dependencies (`Zero-3P`), `#![forbid(unsafe_code)]`, zero `.proto` files, and zero source comments.
 
 All permissive upstream corpus `.pages` fixtures must decode, recalculate, slice across pages, and render pixel-aligned SVGs at `72 / 96 / 144` PPI with zero regressions.
 

@@ -127,7 +127,7 @@ fn gzip_enforces_decompression_budget_against_bomb() {
 
 #[test]
 fn deflate_compress_fast_produces_valid_rfc1951_stream() {
-    let src = b"Clean-room LZ77 deflate verification ".repeat(64);
+    let src = b"Pure-Rust LZ77 deflate verification ".repeat(64);
     let deflated = deflate_compress_fast(&src);
     assert!(!deflated.is_empty());
     assert!(deflated.len() < src.len());
