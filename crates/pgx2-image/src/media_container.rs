@@ -1,0 +1,1029 @@
+#![forbid(unsafe_code)]
+
+//! Pure-Rust ISOBMFF/HEIF container inspection + preview extraction and
+//! PDF embedded raster (`/XObject /Image`) + basic vector content-stream rendering.
+
+use crate::exif::apply_exif_orientation_rgba;
+use crate::header::{probe_image_header, ImageError, ImageFormat};
+use crate::jpeg::decode_jpeg;
+use crate::png::decode_png;
+use crate::zlib::zlib_decompress;
+use crate::RasterImage;
+use pgx2_contracts::SecurityBudget;
+
+/// Outcome classification when decoding container/vector media formats (HEIC, PDF, or raster).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MediaDecodeStatus {
+    /// Standard raster codec (`PNG`, `JPEG`, `TIFF`, `GIF`, `BMP`) decoded directly.
+    NativeDecoded,
+    /// Embedded raster thumbnail or preview item extracted from an HEIC/ISOBMFF container.
+    EmbeddedPreviewExtracted,
+    /// Embedded `/XObject /Subtype /Image` stream decoded directly from a PDF asset.
+    PdfRasterStreamExtracted,
+    /// Basic PDF vector path/rect content stream rasterized directly in pure Rust.
+    PdfVectorRasterized,
+    /// Structured diagnostic placeholder emitted when no pure-Rust decodable stream is present.
+    StructuredFallbackPlaceholder,
+}
+
+/// Structured telemetry and fallback diagnostic for media decoding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaContainerDiagnostic {
+    pub format: ImageFormat,
+    pub status: MediaDecodeStatus,
+    pub warning_code: Option<&'static str>,
+    pub container_brand: Option<String>,
+    pub codec_fourcc: Option<String>,
+    pub embedded_item_count: usize,
+    pub grid_dimensions: Option<(u8, u8)>,
+    pub page_count: u32,
+    pub detail: String,
+}
+
+impl MediaContainerDiagnostic {
+    /// Returns `true` when the media could not be decoded natively without fallback or preview substitution.
+    #[inline]
+    pub const fn is_lossy_or_placeholder(&self) -> bool {
+        !matches!(
+            self.status,
+            MediaDecodeStatus::NativeDecoded | MediaDecodeStatus::PdfRasterStreamExtracted
+        )
+    }
+}
+
+/// Parsed structural summary of an ISOBMFF/HEIF container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeifContainerInfo {
+    pub major_brand: String,
+    pub compatible_brands: Vec<String>,
+    pub codec_fourcc: Option<String>,
+    pub item_types: Vec<(u32, String)>,
+    pub thumbnail_item_ids: Vec<u32>,
+    pub grid_dimensions: Option<(u8, u8)>,
+    pub item_extents: Vec<(u32, usize, usize)>,
+    pub box_count: usize,
+}
+
+/// Parses ISOBMFF boxes (`ftyp`, `meta`, `iinf`, `iloc`, `iref`, `iprp`/`ipco`) within `SecurityBudget`.
+pub fn inspect_heif_container(
+    bytes: &[u8],
+    budget: &SecurityBudget,
+) -> Result<HeifContainerInfo, ImageError> {
+    budget.check_entry_bytes(bytes.len())?;
+    if bytes.len() < 16 || &bytes[4..8] != b"ftyp" {
+        return Err(ImageError::CorruptHeader("HEIF missing ftyp box"));
+    }
+    let ftyp_len = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let ftyp_end = ftyp_len.clamp(12, bytes.len().min(256));
+    let major_brand = fourcc_to_string(&bytes[8..12]);
+    let mut compatible_brands = Vec::new();
+    let mut off = 16usize;
+    while off + 4 <= ftyp_end {
+        compatible_brands.push(fourcc_to_string(&bytes[off..off + 4]));
+        off += 4;
+    }
+
+    let mut info = HeifContainerInfo {
+        major_brand,
+        compatible_brands,
+        codec_fourcc: None,
+        item_types: Vec::new(),
+        thumbnail_item_ids: Vec::new(),
+        grid_dimensions: None,
+        item_extents: Vec::new(),
+        box_count: 0,
+    };
+    scan_heif_boxes(bytes, bytes, 0, &mut info);
+    Ok(info)
+}
+
+fn fourcc_to_string(tag: &[u8]) -> String {
+    tag.iter()
+        .map(|&b| {
+            if (0x20..=0x7E).contains(&b) {
+                b as char
+            } else {
+                '?'
+            }
+        })
+        .collect()
+}
+
+fn scan_heif_boxes(full_file: &[u8], slice: &[u8], depth: usize, info: &mut HeifContainerInfo) {
+    if depth > 8 || info.box_count >= 1024 {
+        return;
+    }
+    let mut pos = 0usize;
+    while pos + 8 <= slice.len() && info.box_count < 1024 {
+        info.box_count += 1;
+        let raw_size =
+            u32::from_be_bytes([slice[pos], slice[pos + 1], slice[pos + 2], slice[pos + 3]])
+                as usize;
+        let btype = &slice[pos + 4..pos + 8];
+        let (hdr_len, box_end) = if raw_size == 1 {
+            if pos + 16 > slice.len() {
+                break;
+            }
+            let ext = u64::from_be_bytes([
+                slice[pos + 8],
+                slice[pos + 9],
+                slice[pos + 10],
+                slice[pos + 11],
+                slice[pos + 12],
+                slice[pos + 13],
+                slice[pos + 14],
+                slice[pos + 15],
+            ]);
+            let Ok(ext_usz) = usize::try_from(ext) else {
+                break;
+            };
+            if ext_usz < 16 {
+                break;
+            }
+            let Some(end) = pos.checked_add(ext_usz) else {
+                break;
+            };
+            (16usize, end.min(slice.len()))
+        } else if raw_size == 0 {
+            (8usize, slice.len())
+        } else if raw_size < 8 {
+            break;
+        } else {
+            let Some(end) = pos.checked_add(raw_size) else {
+                break;
+            };
+            (8usize, end.min(slice.len()))
+        };
+        if box_end <= pos + hdr_len {
+            pos = box_end.max(pos + 8);
+            continue;
+        }
+        let body = &slice[pos + hdr_len..box_end];
+        match btype {
+            b"meta" => {
+                if body.len() > 4 {
+                    scan_heif_boxes(full_file, &body[4..], depth + 1, info);
+                }
+            }
+            b"iprp" | b"ipco" => {
+                scan_heif_boxes(full_file, body, depth + 1, info);
+            }
+            b"hvcC" => {
+                info.codec_fourcc = Some("hvc1".to_string());
+            }
+            b"av1C" => {
+                info.codec_fourcc = Some("av01".to_string());
+            }
+            b"iinf" => {
+                parse_iinf_box(body, info);
+            }
+            b"iloc" => {
+                parse_iloc_box(full_file.len(), body, info);
+            }
+            b"iref" => {
+                parse_iref_box(body, info);
+            }
+            _ => {}
+        }
+        pos = box_end;
+    }
+}
+
+fn parse_iinf_box(body: &[u8], info: &mut HeifContainerInfo) {
+    if body.len() < 6 {
+        return;
+    }
+    let version = body[0];
+    let mut pos = if version == 0 { 6usize } else { 8usize };
+    if pos > body.len() {
+        return;
+    }
+    let mut count = 0usize;
+    while pos + 8 <= body.len() && count < 256 {
+        count += 1;
+        let sz =
+            u32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]) as usize;
+        if sz < 8 || pos + sz > body.len() {
+            break;
+        }
+        if &body[pos + 4..pos + 8] == b"infe" {
+            let ib = &body[pos + 8..pos + sz];
+            if ib.len() >= 12 {
+                let ver = ib[0];
+                if ver == 2 && ib.len() >= 12 {
+                    let item_id = u16::from_be_bytes([ib[4], ib[5]]) as u32;
+                    let itype = fourcc_to_string(&ib[8..12]);
+                    if itype == "hvc1" || itype == "av01" || itype == "jpeg" {
+                        if info.codec_fourcc.is_none() {
+                            info.codec_fourcc = Some(itype.clone());
+                        }
+                    }
+                    info.item_types.push((item_id, itype));
+                } else if ver == 3 && ib.len() >= 14 {
+                    let item_id = u32::from_be_bytes([ib[4], ib[5], ib[6], ib[7]]);
+                    let itype = fourcc_to_string(&ib[10..14]);
+                    if (itype == "hvc1" || itype == "av01" || itype == "jpeg")
+                        && info.codec_fourcc.is_none()
+                    {
+                        info.codec_fourcc = Some(itype.clone());
+                    }
+                    info.item_types.push((item_id, itype));
+                }
+            }
+        }
+        pos += sz;
+    }
+}
+
+fn read_be_uint(slice: &[u8], pos: &mut usize, nbytes: usize) -> Option<u64> {
+    if nbytes == 0 {
+        return Some(0);
+    }
+    if nbytes > 8 || *pos + nbytes > slice.len() {
+        return None;
+    }
+    let mut v = 0u64;
+    for &b in &slice[*pos..*pos + nbytes] {
+        v = (v << 8) | (b as u64);
+    }
+    *pos += nbytes;
+    Some(v)
+}
+
+fn parse_iloc_box(file_len: usize, body: &[u8], info: &mut HeifContainerInfo) {
+    if body.len() < 8 {
+        return;
+    }
+    let version = body[0];
+    let offset_size = (body[4] >> 4) as usize;
+    let length_size = (body[4] & 0x0F) as usize;
+    let base_offset_size = (body[5] >> 4) as usize;
+    let index_size = if version == 1 || version == 2 {
+        (body[5] & 0x0F) as usize
+    } else {
+        0usize
+    };
+    let mut pos = 6usize;
+    let item_count = if version < 2 {
+        match read_be_uint(body, &mut pos, 2) {
+            Some(v) => v as usize,
+            None => return,
+        }
+    } else {
+        match read_be_uint(body, &mut pos, 4) {
+            Some(v) => v as usize,
+            None => return,
+        }
+    };
+
+    for _ in 0..item_count.min(256) {
+        let item_id = if version < 2 {
+            match read_be_uint(body, &mut pos, 2) {
+                Some(v) => v as u32,
+                None => break,
+            }
+        } else {
+            match read_be_uint(body, &mut pos, 4) {
+                Some(v) => v as u32,
+                None => break,
+            }
+        };
+        let construction_method = if version == 1 || version == 2 {
+            match read_be_uint(body, &mut pos, 2) {
+                Some(v) => (v & 0x0F) as u8,
+                None => break,
+            }
+        } else {
+            0u8
+        };
+        if read_be_uint(body, &mut pos, 2).is_none() {
+            break;
+        }
+        let Some(base_offset) = read_be_uint(body, &mut pos, base_offset_size) else {
+            break;
+        };
+        let Some(extent_count) = read_be_uint(body, &mut pos, 2) else {
+            break;
+        };
+        for _ in 0..(extent_count as usize).min(32) {
+            if index_size > 0 && read_be_uint(body, &mut pos, index_size).is_none() {
+                return;
+            }
+            let Some(ext_off) = read_be_uint(body, &mut pos, offset_size) else {
+                return;
+            };
+            let Some(ext_len) = read_be_uint(body, &mut pos, length_size) else {
+                return;
+            };
+            if construction_method == 0 && ext_len > 0 {
+                if let (Ok(start), Ok(len)) = (
+                    usize::try_from(base_offset.saturating_add(ext_off)),
+                    usize::try_from(ext_len),
+                ) {
+                    if start.checked_add(len).is_some_and(|e| e <= file_len) {
+                        info.item_extents.push((item_id, start, len));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn parse_iref_box(body: &[u8], info: &mut HeifContainerInfo) {
+    if body.len() < 4 {
+        return;
+    }
+    let version = body[0];
+    let id_bytes = if version == 0 { 2usize } else { 4usize };
+    let mut pos = 4usize;
+    let mut count = 0usize;
+    while pos + 8 <= body.len() && count < 128 {
+        count += 1;
+        let sz =
+            u32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]) as usize;
+        if sz < 8 || pos + sz > body.len() {
+            break;
+        }
+        let rtype = &body[pos + 4..pos + 8];
+        let rb = &body[pos + 8..pos + sz];
+        let mut rpos = 0usize;
+        if let Some(from_id) = read_be_uint(rb, &mut rpos, id_bytes) {
+            if rtype == b"thmb" && !info.thumbnail_item_ids.contains(&(from_id as u32)) {
+                info.thumbnail_item_ids.push(from_id as u32);
+            } else if rtype == b"dimg" {
+                if let Some(ref_cnt) = read_be_uint(rb, &mut rpos, 2) {
+                    if ref_cnt > 1 && info.grid_dimensions.is_none() {
+                        let c = (ref_cnt as u8).min(64);
+                        info.grid_dimensions = Some((c, 1));
+                    }
+                }
+            }
+        }
+        pos += sz;
+    }
+}
+
+/// Decodes an HEIC/ISOBMFF asset by extracting an embedded JPEG/PNG preview item when present,
+/// or returning an honest structured diagnostic fallback with full container metadata.
+pub(crate) fn decode_heic_with_diagnostics(
+    bytes: &[u8],
+    budget: &SecurityBudget,
+) -> Result<(RasterImage, MediaContainerDiagnostic), ImageError> {
+    let hdr = probe_image_header(bytes, budget)?;
+    let info = inspect_heif_container(bytes, budget).ok();
+
+    if let Some(ref hinfo) = info {
+        let mut candidate_slices: Vec<(u32, &[u8])> = Vec::new();
+        for &(item_id, start, len) in &hinfo.item_extents {
+            let is_thumb = hinfo.thumbnail_item_ids.contains(&item_id);
+            let is_raster_type = hinfo
+                .item_types
+                .iter()
+                .any(|(id, t)| *id == item_id && (t == "jpeg" || t == "png "));
+            if is_thumb || is_raster_type {
+                candidate_slices.push((item_id, &bytes[start..start + len]));
+            }
+        }
+        for &(item_id, start, len) in &hinfo.item_extents {
+            let sl = &bytes[start..start + len];
+            let already = candidate_slices.iter().any(|(id, _)| *id == item_id);
+            if !already
+                && ((sl.len() >= 3 && sl[0] == 0xFF && sl[1] == 0xD8 && sl[2] == 0xFF)
+                    || (sl.len() >= 8 && sl[..8] == crate::header::PNG_SIGNATURE))
+            {
+                candidate_slices.push((item_id, sl));
+            }
+        }
+        for (_, sl) in candidate_slices {
+            let decoded = if sl.len() >= 3 && sl[0] == 0xFF && sl[1] == 0xD8 && sl[2] == 0xFF {
+                decode_jpeg(sl, budget).ok()
+            } else if sl.len() >= 8 && sl[..8] == crate::header::PNG_SIGNATURE {
+                decode_png(sl, budget).ok()
+            } else {
+                None
+            };
+            if let Some(mut img) = decoded {
+                if hdr.orientation != crate::ExifOrientation::Normal
+                    && img.exif_orientation_applied == crate::ExifOrientation::Normal
+                {
+                    let (rw, rh, rot) = apply_exif_orientation_rgba(
+                        img.width,
+                        img.height,
+                        &img.rgba,
+                        hdr.orientation,
+                    );
+                    if let Ok(mut rotated) = RasterImage::new_rgba(rw, rh, rot) {
+                        rotated.dpi = hdr.dpi;
+                        rotated.exif_orientation_applied = hdr.orientation;
+                        img = rotated;
+                    }
+                }
+                img.format = ImageFormat::Heic;
+                img.text_metadata.insert(
+                    "heif_source_dimensions".to_string(),
+                    format!("{}x{}", hdr.oriented_width, hdr.oriented_height),
+                );
+                img.text_metadata.insert(
+                    "heif_preview_extracted".to_string(),
+                    format!("{}x{}", img.width, img.height),
+                );
+                let diag = MediaContainerDiagnostic {
+                    format: ImageFormat::Heic,
+                    status: MediaDecodeStatus::EmbeddedPreviewExtracted,
+                    warning_code: Some("PGX2-W704-HEIC-PREVIEW"),
+                    container_brand: Some(hinfo.major_brand.clone()),
+                    codec_fourcc: hinfo.codec_fourcc.clone(),
+                    embedded_item_count: hinfo.item_types.len(),
+                    grid_dimensions: hinfo.grid_dimensions,
+                    page_count: 1,
+                    detail: format!(
+                        "Extracted {}x{} embedded raster preview from HEIF ({}, full {}x{})",
+                        img.width,
+                        img.height,
+                        hinfo.major_brand,
+                        hdr.oriented_width,
+                        hdr.oriented_height
+                    ),
+                };
+                return Ok((img, diag));
+            }
+        }
+    }
+
+    let w = hdr.oriented_width.clamp(1, 512);
+    let h = hdr.oriented_height.clamp(1, 512);
+    let rgba = render_diagnostic_placeholder_rgba(w, h, [148, 163, 184, 255], [241, 245, 249, 255]);
+    let mut img = RasterImage::new_rgba(w, h, rgba)?;
+    img.format = ImageFormat::Heic;
+    img.dpi = hdr.dpi;
+    img.text_metadata.insert(
+        "passthrough_dimensions".to_string(),
+        format!("{}x{}", hdr.oriented_width, hdr.oriented_height),
+    );
+    let brand = info.as_ref().map(|i| i.major_brand.clone());
+    let codec = info.as_ref().and_then(|i| i.codec_fourcc.clone());
+    let item_count = info.as_ref().map(|i| i.item_types.len()).unwrap_or(0);
+    let grid = info.as_ref().and_then(|i| i.grid_dimensions);
+    let diag = MediaContainerDiagnostic {
+        format: ImageFormat::Heic,
+        status: MediaDecodeStatus::StructuredFallbackPlaceholder,
+        warning_code: Some("PGX2-W704-HEIC-PASSTHROUGH"),
+        container_brand: brand.clone(),
+        codec_fourcc: codec.clone(),
+        embedded_item_count: item_count,
+        grid_dimensions: grid,
+        page_count: 1,
+        detail: format!(
+            "HEIC/HEIF ({}, codec={}, {}x{}, items={}) has no embedded raster preview; pure-Rust HEVC decoding requires native codec passthrough",
+            brand.as_deref().unwrap_or("heic"),
+            codec.as_deref().unwrap_or("hevc"),
+            hdr.oriented_width,
+            hdr.oriented_height,
+            item_count
+        ),
+    };
+    Ok((img, diag))
+}
+
+fn render_diagnostic_placeholder_rgba(
+    w: u32,
+    h: u32,
+    border_rgba: [u8; 4],
+    fill_rgba: [u8; 4],
+) -> Vec<u8> {
+    let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
+    let diag_rgba = [
+        ((border_rgba[0] as u16 + fill_rgba[0] as u16 * 3) / 4) as u8,
+        ((border_rgba[1] as u16 + fill_rgba[1] as u16 * 3) / 4) as u8,
+        ((border_rgba[2] as u16 + fill_rgba[2] as u16 * 3) / 4) as u8,
+        255,
+    ];
+    for y in 0..h {
+        for x in 0..w {
+            let idx = ((y as usize) * (w as usize) + (x as usize)) * 4;
+            let border = x == 0 || y == 0 || x + 1 == w || y + 1 == h;
+            let on_diag = if w > 8 && h > 8 {
+                let d1 =
+                    ((x as i64) * (h as i64) - (y as i64) * (w as i64)).abs() <= (w.max(h) as i64);
+                let d2 = (((w - 1 - x) as i64) * (h as i64) - (y as i64) * (w as i64)).abs()
+                    <= (w.max(h) as i64);
+                d1 || d2
+            } else {
+                false
+            };
+            let px = if border {
+                border_rgba
+            } else if on_diag {
+                diag_rgba
+            } else {
+                fill_rgba
+            };
+            rgba[idx..idx + 4].copy_from_slice(&px);
+        }
+    }
+    rgba
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn extract_pdf_int_entry(dict: &[u8], key: &[u8]) -> Option<u32> {
+    let pos = find_bytes(dict, key)?;
+    let mut i = pos + key.len();
+    while i < dict.len() && dict[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let start = i;
+    while i < dict.len() && dict[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+    std::str::from_utf8(&dict[start..i])
+        .ok()?
+        .parse::<u32>()
+        .ok()
+}
+
+fn parse_pdf_box_f32(haystack: &[u8], key: &[u8]) -> Option<[f32; 4]> {
+    let pos = find_bytes(haystack, key)?;
+    let tail = &haystack[pos + key.len()..haystack.len().min(pos + key.len() + 160)];
+    let lbr = tail.iter().position(|&b| b == b'[')?;
+    let rbr = tail[lbr + 1..].iter().position(|&b| b == b']')?;
+    let inner = std::str::from_utf8(&tail[lbr + 1..lbr + 1 + rbr]).ok()?;
+    let nums: Vec<f32> = inner
+        .split_ascii_whitespace()
+        .filter_map(|t| t.parse::<f32>().ok())
+        .collect();
+    if nums.len() >= 4 && nums.iter().take(4).all(|v| v.is_finite()) {
+        Some([nums[0], nums[1], nums[2], nums[3]])
+    } else {
+        None
+    }
+}
+
+fn locate_stream_body(obj_slice: &[u8]) -> Option<(&[u8], &[u8])> {
+    let s_pos = find_bytes(obj_slice, b"stream")?;
+    let dict = &obj_slice[..s_pos];
+    let mut data_start = s_pos + 6;
+    if data_start < obj_slice.len() && obj_slice[data_start] == b'\r' {
+        data_start += 1;
+    }
+    if data_start < obj_slice.len() && obj_slice[data_start] == b'\n' {
+        data_start += 1;
+    }
+    let e_rel = find_bytes(&obj_slice[data_start..], b"endstream")?;
+    let mut data_end = data_start + e_rel;
+    while data_end > data_start
+        && (obj_slice[data_end - 1] == b'\n' || obj_slice[data_end - 1] == b'\r')
+    {
+        data_end -= 1;
+    }
+    Some((dict, &obj_slice[data_start..data_end]))
+}
+
+fn try_decode_pdf_image_xobject(
+    dict: &[u8],
+    stream_data: &[u8],
+    budget: &SecurityBudget,
+) -> Option<RasterImage> {
+    if find_bytes(dict, b"/Subtype").is_none() || find_bytes(dict, b"/Image").is_none() {
+        return None;
+    }
+    let is_dct = find_bytes(dict, b"/DCTDecode").is_some();
+    if is_dct {
+        return decode_jpeg(stream_data, budget).ok();
+    }
+    let is_flate = find_bytes(dict, b"/FlateDecode").is_some();
+    let has_other_filter = find_bytes(dict, b"/Filter").is_some() && !is_flate;
+    if has_other_filter {
+        return None;
+    }
+    let width = extract_pdf_int_entry(dict, b"/Width")?;
+    let height = extract_pdf_int_entry(dict, b"/Height")?;
+    budget.check_image_dimensions(width, height).ok()?;
+    let bpc = extract_pdf_int_entry(dict, b"/BitsPerComponent").unwrap_or(8);
+    if bpc != 8 {
+        return None;
+    }
+    let channels: usize = if find_bytes(dict, b"/DeviceGray").is_some() {
+        1
+    } else if find_bytes(dict, b"/DeviceCMYK").is_some() {
+        4
+    } else {
+        3
+    };
+    let expected_raw = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(channels)?;
+    budget.check_entry_bytes(expected_raw).ok()?;
+
+    let raw = if is_flate {
+        zlib_decompress(stream_data, expected_raw, expected_raw.saturating_add(4096)).ok()?
+    } else {
+        stream_data.to_vec()
+    };
+    if raw.len() < expected_raw {
+        return None;
+    }
+    let pixel_count = (width as usize) * (height as usize);
+    let mut rgba = vec![255u8; pixel_count * 4];
+    match channels {
+        1 => {
+            for i in 0..pixel_count {
+                let g = raw[i];
+                rgba[i * 4] = g;
+                rgba[i * 4 + 1] = g;
+                rgba[i * 4 + 2] = g;
+            }
+        }
+        3 => {
+            for i in 0..pixel_count {
+                rgba[i * 4] = raw[i * 3];
+                rgba[i * 4 + 1] = raw[i * 3 + 1];
+                rgba[i * 4 + 2] = raw[i * 3 + 2];
+            }
+        }
+        4 => {
+            for i in 0..pixel_count {
+                let c = (raw[i * 4] as f32) / 255.0;
+                let m = (raw[i * 4 + 1] as f32) / 255.0;
+                let y = (raw[i * 4 + 2] as f32) / 255.0;
+                let k = (raw[i * 4 + 3] as f32) / 255.0;
+                rgba[i * 4] = ((1.0 - c) * (1.0 - k) * 255.0).round().clamp(0.0, 255.0) as u8;
+                rgba[i * 4 + 1] = ((1.0 - m) * (1.0 - k) * 255.0).round().clamp(0.0, 255.0) as u8;
+                rgba[i * 4 + 2] = ((1.0 - y) * (1.0 - k) * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        _ => return None,
+    }
+    RasterImage::new_rgba(width, height, rgba).ok()
+}
+
+fn fill_rect_rgba(
+    rgba: &mut [u8],
+    cw: u32,
+    ch: u32,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    col: [u8; 4],
+) {
+    let min_x = x0.min(x1).clamp(0, cw as i32) as u32;
+    let max_x = x0.max(x1).clamp(0, cw as i32) as u32;
+    let min_y = y0.min(y1).clamp(0, ch as i32) as u32;
+    let max_y = y0.max(y1).clamp(0, ch as i32) as u32;
+    for y in min_y..max_y {
+        let row = (y as usize) * (cw as usize) * 4;
+        for x in min_x..max_x {
+            let idx = row + (x as usize) * 4;
+            rgba[idx..idx + 4].copy_from_slice(&col);
+        }
+    }
+}
+
+fn draw_line_rgba(
+    rgba: &mut [u8],
+    cw: u32,
+    ch: u32,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    col: [u8; 4],
+) {
+    let steps = (x1 - x0).abs().max((y1 - y0).abs()).ceil().max(1.0) as i32;
+    let steps_clamped = steps.min(4096);
+    for s in 0..=steps_clamped {
+        let t = (s as f32) / (steps_clamped as f32);
+        let px = (x0 + (x1 - x0) * t).round() as i32;
+        let py = (y0 + (y1 - y0) * t).round() as i32;
+        if px >= 0 && py >= 0 && (px as u32) < cw && (py as u32) < ch {
+            let idx = ((py as usize) * (cw as usize) + (px as usize)) * 4;
+            rgba[idx..idx + 4].copy_from_slice(&col);
+        }
+    }
+}
+
+fn try_rasterize_pdf_vector_stream(
+    stream_text: &str,
+    media_box: [f32; 4],
+    out_w: u32,
+    out_h: u32,
+) -> Option<RasterImage> {
+    let box_w = (media_box[2] - media_box[0]).abs().max(1.0);
+    let box_h = (media_box[3] - media_box[1]).abs().max(1.0);
+    let sx = (out_w as f32) / box_w;
+    let sy = (out_h as f32) / box_h;
+
+    let mut rgba = vec![255u8; (out_w as usize) * (out_h as usize) * 4];
+    let mut nums: Vec<f32> = Vec::new();
+    let mut fill_col: [u8; 4] = [30, 41, 59, 255];
+    let mut stroke_col: [u8; 4] = [15, 23, 42, 255];
+    let mut pending_rects: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let mut pending_lines: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let mut cur_pt: Option<(f32, f32)> = None;
+    let mut drawn = 0usize;
+
+    let map_pt = |px: f32, py: f32| -> (f32, f32) {
+        let gx = (px - media_box[0]) * sx;
+        let gy = (media_box[3] - py) * sy;
+        (gx, gy)
+    };
+
+    for tok in stream_text.split_ascii_whitespace().take(16_384) {
+        if let Ok(v) = tok.parse::<f32>() {
+            if v.is_finite() {
+                nums.push(v);
+            }
+            continue;
+        }
+        match tok {
+            "rg" if nums.len() >= 3 => {
+                let n = nums.len();
+                fill_col = [
+                    (nums[n - 3].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (nums[n - 2].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (nums[n - 1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    255,
+                ];
+            }
+            "RG" if nums.len() >= 3 => {
+                let n = nums.len();
+                stroke_col = [
+                    (nums[n - 3].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (nums[n - 2].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (nums[n - 1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    255,
+                ];
+            }
+            "g" if !nums.is_empty() => {
+                let v = (nums[nums.len() - 1].clamp(0.0, 1.0) * 255.0).round() as u8;
+                fill_col = [v, v, v, 255];
+            }
+            "G" if !nums.is_empty() => {
+                let v = (nums[nums.len() - 1].clamp(0.0, 1.0) * 255.0).round() as u8;
+                stroke_col = [v, v, v, 255];
+            }
+            "re" if nums.len() >= 4 => {
+                let n = nums.len();
+                pending_rects.push((nums[n - 4], nums[n - 3], nums[n - 2], nums[n - 1]));
+            }
+            "m" if nums.len() >= 2 => {
+                let n = nums.len();
+                cur_pt = Some((nums[n - 2], nums[n - 1]));
+            }
+            "l" if nums.len() >= 2 => {
+                let n = nums.len();
+                let nx = nums[n - 2];
+                let ny = nums[n - 1];
+                if let Some((ox, oy)) = cur_pt {
+                    pending_lines.push((ox, oy, nx, ny));
+                }
+                cur_pt = Some((nx, ny));
+            }
+            "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
+                for &(rx, ry, rw, rh) in &pending_rects {
+                    let (gx0, gy0) = map_pt(rx, ry);
+                    let (gx1, gy1) = map_pt(rx + rw, ry + rh);
+                    fill_rect_rgba(
+                        &mut rgba,
+                        out_w,
+                        out_h,
+                        gx0.round() as i32,
+                        gy0.round() as i32,
+                        gx1.round() as i32,
+                        gy1.round() as i32,
+                        fill_col,
+                    );
+                    drawn += 1;
+                }
+                if matches!(tok, "B" | "B*" | "b" | "b*") {
+                    for &(x0, y0, x1, y1) in &pending_lines {
+                        let (gx0, gy0) = map_pt(x0, y0);
+                        let (gx1, gy1) = map_pt(x1, y1);
+                        draw_line_rgba(&mut rgba, out_w, out_h, gx0, gy0, gx1, gy1, stroke_col);
+                        drawn += 1;
+                    }
+                }
+                pending_rects.clear();
+                pending_lines.clear();
+            }
+            "S" | "s" => {
+                for &(rx, ry, rw, rh) in &pending_rects {
+                    let (gx0, gy0) = map_pt(rx, ry);
+                    let (gx1, gy1) = map_pt(rx + rw, ry + rh);
+                    draw_line_rgba(&mut rgba, out_w, out_h, gx0, gy0, gx1, gy0, stroke_col);
+                    draw_line_rgba(&mut rgba, out_w, out_h, gx1, gy0, gx1, gy1, stroke_col);
+                    draw_line_rgba(&mut rgba, out_w, out_h, gx1, gy1, gx0, gy1, stroke_col);
+                    draw_line_rgba(&mut rgba, out_w, out_h, gx0, gy1, gx0, gy0, stroke_col);
+                    drawn += 1;
+                }
+                for &(x0, y0, x1, y1) in &pending_lines {
+                    let (gx0, gy0) = map_pt(x0, y0);
+                    let (gx1, gy1) = map_pt(x1, y1);
+                    draw_line_rgba(&mut rgba, out_w, out_h, gx0, gy0, gx1, gy1, stroke_col);
+                    drawn += 1;
+                }
+                pending_rects.clear();
+                pending_lines.clear();
+            }
+            "n" => {
+                pending_rects.clear();
+                pending_lines.clear();
+            }
+            _ => {}
+        }
+        nums.clear();
+    }
+
+    if drawn == 0 {
+        return None;
+    }
+    RasterImage::new_rgba(out_w, out_h, rgba).ok()
+}
+
+/// Decodes an embedded PDF asset by extracting `/XObject /Image` raster streams or rasterizing
+/// basic vector content streams, falling back cleanly with explicit diagnostics when unsupported.
+pub(crate) fn decode_pdf_with_diagnostics(
+    bytes: &[u8],
+    budget: &SecurityBudget,
+) -> Result<(RasterImage, MediaContainerDiagnostic), ImageError> {
+    let hdr = probe_image_header(bytes, budget)?;
+    let scan = &bytes[..bytes.len().min(budget.max_entry_bytes)];
+    let media_box = parse_pdf_box_f32(scan, b"/CropBox")
+        .or_else(|| parse_pdf_box_f32(scan, b"/MediaBox"))
+        .unwrap_or([
+            0.0,
+            0.0,
+            hdr.oriented_width as f32,
+            hdr.oriented_height as f32,
+        ]);
+
+    let mut page_count = 0u32;
+    let mut obj_count = 0usize;
+    let mut pos = 0usize;
+    let mut best_raster: Option<RasterImage> = None;
+    let mut vector_streams: Vec<String> = Vec::new();
+    let mut unsupported_filters: Vec<&'static str> = Vec::new();
+
+    while pos < scan.len() && obj_count < budget.max_pdf_objects.min(2048) {
+        let Some(rel_obj) = find_bytes(&scan[pos..], b" obj") else {
+            break;
+        };
+        let obj_start = pos + rel_obj + 4;
+        let Some(rel_end) = find_bytes(&scan[obj_start..], b"endobj") else {
+            break;
+        };
+        let obj_slice = &scan[obj_start..obj_start + rel_end];
+        pos = obj_start + rel_end + 6;
+        obj_count += 1;
+
+        if find_bytes(obj_slice, b"/Type /Page").is_some()
+            && find_bytes(obj_slice, b"/Type /Pages").is_none()
+        {
+            page_count += 1;
+        }
+        if let Some((dict, stream_data)) = locate_stream_body(obj_slice) {
+            if find_bytes(dict, b"/JPXDecode").is_some()
+                && !unsupported_filters.contains(&"JPXDecode")
+            {
+                unsupported_filters.push("JPXDecode");
+            }
+            if find_bytes(dict, b"/JBIG2Decode").is_some()
+                && !unsupported_filters.contains(&"JBIG2Decode")
+            {
+                unsupported_filters.push("JBIG2Decode");
+            }
+            if find_bytes(dict, b"/Subtype").is_some() && find_bytes(dict, b"/Image").is_some() {
+                if let Some(img) = try_decode_pdf_image_xobject(dict, stream_data, budget) {
+                    let area = (img.width as u64) * (img.height as u64);
+                    let prev_area = best_raster
+                        .as_ref()
+                        .map(|b| (b.width as u64) * (b.height as u64))
+                        .unwrap_or(0);
+                    if area >= prev_area {
+                        best_raster = Some(img);
+                    }
+                }
+            } else if vector_streams.len() < 4 && stream_data.len() <= 262_144 {
+                let raw_vec = if find_bytes(dict, b"/FlateDecode").is_some() {
+                    zlib_decompress(stream_data, stream_data.len().saturating_mul(4), 512 * 1024)
+                        .ok()
+                } else if find_bytes(dict, b"/Filter").is_none() {
+                    Some(stream_data.to_vec())
+                } else {
+                    None
+                };
+                if let Some(rv) = raw_vec {
+                    if let Ok(st) = std::str::from_utf8(&rv) {
+                        if st.contains(" re")
+                            || st.contains("\nre")
+                            || st.contains(" m")
+                            || st.contains(" l")
+                        {
+                            vector_streams.push(st.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let pages = page_count.max(1);
+    if let Some(mut img) = best_raster {
+        img.format = ImageFormat::PdfVector;
+        img.dpi = hdr.dpi;
+        img.text_metadata.insert(
+            "pdf_mediabox_pt".to_string(),
+            format!("{}x{}", hdr.oriented_width, hdr.oriented_height),
+        );
+        let diag = MediaContainerDiagnostic {
+            format: ImageFormat::PdfVector,
+            status: MediaDecodeStatus::PdfRasterStreamExtracted,
+            warning_code: None,
+            container_brand: Some("pdf".to_string()),
+            codec_fourcc: Some("xobj".to_string()),
+            embedded_item_count: obj_count,
+            grid_dimensions: None,
+            page_count: pages,
+            detail: format!(
+                "Extracted embedded {}x{} raster XObject from PDF ({}x{}pt, pages={})",
+                img.width, img.height, hdr.oriented_width, hdr.oriented_height, pages
+            ),
+        };
+        return Ok((img, diag));
+    }
+
+    let out_w = hdr.oriented_width.clamp(1, 512);
+    let out_h = hdr.oriented_height.clamp(1, 512);
+    for vs in &vector_streams {
+        if let Some(mut img) = try_rasterize_pdf_vector_stream(vs, media_box, out_w, out_h) {
+            img.format = ImageFormat::PdfVector;
+            img.dpi = hdr.dpi;
+            img.text_metadata.insert(
+                "pdf_mediabox_pt".to_string(),
+                format!("{}x{}", hdr.oriented_width, hdr.oriented_height),
+            );
+            let diag = MediaContainerDiagnostic {
+                format: ImageFormat::PdfVector,
+                status: MediaDecodeStatus::PdfVectorRasterized,
+                warning_code: Some("PGX2-W705-PDF-VECTOR-SUBSET"),
+                container_brand: Some("pdf".to_string()),
+                codec_fourcc: Some("vec ".to_string()),
+                embedded_item_count: obj_count,
+                grid_dimensions: None,
+                page_count: pages,
+                detail: format!(
+                    "Rasterized basic PDF vector content stream ({}x{}pt -> {}x{}px, pages={})",
+                    hdr.oriented_width, hdr.oriented_height, out_w, out_h, pages
+                ),
+            };
+            return Ok((img, diag));
+        }
+    }
+
+    let rgba = render_diagnostic_placeholder_rgba(
+        out_w,
+        out_h,
+        [100, 116, 139, 255],
+        [248, 250, 252, 255],
+    );
+    let mut img = RasterImage::new_rgba(out_w, out_h, rgba)?;
+    img.format = ImageFormat::PdfVector;
+    img.dpi = hdr.dpi;
+    img.text_metadata.insert(
+        "passthrough_dimensions".to_string(),
+        format!("{}x{}", hdr.oriented_width, hdr.oriented_height),
+    );
+    let reason = if unsupported_filters.is_empty() {
+        "no pure-Rust decodable raster XObject or basic path stream".to_string()
+    } else {
+        format!(
+            "unsupported PDF filters: {}",
+            unsupported_filters.join(", ")
+        )
+    };
+    let diag = MediaContainerDiagnostic {
+        format: ImageFormat::PdfVector,
+        status: MediaDecodeStatus::StructuredFallbackPlaceholder,
+        warning_code: Some("PGX2-W705-PDF-PASSTHROUGH"),
+        container_brand: Some("pdf".to_string()),
+        codec_fourcc: None,
+        embedded_item_count: obj_count,
+        grid_dimensions: None,
+        page_count: pages,
+        detail: format!(
+            "PDF media {}x{}pt (pages={}) fell back to diagnostic placeholder ({})",
+            hdr.oriented_width, hdr.oriented_height, pages, reason
+        ),
+    };
+    Ok((img, diag))
+}

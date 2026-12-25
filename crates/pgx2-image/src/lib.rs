@@ -10,6 +10,7 @@ pub mod exif;
 pub mod gif;
 pub mod header;
 pub mod jpeg;
+pub mod media_container;
 pub mod png;
 pub mod resample;
 pub mod tiff;
@@ -36,6 +37,9 @@ pub use header::{
     ImageError, ImageFormat, ImageHeader, PhysicalDpi, PNG_SIGNATURE,
 };
 pub use jpeg::{decode_jpeg, encode_jpeg_rgba};
+pub use media_container::{
+    inspect_heif_container, HeifContainerInfo, MediaContainerDiagnostic, MediaDecodeStatus,
+};
 pub use png::{decode_png, encode_png_rgba};
 pub use resample::{
     crop_rgba_image, resample_rgba_image, solve_fitted_rect_pt, ImageScaleFit, ResampleFilter,
@@ -161,63 +165,45 @@ pub fn decode_image(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage
     }
 }
 
+/// Decodes any supported raster image, or extracts an embedded preview/raster/vector stream
+/// from HEIC/ISOBMFF and PDF assets with explicit structured diagnostics (never silent).
+pub fn decode_image_with_diagnostics(
+    bytes: &[u8],
+    budget: &SecurityBudget,
+) -> Result<(RasterImage, MediaContainerDiagnostic), ImageError> {
+    let fmt = sniff_image_format(bytes).ok_or(ImageError::UnrecognizedSignature)?;
+    match fmt {
+        ImageFormat::Heic => media_container::decode_heic_with_diagnostics(bytes, budget),
+        ImageFormat::PdfVector => media_container::decode_pdf_with_diagnostics(bytes, budget),
+        other => {
+            let img = decode_image(bytes, budget)?;
+            let diag = MediaContainerDiagnostic {
+                format: other,
+                status: MediaDecodeStatus::NativeDecoded,
+                warning_code: None,
+                container_brand: None,
+                codec_fourcc: None,
+                embedded_item_count: 1,
+                grid_dimensions: None,
+                page_count: 1,
+                detail: format!(
+                    "Native pure-Rust {} decode ({}x{})",
+                    other.short_name(),
+                    img.width,
+                    img.height
+                ),
+            };
+            Ok((img, diag))
+        }
+    }
+}
+
 pub fn decode_image_or_passthrough_placeholder(
     bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<(RasterImage, Option<&'static str>), ImageError> {
-    match sniff_image_format(bytes).ok_or(ImageError::UnrecognizedSignature)? {
-        ImageFormat::Heic => {
-            let hdr = probe_image_header(bytes, budget)?;
-            let w = hdr.oriented_width.clamp(1, 512);
-            let h = hdr.oriented_height.clamp(1, 512);
-            let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
-            for y in 0..h {
-                for x in 0..w {
-                    let idx = ((y as usize) * (w as usize) + (x as usize)) * 4;
-                    let border = x == 0 || y == 0 || x + 1 == w || y + 1 == h;
-                    if border {
-                        rgba[idx..idx + 4].copy_from_slice(&[148, 163, 184, 255]);
-                    } else {
-                        rgba[idx..idx + 4].copy_from_slice(&[241, 245, 249, 255]);
-                    }
-                }
-            }
-            let mut img = RasterImage::new_rgba(w, h, rgba)?;
-            img.format = ImageFormat::Heic;
-            img.dpi = hdr.dpi;
-            img.text_metadata.insert(
-                "passthrough_dimensions".to_string(),
-                format!("{}x{}", hdr.oriented_width, hdr.oriented_height),
-            );
-            Ok((img, Some("PGX2-W704-HEIC-PASSTHROUGH")))
-        }
-        ImageFormat::PdfVector => {
-            let hdr = probe_image_header(bytes, budget)?;
-            let w = hdr.oriented_width.clamp(1, 512);
-            let h = hdr.oriented_height.clamp(1, 512);
-            let mut rgba = vec![0u8; (w as usize) * (h as usize) * 4];
-            for y in 0..h {
-                for x in 0..w {
-                    let idx = ((y as usize) * (w as usize) + (x as usize)) * 4;
-                    let border = x == 0 || y == 0 || x + 1 == w || y + 1 == h;
-                    if border {
-                        rgba[idx..idx + 4].copy_from_slice(&[100, 116, 139, 255]);
-                    } else {
-                        rgba[idx..idx + 4].copy_from_slice(&[248, 250, 252, 255]);
-                    }
-                }
-            }
-            let mut img = RasterImage::new_rgba(w, h, rgba)?;
-            img.format = ImageFormat::PdfVector;
-            img.dpi = hdr.dpi;
-            img.text_metadata.insert(
-                "passthrough_dimensions".to_string(),
-                format!("{}x{}", hdr.oriented_width, hdr.oriented_height),
-            );
-            Ok((img, Some("PGX2-W705-PDF-PASSTHROUGH")))
-        }
-        _ => Ok((decode_image(bytes, budget)?, None)),
-    }
+    let (img, diag) = decode_image_with_diagnostics(bytes, budget)?;
+    Ok((img, diag.warning_code))
 }
 
 #[cfg(test)]
@@ -339,5 +325,138 @@ mod tests {
         let down = resample_rgba_image(&src, 32, 32, ResampleFilter::Lanczos2).unwrap();
         assert_eq!((down.width, down.height), (32, 32));
         assert_eq!(down.pixel_rgba(16, 16)[3], 255);
+    }
+
+    fn make_isobmff_box(btype: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let sz = (8 + body.len()) as u32;
+        let mut out = Vec::with_capacity(sz as usize);
+        out.extend_from_slice(&sz.to_be_bytes());
+        out.extend_from_slice(btype);
+        out.extend_from_slice(body);
+        out
+    }
+
+    #[test]
+    fn heic_extracts_embedded_jpeg_preview_and_falls_back_with_diagnostics_without_preview() {
+        let budget = SecurityBudget::strict_default();
+        let preview_src = make_synthetic_cutout(32, 24);
+        let preview_jpg = preview_src.to_jpeg_bytes(90).unwrap();
+
+        let mut ispe_body = vec![0u8; 12];
+        ispe_body[4..8].copy_from_slice(&400u32.to_be_bytes());
+        ispe_body[8..12].copy_from_slice(&300u32.to_be_bytes());
+        let ispe = make_isobmff_box(b"ispe", &ispe_body);
+        let hvcc = make_isobmff_box(b"hvcC", &[1, 0, 0, 0]);
+        let mut ipco_body = Vec::new();
+        ipco_body.extend_from_slice(&ispe);
+        ipco_body.extend_from_slice(&hvcc);
+        let ipco = make_isobmff_box(b"ipco", &ipco_body);
+        let iprp = make_isobmff_box(b"iprp", &ipco);
+
+        let mut infe_body = vec![2, 0, 0, 0];
+        infe_body.extend_from_slice(&2u16.to_be_bytes());
+        infe_body.extend_from_slice(&0u16.to_be_bytes());
+        infe_body.extend_from_slice(b"jpeg");
+        let infe = make_isobmff_box(b"infe", &infe_body);
+        let mut iinf_body = vec![0, 0, 0, 0];
+        iinf_body.extend_from_slice(&1u16.to_be_bytes());
+        iinf_body.extend_from_slice(&infe);
+        let iinf = make_isobmff_box(b"iinf", &iinf_body);
+
+        let ftyp = make_isobmff_box(b"ftyp", b"heic\x00\x00\x00\x00mif1heic");
+
+        let mut iloc_placeholder = vec![0, 0, 0, 0, 0x44, 0x00, 0, 1];
+        iloc_placeholder.extend_from_slice(&2u16.to_be_bytes());
+        iloc_placeholder.extend_from_slice(&0u16.to_be_bytes());
+        iloc_placeholder.extend_from_slice(&1u16.to_be_bytes());
+        iloc_placeholder.extend_from_slice(&0u32.to_be_bytes());
+        iloc_placeholder.extend_from_slice(&(preview_jpg.len() as u32).to_be_bytes());
+        let iloc_sz = 8 + iloc_placeholder.len();
+
+        let meta_body_len = 4 + iprp.len() + iinf.len() + iloc_sz;
+        let mdat_payload_offset = (ftyp.len() + 8 + meta_body_len + 8) as u32;
+        let off_pos = iloc_placeholder.len() - 8;
+        iloc_placeholder[off_pos..off_pos + 4].copy_from_slice(&mdat_payload_offset.to_be_bytes());
+        let iloc = make_isobmff_box(b"iloc", &iloc_placeholder);
+
+        let mut meta_body = vec![0, 0, 0, 0];
+        meta_body.extend_from_slice(&iprp);
+        meta_body.extend_from_slice(&iinf);
+        meta_body.extend_from_slice(&iloc);
+        let meta = make_isobmff_box(b"meta", &meta_body);
+        let mdat = make_isobmff_box(b"mdat", &preview_jpg);
+
+        let mut heic_with_preview = Vec::new();
+        heic_with_preview.extend_from_slice(&ftyp);
+        heic_with_preview.extend_from_slice(&meta);
+        heic_with_preview.extend_from_slice(&mdat);
+
+        let (img, diag) = decode_image_with_diagnostics(&heic_with_preview, &budget).unwrap();
+        assert_eq!(diag.status, MediaDecodeStatus::EmbeddedPreviewExtracted);
+        assert_eq!(diag.warning_code, Some("PGX2-W704-HEIC-PREVIEW"));
+        assert_eq!((img.width, img.height), (32, 24));
+        assert_eq!(
+            img.text_metadata
+                .get("heif_source_dimensions")
+                .map(String::as_str),
+            Some("400x300")
+        );
+
+        let mut meta_no_preview = vec![0, 0, 0, 0];
+        meta_no_preview.extend_from_slice(&iprp);
+        let mut heic_raw = Vec::new();
+        heic_raw.extend_from_slice(&ftyp);
+        heic_raw.extend_from_slice(&make_isobmff_box(b"meta", &meta_no_preview));
+
+        let (ph, pdiag) = decode_image_with_diagnostics(&heic_raw, &budget).unwrap();
+        assert_eq!(
+            pdiag.status,
+            MediaDecodeStatus::StructuredFallbackPlaceholder
+        );
+        assert_eq!(pdiag.warning_code, Some("PGX2-W704-HEIC-PASSTHROUGH"));
+        assert_eq!(pdiag.codec_fourcc.as_deref(), Some("hvc1"));
+        assert_eq!((ph.width, ph.height), (400, 300));
+    }
+
+    #[test]
+    fn pdf_extracts_embedded_raster_xobject_rasterizes_vectors_and_reports_unsupported_filters() {
+        let budget = SecurityBudget::strict_default();
+
+        let mut rgb_raw = vec![0u8; 16 * 12 * 3];
+        for i in 0..(16 * 12) {
+            rgb_raw[i * 3] = 220;
+            rgb_raw[i * 3 + 1] = 40;
+            rgb_raw[i * 3 + 2] = 60;
+        }
+        let zdata = zlib_compress(&rgb_raw);
+        let mut pdf_img = Vec::new();
+        pdf_img.extend_from_slice(
+            b"%PDF-1.7\n1 0 obj\n<< /Type /Page /MediaBox [0 0 160 120] >>\nendobj\n2 0 obj\n<< /Type /XObject /Subtype /Image /Width 16 /Height 12 /BitsPerComponent 8 /ColorSpace /DeviceRGB /Filter /FlateDecode /Length ",
+        );
+        pdf_img.extend_from_slice(zdata.len().to_string().as_bytes());
+        pdf_img.extend_from_slice(b" >>\nstream\n");
+        pdf_img.extend_from_slice(&zdata);
+        pdf_img.extend_from_slice(b"\nendstream\nendobj\n%%EOF");
+
+        let (img, diag) = decode_image_with_diagnostics(&pdf_img, &budget).unwrap();
+        assert_eq!(diag.status, MediaDecodeStatus::PdfRasterStreamExtracted);
+        assert_eq!(diag.warning_code, None);
+        assert_eq!((img.width, img.height), (16, 12));
+        assert_eq!(img.pixel_rgba(8, 6), [220, 40, 60, 255]);
+
+        let pdf_vec = b"%PDF-1.7\n1 0 obj\n<< /Type /Page /MediaBox [0 0 100 100] >>\nendobj\n2 0 obj\n<< /Length 36 >>\nstream\n0.1 0.5 0.9 rg\n10 10 80 80 re f\nendstream\nendobj\n%%EOF";
+        let (vimg, vdiag) = decode_image_with_diagnostics(pdf_vec, &budget).unwrap();
+        assert_eq!(vdiag.status, MediaDecodeStatus::PdfVectorRasterized);
+        assert_eq!((vimg.width, vimg.height), (100, 100));
+        assert_eq!(vimg.pixel_rgba(50, 50)[2], 230);
+
+        let pdf_jpx = b"%PDF-1.7\n1 0 obj\n<< /Type /Page /MediaBox [0 0 200 120] >>\nendobj\n2 0 obj\n<< /Type /XObject /Subtype /Image /Width 20 /Height 20 /Filter /JPXDecode /Length 4 >>\nstream\n1234\nendstream\nendobj\n%%EOF";
+        let (_, jdiag) = decode_image_with_diagnostics(pdf_jpx, &budget).unwrap();
+        assert_eq!(
+            jdiag.status,
+            MediaDecodeStatus::StructuredFallbackPlaceholder
+        );
+        assert_eq!(jdiag.warning_code, Some("PGX2-W705-PDF-PASSTHROUGH"));
+        assert!(jdiag.detail.contains("JPXDecode"));
     }
 }

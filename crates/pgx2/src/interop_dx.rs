@@ -9,7 +9,9 @@ use pgx2_container::{
     read_zip_entries_with_budget, ContainerError,
 };
 use pgx2_contracts::SecurityBudget;
-use pgx2_image::ImageFormat;
+use pgx2_image::{
+    decode_image_with_diagnostics, ImageFormat, MediaContainerDiagnostic, MediaDecodeStatus,
+};
 use pgx2_interop::{
     export_pages_to_docx, export_pages_to_epub3, export_pages_to_html5, import_docx_to_pages,
     import_epub3_to_pages, import_html5_to_pages, DocxExportStats, DocxInspectionReport,
@@ -215,6 +217,25 @@ impl Editor {
         Ok(false)
     }
 
+    /// Audits every embedded media asset in the document using pure-Rust container inspection,
+    /// returning explicit decode/fallback diagnostics so media fallbacks are never silent.
+    pub fn audit_media_diagnostics(
+        &mut self,
+        budget: &SecurityBudget,
+    ) -> Result<Vec<(String, MediaContainerDiagnostic)>, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let assets = self.session.doc.probe_all_media_headers(false, budget)?;
+        let mut out = Vec::with_capacity(assets.len());
+        for asset in &assets {
+            if let Some(raw) = self.session.doc.package.raw_assets.get(&asset.archive_key) {
+                if let Ok((_, diag)) = decode_image_with_diagnostics(raw, budget) {
+                    out.push((asset.archive_key.clone(), diag));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn audit_write_losses(
         &mut self,
         target_format: &str,
@@ -225,27 +246,51 @@ impl Editor {
         let assets = self.session.doc.probe_all_media_headers(false, &budget)?;
         for asset in &assets {
             let hdr = &asset.header;
-            {
-                if hdr.format == ImageFormat::Heic {
-                    losses.push(PagesWriteLoss {
-                        kind: PagesWriteLossKind::HeicPassthroughPlaceholder,
-                        code: "PGX2-W704",
-                        asset_or_object: asset.archive_key.clone(),
-                        detail: format!(
+            let raw_opt = self.session.doc.package.raw_assets.get(&asset.archive_key);
+            if hdr.format == ImageFormat::Heic {
+                let diag = raw_opt.and_then(|r| decode_image_with_diagnostics(r, &budget).ok());
+                let (code, detail) = match diag {
+                    Some((_, d)) if d.status == MediaDecodeStatus::EmbeddedPreviewExtracted => {
+                        ("PGX2-W704-PREVIEW", d.detail)
+                    }
+                    Some((_, d)) => ("PGX2-W704", d.detail),
+                    None => (
+                        "PGX2-W704",
+                        format!(
                             "HEIC media {}x{} preserved untouched in .pages; raster exports use placeholder",
                             hdr.oriented_width, hdr.oriented_height
                         ),
-                    });
-                } else if hdr.format == ImageFormat::PdfVector {
-                    losses.push(PagesWriteLoss {
-                        kind: PagesWriteLossKind::PdfVectorPassthroughPlaceholder,
-                        code: "PGX2-W705",
-                        asset_or_object: asset.archive_key.clone(),
-                        detail: format!(
-                            "PDF vector media {}x{}pt preserved untouched in .pages; raster exports use placeholder",
-                            hdr.oriented_width, hdr.oriented_height
-                        ),
-                    });
+                    ),
+                };
+                losses.push(PagesWriteLoss {
+                    kind: PagesWriteLossKind::HeicPassthroughPlaceholder,
+                    code,
+                    asset_or_object: asset.archive_key.clone(),
+                    detail,
+                });
+            } else if hdr.format == ImageFormat::PdfVector {
+                let diag = raw_opt.and_then(|r| decode_image_with_diagnostics(r, &budget).ok());
+                match diag {
+                    Some((_, d)) if d.status == MediaDecodeStatus::PdfRasterStreamExtracted => {}
+                    Some((_, d)) => {
+                        losses.push(PagesWriteLoss {
+                            kind: PagesWriteLossKind::PdfVectorPassthroughPlaceholder,
+                            code: d.warning_code.unwrap_or("PGX2-W705"),
+                            asset_or_object: asset.archive_key.clone(),
+                            detail: d.detail,
+                        });
+                    }
+                    None => {
+                        losses.push(PagesWriteLoss {
+                            kind: PagesWriteLossKind::PdfVectorPassthroughPlaceholder,
+                            code: "PGX2-W705",
+                            asset_or_object: asset.archive_key.clone(),
+                            detail: format!(
+                                "PDF vector media {}x{}pt preserved untouched in .pages; raster exports use placeholder",
+                                hdr.oriented_width, hdr.oriented_height
+                            ),
+                        });
+                    }
                 }
             }
         }
