@@ -69,8 +69,9 @@ impl RowVisibilityBitset {
         let start_w = (start_row as usize) >> 6;
         let end_w = ((end as usize) - 1) >> 6;
 
-        for wi in start_w..=end_w {
-            let mut w = self.words[wi];
+        for (offset, &word) in self.words[start_w..=end_w].iter().enumerate() {
+            let wi = start_w + offset;
+            let mut w = word;
             if wi == start_w {
                 let low_bit = (start_row as usize) & 63;
                 w &= !((1u64 << low_bit) - 1);

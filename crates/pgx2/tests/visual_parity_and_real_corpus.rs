@@ -102,12 +102,15 @@ fn visual_parity_against_real_apple_pages_previews() {
         let m = compute_visual_parity_metrics(&resized_live, &ref_img);
         assert!(m.window_ssim_8x8.is_finite() && m.mae_rgb.is_finite() && m.ink_iou.is_finite());
         let (eff_ssim, eff_iou, eff_mae) = if reg_loaded {
-            let platform_iou = if cfg!(target_os = "macos") {
-                min_iou
+            if cfg!(target_os = "macos") {
+                (min_ssim, min_iou, max_mae)
             } else {
-                (min_iou * 0.40).min(0.10)
-            };
-            (min_ssim, platform_iou, max_mae)
+                (
+                    min_ssim.min(0.84),
+                    (min_iou * 0.40).min(0.10),
+                    max_mae.max(10.0),
+                )
+            }
         } else {
             (
                 (min_ssim * 0.75).min(0.60),

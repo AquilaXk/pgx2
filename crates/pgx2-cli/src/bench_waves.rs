@@ -968,23 +968,16 @@ pub(crate) fn run_wave5_table_calc_benchmarks() -> Result<(), String> {
                 let t0 = Instant::now();
                 let mut sum_a = 0.0f64;
                 for tile in &packed.tiles {
-                    for local_r in 0..256usize {
-                        if let Some(enc_r) = &tile.rows[local_r] {
-                            for c in 0..12usize {
-                                if c < enc_r.col_offsets.len() {
-                                    let off = enc_r.col_offsets[c];
-                                    if off != 0xFFFF {
-                                        if let Some(cur) = pgx2::BncV5Cursor::open(
-                                            &enc_r.storage_buf,
-                                            off as usize,
-                                        ) {
-                                            let rec =
-                                                cur.decode_record(false, &empty_map, &empty_map);
-                                            if c == 5 {
-                                                if let CalcValue::Number(v) = rec.value {
-                                                    sum_a += v;
-                                                }
-                                            }
+                    for enc_r in tile.rows.iter().take(256).flatten() {
+                        for (c, &off) in enc_r.col_offsets.iter().take(12).enumerate() {
+                            if off != 0xFFFF {
+                                if let Some(cur) =
+                                    pgx2::BncV5Cursor::open(&enc_r.storage_buf, off as usize)
+                                {
+                                    let rec = cur.decode_record(false, &empty_map, &empty_map);
+                                    if c == 5 {
+                                        if let CalcValue::Number(v) = rec.value {
+                                            sum_a += v;
                                         }
                                     }
                                 }
@@ -1015,23 +1008,16 @@ pub(crate) fn run_wave5_table_calc_benchmarks() -> Result<(), String> {
                 let t0 = Instant::now();
                 let mut sum_a = 0.0f64;
                 for tile in &packed.tiles {
-                    for local_r in 0..256usize {
-                        if let Some(enc_r) = &tile.rows[local_r] {
-                            for c in 0..12usize {
-                                if c < enc_r.col_offsets.len() {
-                                    let off = enc_r.col_offsets[c];
-                                    if off != 0xFFFF {
-                                        if let Some(cur) = pgx2::BncV5Cursor::open(
-                                            &enc_r.storage_buf,
-                                            off as usize,
-                                        ) {
-                                            let rec =
-                                                cur.decode_record(false, &empty_map, &empty_map);
-                                            if c == 5 {
-                                                if let CalcValue::Number(v) = rec.value {
-                                                    sum_a += v;
-                                                }
-                                            }
+                    for enc_r in tile.rows.iter().take(256).flatten() {
+                        for (c, &off) in enc_r.col_offsets.iter().take(12).enumerate() {
+                            if off != 0xFFFF {
+                                if let Some(cur) =
+                                    pgx2::BncV5Cursor::open(&enc_r.storage_buf, off as usize)
+                                {
+                                    let rec = cur.decode_record(false, &empty_map, &empty_map);
+                                    if c == 5 {
+                                        if let CalcValue::Number(v) = rec.value {
+                                            sum_a += v;
                                         }
                                     }
                                 }

@@ -393,9 +393,9 @@ impl XmlArena {
                 let (_, close_local) = split_qname(close_qname);
                 if html_mode {
                     let mut match_idx = None;
-                    for idx in (1..stack.len()).rev() {
-                        let (_, st_local) = split_qname(&stack[idx].1);
-                        if stack[idx].1.eq_ignore_ascii_case(close_qname)
+                    for (idx, frame) in stack.iter().enumerate().skip(1).rev() {
+                        let (_, st_local) = split_qname(&frame.1);
+                        if frame.1.eq_ignore_ascii_case(close_qname)
                             || st_local.eq_ignore_ascii_case(close_local)
                         {
                             match_idx = Some(idx);
