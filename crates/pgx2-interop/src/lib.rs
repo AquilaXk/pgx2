@@ -195,13 +195,13 @@ mod tests {
         assert_eq!(epub_imported.equations().unwrap().len(), 1);
 
         let mut depth_budget = SecurityBudget::strict_default();
-        depth_budget.max_interop_xml_depth = 3;
+        depth_budget = depth_budget.with_max_interop_xml_depth(3);
         let deep_xml = "<a><b><c><d>overflow</d></c></b></a>";
         let derr = XmlArena::parse_xml(deep_xml, false, &depth_budget).unwrap_err();
         assert!(matches!(derr, InteropError::Budget(b) if b.code() == "PGX2-B024"));
 
         let mut arch_budget = SecurityBudget::strict_default();
-        arch_budget.max_interop_archive_entries = 2;
+        arch_budget = arch_budget.with_max_interop_archive_entries(2);
         let aerr = DocxInspector::inspect(&epub_bytes, &arch_budget).unwrap_err();
         assert!(matches!(aerr, InteropError::Budget(b) if b.code() == "PGX2-B025"));
     }

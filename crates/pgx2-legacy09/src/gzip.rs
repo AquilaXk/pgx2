@@ -367,10 +367,10 @@ pub fn gunzip_bytes(gz: &[u8], budget: &SecurityBudget) -> Result<Vec<u8>, GzipE
         gz[trailer_pos + 7],
     ]);
 
-    let hint = (expected_isize as usize).min(budget.max_entry_bytes);
-    let plain = inflate_raw_deflate(deflate_stream, hint, budget.max_entry_bytes)
+    let hint = (expected_isize as usize).min(budget.max_entry_bytes());
+    let plain = inflate_raw_deflate(deflate_stream, hint, budget.max_entry_bytes())
         .map_err(GzipError::Deflate)?;
-    if plain.len() > budget.max_entry_bytes {
+    if plain.len() > budget.max_entry_bytes() {
         return Err(GzipError::LimitExceeded);
     }
 

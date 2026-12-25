@@ -559,14 +559,14 @@ fn suite_114_pages09_xml_and_encrypted_iwpv2_chart_equation_roundtrip() {
 #[test]
 fn suite_115_security_budgets_b018_b019_b020_and_query_memo_plans() {
     let mut b18 = SecurityBudget::strict_default();
-    b18.max_chart_data_points = 12;
+    b18 = b18.with_max_chart_data_points(12);
     let mut big_chart = ChartSpec::new("TooManyPoints", ChartKind::Scatter, 400.0, 240.0);
     big_chart.series.push(ChartSeries::new("S", vec![1.0; 20]));
     let e18 = solve_chart_layout(&big_chart, &b18).unwrap_err();
     assert_eq!(e18.code(), "PGX2-B018");
 
     let mut b19 = SecurityBudget::strict_default();
-    b19.max_equation_ast_depth = 4;
+    b19 = b19.with_max_equation_ast_depth(4);
     let e19 = parse_latex_equation(r"\frac{\frac{\frac{\frac{1}{2}}{3}}{4}}{5}", &b19).unwrap_err();
     match e19 {
         EquationError::Budget(bv) => assert_eq!(bv.code(), "PGX2-B019"),
@@ -574,7 +574,7 @@ fn suite_115_security_budgets_b018_b019_b020_and_query_memo_plans() {
     }
 
     let mut b20 = SecurityBudget::strict_default();
-    b20.max_equation_nodes = 6;
+    b20 = b20.with_max_equation_nodes(6);
     let e20 = parse_latex_equation("x_1 + x_2 + x_3 + x_4 + x_5 + x_6 + x_7", &b20).unwrap_err();
     match e20 {
         EquationError::Budget(bv) => assert_eq!(bv.code(), "PGX2-B020"),

@@ -9,37 +9,37 @@ use pgx2_contracts::*;
 fn security_budget_strict_and_batch_enforce_all_twenty_five_limits_with_distinct_codes() {
     let strict = SecurityBudget::strict_default();
     let batch = SecurityBudget::batch_corpus();
-    assert!(batch.max_zip_entries > strict.max_zip_entries);
-    assert!(batch.max_total_bytes > strict.max_total_bytes);
+    assert!(batch.max_zip_entries() > strict.max_zip_entries());
+    assert!(batch.max_total_bytes() > strict.max_total_bytes());
 
     let checks: Vec<Result<(), BudgetViolation>> = vec![
-        strict.check_zip_entry_count(strict.max_zip_entries + 1),
-        strict.check_entry_bytes(strict.max_entry_bytes + 1),
-        strict.check_total_bytes(strict.max_total_bytes + 1),
+        strict.check_zip_entry_count(strict.max_zip_entries() + 1),
+        strict.check_entry_bytes(strict.max_entry_bytes() + 1),
+        strict.check_total_bytes(strict.max_total_bytes() + 1),
         strict.check_pbkdf2_iterations(0),
-        strict.check_pbkdf2_iterations(strict.max_pbkdf2_iterations + 1),
-        strict.check_xml_depth(strict.max_xml_depth + 1),
-        strict.check_xml_nodes(strict.max_xml_nodes + 1),
-        strict.check_xml_attributes(strict.max_xml_attributes_per_node + 1),
-        strict.check_idref_hops(strict.max_idref_hops + 1),
-        strict.check_image_dimensions(strict.max_image_dimension_px + 1, 10),
+        strict.check_pbkdf2_iterations(strict.max_pbkdf2_iterations() + 1),
+        strict.check_xml_depth(strict.max_xml_depth() + 1),
+        strict.check_xml_nodes(strict.max_xml_nodes() + 1),
+        strict.check_xml_attributes(strict.max_xml_attributes_per_node() + 1),
+        strict.check_idref_hops(strict.max_idref_hops() + 1),
+        strict.check_image_dimensions(strict.max_image_dimension_px() + 1, 10),
         strict.check_image_dimensions(16_000, 16_000),
-        strict.check_drawable_group_depth(strict.max_drawable_group_depth + 1),
-        strict.check_linked_frame_hops(strict.max_linked_frame_hops + 1),
-        strict.check_toc_fixedpoint_passes(strict.max_toc_fixedpoint_passes + 1),
-        strict.check_paginated_pages(strict.max_paginated_pages + 1),
-        strict.check_formula_ast_depth(strict.max_formula_ast_depth + 1),
-        strict.check_formula_eval_steps(strict.max_formula_eval_steps + 1),
+        strict.check_drawable_group_depth(strict.max_drawable_group_depth() + 1),
+        strict.check_linked_frame_hops(strict.max_linked_frame_hops() + 1),
+        strict.check_toc_fixedpoint_passes(strict.max_toc_fixedpoint_passes() + 1),
+        strict.check_paginated_pages(strict.max_paginated_pages() + 1),
+        strict.check_formula_ast_depth(strict.max_formula_ast_depth() + 1),
+        strict.check_formula_eval_steps(strict.max_formula_eval_steps() + 1),
         strict.check_table_cells(1000, 1000),
-        strict.check_chart_data_points(strict.max_chart_data_points + 1),
-        strict.check_equation_ast_depth(strict.max_equation_ast_depth + 1),
-        strict.check_equation_nodes(strict.max_equation_nodes + 1),
+        strict.check_chart_data_points(strict.max_chart_data_points() + 1),
+        strict.check_equation_ast_depth(strict.max_equation_ast_depth() + 1),
+        strict.check_equation_nodes(strict.max_equation_nodes() + 1),
         strict.check_raster_framebuffer(10_000, 10_000),
-        strict.check_raster_path_segments(strict.max_raster_path_segments + 1),
-        strict.check_pdf_objects(strict.max_pdf_objects + 1),
-        strict.check_interop_xml_depth(strict.max_interop_xml_depth + 1),
-        strict.check_interop_archive_entries(strict.max_interop_archive_entries + 1),
-        strict.check_corpus_posting_entries(strict.max_corpus_posting_entries + 1),
+        strict.check_raster_path_segments(strict.max_raster_path_segments() + 1),
+        strict.check_pdf_objects(strict.max_pdf_objects() + 1),
+        strict.check_interop_xml_depth(strict.max_interop_xml_depth() + 1),
+        strict.check_interop_archive_entries(strict.max_interop_archive_entries() + 1),
+        strict.check_corpus_posting_entries(strict.max_corpus_posting_entries() + 1),
     ];
 
     let mut codes = std::collections::BTreeSet::new();
@@ -56,43 +56,47 @@ fn security_budget_strict_and_batch_enforce_all_twenty_five_limits_with_distinct
 #[test]
 fn security_budget_allows_boundary_values_inclusively() {
     let b = SecurityBudget::strict_default();
-    assert!(b.check_zip_entry_count(b.max_zip_entries).is_ok());
-    assert!(b.check_entry_bytes(b.max_entry_bytes).is_ok());
-    assert!(b.check_total_bytes(b.max_total_bytes).is_ok());
-    assert!(b.check_pbkdf2_iterations(b.min_pbkdf2_iterations).is_ok());
-    assert!(b.check_pbkdf2_iterations(b.max_pbkdf2_iterations).is_ok());
-    assert!(b.check_xml_depth(b.max_xml_depth).is_ok());
-    assert!(b.check_xml_nodes(b.max_xml_nodes).is_ok());
+    assert!(b.check_zip_entry_count(b.max_zip_entries()).is_ok());
+    assert!(b.check_entry_bytes(b.max_entry_bytes()).is_ok());
+    assert!(b.check_total_bytes(b.max_total_bytes()).is_ok());
+    assert!(b.check_pbkdf2_iterations(b.min_pbkdf2_iterations()).is_ok());
+    assert!(b.check_pbkdf2_iterations(b.max_pbkdf2_iterations()).is_ok());
+    assert!(b.check_xml_depth(b.max_xml_depth()).is_ok());
+    assert!(b.check_xml_nodes(b.max_xml_nodes()).is_ok());
     assert!(b
-        .check_xml_attributes(b.max_xml_attributes_per_node)
+        .check_xml_attributes(b.max_xml_attributes_per_node())
         .is_ok());
-    assert!(b.check_idref_hops(b.max_idref_hops).is_ok());
+    assert!(b.check_idref_hops(b.max_idref_hops()).is_ok());
     assert!(b.check_image_dimensions(1024, 1024).is_ok());
     assert!(b
-        .check_drawable_group_depth(b.max_drawable_group_depth)
+        .check_drawable_group_depth(b.max_drawable_group_depth())
         .is_ok());
-    assert!(b.check_linked_frame_hops(b.max_linked_frame_hops).is_ok());
+    assert!(b.check_linked_frame_hops(b.max_linked_frame_hops()).is_ok());
     assert!(b
-        .check_toc_fixedpoint_passes(b.max_toc_fixedpoint_passes)
+        .check_toc_fixedpoint_passes(b.max_toc_fixedpoint_passes())
         .is_ok());
-    assert!(b.check_paginated_pages(b.max_paginated_pages).is_ok());
-    assert!(b.check_formula_ast_depth(b.max_formula_ast_depth).is_ok());
-    assert!(b.check_formula_eval_steps(b.max_formula_eval_steps).is_ok());
+    assert!(b.check_paginated_pages(b.max_paginated_pages()).is_ok());
+    assert!(b.check_formula_ast_depth(b.max_formula_ast_depth()).is_ok());
+    assert!(b
+        .check_formula_eval_steps(b.max_formula_eval_steps())
+        .is_ok());
     assert!(b.check_table_cells(100, 100).is_ok());
-    assert!(b.check_chart_data_points(b.max_chart_data_points).is_ok());
-    assert!(b.check_equation_ast_depth(b.max_equation_ast_depth).is_ok());
-    assert!(b.check_equation_nodes(b.max_equation_nodes).is_ok());
+    assert!(b.check_chart_data_points(b.max_chart_data_points()).is_ok());
+    assert!(b
+        .check_equation_ast_depth(b.max_equation_ast_depth())
+        .is_ok());
+    assert!(b.check_equation_nodes(b.max_equation_nodes()).is_ok());
     assert!(b.check_raster_framebuffer(1000, 1000).is_ok());
     assert!(b
-        .check_raster_path_segments(b.max_raster_path_segments)
+        .check_raster_path_segments(b.max_raster_path_segments())
         .is_ok());
-    assert!(b.check_pdf_objects(b.max_pdf_objects).is_ok());
-    assert!(b.check_interop_xml_depth(b.max_interop_xml_depth).is_ok());
+    assert!(b.check_pdf_objects(b.max_pdf_objects()).is_ok());
+    assert!(b.check_interop_xml_depth(b.max_interop_xml_depth()).is_ok());
     assert!(b
-        .check_interop_archive_entries(b.max_interop_archive_entries)
+        .check_interop_archive_entries(b.max_interop_archive_entries())
         .is_ok());
     assert!(b
-        .check_corpus_posting_entries(b.max_corpus_posting_entries)
+        .check_corpus_posting_entries(b.max_corpus_posting_entries())
         .is_ok());
 }
 

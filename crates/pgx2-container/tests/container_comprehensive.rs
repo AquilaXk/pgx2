@@ -99,15 +99,15 @@ fn zip_reader_enforces_entry_count_and_size_budgets_fail_closed() {
     let zip = write_stored_zip(&entries).unwrap();
 
     let mut tiny_entries = SecurityBudget::strict_default();
-    tiny_entries.max_zip_entries = 5;
+    tiny_entries = tiny_entries.with_max_zip_entries(5);
     assert!(read_zip_entries_with_budget(&zip, &tiny_entries).is_err());
 
     let mut tiny_bytes = SecurityBudget::strict_default();
-    tiny_bytes.max_entry_bytes = 32;
+    tiny_bytes = tiny_bytes.with_max_entry_bytes(32);
     assert!(read_zip_entries_with_budget(&zip, &tiny_bytes).is_err());
 
     let mut tiny_total = SecurityBudget::strict_default();
-    tiny_total.max_total_bytes = 200;
+    tiny_total = tiny_total.with_max_total_bytes(200);
     assert!(read_zip_entries_with_budget(&zip, &tiny_total).is_err());
 }
 

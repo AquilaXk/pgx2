@@ -63,7 +63,7 @@ mod tests {
     #[test]
     fn enforces_pdf_object_budget_pgx2_b023_and_deduplicates_streams() {
         let mut tiny_budget = SecurityBudget::strict_default();
-        tiny_budget.max_pdf_objects = 3;
+        tiny_budget = tiny_budget.with_max_pdf_objects(3);
         let mut doc = PagesDocument::new_blank_korean_a4("예산 초과 검증").unwrap();
         let scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
         let err = export_scene_to_pdf17(&scene, &[], &PdfExportConfig::default(), &tiny_budget)

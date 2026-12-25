@@ -892,8 +892,8 @@ impl LinkedTextThreadGraph {
                         > 1
                 {
                     return Err(BudgetViolation::LinkedFrameHopsExceeded {
-                        actual: budget.max_linked_frame_hops + 1,
-                        limit: budget.max_linked_frame_hops,
+                        actual: budget.max_linked_frame_hops() + 1,
+                        limit: budget.max_linked_frame_hops(),
                     });
                 }
                 seen_words[w] |= mask;

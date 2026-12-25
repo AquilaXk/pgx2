@@ -613,7 +613,7 @@ impl DrawableSceneLayer {
     pub fn validate_budget(&self, budget: &SecurityBudget) -> Result<(), DrawableError> {
         for n in &self.nodes {
             let depth = n.max_group_depth();
-            let max_d = budget.max_drawable_group_depth as u32;
+            let max_d = budget.max_drawable_group_depth() as u32;
             if depth > max_d {
                 return Err(DrawableError::MaxGroupDepthExceeded {
                     depth,

@@ -203,6 +203,6 @@ fn table_page_slicing_repeats_headers_and_snaps_coordinates() {
     assert!(snapped.is_finite());
 
     let mut tiny = SecurityBudget::strict_default();
-    tiny.max_table_cells = 10;
+    tiny = tiny.with_max_table_cells(10);
     assert!(TableSheetModel::new("TooBig", 5, 5, &tiny).is_err());
 }

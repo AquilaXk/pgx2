@@ -468,7 +468,7 @@ pub fn paginate_page_layout_mode(
             toc_count: meta.toc_definitions.len(),
             total_entries: toc_entries.len(),
             passes_executed: 1,
-            max_passes_allowed: budget.max_toc_fixedpoint_passes,
+            max_passes_allowed: budget.max_toc_fixedpoint_passes(),
             converged: true,
             early_exit_on_pass_one: true,
             page_shifts_corrected: 0,
@@ -1101,7 +1101,7 @@ pub fn enhance_word_processing_scene(
         .sum();
 
     let mut cur_toc_pages = initial_est_toc_pages;
-    let max_passes = budget.max_toc_fixedpoint_passes.max(1);
+    let max_passes = budget.max_toc_fixedpoint_passes().max(1);
     let mut pass = 0usize;
     let mut prev_entries: Option<Vec<TocResolvedEntry>> = None;
     let mut prev_digest: Option<TocPageDigest64> = None;

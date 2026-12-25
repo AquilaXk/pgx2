@@ -175,12 +175,12 @@ fn xml_entities_omml_conversion_and_adversarial_security_guards() {
     assert!(latex.contains("\\frac") && latex.contains('x') && latex.contains('y'));
 
     let mut tight = SecurityBudget::strict_default();
-    tight.max_xml_depth = 8;
+    tight = tight.with_max_xml_depth(8);
     let deep_xml = format!("{}{}{}", "<a>".repeat(32), "x", "</a>".repeat(32));
     assert!(XmlArena::parse_xml(&deep_xml, false, &tight).is_err());
 
     let mut small_nodes = SecurityBudget::strict_default();
-    small_nodes.max_xml_nodes = 16;
+    small_nodes = small_nodes.with_max_xml_nodes(16);
     let wide_xml = format!("<r>{}</r>", "<x/>".repeat(64));
     assert!(XmlArena::parse_xml(&wide_xml, false, &small_nodes).is_err());
 

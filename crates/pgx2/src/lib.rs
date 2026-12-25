@@ -343,7 +343,7 @@ pub use pgx2_shaping::{
 };
 pub use pgx2_wire::{ColumnMask, ObjectId};
 
-use pgx2_container::{read_zip_entries, write_stored_zip, ContainerError, PagesPackage};
+use pgx2_container::{write_stored_zip, ContainerError, PagesPackage};
 use pgx2_model::{
     build_footnote_objects, build_hyperlink_object, build_inline_image_objects,
     encode_table_archive_objects, ModelError, OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,

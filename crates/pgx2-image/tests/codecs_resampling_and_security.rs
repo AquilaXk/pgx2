@@ -194,7 +194,7 @@ fn adversarial_corrupt_images_and_dimension_bombs_fail_closed() {
     assert!(RasterImage::new_rgba(10, 10, vec![0; 12]).is_err());
 
     let mut tiny = SecurityBudget::strict_default();
-    tiny.max_image_pixels = 100;
+    tiny = tiny.with_max_image_pixels(100);
     let img = synthetic_rgba_pattern(32, 32);
     let png = img.to_png_bytes().unwrap();
     assert!(decode_png(&png, &tiny).is_err());

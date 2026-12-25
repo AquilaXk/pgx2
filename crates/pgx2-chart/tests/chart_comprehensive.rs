@@ -209,7 +209,7 @@ fn chart_digest_and_legend_placements_and_color_formatting() {
 #[test]
 fn chart_layout_enforces_max_chart_data_points_budget_fail_closed() {
     let mut tiny = SecurityBudget::strict_default();
-    tiny.max_chart_data_points = 5;
+    tiny = tiny.with_max_chart_data_points(5);
     let mut spec = ChartSpec::new("TooBig", ChartKind::Line, 400.0, 240.0);
     spec.series = vec![sample_series("S1", &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])];
     assert!(solve_chart_layout(&spec, &tiny).is_err());

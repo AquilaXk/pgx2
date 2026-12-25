@@ -77,6 +77,7 @@ pub(crate) fn run_validate(in_path: &Path, strict: bool, emit_json: bool) -> Res
     let tables = ed.inspect_tables(true).map_err(|e| e.to_string())?;
     let charts = ed.inspect_charts(true).map_err(|e| e.to_string())?;
     let equations = ed.inspect_equations().map_err(|e| e.to_string())?;
+    let iwa_cov = ed.audit_iwa_object_coverage().map_err(|e| e.to_string())?;
     let text_chars = ed.session.snapshot().text.chars().count();
 
     if strict && scene.pages.is_empty() {
@@ -85,24 +86,32 @@ pub(crate) fn run_validate(in_path: &Path, strict: bool, emit_json: bool) -> Res
 
     if emit_json {
         println!(
-            "{{\"valid\":true,\"encrypted\":false,\"format\":\"{}\",\"pages\":{},\"chars\":{},\"tables\":{},\"charts\":{},\"equations\":{}}}",
+            "{{\"valid\":true,\"encrypted\":false,\"format\":\"{}\",\"pages\":{},\"chars\":{},\"tables\":{},\"charts\":{},\"equations\":{},\"iwaTotalObjects\":{},\"iwaKnownObjects\":{},\"iwaUnknownObjects\":{},\"iwaUnknownTypeKinds\":{},\"iwaCoveragePct\":{:.2}}}",
             kind.short_code(),
             scene.pages.len(),
             text_chars,
             tables.table_count,
             charts.chart_count,
-            equations.equation_count
+            equations.equation_count,
+            iwa_cov.total_objects,
+            iwa_cov.known_objects,
+            iwa_cov.unknown_objects,
+            iwa_cov.unknown_types.len(),
+            iwa_cov.coverage_pct()
         );
     } else {
         println!(
-            "VALIDATE_OK file={} format={} pages={} chars={} tables={} charts={} equations={}",
+            "VALIDATE_OK file={} format={} pages={} chars={} tables={} charts={} equations={} iwa_known={}/{} ({:.1}%)",
             in_path.display(),
             kind.short_code(),
             scene.pages.len(),
             text_chars,
             tables.table_count,
             charts.chart_count,
-            equations.equation_count
+            equations.equation_count,
+            iwa_cov.known_objects,
+            iwa_cov.total_objects,
+            iwa_cov.coverage_pct()
         );
     }
     Ok(())

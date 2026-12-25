@@ -953,7 +953,6 @@ pub fn paginate_snapshot_cached(
                         s.strikethrough
                             || s.superscript
                             || s.subscript
-                            || s.background_hex.is_some()
                             || s.font_size_override.is_some()
                             || s.bold != is_bold
                             || s.italic != active_style.italic
@@ -1208,7 +1207,6 @@ pub fn paginate_snapshot_cached(
                         s.strikethrough
                             || s.superscript
                             || s.subscript
-                            || s.background_hex.is_some()
                             || s.font_size_override.is_some()
                             || s.bold != is_bold
                             || s.italic != active_style.italic

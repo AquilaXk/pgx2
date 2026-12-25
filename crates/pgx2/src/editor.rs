@@ -55,9 +55,10 @@ impl Editor {
     pub fn inspect_bytes(
         bytes: &[u8],
     ) -> Result<(ContainerFormatKind, Option<EncryptedArchiveSummary>), Pgx2Diagnostic> {
+        let budget = SecurityBudget::strict_default();
         let kind = classify_container_bytes(bytes)?;
         let enc = if kind.is_encrypted() {
-            let entries = read_zip_entries(bytes)?;
+            let entries = pgx2_container::read_zip_entries_with_budget(bytes, &budget)?;
             inspect_encrypted_zip_entries(&entries)?
         } else {
             None
@@ -119,15 +120,23 @@ impl Editor {
 
     /// Decrypts and opens a password-protected `.iwpv2` `.pages` archive from memory.
     pub fn open_bytes_with_password(bytes: &[u8], password: &str) -> Result<Self, Pgx2Diagnostic> {
-        let entries = read_zip_entries(bytes)?;
         let budget = SecurityBudget::strict_default();
+        let entries = pgx2_container::read_zip_entries_with_budget(bytes, &budget)?;
         let (decrypted_entries, _) = decrypt_zip_entries_all(&entries, password, &budget)?;
-        let pkg = PagesPackage::from_outer_entries(decrypted_entries)?;
+        let pkg = PagesPackage::from_outer_entries_with_budget(decrypted_entries, &budget)?;
         let doc = PagesDocument::from_package(pkg)?;
         Ok(Self::from_session(
             EditorSession::new(doc),
             LayoutConfig::with_system_fonts(),
         ))
+    }
+
+    /// Audits every `.iwa` component in the active document and reports known vs. unknown IWA message types.
+    pub fn audit_iwa_object_coverage(
+        &mut self,
+    ) -> Result<pgx2_model::IwaObjectCoverageReport, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        Ok(self.session.doc.audit_iwa_object_coverage()?)
     }
 
     /// Decrypts and opens a password-protected `.iwpv2` `.pages` file from disk.

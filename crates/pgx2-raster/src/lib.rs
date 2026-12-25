@@ -79,12 +79,12 @@ mod tests {
     #[test]
     fn gradients_strokes_drop_shadows_and_budgets_enforce_invariants() {
         let mut strict = SecurityBudget::strict_default();
-        strict.max_raster_framebuffer_pixels = 10_000;
+        strict = strict.with_max_raster_framebuffer_pixels(10_000);
         let err = RasterCanvas::new_rgba(200, 200, 96, ColorRgba8::WHITE, &strict).unwrap_err();
         assert!(matches!(err, RasterError::Budget(b) if b.code() == "PGX2-B021"));
 
         let mut seg_budget = SecurityBudget::strict_default();
-        seg_budget.max_raster_path_segments = 4;
+        seg_budget = seg_budget.with_max_raster_path_segments(4);
         let circle = RasterPath2D::circle_px(50.0, 50.0, 40.0);
         let serr = circle
             .flatten_segments_px(0.05, true, &seg_budget)

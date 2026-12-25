@@ -211,7 +211,7 @@ fn verifier_malformed_inputs_and_security_budget_fail_closed() {
     ));
 
     let mut tight = SecurityBudget::strict_default();
-    tight.max_pbkdf2_iterations = 500;
+    tight = tight.with_max_pbkdf2_iterations(500);
     assert!(matches!(
         Iwpv2Verifier::create_os_random("secret", 10_000, &tight),
         Err(CryptoError::Budget(_))
@@ -237,7 +237,7 @@ fn verifier_malformed_inputs_and_security_budget_fail_closed() {
     assert_eq!(summary.password_hint.as_deref(), Some("hint"));
 
     let mut small_entry_budget = SecurityBudget::strict_default();
-    small_entry_budget.max_entry_bytes = 2048;
+    small_entry_budget = small_entry_budget.with_max_entry_bytes(2048);
     assert!(matches!(
         decrypt_zip_entries_all(&enc, "pw", &small_entry_budget),
         Err(CryptoError::Budget(_))

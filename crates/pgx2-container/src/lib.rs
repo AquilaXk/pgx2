@@ -206,7 +206,7 @@ fn decode_zip_entry_payload(
             raw_comp.to_vec()
         }
         8 => {
-            let inflated = inflate_raw_deflate(raw_comp, uncomp_size, budget.max_entry_bytes)
+            let inflated = inflate_raw_deflate(raw_comp, uncomp_size, budget.max_entry_bytes())
                 .map_err(|detail| ContainerError::DeflateCorrupt {
                     entry: name.to_string(),
                     detail,
@@ -481,7 +481,7 @@ fn parse_and_validate_central_directory(
         });
     }
 
-    if records.len() > budget.max_zip_entries {
+    if records.len() > budget.max_zip_entries() {
         budget.check_zip_entry_count(records.len())?;
     }
 

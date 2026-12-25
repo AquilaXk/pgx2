@@ -2,36 +2,37 @@
 
 use std::fmt;
 
+/// Encapsulated fail-closed security caps enforced across all untrusted input boundaries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SecurityBudget {
-    pub max_zip_entries: usize,
-    pub max_entry_bytes: usize,
-    pub max_total_bytes: usize,
-    pub max_pbkdf2_iterations: u32,
-    pub min_pbkdf2_iterations: u32,
-    pub max_xml_depth: usize,
-    pub max_xml_nodes: usize,
-    pub max_xml_attributes_per_node: usize,
-    pub max_idref_hops: usize,
-    pub max_object_graph_nodes: usize,
-    pub max_image_dimension_px: u32,
-    pub max_image_pixels: u64,
-    pub max_drawable_group_depth: usize,
-    pub max_linked_frame_hops: usize,
-    pub max_toc_fixedpoint_passes: usize,
-    pub max_paginated_pages: usize,
-    pub max_formula_ast_depth: usize,
-    pub max_formula_eval_steps: usize,
-    pub max_table_cells: usize,
-    pub max_chart_data_points: usize,
-    pub max_equation_ast_depth: usize,
-    pub max_equation_nodes: usize,
-    pub max_raster_framebuffer_pixels: u64,
-    pub max_raster_path_segments: usize,
-    pub max_pdf_objects: usize,
-    pub max_interop_xml_depth: usize,
-    pub max_interop_archive_entries: usize,
-    pub max_corpus_posting_entries: usize,
+    max_zip_entries: usize,
+    max_entry_bytes: usize,
+    max_total_bytes: usize,
+    max_pbkdf2_iterations: u32,
+    min_pbkdf2_iterations: u32,
+    max_xml_depth: usize,
+    max_xml_nodes: usize,
+    max_xml_attributes_per_node: usize,
+    max_idref_hops: usize,
+    max_object_graph_nodes: usize,
+    max_image_dimension_px: u32,
+    max_image_pixels: u64,
+    max_drawable_group_depth: usize,
+    max_linked_frame_hops: usize,
+    max_toc_fixedpoint_passes: usize,
+    max_paginated_pages: usize,
+    max_formula_ast_depth: usize,
+    max_formula_eval_steps: usize,
+    max_table_cells: usize,
+    max_chart_data_points: usize,
+    max_equation_ast_depth: usize,
+    max_equation_nodes: usize,
+    max_raster_framebuffer_pixels: u64,
+    max_raster_path_segments: usize,
+    max_pdf_objects: usize,
+    max_interop_xml_depth: usize,
+    max_interop_archive_entries: usize,
+    max_corpus_posting_entries: usize,
 }
 
 impl Default for SecurityBudget {
@@ -105,6 +106,653 @@ impl SecurityBudget {
             max_interop_archive_entries: 16_384,
             max_corpus_posting_entries: 16_000_000,
         }
+    }
+
+    /// Validates all internal consistency invariants on this budget.
+    pub const fn validate(&self) -> Result<(), BudgetViolation> {
+        if self.max_zip_entries == 0
+            || self.max_entry_bytes == 0
+            || self.max_total_bytes == 0
+            || self.max_entry_bytes > self.max_total_bytes
+        {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "zip_bytes",
+                detail:
+                    "zip entry/byte limits must be non-zero with max_entry_bytes <= max_total_bytes",
+            });
+        }
+        if self.min_pbkdf2_iterations == 0
+            || self.max_pbkdf2_iterations < self.min_pbkdf2_iterations
+        {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "pbkdf2_iterations",
+                detail: "PBKDF2 iteration bounds must satisfy 1 <= min <= max",
+            });
+        }
+        if self.max_xml_depth == 0
+            || self.max_xml_nodes == 0
+            || self.max_xml_attributes_per_node == 0
+            || self.max_idref_hops == 0
+            || self.max_object_graph_nodes == 0
+            || self.max_image_dimension_px == 0
+            || self.max_image_pixels == 0
+            || self.max_drawable_group_depth == 0
+            || self.max_linked_frame_hops == 0
+            || self.max_toc_fixedpoint_passes == 0
+            || self.max_paginated_pages == 0
+            || self.max_formula_ast_depth == 0
+            || self.max_formula_eval_steps == 0
+            || self.max_table_cells == 0
+            || self.max_chart_data_points == 0
+            || self.max_equation_ast_depth == 0
+            || self.max_equation_nodes == 0
+            || self.max_raster_framebuffer_pixels == 0
+            || self.max_raster_path_segments == 0
+            || self.max_pdf_objects == 0
+            || self.max_interop_xml_depth == 0
+            || self.max_interop_archive_entries == 0
+            || self.max_corpus_posting_entries == 0
+        {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "limit",
+                detail: "all security budget caps must be >= 1",
+            });
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub const fn max_zip_entries(&self) -> usize {
+        self.max_zip_entries
+    }
+    #[inline]
+    pub const fn max_entry_bytes(&self) -> usize {
+        self.max_entry_bytes
+    }
+    #[inline]
+    pub const fn max_total_bytes(&self) -> usize {
+        self.max_total_bytes
+    }
+    #[inline]
+    pub const fn max_pbkdf2_iterations(&self) -> u32 {
+        self.max_pbkdf2_iterations
+    }
+    #[inline]
+    pub const fn min_pbkdf2_iterations(&self) -> u32 {
+        self.min_pbkdf2_iterations
+    }
+    #[inline]
+    pub const fn max_xml_depth(&self) -> usize {
+        self.max_xml_depth
+    }
+    #[inline]
+    pub const fn max_xml_nodes(&self) -> usize {
+        self.max_xml_nodes
+    }
+    #[inline]
+    pub const fn max_xml_attributes_per_node(&self) -> usize {
+        self.max_xml_attributes_per_node
+    }
+    #[inline]
+    pub const fn max_idref_hops(&self) -> usize {
+        self.max_idref_hops
+    }
+    #[inline]
+    pub const fn max_object_graph_nodes(&self) -> usize {
+        self.max_object_graph_nodes
+    }
+    #[inline]
+    pub const fn max_image_dimension_px(&self) -> u32 {
+        self.max_image_dimension_px
+    }
+    #[inline]
+    pub const fn max_image_pixels(&self) -> u64 {
+        self.max_image_pixels
+    }
+    #[inline]
+    pub const fn max_drawable_group_depth(&self) -> usize {
+        self.max_drawable_group_depth
+    }
+    #[inline]
+    pub const fn max_linked_frame_hops(&self) -> usize {
+        self.max_linked_frame_hops
+    }
+    #[inline]
+    pub const fn max_toc_fixedpoint_passes(&self) -> usize {
+        self.max_toc_fixedpoint_passes
+    }
+    #[inline]
+    pub const fn max_paginated_pages(&self) -> usize {
+        self.max_paginated_pages
+    }
+    #[inline]
+    pub const fn max_formula_ast_depth(&self) -> usize {
+        self.max_formula_ast_depth
+    }
+    #[inline]
+    pub const fn max_formula_eval_steps(&self) -> usize {
+        self.max_formula_eval_steps
+    }
+    #[inline]
+    pub const fn max_table_cells(&self) -> usize {
+        self.max_table_cells
+    }
+    #[inline]
+    pub const fn max_chart_data_points(&self) -> usize {
+        self.max_chart_data_points
+    }
+    #[inline]
+    pub const fn max_equation_ast_depth(&self) -> usize {
+        self.max_equation_ast_depth
+    }
+    #[inline]
+    pub const fn max_equation_nodes(&self) -> usize {
+        self.max_equation_nodes
+    }
+    #[inline]
+    pub const fn max_raster_framebuffer_pixels(&self) -> u64 {
+        self.max_raster_framebuffer_pixels
+    }
+    #[inline]
+    pub const fn max_raster_path_segments(&self) -> usize {
+        self.max_raster_path_segments
+    }
+    #[inline]
+    pub const fn max_pdf_objects(&self) -> usize {
+        self.max_pdf_objects
+    }
+    #[inline]
+    pub const fn max_interop_xml_depth(&self) -> usize {
+        self.max_interop_xml_depth
+    }
+    #[inline]
+    pub const fn max_interop_archive_entries(&self) -> usize {
+        self.max_interop_archive_entries
+    }
+    #[inline]
+    pub const fn max_corpus_posting_entries(&self) -> usize {
+        self.max_corpus_posting_entries
+    }
+
+    pub fn try_with_max_zip_entries(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_zip_entries",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_zip_entries = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_entry_bytes(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_entry_bytes",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_entry_bytes = limit;
+        if self.max_total_bytes < limit {
+            self.max_total_bytes = limit;
+        }
+        Ok(self)
+    }
+
+    pub fn try_with_max_total_bytes(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_total_bytes",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_total_bytes = limit;
+        if self.max_entry_bytes > limit {
+            self.max_entry_bytes = limit;
+        }
+        Ok(self)
+    }
+
+    pub fn try_with_pbkdf2_bounds(
+        mut self,
+        min_iterations: u32,
+        max_iterations: u32,
+    ) -> Result<Self, BudgetViolation> {
+        if min_iterations == 0 || max_iterations < min_iterations {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "pbkdf2_iterations",
+                detail: "must satisfy 1 <= min <= max",
+            });
+        }
+        self.min_pbkdf2_iterations = min_iterations;
+        self.max_pbkdf2_iterations = max_iterations;
+        Ok(self)
+    }
+
+    pub fn try_with_max_xml_depth(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_xml_depth",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_xml_depth = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_xml_nodes(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_xml_nodes",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_xml_nodes = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_xml_attributes_per_node(
+        mut self,
+        limit: usize,
+    ) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_xml_attributes_per_node",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_xml_attributes_per_node = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_idref_hops(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_idref_hops",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_idref_hops = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_object_graph_nodes(
+        mut self,
+        limit: usize,
+    ) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_object_graph_nodes",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_object_graph_nodes = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_image_dimension_px(mut self, limit: u32) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_image_dimension_px",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_image_dimension_px = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_image_pixels(mut self, limit: u64) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_image_pixels",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_image_pixels = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_drawable_group_depth(
+        mut self,
+        limit: usize,
+    ) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_drawable_group_depth",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_drawable_group_depth = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_linked_frame_hops(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_linked_frame_hops",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_linked_frame_hops = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_toc_fixedpoint_passes(
+        mut self,
+        limit: usize,
+    ) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_toc_fixedpoint_passes",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_toc_fixedpoint_passes = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_paginated_pages(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_paginated_pages",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_paginated_pages = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_formula_ast_depth(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_formula_ast_depth",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_formula_ast_depth = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_formula_eval_steps(
+        mut self,
+        limit: usize,
+    ) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_formula_eval_steps",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_formula_eval_steps = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_table_cells(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_table_cells",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_table_cells = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_chart_data_points(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_chart_data_points",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_chart_data_points = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_equation_ast_depth(
+        mut self,
+        limit: usize,
+    ) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_equation_ast_depth",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_equation_ast_depth = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_equation_nodes(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_equation_nodes",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_equation_nodes = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_raster_framebuffer_pixels(
+        mut self,
+        limit: u64,
+    ) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_raster_framebuffer_pixels",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_raster_framebuffer_pixels = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_raster_path_segments(
+        mut self,
+        limit: usize,
+    ) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_raster_path_segments",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_raster_path_segments = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_pdf_objects(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_pdf_objects",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_pdf_objects = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_interop_xml_depth(mut self, limit: usize) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_interop_xml_depth",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_interop_xml_depth = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_interop_archive_entries(
+        mut self,
+        limit: usize,
+    ) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_interop_archive_entries",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_interop_archive_entries = limit;
+        Ok(self)
+    }
+
+    pub fn try_with_max_corpus_posting_entries(
+        mut self,
+        limit: usize,
+    ) -> Result<Self, BudgetViolation> {
+        if limit == 0 {
+            return Err(BudgetViolation::InvalidBudgetConfiguration {
+                field: "max_corpus_posting_entries",
+                detail: "must be >= 1",
+            });
+        }
+        self.max_corpus_posting_entries = limit;
+        Ok(self)
+    }
+
+    /// Clamped builder helpers preserving all `SecurityBudget` invariants (`>= 1`, `entry <= total`, `min <= max`).
+    pub const fn with_max_zip_entries(mut self, limit: usize) -> Self {
+        self.max_zip_entries = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_entry_bytes(mut self, limit: usize) -> Self {
+        let v = if limit == 0 { 1 } else { limit };
+        self.max_entry_bytes = v;
+        if self.max_total_bytes < v {
+            self.max_total_bytes = v;
+        }
+        self
+    }
+
+    pub const fn with_max_total_bytes(mut self, limit: usize) -> Self {
+        let v = if limit == 0 { 1 } else { limit };
+        self.max_total_bytes = v;
+        if self.max_entry_bytes > v {
+            self.max_entry_bytes = v;
+        }
+        self
+    }
+
+    pub const fn with_max_pbkdf2_iterations(mut self, limit: u32) -> Self {
+        let v = if limit == 0 { 1 } else { limit };
+        self.max_pbkdf2_iterations = v;
+        if self.min_pbkdf2_iterations > v {
+            self.min_pbkdf2_iterations = v;
+        }
+        self
+    }
+
+    pub const fn with_max_xml_depth(mut self, limit: usize) -> Self {
+        self.max_xml_depth = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_xml_nodes(mut self, limit: usize) -> Self {
+        self.max_xml_nodes = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_xml_attributes_per_node(mut self, limit: usize) -> Self {
+        self.max_xml_attributes_per_node = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_idref_hops(mut self, limit: usize) -> Self {
+        self.max_idref_hops = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_image_dimension_px(mut self, limit: u32) -> Self {
+        self.max_image_dimension_px = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_image_pixels(mut self, limit: u64) -> Self {
+        self.max_image_pixels = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_drawable_group_depth(mut self, limit: usize) -> Self {
+        self.max_drawable_group_depth = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_linked_frame_hops(mut self, limit: usize) -> Self {
+        self.max_linked_frame_hops = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_toc_fixedpoint_passes(mut self, limit: usize) -> Self {
+        self.max_toc_fixedpoint_passes = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_paginated_pages(mut self, limit: usize) -> Self {
+        self.max_paginated_pages = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_formula_ast_depth(mut self, limit: usize) -> Self {
+        self.max_formula_ast_depth = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_formula_eval_steps(mut self, limit: usize) -> Self {
+        self.max_formula_eval_steps = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_table_cells(mut self, limit: usize) -> Self {
+        self.max_table_cells = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_chart_data_points(mut self, limit: usize) -> Self {
+        self.max_chart_data_points = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_equation_ast_depth(mut self, limit: usize) -> Self {
+        self.max_equation_ast_depth = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_equation_nodes(mut self, limit: usize) -> Self {
+        self.max_equation_nodes = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_raster_framebuffer_pixels(mut self, limit: u64) -> Self {
+        self.max_raster_framebuffer_pixels = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_raster_path_segments(mut self, limit: usize) -> Self {
+        self.max_raster_path_segments = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_pdf_objects(mut self, limit: usize) -> Self {
+        self.max_pdf_objects = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_interop_xml_depth(mut self, limit: usize) -> Self {
+        self.max_interop_xml_depth = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_interop_archive_entries(mut self, limit: usize) -> Self {
+        self.max_interop_archive_entries = if limit == 0 { 1 } else { limit };
+        self
+    }
+
+    pub const fn with_max_corpus_posting_entries(mut self, limit: usize) -> Self {
+        self.max_corpus_posting_entries = if limit == 0 { 1 } else { limit };
+        self
     }
 
     #[inline]
@@ -513,6 +1161,10 @@ pub enum BudgetViolation {
         actual: usize,
         limit: usize,
     },
+    InvalidBudgetConfiguration {
+        field: &'static str,
+        detail: &'static str,
+    },
 }
 
 impl BudgetViolation {
@@ -544,6 +1196,7 @@ impl BudgetViolation {
             BudgetViolation::InteropXmlDepthExceeded { .. } => "PGX2-B024",
             BudgetViolation::InteropArchiveEntriesExceeded { .. } => "PGX2-B025",
             BudgetViolation::CorpusQueryPostingListExceeded { .. } => "PGX2-B026",
+            BudgetViolation::InvalidBudgetConfiguration { .. } => "PGX2-B027",
         }
     }
 }
@@ -797,6 +1450,15 @@ impl fmt::Display for BudgetViolation {
                     self.code(),
                     actual,
                     limit
+                )
+            }
+            BudgetViolation::InvalidBudgetConfiguration { field, detail } => {
+                write!(
+                    f,
+                    "[{}] invalid security budget '{}': {}",
+                    self.code(),
+                    field,
+                    detail
                 )
             }
         }

@@ -6,7 +6,7 @@
 use crate::diagnostics::EncryptedQueryError;
 use pgx2_calc::{CalcWorkbook, RecalcStats};
 use pgx2_chart::{solve_chart_layout, ChartLayoutPlan, ChartSpec};
-use pgx2_container::{read_zip_entries, PagesPackage};
+use pgx2_container::PagesPackage;
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_crypto::{
     decrypt_zip_entries_selective, inspect_encrypted_zip_entries, CryptoError, DecryptionStats,
@@ -52,7 +52,7 @@ pub fn open_encrypted_selective(
     include_tables: bool,
     include_media: bool,
 ) -> Result<(PagesDocument, PhysicalPlan, DecryptionStats), EncryptedQueryError> {
-    let entries = read_zip_entries(zip_bytes)
+    let entries = pgx2_container::read_zip_entries_with_budget(zip_bytes, budget)
         .map_err(|e| EncryptedQueryError::Model(ModelError::Container(e)))?;
     let summary = inspect_encrypted_zip_entries(&entries)
         .map_err(EncryptedQueryError::Crypto)?

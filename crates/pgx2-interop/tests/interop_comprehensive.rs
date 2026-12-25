@@ -118,7 +118,7 @@ fn xml_pull_writer_escape_and_arena_roundtrip_with_depth_budget() {
     assert!(arena.collect_text(root).contains("Hello <world>"));
 
     let mut tiny = SecurityBudget::strict_default();
-    tiny.max_interop_xml_depth = 4;
+    tiny = tiny.with_max_interop_xml_depth(4);
     let deep = format!("{}{}", "<a>".repeat(12), "</a>".repeat(12));
     assert!(XmlArena::parse_xml(&deep, false, &tiny).is_err());
 }
@@ -137,7 +137,7 @@ fn opc_ocf_zip_roundtrip_and_entry_budget_enforcement() {
     assert_eq!(read_back["mimetype"], b"application/epub+zip");
 
     let mut tiny = SecurityBudget::strict_default();
-    tiny.max_interop_archive_entries = 1;
+    tiny = tiny.with_max_interop_archive_entries(1);
     assert!(read_opc_ocf_zip(&bytes, &tiny).is_err());
 }
 

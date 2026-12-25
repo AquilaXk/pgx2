@@ -291,7 +291,7 @@ fn suite_58_exif_8_way_orientation_color_adjustments_and_lanczos2_resamplers() {
 #[test]
 fn suite_59_security_budget_blocks_oversized_image_dimensions_before_allocation() {
     let mut strict = SecurityBudget::strict_default();
-    strict.max_image_dimension_px = 128;
+    strict = strict.with_max_image_dimension_px(128);
 
     let big = synthetic_circle_rgba(160, 96);
     let png_bytes = big.to_png_bytes().unwrap();
@@ -301,7 +301,7 @@ fn suite_59_security_budget_blocks_oversized_image_dimensions_before_allocation(
     assert_eq!(diag.code, "PGX2-B009");
 
     let mut pixel_cap = SecurityBudget::strict_default();
-    pixel_cap.max_image_pixels = 4_096;
+    pixel_cap = pixel_cap.with_max_image_pixels(4_096);
     let err_px = decode_image(&png_bytes, &pixel_cap).unwrap_err();
     assert_eq!(Pgx2Diagnostic::from(err_px).code, "PGX2-B010");
 }
@@ -666,7 +666,7 @@ fn suite_66_hierarchical_group_nesting_budget_guard_and_scene_hit_test() {
     deep_scene.push_node(leaf);
 
     let mut shallow_budget = SecurityBudget::strict_default();
-    shallow_budget.max_drawable_group_depth = 4;
+    shallow_budget = shallow_budget.with_max_drawable_group_depth(4);
     let err = deep_scene.validate_budget(&shallow_budget).unwrap_err();
     assert_eq!(Pgx2Diagnostic::from(err).code, "PGX2-B011");
 }

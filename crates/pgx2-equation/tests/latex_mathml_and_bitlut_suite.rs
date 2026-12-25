@@ -84,8 +84,8 @@ fn latex_compile_mathml_roundtrip_and_svg_emission() {
 #[test]
 fn adversarial_latex_and_mathml_nesting_bombs_fail_closed() {
     let mut tight = SecurityBudget::strict_default();
-    tight.max_xml_depth = 16;
-    tight.max_equation_ast_depth = 16;
+    tight = tight.with_max_xml_depth(16);
+    tight = tight.with_max_equation_ast_depth(16);
 
     let deep_braces = format!("{}{}{}", "{".repeat(128), "x", "}".repeat(128));
     assert!(parse_latex_equation(&deep_braces, &tight).is_err());

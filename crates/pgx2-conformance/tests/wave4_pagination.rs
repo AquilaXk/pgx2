@@ -367,7 +367,7 @@ fn suite_77_linked_thread_mutations_reflow_unlink_merge_hit_test_and_caret() {
 #[test]
 fn suite_78_security_budgets_pgx2_b012_thread_hops_and_b014_page_cap() {
     let mut budget = SecurityBudget::strict_default();
-    budget.max_linked_frame_hops = 4;
+    budget = budget.with_max_linked_frame_hops(4);
 
     let mut graph = LinkedTextThreadGraph::new(ObjectId(5000));
     let mut frames = Vec::new();
@@ -397,7 +397,7 @@ fn suite_78_security_budgets_pgx2_b012_thread_hops_and_b014_page_cap() {
     ));
 
     let mut page_budget = SecurityBudget::strict_default();
-    page_budget.max_paginated_pages = 10;
+    page_budget = page_budget.with_max_paginated_pages(10);
     let perr = page_budget.check_paginated_pages(11).unwrap_err();
     assert!(matches!(
         perr,

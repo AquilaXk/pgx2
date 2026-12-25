@@ -680,12 +680,12 @@ fn suite_96_multipage_header_repeat_footer_tail_merge_atomic_and_ppi_svg_parity(
 #[test]
 fn suite_97_security_budgets_b015_b016_b017_enforced() {
     let mut b15 = SecurityBudget::strict_default();
-    b15.max_table_cells = 100;
+    b15 = b15.with_max_table_cells(100);
     let err15 = TableSheetModel::new("TooBig", 20, 10, &b15).unwrap_err();
     assert_eq!(err15.code(), "PGX2-B017");
 
     let mut b16 = SecurityBudget::strict_default();
-    b16.max_formula_eval_steps = 8;
+    b16 = b16.with_max_formula_eval_steps(8);
     let mut wb = CalcWorkbook::new(b16);
     let s0 = wb.add_sheet("StepLimit", 16, 4).unwrap();
     for r in 0..12u32 {
@@ -696,7 +696,7 @@ fn suite_97_security_budgets_b015_b016_b017_enforced() {
     assert_eq!(err16.code(), "PGX2-B016");
 
     let mut b17 = SecurityBudget::strict_default();
-    b17.max_formula_ast_depth = 3;
+    b17 = b17.with_max_formula_ast_depth(3);
     let err17 = parse_formula_ast("=((((10+20)+30)+40)+50)", &b17).unwrap_err();
     match err17 {
         FormulaParseError::Budget(bv) => {

@@ -1373,4 +1373,158 @@ impl PagesDocument {
         }
         Ok(())
     }
+
+    /// Audits every `.iwa` component in this package and reports exact coverage of known vs.
+    /// unhandled IWA object type IDs without mutating `ComponentSlot::Clean` slots.
+    pub fn audit_iwa_object_coverage(&self) -> Result<IwaObjectCoverageReport, ModelError> {
+        let mut components_scanned = 0usize;
+        let mut total_objects = 0usize;
+        let mut known_objects = 0usize;
+        let mut unknown_objects = 0usize;
+        let mut known_type_counts: BTreeMap<u32, usize> = BTreeMap::new();
+        let mut unknown_map: BTreeMap<u32, UnknownIwaTypeStat> = BTreeMap::new();
+
+        for (comp_name, slot) in &self.package.iwa_components {
+            components_scanned += 1;
+            let owned_objs;
+            let objs: &[ArchiveObject] = match slot {
+                ComponentSlot::Clean(raw) => {
+                    owned_objs = pgx2_wire::decode_iwa_objects(raw)?;
+                    &owned_objs
+                }
+                ComponentSlot::Decoded { objects, .. } => objects.as_slice(),
+            };
+            for obj in objs {
+                total_objects += 1;
+                if let Some(type_id) = obj.primary_type() {
+                    if known_iwa_message_name(type_id).is_some() {
+                        known_objects += 1;
+                        *known_type_counts.entry(type_id).or_insert(0) += 1;
+                    } else {
+                        unknown_objects += 1;
+                        unknown_map
+                            .entry(type_id)
+                            .and_modify(|s| s.count += 1)
+                            .or_insert_with(|| UnknownIwaTypeStat {
+                                type_id,
+                                count: 1,
+                                sample_component: comp_name.clone(),
+                                sample_object_id: obj.id.0,
+                            });
+                    }
+                } else {
+                    unknown_objects += 1;
+                    unknown_map
+                        .entry(0)
+                        .and_modify(|s| s.count += 1)
+                        .or_insert_with(|| UnknownIwaTypeStat {
+                            type_id: 0,
+                            count: 1,
+                            sample_component: comp_name.clone(),
+                            sample_object_id: obj.id.0,
+                        });
+                }
+            }
+        }
+
+        let mut unknown_types: Vec<UnknownIwaTypeStat> = unknown_map.into_values().collect();
+        unknown_types.sort_by(|a, b| b.count.cmp(&a.count).then(a.type_id.cmp(&b.type_id)));
+        Ok(IwaObjectCoverageReport {
+            components_scanned,
+            total_objects,
+            known_objects,
+            unknown_objects,
+            known_type_counts,
+            unknown_types,
+        })
+    }
+}
+
+/// Telemetry record for a single unhandled IWA archive message type ID observed during audit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownIwaTypeStat {
+    pub type_id: u32,
+    pub count: usize,
+    pub sample_component: String,
+    pub sample_object_id: u64,
+}
+
+/// Structured report summarizing known vs. unknown IWA archive object types in a `.pages` package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IwaObjectCoverageReport {
+    pub components_scanned: usize,
+    pub total_objects: usize,
+    pub known_objects: usize,
+    pub unknown_objects: usize,
+    pub known_type_counts: BTreeMap<u32, usize>,
+    pub unknown_types: Vec<UnknownIwaTypeStat>,
+}
+
+impl IwaObjectCoverageReport {
+    /// Percentage of IWA archive objects whose primary message type is handled by `pgx2`.
+    pub fn coverage_pct(&self) -> f64 {
+        if self.total_objects == 0 {
+            100.0
+        } else {
+            ((self.known_objects as f64) * 100.0) / (self.total_objects as f64)
+        }
+    }
+}
+
+/// Returns the canonical subsystem name for a recognized IWA message type ID, or `None` if unknown.
+pub const fn known_iwa_message_name(type_id: u32) -> Option<&'static str> {
+    match type_id {
+        MSG_ANNOTATION_AUTHOR => Some("TSK.AnnotationAuthorArchive"),
+        MSG_STYLESHEET => Some("TSS.StylesheetArchive"),
+        MSG_STORAGE => Some("TSWP.StorageArchive"),
+        MSG_DRAWABLE_ATTACHMENT => Some("TSWP.DrawableAttachmentArchive"),
+        MSG_FOOTNOTE_ATTACHMENT => Some("TSWP.FootnoteReferenceAttachmentArchive"),
+        MSG_SHAPE_INFO => Some("TSWP.ShapeInfoArchive"),
+        MSG_COMMENT_STORAGE => Some("TSWP.HighlightArchive"),
+        MSG_CHAR_STYLE => Some("TSWP.CharacterStyleArchive"),
+        MSG_PARA_STYLE => Some("TSWP.ParagraphStyleArchive"),
+        MSG_LIST_STYLE => Some("TSWP.ListStyleArchive"),
+        MSG_COLUMN_STYLE => Some("TSWP.ColumnStyleArchive"),
+        MSG_SHAPE_STYLE => Some("TSWP.ShapeStyleArchive"),
+        MSG_HYPERLINK_FIELD => Some("TSWP.HyperlinkFieldArchive"),
+        MSG_CHANGE => Some("TSWP.ChangeArchive"),
+        MSG_IMAGE => Some("TSD.ImageArchive"),
+        MSG_ANNOTATION_AUTHOR_LEGACY => Some("TSK.AnnotationAuthorLegacyArchive"),
+        MSG_COMMENT => Some("TSD.CommentStorageArchive"),
+        4000 => Some("TSCE.CalculationEngineArchive"),
+        MSG_TABLE_INFO => Some("TST.TableInfoArchive"),
+        MSG_TABLE_MODEL => Some("TST.TableModelArchive"),
+        MSG_TABLE_TILE => Some("TST.TileArchive"),
+        MSG_TABLE_DATA_LIST => Some("TST.TableDataListArchive"),
+        crate::table::MSG_TABLE_CELL_STYLE => Some("TST.CellStyleArchive"),
+        crate::table::MSG_TABLE_HEADER_BUCKET => Some("TST.HeaderStorageBucket"),
+        crate::table::MSG_TABLE_STROKE_LAYER => Some("TST.StrokeLayerArchive"),
+        crate::table::MSG_TABLE_STROKE_PRESET => Some("TST.StrokePresetArchive"),
+        MSG_TABLE_RICH_PAYLOAD => Some("TST.TableRichPayloadArchive"),
+        MSG_TP_DOCUMENT => Some("TP.DocumentArchive"),
+        MSG_FLOATING_DRAWABLES => Some("TP.FloatingDrawablesArchive"),
+        MSG_SECTION => Some("TP.SectionArchive"),
+        MSG_TP_SETTINGS => Some("TP.SettingsArchive"),
+        MSG_HEADER_FOOTER_FRAGMENT => Some("TP.HeaderFooterFragmentArchive"),
+        MSG_PAGE_MASTER => Some("TP.PageMasterArchive"),
+        crate::page_master::MSG_PAGE_MASTER_LEGACY => Some("TP.PageMasterLegacyArchive"),
+        MSG_PACKAGE_METADATA => Some("TSP.PackageMetadata"),
+        crate::chart_equation::MSG_CHART_MEDIATOR => Some("TSCH.ChartMediatorArchive"),
+        crate::chart_equation::MSG_CHART_GRID => Some("TSCH.ChartGridArchive"),
+        crate::chart_equation::MSG_CHART_PRESET_MODEL => Some("TSCH.ChartPresetModelArchive"),
+        MSG_CHART_ARCHIVE => Some("TSCH.ChartArchive"),
+        crate::chart_equation::MSG_CHART_ARCHIVE_LEGACY => Some("TSCH.ChartLegacyArchive"),
+        MSG_EQUATION_ARCHIVE => Some("EQKit.EquationArchive"),
+        crate::chart_equation::MSG_EQUATION_ARCHIVE_LEGACY => Some("EQKit.EquationLegacyArchive"),
+        MSG_TOC_INFO => Some("TSWP.TOCInfoArchive"),
+        MSG_TOC_ENTRY => Some("TSWP.TOCEntryArchive"),
+        MSG_ENDNOTE_CONFIG_LEGACY => Some("TP.FootnoteConfigLegacyArchive"),
+        MSG_LINKED_THREAD_ARCHIVE => Some("TP.LinkedThreadArchive"),
+        MSG_CANVAS_PAGE_ARCHIVE => Some("TP.CanvasPageArchive"),
+        pgx2_drawable::MSG_TSD_SHAPE => Some("TSD.ShapeArchive"),
+        pgx2_drawable::MSG_TSD_MASK => Some("TSD.MaskArchive"),
+        pgx2_drawable::MSG_TSD_GROUP => Some("TSD.GroupArchive"),
+        pgx2_drawable::MSG_TSD_CONNECTION_LINE => Some("TSD.ConnectionLineArchive"),
+        _ => None,
+    }
 }

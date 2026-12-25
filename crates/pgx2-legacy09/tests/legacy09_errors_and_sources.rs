@@ -93,7 +93,7 @@ fn gzip_and_xml_parse_error_sources_and_display() {
     assert!(!eof_xml.to_string().is_empty());
 
     let mut shallow = SecurityBudget::strict_default();
-    shallow.max_xml_depth = 2;
+    shallow = shallow.with_max_xml_depth(2);
     let budget_xml = XmlArena::parse("<a><b><c><d/></c></b></a>", &shallow)
         .err()
         .expect("expected xml budget error");
@@ -150,9 +150,12 @@ fn legacy09_error_display_codes_and_source_chains_for_all_variants() {
     assert!(err_model.to_string().contains("model error"));
     assert!(err_model.source().is_some());
 
-    let mut tiny_budget = SecurityBudget::strict_default();
-    tiny_budget.max_zip_entries = 0;
-    let err_budget = open_pages09_zip_bytes(&zip_no_index, &tiny_budget).unwrap_err();
+    assert!(SecurityBudget::strict_default()
+        .try_with_max_zip_entries(0)
+        .is_err());
+    let zip_two_entries = build_stored_zip(&[("a.txt", b"1"), ("b.txt", b"2")]);
+    let tiny_budget = SecurityBudget::strict_default().with_max_zip_entries(1);
+    let err_budget = open_pages09_zip_bytes(&zip_two_entries, &tiny_budget).unwrap_err();
     assert!(matches!(err_budget, Legacy09Error::Budget(_)));
     assert_eq!(err_budget.code(), "PGX2-L008");
     assert!(err_budget.to_string().contains("security budget violation"));

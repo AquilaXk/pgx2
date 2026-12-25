@@ -118,7 +118,7 @@ fn iwpv2_encrypt_inspect_selective_decrypt_and_wrong_password_reject() {
     assert_eq!(err.code(), "PGX2-C002");
 
     let mut tight = SecurityBudget::strict_default();
-    tight.max_pbkdf2_iterations = 100;
+    tight = tight.with_max_pbkdf2_iterations(100);
     let berr = decrypt_zip_entries_all(&enc, "secret-pass", &tight).unwrap_err();
     assert_eq!(berr.code(), "PGX2-C009");
 }

@@ -176,7 +176,7 @@ mod tests {
         }
 
         let mut tiny_budget = SecurityBudget::strict_default();
-        tiny_budget.max_chart_data_points = 8;
+        tiny_budget = tiny_budget.with_max_chart_data_points(8);
         let mut big = ChartSpec::new("OverBudget", ChartKind::Line, 300.0, 200.0);
         big.series.push(ChartSeries::new("Big", vec![1.0; 16]));
         let err = solve_chart_layout(&big, &tiny_budget).unwrap_err();

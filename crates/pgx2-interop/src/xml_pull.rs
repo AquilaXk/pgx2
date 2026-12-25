@@ -835,16 +835,18 @@ pub fn read_opc_ocf_zip(
     budget: &SecurityBudget,
 ) -> Result<BTreeMap<String, Vec<u8>>, InteropError> {
     let mut zip_budget = *budget;
-    zip_budget.max_zip_entries = zip_budget
-        .max_zip_entries
-        .min(budget.max_interop_archive_entries);
+    zip_budget = zip_budget.with_max_zip_entries(
+        zip_budget
+            .max_zip_entries()
+            .min(budget.max_interop_archive_entries()),
+    );
     let raw_entries = read_zip_entries_with_budget(bytes, &zip_budget).map_err(|e| match e {
         pgx2_container::ContainerError::Budget(
             pgx2_contracts::BudgetViolation::ZipEntryCountExceeded { actual, .. },
         ) => InteropError::Budget(
             pgx2_contracts::BudgetViolation::InteropArchiveEntriesExceeded {
                 actual,
-                limit: budget.max_interop_archive_entries,
+                limit: budget.max_interop_archive_entries(),
             },
         ),
         pgx2_container::ContainerError::Budget(b) => InteropError::Budget(b),

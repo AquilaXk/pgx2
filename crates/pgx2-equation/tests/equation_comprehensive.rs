@@ -163,12 +163,12 @@ fn equation_digest_changes_on_source_size_mode_or_color() {
 #[test]
 fn latex_parser_enforces_ast_depth_and_node_budgets_fail_closed() {
     let mut tiny_depth = SecurityBudget::strict_default();
-    tiny_depth.max_equation_ast_depth = 4;
+    tiny_depth = tiny_depth.with_max_equation_ast_depth(4);
     let deep = format!("{}{}{}", "{".repeat(12), "x", "}".repeat(12));
     assert!(parse_latex_equation(&deep, &tiny_depth).is_err());
 
     let mut tiny_nodes = SecurityBudget::strict_default();
-    tiny_nodes.max_equation_nodes = 8;
+    tiny_nodes = tiny_nodes.with_max_equation_nodes(8);
     let wide = "a+b+c+d+e+f+g+h+i+j+k+l";
     assert!(parse_latex_equation(wide, &tiny_nodes).is_err());
 }

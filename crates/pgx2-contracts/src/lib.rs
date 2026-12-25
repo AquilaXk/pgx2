@@ -87,6 +87,19 @@ mod tests {
         assert_ne!((mask >> 16) & 0xFFFF, 0);
 
         let budget = SecurityBudget::strict_default();
+        assert!(budget.validate().is_ok());
+        assert!(SecurityBudget::batch_corpus().validate().is_ok());
+        assert_eq!(
+            budget.try_with_max_zip_entries(0).unwrap_err().code(),
+            "PGX2-B027"
+        );
+        assert_eq!(
+            budget.try_with_pbkdf2_bounds(500, 100).unwrap_err().code(),
+            "PGX2-B027"
+        );
+        let tightened = budget.with_max_total_bytes(1024);
+        assert!(tightened.max_entry_bytes() <= tightened.max_total_bytes());
+        assert!(tightened.validate().is_ok());
         assert!(budget.check_pbkdf2_iterations(100_000).is_ok());
         assert_eq!(
             budget.check_pbkdf2_iterations(0).unwrap_err().code(),

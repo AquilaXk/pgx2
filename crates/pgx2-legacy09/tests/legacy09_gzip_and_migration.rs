@@ -80,13 +80,13 @@ fn gzip_crc_mismatch_bomb_and_xml_nesting_fail_closed() {
     assert!(gunzip_bytes(&bad_isize, &budget).is_err());
 
     let mut tiny = SecurityBudget::strict_default();
-    tiny.max_entry_bytes = 512;
+    tiny = tiny.with_max_entry_bytes(512);
     assert!(gunzip_bytes(&gz, &tiny).is_err());
 
     assert!(gunzip_bytes(&[0x00, 0x00, 0x00], &budget).is_err());
 
     let mut shallow = SecurityBudget::strict_default();
-    shallow.max_xml_depth = 12;
+    shallow = shallow.with_max_xml_depth(12);
     let deep_xml = format!(
         "<sl:document>{}x{}</sl:document>",
         "<sf:p>".repeat(40),

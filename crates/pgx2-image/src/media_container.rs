@@ -214,10 +214,10 @@ fn parse_iinf_box(body: &[u8], info: &mut HeifContainerInfo) {
                 if ver == 2 && ib.len() >= 12 {
                     let item_id = u16::from_be_bytes([ib[4], ib[5]]) as u32;
                     let itype = fourcc_to_string(&ib[8..12]);
-                    if itype == "hvc1" || itype == "av01" || itype == "jpeg" {
-                        if info.codec_fourcc.is_none() {
-                            info.codec_fourcc = Some(itype.clone());
-                        }
+                    if (itype == "hvc1" || itype == "av01" || itype == "jpeg")
+                        && info.codec_fourcc.is_none()
+                    {
+                        info.codec_fourcc = Some(itype.clone());
                     }
                     info.item_types.push((item_id, itype));
                 } else if ver == 3 && ib.len() >= 14 {
@@ -666,16 +666,9 @@ fn try_decode_pdf_image_xobject(
     RasterImage::new_rgba(width, height, rgba).ok()
 }
 
-fn fill_rect_rgba(
-    rgba: &mut [u8],
-    cw: u32,
-    ch: u32,
-    x0: i32,
-    y0: i32,
-    x1: i32,
-    y1: i32,
-    col: [u8; 4],
-) {
+fn fill_rect_rgba(rgba: &mut [u8], dims: (u32, u32), rect: [i32; 4], col: [u8; 4]) {
+    let (cw, ch) = dims;
+    let [x0, y0, x1, y1] = rect;
     let min_x = x0.min(x1).clamp(0, cw as i32) as u32;
     let max_x = x0.max(x1).clamp(0, cw as i32) as u32;
     let min_y = y0.min(y1).clamp(0, ch as i32) as u32;
@@ -689,16 +682,9 @@ fn fill_rect_rgba(
     }
 }
 
-fn draw_line_rgba(
-    rgba: &mut [u8],
-    cw: u32,
-    ch: u32,
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    col: [u8; 4],
-) {
+fn draw_line_rgba(rgba: &mut [u8], dims: (u32, u32), seg: [f32; 4], col: [u8; 4]) {
+    let (cw, ch) = dims;
+    let [x0, y0, x1, y1] = seg;
     let steps = (x1 - x0).abs().max((y1 - y0).abs()).ceil().max(1.0) as i32;
     let steps_clamped = steps.min(4096);
     for s in 0..=steps_clamped {
@@ -795,12 +781,13 @@ fn try_rasterize_pdf_vector_stream(
                     let (gx1, gy1) = map_pt(rx + rw, ry + rh);
                     fill_rect_rgba(
                         &mut rgba,
-                        out_w,
-                        out_h,
-                        gx0.round() as i32,
-                        gy0.round() as i32,
-                        gx1.round() as i32,
-                        gy1.round() as i32,
+                        (out_w, out_h),
+                        [
+                            gx0.round() as i32,
+                            gy0.round() as i32,
+                            gx1.round() as i32,
+                            gy1.round() as i32,
+                        ],
                         fill_col,
                     );
                     drawn += 1;
@@ -809,7 +796,7 @@ fn try_rasterize_pdf_vector_stream(
                     for &(x0, y0, x1, y1) in &pending_lines {
                         let (gx0, gy0) = map_pt(x0, y0);
                         let (gx1, gy1) = map_pt(x1, y1);
-                        draw_line_rgba(&mut rgba, out_w, out_h, gx0, gy0, gx1, gy1, stroke_col);
+                        draw_line_rgba(&mut rgba, (out_w, out_h), [gx0, gy0, gx1, gy1], stroke_col);
                         drawn += 1;
                     }
                 }
@@ -820,16 +807,16 @@ fn try_rasterize_pdf_vector_stream(
                 for &(rx, ry, rw, rh) in &pending_rects {
                     let (gx0, gy0) = map_pt(rx, ry);
                     let (gx1, gy1) = map_pt(rx + rw, ry + rh);
-                    draw_line_rgba(&mut rgba, out_w, out_h, gx0, gy0, gx1, gy0, stroke_col);
-                    draw_line_rgba(&mut rgba, out_w, out_h, gx1, gy0, gx1, gy1, stroke_col);
-                    draw_line_rgba(&mut rgba, out_w, out_h, gx1, gy1, gx0, gy1, stroke_col);
-                    draw_line_rgba(&mut rgba, out_w, out_h, gx0, gy1, gx0, gy0, stroke_col);
+                    draw_line_rgba(&mut rgba, (out_w, out_h), [gx0, gy0, gx1, gy0], stroke_col);
+                    draw_line_rgba(&mut rgba, (out_w, out_h), [gx1, gy0, gx1, gy1], stroke_col);
+                    draw_line_rgba(&mut rgba, (out_w, out_h), [gx1, gy1, gx0, gy1], stroke_col);
+                    draw_line_rgba(&mut rgba, (out_w, out_h), [gx0, gy1, gx0, gy0], stroke_col);
                     drawn += 1;
                 }
                 for &(x0, y0, x1, y1) in &pending_lines {
                     let (gx0, gy0) = map_pt(x0, y0);
                     let (gx1, gy1) = map_pt(x1, y1);
-                    draw_line_rgba(&mut rgba, out_w, out_h, gx0, gy0, gx1, gy1, stroke_col);
+                    draw_line_rgba(&mut rgba, (out_w, out_h), [gx0, gy0, gx1, gy1], stroke_col);
                     drawn += 1;
                 }
                 pending_rects.clear();
@@ -857,7 +844,7 @@ pub(crate) fn decode_pdf_with_diagnostics(
     budget: &SecurityBudget,
 ) -> Result<(RasterImage, MediaContainerDiagnostic), ImageError> {
     let hdr = probe_image_header(bytes, budget)?;
-    let scan = &bytes[..bytes.len().min(budget.max_entry_bytes)];
+    let scan = &bytes[..bytes.len().min(budget.max_entry_bytes())];
     let media_box = parse_pdf_box_f32(scan, b"/CropBox")
         .or_else(|| parse_pdf_box_f32(scan, b"/MediaBox"))
         .unwrap_or([
@@ -874,7 +861,7 @@ pub(crate) fn decode_pdf_with_diagnostics(
     let mut vector_streams: Vec<String> = Vec::new();
     let mut unsupported_filters: Vec<&'static str> = Vec::new();
 
-    while pos < scan.len() && obj_count < budget.max_pdf_objects.min(2048) {
+    while pos < scan.len() && obj_count < budget.max_pdf_objects().min(2048) {
         let Some(rel_obj) = find_bytes(&scan[pos..], b" obj") else {
             break;
         };

@@ -3,7 +3,7 @@
 //! CLI subcommand implementations for inspect, render, export, migrate, diff, and query.
 
 use crate::hygiene::{collect_files, resolve_korean_fonts};
-use pgx2::pgx2_container::read_zip_entries;
+use pgx2::pgx2_container::read_zip_entries_with_budget;
 use pgx2::prelude::*;
 use pgx2::{
     decode_image, render_standalone_drawable_svg, sha256_digest, NameTable, PointQ26, Q26Pt,
@@ -384,10 +384,11 @@ pub(crate) fn run_inspect_layout(path: &Path, spread_out: Option<&Path>) -> Resu
 
 pub(crate) fn run_inspect(path: &Path) -> Result<(), String> {
     let (kind, enc) = Editor::inspect_path(path).map_err(|e| e.to_string())?;
+    let budget = SecurityBudget::strict_default();
     let member_count = if path.is_file() {
         fs::read(path)
             .ok()
-            .and_then(|b| read_zip_entries(&b).ok())
+            .and_then(|b| read_zip_entries_with_budget(&b, &budget).ok())
             .map(|v| v.len())
             .unwrap_or(0)
     } else {
@@ -411,6 +412,26 @@ pub(crate) fn run_inspect(path: &Path) -> Result<(), String> {
             summary.cleartext_members.len(),
             summary.total_encrypted_bytes
         );
+    } else if !kind.is_encrypted() {
+        if let Ok(mut ed) = Editor::open_path(path) {
+            if let Ok(cov) = ed.audit_iwa_object_coverage() {
+                let top_unknown: Vec<String> = cov
+                    .unknown_types
+                    .iter()
+                    .take(8)
+                    .map(|u| format!("{}:{}", u.type_id, u.count))
+                    .collect();
+                println!(
+                    "  IWA_COVERAGE components={} total={} known={} unknown={} coverage_pct={:.2}% unknown_types=[{}]",
+                    cov.components_scanned,
+                    cov.total_objects,
+                    cov.known_objects,
+                    cov.unknown_objects,
+                    cov.coverage_pct(),
+                    top_unknown.join(",")
+                );
+            }
+        }
     }
     Ok(())
 }

@@ -1381,7 +1381,7 @@ fn suite_32_xml_arena_namespaces_entities_idref_cycle_guard_and_depth_budget() {
 
     let xml = "<?xml version=\"1.0\"?><!-- comment --><sl:doc xmlns:sl=\"u:sl\" xmlns:sfa=\"u:sfa\"><sf:a sfa:ID=\"A1\" sf:val=\"&lt;한글&amp;&#x1F680;&gt;\"><![CDATA[raw<cdata>]]></sf:a><sf:a-ref sfa:IDREF=\"C1\"/><sf:b-ref sfa:ID=\"C1\" sfa:IDREF=\"C2\"/><sf:c-ref sfa:ID=\"C2\" sfa:IDREF=\"C1\"/></sl:doc>";
     let mut budget = SecurityBudget::strict_default();
-    budget.max_idref_hops = 6;
+    budget = budget.with_max_idref_hops(6);
     let arena = XmlArena::parse(xml, &budget).unwrap();
     let a1 = *arena.sfa_id_index.get("A1").unwrap();
     assert_eq!(arena.attr(a1, "val"), Some("<한글&🚀>"));
@@ -1395,7 +1395,7 @@ fn suite_32_xml_arena_namespaces_entities_idref_cycle_guard_and_depth_budget() {
     assert!(matches!(err, XmlParseError::Budget(b) if b.code() == "PGX2-B008"));
 
     let mut shallow_budget = SecurityBudget::strict_default();
-    shallow_budget.max_xml_depth = 3;
+    shallow_budget = shallow_budget.with_max_xml_depth(3);
     let deep_xml = "<a><b><c><d/></c></b></a>";
     let derr = XmlArena::parse(deep_xml, &shallow_budget).err().unwrap();
     assert!(matches!(derr, XmlParseError::Budget(b) if b.code() == "PGX2-B005"));

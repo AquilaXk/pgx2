@@ -534,18 +534,18 @@ fn suite_129_pdf17_fnv1a64_stream_deduplication_saves_duplicate_xobjects() {
 #[test]
 fn suite_130_security_budgets_pgx2_b021_b022_b023_hard_gates() {
     let mut b021 = SecurityBudget::strict_default();
-    b021.max_raster_framebuffer_pixels = 4096;
+    b021 = b021.with_max_raster_framebuffer_pixels(4096);
     let err21 = RasterCanvas::new_rgba(128, 128, 96, ColorRgba8::WHITE, &b021).unwrap_err();
     assert!(matches!(err21, RasterError::Budget(b) if b.code() == "PGX2-B021"));
 
     let mut b022 = SecurityBudget::strict_default();
-    b022.max_raster_path_segments = 5;
+    b022 = b022.with_max_raster_path_segments(5);
     let star = RasterPath2D::circle_px(64.0, 64.0, 48.0);
     let err22 = star.flatten_segments_px(0.05, true, &b022).unwrap_err();
     assert!(matches!(err22, RasterError::Budget(b) if b.code() == "PGX2-B022"));
 
     let mut b023 = SecurityBudget::strict_default();
-    b023.max_pdf_objects = 3;
+    b023 = b023.with_max_pdf_objects(3);
     let mut doc = PagesDocument::new_blank_korean_a4("PGX2-B023 한도 검증").unwrap();
     let scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
     let err23 = export_scene_to_pdf17(&scene, &[], &PdfExportConfig::default(), &b023).unwrap_err();

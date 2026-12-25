@@ -338,7 +338,7 @@ pub fn decode_png(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
                 if let Some(nul) = payload.iter().position(|&b| b == 0) {
                     if nul + 2 < payload.len() && payload[nul + 1] == 0 {
                         if let Ok(prof) =
-                            zlib_decompress(&payload[nul + 2..], 4096, budget.max_entry_bytes)
+                            zlib_decompress(&payload[nul + 2..], 4096, budget.max_entry_bytes())
                         {
                             icc_profile = Some(prof);
                         }
@@ -419,7 +419,7 @@ pub fn decode_png(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
 
     let max_out = expected_raw
         .saturating_add(4096)
-        .min(budget.max_total_bytes);
+        .min(budget.max_total_bytes());
     let inflated = zlib_decompress(&idat_concat, expected_raw, max_out)?;
     if inflated.len() < expected_raw {
         return Err(ImageError::UnexpectedEof("PNG decompressed scanlines"));

@@ -278,7 +278,7 @@ mod tests {
         );
 
         let mut tiny_budget = SecurityBudget::strict_default();
-        tiny_budget.max_formula_ast_depth = 3;
+        tiny_budget = tiny_budget.with_max_formula_ast_depth(3);
         let deep_err = parse_formula_ast("=((((1+2)+3)+4)+5)", &tiny_budget);
         assert!(matches!(deep_err, Err(FormulaParseError::Budget(_))));
     }

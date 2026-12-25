@@ -276,7 +276,7 @@ fn alpha_bitgrid_matches_naive_row_bounds_on_opaque_circle() {
 fn image_dimension_budget_enforced_fail_closed() {
     let png = encode_png_rgba(32, 32, &make_gradient_rgba(32, 32), None).unwrap();
     let mut tiny = SecurityBudget::strict_default();
-    tiny.max_image_dimension_px = 16;
+    tiny = tiny.with_max_image_dimension_px(16);
     assert!(decode_png(&png, &tiny).is_err());
     assert!(probe_image_header(&png, &tiny).is_err());
 }

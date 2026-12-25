@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn test_equation_security_budgets_b019_and_b020() {
         let mut b19 = SecurityBudget::strict_default();
-        b19.max_equation_ast_depth = 5;
+        b19 = b19.with_max_equation_ast_depth(5);
         let deep = r"\frac{\frac{\frac{\frac{1}{2}}{3}}{4}}{5}";
         let err19 = parse_latex_equation(deep, &b19).unwrap_err();
         match err19 {
@@ -219,7 +219,7 @@ mod tests {
         }
 
         let mut b20 = SecurityBudget::strict_default();
-        b20.max_equation_nodes = 8;
+        b20 = b20.with_max_equation_nodes(8);
         let many = "a + b + c + d + e + f + g + h + i + j";
         let err20 = parse_latex_equation(many, &b20).unwrap_err();
         match err20 {

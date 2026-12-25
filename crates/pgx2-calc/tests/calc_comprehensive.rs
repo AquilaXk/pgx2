@@ -59,7 +59,7 @@ fn formula_tokenizer_and_parser_respect_precedence_and_depth_budget() {
     assert!(matches!(ast, FormulaExpr::Binary { .. }));
 
     let mut tiny = SecurityBudget::strict_default();
-    tiny.max_formula_ast_depth = 4;
+    tiny = tiny.with_max_formula_ast_depth(4);
     let deep = format!("={}1{}", "(".repeat(12), ")".repeat(12));
     assert!(parse_formula_ast(&deep, &tiny).is_err());
 }

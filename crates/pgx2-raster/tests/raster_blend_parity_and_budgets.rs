@@ -207,7 +207,7 @@ fn parallel_png_determinism_blur_strokes_and_popcnt_parity() {
         .any(|p| p[0] < 100));
 
     let mut tight = SecurityBudget::strict_default();
-    tight.max_raster_framebuffer_pixels = 64;
+    tight = tight.with_max_raster_framebuffer_pixels(64);
     assert!(matches!(
         RasterCanvas::new_rgba(32, 32, 96, ColorRgba8::WHITE, &tight),
         Err(RasterError::Budget(_))

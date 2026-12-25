@@ -73,6 +73,7 @@ mod doc_objects;
 mod doc_styles;
 mod doc_types;
 
+pub use doc_core::{known_iwa_message_name, IwaObjectCoverageReport, UnknownIwaTypeStat};
 pub use doc_styles::{build_paragraph_style_full, build_paragraph_style_rich};
 pub(crate) use doc_types::ParaBorderSpec;
 pub use doc_types::{
@@ -169,6 +170,24 @@ mod tests {
         let fns = reopened.footnotes().unwrap();
         assert_eq!(fns.len(), 1);
         assert_eq!(fns[0].text, "1. 실측 릴리즈 벤치마크 기준");
+
+        let unknown_id = reopened.allocate_object_id().unwrap();
+        let mut msg = pgx2_wire::RawMessage::default();
+        msg.set_varint(1, 77);
+        reopened
+            .upsert_document_objects(vec![pgx2_wire::ArchiveObject::new_single(
+                unknown_id,
+                99_999,
+                vec![1, 0, 5],
+                msg,
+            )])
+            .unwrap();
+        let cov = reopened.audit_iwa_object_coverage().unwrap();
+        assert!(cov.total_objects > 0 && cov.known_objects > 0);
+        assert_eq!(cov.unknown_objects, 1);
+        assert_eq!(cov.unknown_types.len(), 1);
+        assert_eq!(cov.unknown_types[0].type_id, 99_999);
+        assert!(cov.coverage_pct() > 50.0 && cov.coverage_pct() < 100.0);
     }
 
     #[test]

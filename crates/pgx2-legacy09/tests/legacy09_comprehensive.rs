@@ -75,7 +75,7 @@ fn xml_arena_rejects_malformed_unclosed_and_mismatched_tags() {
 #[test]
 fn xml_arena_enforces_nesting_depth_budget_fail_closed() {
     let mut tiny = SecurityBudget::strict_default();
-    tiny.max_xml_depth = 8;
+    tiny = tiny.with_max_xml_depth(8);
     let deep = format!("{}{}", "<a>".repeat(20), "</a>".repeat(20));
     let res = XmlArena::parse(&deep, &tiny);
     assert!(matches!(res, Err(XmlParseError::Budget(_))));
@@ -115,7 +115,7 @@ fn gzip_rejects_corrupt_header_and_tampered_crc32() {
 #[test]
 fn gzip_enforces_decompression_budget_against_bomb() {
     let mut tiny = SecurityBudget::strict_default();
-    tiny.max_entry_bytes = 512;
+    tiny = tiny.with_max_entry_bytes(512);
     let payload = vec![b'A'; 4096];
     let gz = gzip_compress_bytes(&payload);
     let err = gunzip_bytes(&gz, &tiny).unwrap_err();

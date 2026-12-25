@@ -317,7 +317,7 @@ mod tests {
         assert!(conj_m.bloom_docs_pruned > 280);
 
         let mut tiny = SecurityBudget::strict_default();
-        tiny.max_corpus_posting_entries = 2;
+        tiny = tiny.with_max_corpus_posting_entries(2);
         let mut idx2 = BlockMaxWandCorpusIndex::new();
         let err = idx2
             .index_text_document("x", "title one two", "three four five", &tiny)
