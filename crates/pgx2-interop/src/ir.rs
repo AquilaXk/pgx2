@@ -212,6 +212,7 @@ impl InteropDocumentIr {
         title_override: Option<&str>,
         budget: &SecurityBudget,
     ) -> Result<Self, InteropError> {
+        budget.validate()?;
         let page_setup = doc.page_setup().unwrap_or_default();
         let snap = doc.read_body_snapshot()?;
         let para_styles = doc.paragraph_styles()?;
@@ -549,6 +550,7 @@ impl InteropDocumentIr {
         &self,
         budget: &SecurityBudget,
     ) -> Result<PagesDocument, InteropError> {
+        budget.validate()?;
         let mut doc = PagesDocument::new_with_setup("", self.page_setup.clone())?;
         if !self.header_text.is_empty() || !self.footer_text.is_empty() {
             let _ = doc.set_header_footer(&self.header_text, &self.footer_text);
@@ -907,6 +909,7 @@ impl InteropDocumentIr {
         latex: &str,
         budget: &SecurityBudget,
     ) -> Result<MathNode, InteropError> {
+        budget.validate()?;
         Ok(parse_latex_equation(latex, budget)?)
     }
 }

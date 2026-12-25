@@ -167,6 +167,7 @@ impl Iwpv2Verifier {
         password: &str,
         budget: &SecurityBudget,
     ) -> Result<[u8; 16], CryptoError> {
+        budget.validate().map_err(CryptoError::Budget)?;
         if password.is_empty() {
             return Err(CryptoError::EmptyPassword);
         }
@@ -188,6 +189,7 @@ impl Iwpv2Verifier {
         password: &str,
         budget: &SecurityBudget,
     ) -> Result<([u8; 16], [u8; 32]), CryptoError> {
+        budget.validate().map_err(CryptoError::Budget)?;
         let key = self.derive_key(password, budget)?;
         let plain = aes128_cbc_decrypt_raw(&key, &self.iv, &self.encrypted_check)
             .map_err(CryptoError::Cipher)?;
@@ -205,6 +207,7 @@ impl Iwpv2Verifier {
         iterations: u32,
         budget: &SecurityBudget,
     ) -> Result<(Self, [u8; 16]), CryptoError> {
+        budget.validate().map_err(CryptoError::Budget)?;
         if password.is_empty() {
             return Err(CryptoError::EmptyPassword);
         }
@@ -252,6 +255,7 @@ impl Iwpv2Verifier {
         seed_entropy: &[u8; 32],
         budget: &SecurityBudget,
     ) -> Result<(Self, [u8; 16]), CryptoError> {
+        budget.validate().map_err(CryptoError::Budget)?;
         if password.is_empty() {
             return Err(CryptoError::EmptyPassword);
         }
@@ -705,6 +709,7 @@ pub fn decrypt_zip_entries_selective<F>(
 where
     F: FnMut(&str) -> bool,
 {
+    budget.validate().map_err(CryptoError::Budget)?;
     let (_, vbytes) = entries
         .iter()
         .find(|(n, _)| n == ".iwpv2" || n.ends_with("/.iwpv2"))
@@ -764,6 +769,7 @@ pub fn decrypt_zip_entries_all(
     password: &str,
     budget: &SecurityBudget,
 ) -> Result<DecryptedZipEntriesResult, CryptoError> {
+    budget.validate().map_err(CryptoError::Budget)?;
     decrypt_zip_entries_selective(entries, password, budget, |_| true)
 }
 
@@ -774,6 +780,7 @@ pub fn encrypt_zip_entries_os_random(
     iterations: u32,
     budget: &SecurityBudget,
 ) -> Result<Vec<(String, Vec<u8>)>, CryptoError> {
+    budget.validate().map_err(CryptoError::Budget)?;
     let (verifier, key) = Iwpv2Verifier::create_os_random(password, iterations, budget)?;
     let mut out = Vec::with_capacity(entries.len() + 2);
 
@@ -810,6 +817,7 @@ pub fn encrypt_zip_entries_seeded(
     seed_entropy: &[u8; 32],
     budget: &SecurityBudget,
 ) -> Result<Vec<(String, Vec<u8>)>, CryptoError> {
+    budget.validate().map_err(CryptoError::Budget)?;
     let (verifier, key) = Iwpv2Verifier::create_seeded(password, iterations, seed_entropy, budget)?;
     let mut out = Vec::with_capacity(entries.len() + 2);
 

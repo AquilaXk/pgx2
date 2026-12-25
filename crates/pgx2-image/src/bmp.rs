@@ -23,6 +23,7 @@ fn extract_masked_channel(val: u32, mask: u32) -> u8 {
 }
 
 pub fn decode_bmp(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, ImageError> {
+    budget.validate()?;
     budget.check_entry_bytes(bytes.len())?;
     if bytes.len() < 26 || &bytes[..2] != b"BM" {
         return Err(ImageError::CorruptHeader("BMP invalid signature"));

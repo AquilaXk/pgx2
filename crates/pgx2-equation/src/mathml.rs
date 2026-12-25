@@ -280,6 +280,7 @@ pub fn parse_mathml_equation(
     xml: &str,
     budget: &SecurityBudget,
 ) -> Result<(MathNode, Option<String>, bool), EquationError> {
+    budget.validate()?;
     let mut reader = XmlCursor {
         src: xml.trim(),
         pos: 0,

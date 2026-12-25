@@ -30,6 +30,7 @@ pub fn open_pages09_zip_bytes(
     bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<Pages09Document, Legacy09Error> {
+    budget.validate().map_err(Legacy09Error::Budget)?;
     let entries = read_zip_entries_with_budget(bytes, budget).map_err(|e| match e {
         pgx2_container::ContainerError::Budget(b) => Legacy09Error::Budget(b),
         other => Legacy09Error::Container(other),
@@ -68,6 +69,7 @@ pub fn open_pages09_dir(
     dir: &Path,
     budget: &SecurityBudget,
 ) -> Result<Pages09Document, Legacy09Error> {
+    budget.validate().map_err(Legacy09Error::Budget)?;
     let gz_path = dir.join("index.xml.gz");
     let xml_path = dir.join("index.xml");
     let raw_xml = if gz_path.is_file() {
@@ -117,6 +119,7 @@ pub fn parse_pages09_xml(
     xml_src: &str,
     budget: &SecurityBudget,
 ) -> Result<Pages09Document, Legacy09Error> {
+    budget.validate().map_err(Legacy09Error::Budget)?;
     let arena = XmlArena::parse(xml_src, budget).map_err(Legacy09Error::Xml)?;
     let root = arena.root;
     if !arena.is_element(root, "document") {

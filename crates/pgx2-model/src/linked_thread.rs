@@ -873,6 +873,7 @@ impl LinkedTextThreadGraph {
     }
 
     pub fn validate_budget(&self, budget: &SecurityBudget) -> Result<(), BudgetViolation> {
+        budget.validate()?;
         budget.check_linked_frame_hops(self.frames.len())?;
         for &tid in self.stories.keys() {
             let chain = self.ordered_frames_for_thread(tid);

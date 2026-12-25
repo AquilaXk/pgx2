@@ -356,6 +356,9 @@ impl FfiHandleArena {
         budget: &SecurityBudget,
         cancel: Option<&CancelToken>,
     ) -> Result<FfiHandle, Pgx2StatusCode> {
+        if budget.validate().is_err() {
+            return Err(Pgx2StatusCode::BudgetViolation);
+        }
         let editor = match Editor::open_bytes_with_budget_and_cancel(bytes, budget, cancel) {
             Ok(ed) => ed,
             Err(diag) => {
@@ -414,6 +417,9 @@ impl FfiHandleArena {
         body: &str,
         budget: &SecurityBudget,
     ) -> Pgx2StatusCode {
+        if budget.validate().is_err() {
+            return Pgx2StatusCode::BudgetViolation;
+        }
         let Ok(mut g) = self.inner.write() else {
             return Pgx2StatusCode::DiagnosticError;
         };

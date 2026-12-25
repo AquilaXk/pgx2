@@ -28,6 +28,7 @@ pub fn render_page_into_canvas(
     cfg: &RasterConfig,
     budget: &SecurityBudget,
 ) -> Result<(), RasterError> {
+    budget.validate()?;
     let mut media_cache: BTreeMap<String, RasterImage> = BTreeMap::new();
     render_page_filtered_into_canvas(
         canvas,

@@ -46,6 +46,7 @@ impl PagesDocument {
         include_previews: bool,
         budget: &SecurityBudget,
     ) -> Result<Vec<EmbeddedMediaAsset>, ModelError> {
+        budget.validate()?;
         let data_names = self.media_data_names().unwrap_or_default();
         let mut rev_ids: BTreeMap<String, u64> = BTreeMap::new();
         for (id, name) in data_names {
@@ -88,6 +89,7 @@ impl PagesDocument {
         key_or_name: &str,
         budget: &SecurityBudget,
     ) -> Result<RasterImage, ModelError> {
+        budget.validate()?;
         let bytes = self
             .raw_media_bytes(key_or_name)
             .ok_or(ModelError::Image(ImageError::UnrecognizedSignature))?;

@@ -17,6 +17,7 @@ impl PagesDocument {
         bytes: &[u8],
         budget: &pgx2_contracts::SecurityBudget,
     ) -> Result<Self, ModelError> {
+        budget.validate()?;
         let package = PagesPackage::from_zip_bytes_with_budget(bytes, budget)?;
         Self::from_package(package)
     }

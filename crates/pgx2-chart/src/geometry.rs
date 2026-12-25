@@ -300,6 +300,7 @@ pub fn solve_chart_layout(
     spec: &ChartSpec,
     budget: &SecurityBudget,
 ) -> Result<ChartLayoutPlan, BudgetViolation> {
+    budget.validate()?;
     spec.validate_budget(budget)?;
     let digest = spec.compute_digest();
 

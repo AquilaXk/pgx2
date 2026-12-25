@@ -137,6 +137,7 @@ impl Editor {
         bytes: &[u8],
         budget: &SecurityBudget,
     ) -> Result<Self, Pgx2Diagnostic> {
+        budget.validate()?;
         Self::open_bytes_with_budget_and_cancel(bytes, budget, None)
     }
 
@@ -145,6 +146,7 @@ impl Editor {
         budget: &SecurityBudget,
         cancel: Option<&CancelToken>,
     ) -> Result<Self, Pgx2Diagnostic> {
+        budget.validate()?;
         if let Some(tok) = cancel {
             tok.check()?;
         }
@@ -173,6 +175,7 @@ impl Editor {
         template_bytes: &[u8],
         budget: &SecurityBudget,
     ) -> Result<Self, Pgx2Diagnostic> {
+        budget.validate()?;
         let mut editor = Self::open_bytes_with_budget(template_bytes, budget)?;
         let fresh_seed = pgx2_crypto::sha256_digest(template_bytes);
         let uuid_str = format!(
@@ -195,6 +198,7 @@ impl Editor {
         archive_bytes: &[u8],
         budget: &SecurityBudget,
     ) -> Result<Option<Vec<u8>>, Pgx2Diagnostic> {
+        budget.validate()?;
         budget.check_entry_bytes(archive_bytes.len())?;
         Ok(extract_quicklook_thumbnail_with_budget(
             archive_bytes,
@@ -206,6 +210,7 @@ impl Editor {
         archive_bytes: &[u8],
         budget: &SecurityBudget,
     ) -> Result<bool, Pgx2Diagnostic> {
+        budget.validate()?;
         let entries = read_zip_entries_with_budget(archive_bytes, budget)?;
         for (name, payload) in &entries {
             if name == ".iwpv2" || name.ends_with("/.iwpv2") {
@@ -226,6 +231,7 @@ impl Editor {
         &mut self,
         budget: &SecurityBudget,
     ) -> Result<Vec<(String, MediaContainerDiagnostic)>, Pgx2Diagnostic> {
+        budget.validate()?;
         self.session.flush_to_document()?;
         let assets = self.session.doc.probe_all_media_headers(false, budget)?;
         let mut out = Vec::with_capacity(assets.len());
@@ -397,6 +403,7 @@ impl Editor {
         budget: &SecurityBudget,
         cancel: Option<&CancelToken>,
     ) -> Result<(Vec<u8>, DocxExportStats), Pgx2Diagnostic> {
+        budget.validate()?;
         if let Some(tok) = cancel {
             tok.check()?;
         }
@@ -418,6 +425,7 @@ impl Editor {
         budget: &SecurityBudget,
         cancel: Option<&CancelToken>,
     ) -> Result<Self, Pgx2Diagnostic> {
+        budget.validate()?;
         if let Some(tok) = cancel {
             tok.check()?;
         }
@@ -469,6 +477,7 @@ impl Editor {
         budget: &SecurityBudget,
         cancel: Option<&CancelToken>,
     ) -> Result<(Vec<u8>, Epub3ExportStats), Pgx2Diagnostic> {
+        budget.validate()?;
         if let Some(tok) = cancel {
             tok.check()?;
         }

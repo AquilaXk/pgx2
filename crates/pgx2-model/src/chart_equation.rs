@@ -63,6 +63,7 @@ impl PagesEquation {
         color_rgba: u32,
         budget: &SecurityBudget,
     ) -> Result<Self, EquationError> {
+        budget.validate()?;
         let bundle = compile_latex_equation(latex, font_size_pt, display_mode, color_rgba, budget)?;
         Ok(Self {
             equation_id,
@@ -89,6 +90,7 @@ impl PagesEquation {
         color_rgba: u32,
         budget: &SecurityBudget,
     ) -> Result<Self, EquationError> {
+        budget.validate()?;
         let bundle = compile_mathml_equation(mathml_xml, font_size_pt, color_rgba, budget)?;
         Ok(Self {
             equation_id,
@@ -108,6 +110,7 @@ impl PagesEquation {
     }
 
     pub fn typeset(&self, budget: &SecurityBudget) -> Result<TypesetEquation, EquationError> {
+        budget.validate()?;
         if !self.latex_source.trim().is_empty() {
             Ok(compile_latex_equation(
                 &self.latex_source,

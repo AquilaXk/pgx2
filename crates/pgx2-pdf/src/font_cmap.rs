@@ -78,6 +78,9 @@ impl PdfFontTable {
     }
 
     pub fn with_font_bytes(font_bytes: &[u8], budget: &SecurityBudget) -> Self {
+        if budget.validate().is_err() {
+            return Self::new();
+        }
         let arc = Arc::new(font_bytes.to_vec());
         let face = FontFace::from_arc_matching(Arc::clone(&arc), "Regular", budget)
             .or_else(|_| FontFace::from_arc_matching(arc, "", budget))
@@ -95,6 +98,9 @@ impl PdfFontTable {
         injected_ttf: Option<&[u8]>,
         budget: &SecurityBudget,
     ) -> Self {
+        if budget.validate().is_err() {
+            return Self::new();
+        }
         let face = injected_ttf
             .and_then(|raw| {
                 let arc = Arc::new(raw.to_vec());
@@ -265,6 +271,9 @@ impl PdfFontTable {
         injected_ttf: Option<&[u8]>,
         budget: &SecurityBudget,
     ) -> (Vec<u8>, Vec<(u16, u16)>) {
+        if budget.validate().is_err() {
+            return (Vec::new(), Vec::new());
+        }
         let active_face = injected_ttf
             .and_then(|raw| {
                 let arc = Arc::new(raw.to_vec());
@@ -431,6 +440,7 @@ impl PdfFontTable {
         embedded_ttf: Option<&[u8]>,
         budget: &SecurityBudget,
     ) -> Result<Vec<(String, PdfValue)>, PdfError> {
+        budget.validate()?;
         let mut font_entries: Vec<(String, PdfValue)> = Vec::with_capacity(6);
 
         for slot in [

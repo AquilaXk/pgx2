@@ -312,6 +312,7 @@ pub fn export_scene_to_pdf17(
     cfg: &PdfExportConfig,
     budget: &SecurityBudget,
 ) -> Result<(Vec<u8>, PdfExportStats), PdfError> {
+    budget.validate()?;
     if scene.pages.is_empty() {
         return Err(PdfError::EmptyScene);
     }

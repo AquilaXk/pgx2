@@ -93,6 +93,7 @@ impl TableSheetModel {
         cols: u32,
         budget: &SecurityBudget,
     ) -> Result<Self, BudgetViolation> {
+        budget.validate()?;
         budget.check_table_cells(rows, cols)?;
         let r = rows.max(1);
         let c = cols.max(1);
@@ -171,6 +172,7 @@ impl TableSheetModel {
         raw_formula: impl Into<String>,
         budget: &SecurityBudget,
     ) -> Result<(), FormulaParseError> {
+        budget.validate()?;
         if coord.row >= self.rows || coord.col >= self.cols {
             return Ok(());
         }
@@ -260,6 +262,9 @@ impl TableSheetModel {
     }
 
     pub fn sort_body_rows(&mut self, keys: &[SortColumnKey], budget: &SecurityBudget) {
+        if budget.validate().is_err() {
+            return;
+        }
         if keys.is_empty() {
             return;
         }
@@ -428,6 +433,7 @@ impl TableSheetModel {
         packed: &PackedTableBncArchive,
         budget: &SecurityBudget,
     ) -> Result<Self, BudgetViolation> {
+        budget.validate()?;
         let mut sheet = Self::new(&packed.name, packed.rows, packed.cols, budget)?;
         sheet.configure_headers_footers(
             packed.header_rows,
@@ -1044,6 +1050,7 @@ pub fn evaluate_tables_with_calc_dag(
     tables: &mut [TableSheetModel],
     budget: &SecurityBudget,
 ) -> Result<RecalcStats, FormulaParseError> {
+    budget.validate()?;
     let mut wb = CalcWorkbook::new(*budget);
     for tbl in tables.iter() {
         let idx = wb.add_sheet(&tbl.name, tbl.rows, tbl.cols)?;

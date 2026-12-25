@@ -28,6 +28,7 @@ pub fn export_pages_to_html5(
     title_override: Option<&str>,
     budget: &SecurityBudget,
 ) -> Result<(String, Html5ExportStats), InteropError> {
+    budget.validate()?;
     let ir = InteropDocumentIr::extract_from_pages(doc, title_override, budget)?;
     Ok(export_ir_to_html5(&ir))
 }
@@ -496,6 +497,7 @@ pub fn import_html5_to_pages(
     html_str: &str,
     budget: &SecurityBudget,
 ) -> Result<PagesDocument, InteropError> {
+    budget.validate()?;
     let ir = parse_html_or_xhtml_into_ir(html_str, true, budget)?;
     ir.materialize_into_pages(budget)
 }
@@ -505,6 +507,7 @@ pub fn parse_html_or_xhtml_into_ir(
     html_mode: bool,
     budget: &SecurityBudget,
 ) -> Result<InteropDocumentIr, InteropError> {
+    budget.validate()?;
     let arena = XmlArena::parse_xml(markup, html_mode, budget)?;
     let mut ir = InteropDocumentIr::default();
 

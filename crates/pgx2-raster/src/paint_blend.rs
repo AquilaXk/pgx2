@@ -371,6 +371,7 @@ pub fn expand_stroke_to_path_px(
     style: &StrokeStylePx,
     budget: &SecurityBudget,
 ) -> Result<RasterPath2D, RasterError> {
+    budget.validate()?;
     if src.is_empty() || style.width_px <= 1.0e-4 {
         return Ok(RasterPath2D::new());
     }
@@ -860,6 +861,7 @@ impl RasterCanvas {
         background: ColorRgba8,
         budget: &SecurityBudget,
     ) -> Result<Self, RasterError> {
+        budget.validate()?;
         if dpi == 0 || dpi > 2400 {
             return Err(RasterError::InvalidDpi(dpi));
         }
@@ -873,6 +875,7 @@ impl RasterCanvas {
         background: ColorRgba8,
         budget: &SecurityBudget,
     ) -> Result<Self, RasterError> {
+        budget.validate()?;
         if !dpi_f32.is_finite() || dpi_f32 < 1.0 || dpi_f32 > 2400.0 {
             return Err(RasterError::InvalidDpi(dpi_f32.round().max(0.0) as u32));
         }
@@ -941,6 +944,7 @@ impl RasterCanvas {
         fill_rule: FillRule,
         budget: &SecurityBudget,
     ) -> Result<(), RasterError> {
+        budget.validate()?;
         let mut mask = rasterize_path_coverage_4x4_popcnt(path, fill_rule, self.scissor, budget)?;
         if let Some(parent) = self.clip_stack.last() {
             mask.intersect_with_clip(parent);
@@ -1010,6 +1014,7 @@ impl RasterCanvas {
         mode: BlendMode,
         budget: &SecurityBudget,
     ) -> Result<(), RasterError> {
+        budget.validate()?;
         if path.is_empty() || self.scissor.is_empty() {
             return Ok(());
         }
@@ -1026,6 +1031,7 @@ impl RasterCanvas {
         mode: BlendMode,
         budget: &SecurityBudget,
     ) -> Result<(), RasterError> {
+        budget.validate()?;
         if path.is_empty() || self.scissor.is_empty() {
             return Ok(());
         }
@@ -1040,6 +1046,7 @@ impl RasterCanvas {
         shadow: &DropShadowSpec,
         budget: &SecurityBudget,
     ) -> Result<(), RasterError> {
+        budget.validate()?;
         if path.is_empty() || self.scissor.is_empty() || shadow.opacity <= 1.0e-3 {
             return Ok(());
         }

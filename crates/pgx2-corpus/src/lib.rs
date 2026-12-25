@@ -684,6 +684,12 @@ pub fn verify_structural_ast_roundtrip_editor(
     ed: &mut Editor,
     budget: &SecurityBudget,
 ) -> Result<StructuralAstDiffReport, CorpusAuditError> {
+    budget
+        .validate()
+        .map_err(|b| CorpusAuditError::SampleFailure {
+            sample: sample_name.to_string(),
+            detail: b.to_string(),
+        })?;
     let err = |detail: String| CorpusAuditError::SampleFailure {
         sample: sample_name.to_string(),
         detail,
@@ -752,6 +758,12 @@ pub fn verify_iwa_structural_roundtrip_editor(
     ed: &mut Editor,
     budget: &SecurityBudget,
 ) -> Result<IwaStructuralRoundtripReport, CorpusAuditError> {
+    budget
+        .validate()
+        .map_err(|b| CorpusAuditError::SampleFailure {
+            sample: sample_name.to_string(),
+            detail: b.to_string(),
+        })?;
     let err = |detail: String| CorpusAuditError::SampleFailure {
         sample: sample_name.to_string(),
         detail,
@@ -876,6 +888,12 @@ pub fn verify_iwa_structural_roundtrip(
     raw_bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<IwaStructuralRoundtripReport, CorpusAuditError> {
+    budget
+        .validate()
+        .map_err(|b| CorpusAuditError::SampleFailure {
+            sample: sample_name.to_string(),
+            detail: b.to_string(),
+        })?;
     let mut ed = Editor::open_bytes_with_budget(raw_bytes, budget).map_err(|e| {
         CorpusAuditError::SampleFailure {
             sample: sample_name.to_string(),

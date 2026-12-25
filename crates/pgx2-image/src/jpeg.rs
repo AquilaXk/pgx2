@@ -867,6 +867,7 @@ fn decode_progressive_refine_or_ac_scan(
 }
 
 pub fn decode_jpeg(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, ImageError> {
+    budget.validate()?;
     budget.check_entry_bytes(bytes.len())?;
     if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
         return Err(ImageError::CorruptHeader("JPEG missing SOI"));

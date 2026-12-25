@@ -532,6 +532,7 @@ impl RasterPath2D {
         auto_close: bool,
         budget: &SecurityBudget,
     ) -> Result<Vec<(f32, f32, f32, f32)>, RasterError> {
+        budget.validate()?;
         let tol = flatness_px.max(0.05);
         let tol_sq = tol * tol;
         let mut segs: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(self.verbs.len() * 2);
@@ -813,6 +814,7 @@ pub fn rasterize_path_coverage_4x4_popcnt(
     clip_bounds: IntRectPx,
     budget: &SecurityBudget,
 ) -> Result<PixelCoverageMask, RasterError> {
+    budget.validate()?;
     if path.is_empty() || clip_bounds.is_empty() {
         return Ok(PixelCoverageMask::empty());
     }

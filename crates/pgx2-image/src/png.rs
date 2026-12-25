@@ -237,6 +237,7 @@ fn expand_row_to_rgba(
 }
 
 pub fn decode_png(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, ImageError> {
+    budget.validate()?;
     budget.check_entry_bytes(bytes.len())?;
     if bytes.len() < 33 || bytes[..8] != PNG_SIGNATURE {
         return Err(ImageError::CorruptHeader("PNG invalid 8-byte signature"));

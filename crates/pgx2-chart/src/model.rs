@@ -663,6 +663,7 @@ impl ChartSpec {
     }
 
     pub fn validate_budget(&self, budget: &SecurityBudget) -> Result<(), BudgetViolation> {
+        budget.validate()?;
         budget.check_chart_data_points(self.total_data_points())
     }
 
@@ -678,6 +679,7 @@ impl ChartSpec {
         sheets: &[TableSheetModel],
         budget: &SecurityBudget,
     ) -> Result<usize, BudgetViolation> {
+        budget.validate()?;
         let mut bound_cells = 0usize;
         if let Some(cat_span) = &self.category_binding {
             if let Some(sh) = find_sheet(sheets, &cat_span.table_name) {

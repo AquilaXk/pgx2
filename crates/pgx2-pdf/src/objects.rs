@@ -242,6 +242,7 @@ impl PdfDocumentBuilder {
     }
 
     pub fn reserve_id(&mut self, budget: &SecurityBudget) -> Result<PdfObjId, PdfError> {
+        budget.validate()?;
         let next_num = (self.objects.len() as u32) + 1;
         budget.check_pdf_objects(next_num as usize)?;
         self.objects.push(None);
@@ -260,6 +261,7 @@ impl PdfDocumentBuilder {
         val: PdfValue,
         budget: &SecurityBudget,
     ) -> Result<PdfObjId, PdfError> {
+        budget.validate()?;
         let id = self.reserve_id(budget)?;
         self.set_object(id, PdfObjectBody::Value(val));
         Ok(id)
@@ -272,6 +274,7 @@ impl PdfDocumentBuilder {
         already_compressed: bool,
         budget: &SecurityBudget,
     ) -> Result<PdfObjId, PdfError> {
+        budget.validate()?;
         let id = self.reserve_id(budget)?;
         self.set_object(
             id,
@@ -292,6 +295,7 @@ impl PdfDocumentBuilder {
         already_compressed: bool,
         budget: &SecurityBudget,
     ) -> Result<PdfObjId, PdfError> {
+        budget.validate()?;
         let fp = fnv1a64_fingerprint(&payload) ^ tag_salt;
         let key = (fp, payload.len());
         if let Some(&existing) = self.stream_dedup.get(&key) {
@@ -433,6 +437,7 @@ impl Pdf17Inspector {
         pdf_bytes: &[u8],
         budget: &SecurityBudget,
     ) -> Result<Pdf17InspectionReport, PdfError> {
+        budget.validate()?;
         if pdf_bytes.len() < 64 || !pdf_bytes.starts_with(b"%PDF-1.") {
             return Err(PdfError::InvalidStructure("missing %PDF-1.x header"));
         }

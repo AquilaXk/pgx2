@@ -267,6 +267,7 @@ fn apply_horizontal_differencing_predictor(
 }
 
 pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, ImageError> {
+    budget.validate()?;
     budget.check_entry_bytes(bytes.len())?;
     if bytes.len() < 8 {
         return Err(ImageError::UnexpectedEof("TIFF header"));

@@ -161,6 +161,14 @@ impl SecurityBudget {
         Ok(())
     }
 
+    #[doc(hidden)]
+    pub const fn invalid_for_testing() -> Self {
+        let mut b = Self::strict_default();
+        b.max_zip_entries = 0;
+        b.max_entry_bytes = b.max_total_bytes + 1;
+        b
+    }
+
     #[inline]
     pub const fn max_zip_entries(&self) -> usize {
         self.max_zip_entries

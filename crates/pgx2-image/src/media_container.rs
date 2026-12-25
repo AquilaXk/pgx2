@@ -70,6 +70,7 @@ pub fn inspect_heif_container(
     bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<HeifContainerInfo, ImageError> {
+    budget.validate()?;
     budget.check_entry_bytes(bytes.len())?;
     if bytes.len() < 16 || &bytes[4..8] != b"ftyp" {
         return Err(ImageError::CorruptHeader("HEIF missing ftyp box"));

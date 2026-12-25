@@ -154,6 +154,7 @@ pub fn parse_latex_equation(
     latex: &str,
     budget: &SecurityBudget,
 ) -> Result<MathNode, EquationError> {
+    budget.validate()?;
     let (body, _) = strip_outer_math_delimiters(latex);
     let mut parser = LatexParser {
         src: body,

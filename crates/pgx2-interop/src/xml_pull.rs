@@ -274,6 +274,7 @@ impl XmlArena {
         html_mode: bool,
         budget: &SecurityBudget,
     ) -> Result<Self, InteropError> {
+        budget.validate()?;
         let src = input.strip_prefix('\u{FEFF}').unwrap_or(input);
         let root_id = XmlNodeId(0);
         let mut nodes = Vec::with_capacity(128);
@@ -756,6 +757,7 @@ pub fn write_opc_ocf_zip(
     entries: &[ZipOutEntry],
     budget: &SecurityBudget,
 ) -> Result<Vec<u8>, InteropError> {
+    budget.validate()?;
     budget.check_interop_archive_entries(entries.len())?;
     let mut out = Vec::with_capacity(entries.len() * 512);
     let mut central_dir = Vec::with_capacity(entries.len() * 96);
@@ -834,6 +836,7 @@ pub fn read_opc_ocf_zip(
     bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<BTreeMap<String, Vec<u8>>, InteropError> {
+    budget.validate()?;
     let mut zip_budget = *budget;
     zip_budget = zip_budget.with_max_zip_entries(
         zip_budget

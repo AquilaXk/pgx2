@@ -190,6 +190,7 @@ pub fn decode_gif_animation(
     bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<Vec<GifFrame>, ImageError> {
+    budget.validate()?;
     budget.check_entry_bytes(bytes.len())?;
     if bytes.len() < 13 || (&bytes[..6] != b"GIF87a" && &bytes[..6] != b"GIF89a") {
         return Err(ImageError::CorruptHeader("GIF invalid magic"));
@@ -406,6 +407,7 @@ pub fn decode_gif_animation(
 }
 
 pub fn decode_gif(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, ImageError> {
+    budget.validate()?;
     let frames = decode_gif_animation(bytes, budget)?;
     let first = frames
         .into_iter()

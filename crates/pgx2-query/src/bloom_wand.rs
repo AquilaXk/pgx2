@@ -264,6 +264,7 @@ impl BlockMaxWandCorpusIndex {
         doc: &mut PagesDocument,
         budget: &SecurityBudget,
     ) -> Result<u32, BudgetViolation> {
+        budget.validate()?;
         let mut combined = String::new();
         let mut title = doc_key.to_string();
 
@@ -355,6 +356,7 @@ impl BlockMaxWandCorpusIndex {
         body: &str,
         budget: &SecurityBudget,
     ) -> Result<u32, BudgetViolation> {
+        budget.validate()?;
         self.index_rich_record(doc_key, title, body, 0, 0, budget)
     }
 

@@ -299,6 +299,9 @@ pub fn gzip_compress_bytes(input: &[u8]) -> Vec<u8> {
 }
 
 pub fn gunzip_bytes(gz: &[u8], budget: &SecurityBudget) -> Result<Vec<u8>, GzipError> {
+    if budget.validate().is_err() {
+        return Err(GzipError::LimitExceeded);
+    }
     if gz.len() < 18 {
         return Err(GzipError::TooShort);
     }

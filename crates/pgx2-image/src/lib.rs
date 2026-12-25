@@ -163,6 +163,7 @@ impl RasterImage {
 }
 
 pub fn decode_image(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, ImageError> {
+    budget.validate()?;
     match sniff_image_format(bytes).ok_or(ImageError::UnrecognizedSignature)? {
         ImageFormat::Png => decode_png(bytes, budget),
         ImageFormat::Jpeg => decode_jpeg(bytes, budget),
@@ -184,6 +185,7 @@ pub fn decode_image_with_diagnostics(
     bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<(RasterImage, MediaContainerDiagnostic), ImageError> {
+    budget.validate()?;
     let fmt = sniff_image_format(bytes).ok_or(ImageError::UnrecognizedSignature)?;
     match fmt {
         ImageFormat::Heic => media_container::decode_heic_with_diagnostics(bytes, budget),
@@ -215,6 +217,7 @@ pub fn decode_image_or_passthrough_placeholder(
     bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<(RasterImage, Option<&'static str>), ImageError> {
+    budget.validate()?;
     let (img, diag) = decode_image_with_diagnostics(bytes, budget)?;
     Ok((img, diag.warning_code))
 }

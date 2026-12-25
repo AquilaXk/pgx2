@@ -52,6 +52,9 @@ pub fn open_encrypted_selective(
     include_tables: bool,
     include_media: bool,
 ) -> Result<(PagesDocument, PhysicalPlan, DecryptionStats), EncryptedQueryError> {
+    budget
+        .validate()
+        .map_err(|b| EncryptedQueryError::Model(ModelError::Budget(b)))?;
     let entries = pgx2_container::read_zip_entries_with_budget(zip_bytes, budget)
         .map_err(|e| EncryptedQueryError::Model(ModelError::Container(e)))?;
     let summary = inspect_encrypted_zip_entries(&entries)
@@ -147,6 +150,7 @@ pub fn execute_incremental_page_raster(
     cfg: &RasterConfig,
     budget: &SecurityBudget,
 ) -> Result<(RasterImage, PageRasterStats, PhysicalPlan), RasterError> {
+    budget.validate()?;
     let page_idx = page.page_number.saturating_sub(1);
     let stats = if let Some(fb) = memo.page_raster_memo.get_mut(&page_idx) {
         fb.update_page_incremental(page, cfg, budget)?
@@ -187,6 +191,7 @@ pub fn execute_pdf_export_with_dedup(
     cfg: &PdfExportConfig,
     budget: &SecurityBudget,
 ) -> Result<(Vec<u8>, PdfExportStats, PhysicalPlan), PdfError> {
+    budget.validate()?;
     let (pdf_bytes, stats) = export_scene_to_pdf17(scene, hyperlinks, cfg, budget)?;
     optimizer.stats.last_pdf_dedup_streams_saved = stats.deduped_stream_hits;
     let total_candidates = stats.indirect_objects + stats.deduped_stream_hits;
@@ -212,6 +217,7 @@ pub fn execute_memoized_chart_layout(
     spec: &ChartSpec,
     budget: &SecurityBudget,
 ) -> Result<(ChartLayoutPlan, PhysicalPlan), BudgetViolation> {
+    budget.validate()?;
     let curr_digest = spec.compute_digest().0;
     let cached_opt = memo.chart_memo.get(&curr_digest).cloned();
     let raw_pts: usize = spec.series.iter().map(|s| s.values.len()).sum();
@@ -248,6 +254,7 @@ pub fn execute_memoized_equation_typeset(
     color_rgba: u32,
     budget: &SecurityBudget,
 ) -> Result<(CompiledEquationBundle, PhysicalPlan), EquationError> {
+    budget.validate()?;
     let (clean_body, delim_disp) = strip_outer_math_delimiters(latex);
     let disp = delim_disp.unwrap_or(display_mode);
     let curr_digest = EquationDigest64::compute(clean_body, font_size_pt, disp, color_rgba).0;

@@ -132,6 +132,12 @@ pub fn inspect_iwa_stream(
     input: &[u8],
     max_total_len: usize,
 ) -> Result<SnappyStreamStats, SnappyError> {
+    if max_total_len == 0 {
+        return Err(SnappyError::DecompressedLimitExceeded {
+            declared: input.len(),
+            limit: 0,
+        });
+    }
     let mut pos = 0usize;
     let mut stats = SnappyStreamStats {
         chunk_count: 0,
@@ -190,6 +196,12 @@ pub fn decompress_raw_into(
     max_len: usize,
     out: &mut Vec<u8>,
 ) -> Result<usize, SnappyError> {
+    if max_len == 0 {
+        return Err(SnappyError::DecompressedLimitExceeded {
+            declared: input.len(),
+            limit: 0,
+        });
+    }
     let mut pos = 0usize;
     let declared_len = read_varint_u32(input, &mut pos)? as usize;
     if declared_len > max_len {

@@ -169,6 +169,7 @@ impl CalcTableSheet {
         cols: u32,
         budget: &SecurityBudget,
     ) -> Result<Self, BudgetViolation> {
+        budget.validate()?;
         budget.check_table_cells(rows, cols)?;
         let total = (rows as usize).saturating_mul(cols as usize);
         Ok(Self {

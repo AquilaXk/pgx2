@@ -505,6 +505,7 @@ impl LinkedThreadFlowEngine {
         word_cache: &mut ShapingWordCache,
         budget: &SecurityBudget,
     ) -> Result<LinkedThreadLayoutResult, BudgetViolation> {
+        budget.validate()?;
         if graph.stories.is_empty() || graph.frames.is_empty() {
             return Ok(LinkedThreadLayoutResult::default());
         }

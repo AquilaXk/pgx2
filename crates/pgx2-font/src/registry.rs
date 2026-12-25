@@ -62,6 +62,7 @@ impl FontFace {
         face_index: usize,
         budget: &SecurityBudget,
     ) -> Result<Self, FontError> {
+        budget.validate()?;
         Self::from_arc(Arc::new(raw), face_index, budget)
     }
 
@@ -70,6 +71,7 @@ impl FontFace {
         face_index: usize,
         budget: &SecurityBudget,
     ) -> Result<Self, FontError> {
+        budget.validate()?;
         Self::from_arc(Arc::new(raw.to_vec()), face_index, budget)
     }
 
@@ -78,6 +80,7 @@ impl FontFace {
         face_index: usize,
         budget: &SecurityBudget,
     ) -> Result<Self, FontError> {
+        budget.validate()?;
         let bytes = fs::read(path).map_err(|e| FontError::IoError(e.to_string()))?;
         Self::from_vec(bytes, face_index, budget)
     }
@@ -87,6 +90,7 @@ impl FontFace {
         preferred_query: &str,
         budget: &SecurityBudget,
     ) -> Result<Self, FontError> {
+        budget.validate()?;
         let bytes = Arc::new(fs::read(path).map_err(|e| FontError::IoError(e.to_string()))?);
         Self::from_arc_matching(bytes, preferred_query, budget)
     }
@@ -96,6 +100,7 @@ impl FontFace {
         preferred_query: &str,
         budget: &SecurityBudget,
     ) -> Result<Self, FontError> {
+        budget.validate()?;
         if TtcDirectory::is_ttc(&backing) {
             let ttc = TtcDirectory::parse(&backing, budget)?;
             let query_norm = canonical_font_key(preferred_query);
@@ -143,6 +148,7 @@ impl FontFace {
         face_index: usize,
         budget: &SecurityBudget,
     ) -> Result<Self, FontError> {
+        budget.validate()?;
         let sfnt_offset = if TtcDirectory::is_ttc(&backing) {
             let ttc = TtcDirectory::parse(&backing, budget)?;
             if face_index >= ttc.face_offsets.len() {
@@ -684,6 +690,9 @@ impl FontRegistry {
     }
 
     pub fn load_font_dir(&mut self, dir: &Path, budget: &SecurityBudget) -> usize {
+        if budget.validate().is_err() {
+            return 0;
+        }
         let mut loaded = 0usize;
         let Ok(rd) = fs::read_dir(dir) else {
             return 0;
@@ -713,6 +722,9 @@ impl FontRegistry {
     }
 
     pub fn with_system_defaults(budget: &SecurityBudget) -> Self {
+        if budget.validate().is_err() {
+            return Self::new();
+        }
         let mut reg = Self::new();
         if let Ok(font_dir) = std::env::var("PGX2_FONT_DIR") {
             let dir_path = Path::new(&font_dir);
@@ -1163,6 +1175,7 @@ impl FontRegistry {
         face_index: usize,
         budget: &SecurityBudget,
     ) -> Result<usize, FontError> {
+        budget.validate()?;
         let face = FontFace::from_arc(Arc::new(bytes), face_index, budget)?;
         Ok(self.register_face(face))
     }
@@ -1172,6 +1185,7 @@ impl FontRegistry {
         bytes: Vec<u8>,
         budget: &SecurityBudget,
     ) -> Result<Vec<usize>, FontError> {
+        budget.validate()?;
         let arc = Arc::new(bytes);
         if arc.len() >= 12 && &arc[0..4] == b"ttcf" {
             let ttc = TtcDirectory::parse(&arc, budget)?;
@@ -1191,6 +1205,9 @@ impl FontRegistry {
     }
 
     pub fn discover_default_unicode_face(budget: &SecurityBudget) -> Option<FontFace> {
+        if budget.validate().is_err() {
+            return None;
+        }
         let candidates: &[(&str, &str)] = &[
             (
                 "/System/Library/Fonts/AppleSDGothicNeo.ttc",

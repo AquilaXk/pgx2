@@ -655,6 +655,7 @@ pub fn parse_formula_ast(
     raw: &str,
     budget: &SecurityBudget,
 ) -> Result<FormulaExpr, FormulaParseError> {
+    budget.validate()?;
     let tokens = tokenize_formula(raw)?;
     if tokens.is_empty() {
         return Ok(FormulaExpr::Number(0.0));

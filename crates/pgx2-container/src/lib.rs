@@ -530,6 +530,7 @@ pub fn read_zip_entries_with_budget(
     bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<Vec<(String, Vec<u8>)>, ContainerError> {
+    budget.validate()?;
     if bytes.len() >= 16 && bytes[..16] == MACOS_ALIAS_MAGIC {
         return Err(ContainerError::MacOsAliasPlaceholder);
     }
@@ -647,6 +648,7 @@ pub fn extract_quicklook_thumbnail_with_budget(
     bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<Option<Vec<u8>>, ContainerError> {
+    budget.validate()?;
     if bytes.len() >= 16 && bytes[..16] == MACOS_ALIAS_MAGIC {
         return Err(ContainerError::MacOsAliasPlaceholder);
     }
@@ -1097,6 +1099,7 @@ impl PagesPackage {
         path: &Path,
         budget: &SecurityBudget,
     ) -> Result<Self, ContainerError> {
+        budget.validate()?;
         let meta =
             fs::symlink_metadata(path).map_err(|e| ContainerError::IoError(e.to_string()))?;
         if meta.file_type().is_symlink() {
@@ -1119,6 +1122,7 @@ impl PagesPackage {
         dir: &Path,
         budget: &SecurityBudget,
     ) -> Result<Self, ContainerError> {
+        budget.validate()?;
         let nested_zip_path = dir.join("Index.zip");
         if let Ok(nmeta) = fs::symlink_metadata(&nested_zip_path) {
             if nmeta.file_type().is_symlink() {
@@ -1192,6 +1196,7 @@ impl PagesPackage {
         bytes: &[u8],
         budget: &SecurityBudget,
     ) -> Result<Self, ContainerError> {
+        budget.validate()?;
         let outer = read_zip_entries_with_budget(bytes, budget)?;
         Self::from_outer_entries_with_budget(outer, budget)
     }
@@ -1204,6 +1209,7 @@ impl PagesPackage {
         raw_outer: Vec<(String, Vec<u8>)>,
         budget: &SecurityBudget,
     ) -> Result<Self, ContainerError> {
+        budget.validate()?;
         let outer = normalize_bundle_outer_entries(raw_outer)?;
         for (name, payload) in &outer {
             if name == ".iwpv2" || name.ends_with("/.iwpv2") {
@@ -1551,6 +1557,7 @@ pub fn classify_container_bytes_with_budget(
     bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<ContainerFormatKind, ContainerError> {
+    budget.validate()?;
     if bytes.len() >= 16 && bytes[..16] == MACOS_ALIAS_MAGIC {
         return Ok(ContainerFormatKind::MacOsAlias);
     }

@@ -50,6 +50,7 @@ impl Epub3Inspector {
         epub_bytes: &[u8],
         budget: &SecurityBudget,
     ) -> Result<Epub3InspectionReport, InteropError> {
+        budget.validate()?;
         let valid_ocf_mimetype_header = verify_ocf_uncompressed_mimetype(epub_bytes);
         if !valid_ocf_mimetype_header {
             return Err(InteropError::InvalidEpubContainer(
@@ -221,6 +222,7 @@ pub fn export_pages_to_epub3(
     title_override: Option<&str>,
     budget: &SecurityBudget,
 ) -> Result<(Vec<u8>, Epub3ExportStats), InteropError> {
+    budget.validate()?;
     let ir = InteropDocumentIr::extract_from_pages(doc, title_override, budget)?;
     export_ir_to_epub3(&ir, budget)
 }
@@ -229,6 +231,7 @@ pub fn export_ir_to_epub3(
     ir: &InteropDocumentIr,
     budget: &SecurityBudget,
 ) -> Result<(Vec<u8>, Epub3ExportStats), InteropError> {
+    budget.validate()?;
     let chapters = partition_ir_into_chapters(ir);
     let mut stats = Epub3ExportStats {
         chapter_count: chapters.len(),
@@ -497,6 +500,7 @@ pub fn import_epub3_to_pages(
     epub_bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<PagesDocument, InteropError> {
+    budget.validate()?;
     if !verify_ocf_uncompressed_mimetype(epub_bytes) {
         return Err(InteropError::InvalidEpubContainer(
             "invalid or compressed mimetype header in EPUB".to_string(),

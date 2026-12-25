@@ -348,6 +348,7 @@ pub fn probe_image_header(
     bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<ImageHeader, ImageError> {
+    budget.validate()?;
     budget.check_entry_bytes(bytes.len())?;
     match sniff_image_format(bytes).ok_or(ImageError::UnrecognizedSignature)? {
         ImageFormat::Png => probe_png_header(bytes, budget),

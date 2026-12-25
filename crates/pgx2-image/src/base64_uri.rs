@@ -119,6 +119,7 @@ pub fn raw_bytes_to_svg_data_uri_fast(
     bytes: &[u8],
     budget: &pgx2_contracts::SecurityBudget,
 ) -> Result<String, ImageError> {
+    budget.validate()?;
     let fmt = sniff_image_format(bytes).ok_or(ImageError::UnrecognizedSignature)?;
     if fmt.is_svg_native_embed() {
         let hdr = crate::header::probe_image_header(bytes, budget)?;

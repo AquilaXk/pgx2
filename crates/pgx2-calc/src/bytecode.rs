@@ -117,6 +117,7 @@ pub struct CompiledFormula {
 
 impl CompiledFormula {
     pub fn compile_str(raw: &str, budget: &SecurityBudget) -> Result<Self, FormulaParseError> {
+        budget.validate()?;
         let ast = parse_formula_ast(raw, budget)?;
         Ok(Self::compile_ast(&ast))
     }
@@ -153,6 +154,7 @@ impl CompiledFormula {
         step_counter: &mut usize,
         budget: &SecurityBudget,
     ) -> Result<CalcValue, BudgetViolation> {
+        budget.validate()?;
         let mut stack: Vec<CalcValue> = Vec::with_capacity(16);
         let mut pc = 0usize;
 

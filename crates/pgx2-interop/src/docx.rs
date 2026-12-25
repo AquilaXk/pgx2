@@ -55,6 +55,7 @@ impl DocxInspector {
         docx_bytes: &[u8],
         budget: &SecurityBudget,
     ) -> Result<DocxInspectionReport, InteropError> {
+        budget.validate()?;
         let parts = read_opc_ocf_zip(docx_bytes, budget)?;
         let has_content_types = parts.contains_key("[Content_Types].xml");
         let has_root_rels = parts.contains_key("_rels/.rels");
@@ -106,6 +107,7 @@ pub fn export_pages_to_docx(
     title_override: Option<&str>,
     budget: &SecurityBudget,
 ) -> Result<(Vec<u8>, DocxExportStats), InteropError> {
+    budget.validate()?;
     let ir = InteropDocumentIr::extract_from_pages(doc, title_override, budget)?;
     export_ir_to_docx(&ir, budget)
 }
@@ -114,6 +116,7 @@ pub fn export_ir_to_docx(
     ir: &InteropDocumentIr,
     budget: &SecurityBudget,
 ) -> Result<(Vec<u8>, DocxExportStats), InteropError> {
+    budget.validate()?;
     let mut stats = DocxExportStats {
         footnote_count: ir.footnotes.len(),
         ..DocxExportStats::default()
@@ -796,6 +799,7 @@ pub fn import_docx_to_pages(
     docx_bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<PagesDocument, InteropError> {
+    budget.validate()?;
     let parts = read_opc_ocf_zip(docx_bytes, budget)?;
     let doc_bytes = parts
         .get("word/document.xml")

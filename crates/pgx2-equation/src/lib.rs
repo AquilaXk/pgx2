@@ -73,6 +73,7 @@ pub fn compile_latex_equation(
     color_rgba: u32,
     budget: &SecurityBudget,
 ) -> Result<CompiledEquationBundle, EquationError> {
+    budget.validate()?;
     let (clean_body, delim_disp) = strip_outer_math_delimiters(latex);
     let disp = delim_disp.unwrap_or(display_mode_default);
     let ast = parse_latex_equation(clean_body, budget)?;
@@ -94,6 +95,7 @@ pub fn compile_mathml_equation(
     color_rgba: u32,
     budget: &SecurityBudget,
 ) -> Result<CompiledEquationBundle, EquationError> {
+    budget.validate()?;
     let (mml_ast, tex_opt, disp) = parse_mathml_equation(mathml_xml, budget)?;
     let latex_src = tex_opt.unwrap_or_default();
     let ast = if !latex_src.trim().is_empty() {

@@ -23,6 +23,7 @@ pub fn rasterize_svg_group_fragment(
     force_procedural: bool,
     budget: &SecurityBudget,
 ) -> Result<(), RasterError> {
+    budget.validate()?;
     let mut tx_stack: Vec<(f32, f32)> = vec![(base_ox_px, base_oy_px)];
     let mut idx = 0usize;
     let bytes = svg.as_bytes();

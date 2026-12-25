@@ -79,6 +79,7 @@ pub struct XmlArena {
 
 impl XmlArena {
     pub fn parse(src: &str, budget: &SecurityBudget) -> Result<Self, XmlParseError> {
+        budget.validate().map_err(XmlParseError::Budget)?;
         let bytes = src.as_bytes();
         let mut pos = 0usize;
         if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
@@ -339,6 +340,7 @@ impl XmlArena {
         mut id: NodeId,
         budget: &SecurityBudget,
     ) -> Result<NodeId, XmlParseError> {
+        budget.validate().map_err(XmlParseError::Budget)?;
         let mut hops = 0usize;
         while let Some((_, local)) = self.element_names(id) {
             if local.ends_with("-ref") {

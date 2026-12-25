@@ -43,6 +43,7 @@ pub fn bind_and_render_chart_svg(
     ppi: u32,
     budget: &SecurityBudget,
 ) -> Result<(ChartLayoutPlan, String), BudgetViolation> {
+    budget.validate()?;
     if !sheets.is_empty() && spec.has_table_bindings() {
         spec.bind_from_table_sheets(sheets, budget)?;
     }

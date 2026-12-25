@@ -24,6 +24,7 @@ impl RichTablePaginatedPlan {
         first_page_used_y_pt: f32,
         budget: &SecurityBudget,
     ) -> Result<Self, BudgetViolation> {
+        budget.validate()?;
         let sheet = table.to_sheet_model(budget)?;
         let content_w =
             (setup.page_width_pt - setup.left_margin_pt - setup.right_margin_pt).max(72.0);

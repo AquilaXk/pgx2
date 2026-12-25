@@ -108,6 +108,7 @@ pub fn render_page_scene_rgba(
     cfg: &RasterConfig,
     budget: &SecurityBudget,
 ) -> Result<(RasterImage, PageRasterStats), RasterError> {
+    budget.validate()?;
     if cfg.dpi == 0 || cfg.dpi > 2400 {
         return Err(RasterError::InvalidDpi(cfg.dpi));
     }
@@ -120,6 +121,7 @@ pub fn render_page_scene_rgba_exact_dpi(
     cfg: &RasterConfig,
     budget: &SecurityBudget,
 ) -> Result<(RasterImage, PageRasterStats), RasterError> {
+    budget.validate()?;
     if !dpi_f32.is_finite() || dpi_f32 < 1.0 || dpi_f32 > 2400.0 {
         return Err(RasterError::InvalidDpi(dpi_f32.round().max(0.0) as u32));
     }
@@ -164,6 +166,7 @@ impl IncrementalPageFramebuffer {
         cfg: &RasterConfig,
         budget: &SecurityBudget,
     ) -> Result<(Self, PageRasterStats), RasterError> {
+        budget.validate()?;
         let scale_q26 = (cfg.dpi as f32) / (72.0 * 64.0);
         let w_px = (((page.width.0 as f32) * scale_q26).round() as u32).max(1);
         let h_px = (((page.height.0 as f32) * scale_q26).round() as u32).max(1);
@@ -203,6 +206,7 @@ impl IncrementalPageFramebuffer {
         cfg: &RasterConfig,
         budget: &SecurityBudget,
     ) -> Result<PageRasterStats, RasterError> {
+        budget.validate()?;
         let next_digests = compute_page_tile_digests(page, &self.tile_mask, cfg.dpi);
         let changed = self
             .tile_mask
@@ -411,6 +415,7 @@ pub fn render_scene_pages_png_parallel(
     cfg: &RasterConfig,
     budget: &SecurityBudget,
 ) -> Result<Vec<(Vec<u8>, PageRasterStats)>, RasterError> {
+    budget.validate()?;
     if scene.pages.is_empty() {
         return Ok(Vec::new());
     }

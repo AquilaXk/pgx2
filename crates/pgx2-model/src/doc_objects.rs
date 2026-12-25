@@ -608,6 +608,7 @@ impl PagesDocument {
         &mut self,
         budget: &pgx2_contracts::SecurityBudget,
     ) -> Result<Vec<pgx2_table::TableSheetModel>, ModelError> {
+        budget.validate()?;
         let tables = self.tables()?;
         let mut out = Vec::with_capacity(tables.len());
         for t in &tables {
@@ -649,6 +650,7 @@ impl PagesDocument {
         &mut self,
         budget: &pgx2_contracts::SecurityBudget,
     ) -> Result<(Vec<PagesTable>, pgx2_calc::RecalcStats), ModelError> {
+        budget.validate()?;
         let mut tables = self.tables()?;
         if tables.is_empty() {
             return Ok((tables, pgx2_calc::RecalcStats::default()));
@@ -692,6 +694,7 @@ impl PagesDocument {
         &mut self,
         budget: &pgx2_contracts::SecurityBudget,
     ) -> Result<(Vec<PagesChart>, pgx2_calc::RecalcStats), ModelError> {
+        budget.validate()?;
         let (tables, stats) = self.evaluate_all_tables(budget)?;
         let mut charts = self.charts()?;
         if charts.is_empty() {

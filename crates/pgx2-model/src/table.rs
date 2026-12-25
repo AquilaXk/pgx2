@@ -266,6 +266,7 @@ impl PagesTable {
         &self,
         budget: &SecurityBudget,
     ) -> Result<TableSheetModel, BudgetViolation> {
+        budget.validate()?;
         let mut sheet = TableSheetModel::new(&self.name, self.rows, self.cols, budget)?;
         sheet.configure_headers_footers(
             self.header_rows,
