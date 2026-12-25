@@ -9,10 +9,12 @@ import zlib from "node:zlib";
 
 import {
   PGX2_MAX_FILE_BYTES,
+  PGX2_WEBGPU_WGSL,
   loadPgx2Wasm,
   decodePgxwStream,
+  WebGpuPageRenderer,
+  isUsableParentOrigin,
   Pgx2EmbedBridge,
-  HostFontsBridge,
 } from "../src/index.js";
 import { createPgx2ReactAdapter } from "../src/adapters/react.js";
 import { createPgx2VueAdapter } from "../src/adapters/vue.js";
@@ -277,74 +279,90 @@ test("3. ConsorsOffice MessagePort RPC contract + host-fonts-v1 (PD-128) + 64 Mi
     await callRpc("setDragOver", { active: true });
     assert.equal(lastDrag, true);
 
-    const caretRes = await callRpc("getCaretRect");
-    assert.equal(caretRes.ok, true);
-    assert.equal(typeof caretRes.result.x, "number");
+    const caretBefore = await callRpc("getCaretRect", { utf16Offset: 0, dpi: 96 });
+    assert.equal(caretBefore.ok, true);
+    const caretAfter = await callRpc("getCaretRect", { utf16Offset: 4, dpi: 96 });
+    assert.equal(caretAfter.ok, true);
+    assert.ok(
+      caretAfter.result.x > caretBefore.result.x,
+      `real layout getCaretRect must advance x (${caretAfter.result.x} > ${caretBefore.result.x})`
+    );
+
+    const paraRes = await callRpc("readParagraphRange", { start: 0, count: 10 });
+    assert.equal(paraRes.ok, true);
+    assert.ok(paraRes.result.totalParagraphs >= 1);
+    assert.ok(paraRes.result.paragraphs.length >= 1);
+
+    const copilotRes = await callRpc("applyCopilotEdits", {
+      edits: [{ paragraphIndex: 0, text: "Copilot Rewritten Heading" }],
+    });
+    assert.equal(copilotRes.ok, true);
+    assert.equal(copilotRes.result.applied, 1);
+    const paraAfter = await callRpc("readParagraphRange", { start: 0, count: 1 });
+    assert.equal(paraAfter.result.paragraphs[0].text, "Copilot Rewritten Heading");
+
+    assert.equal(isUsableParentOrigin("https://app.consorsoffice.local"), true);
+    assert.equal(isUsableParentOrigin("tauri://localhost"), true);
+    assert.equal(isUsableParentOrigin("null"), false);
+    assert.equal(isUsableParentOrigin("javascript:alert(1)"), false);
 
     const scRes = await callRpc("shell_shortcut", { shortcut: "Mod+S" });
     assert.equal(scRes.ok, true);
     const cmdRes = await callRpc("shell_command", { command: "file.print" });
     assert.equal(cmdRes.result.output, "executed:file.print");
 
-    const blankRes = await callRpc("createBlankDocument");
-    assert.equal(blankRes.ok, true);
-    assert.ok(receivedEvents.some((e) => e.event === "ready"));
-    assert.ok(receivedEvents.some((e) => e.event === "document-changed"));
-    assert.ok(receivedEvents.some((e) => e.event === "shell_shortcut"));
-
-    // host-fonts-v1 (PD-128) test over dedicated MessageChannel.
-    const { port1: fontHost, port2: fontGuest } = new MessageChannel();
-    const hfBridge = new HostFontsBridge(fontGuest);
-    fontGuest.onmessage = (ev) => hfBridge.handleHostMessage(ev.data);
-    fontGuest.start();
-
+    // Genuine integrated host-fonts-v1 (PD-128) over the SAME Pgx2EmbedBridge MessagePort!
     const fontCand = [
       "/System/Library/Fonts/Supplemental/Arial.ttf",
       "/System/Library/Fonts/HelveticaNeue.ttc",
       "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     ].find((p) => fs.existsSync(p));
+    assert.ok(fontCand, "expected at least one system TTF/TTC font for host-fonts-v1 test");
+    const fontBytes = fs.readFileSync(fontCand);
 
-    if (fontCand) {
-      const fontBytes = fs.readFileSync(fontCand);
-      fontHost.onmessage = (ev) => {
-        const req = ev.data;
-        if (req.op === "list") {
-          fontHost.postMessage({
-            reason: "shell_fonts",
-            requestId: req.requestId,
+    const origOnMsg = hostPort.onmessage;
+    hostPort.onmessage = (ev) => {
+      const msg = ev.data;
+      if (msg?.reason === "shell_fonts") {
+        if (msg.op === "list") {
+          void callRpc("hostFontsReply", {
+            requestId: msg.requestId,
             ok: true,
             faces: [{ family: "Helvetica Neue", faceIndex: 0 }],
           });
-        } else if (req.op === "read") {
+        } else if (msg.op === "read") {
           const ab = fontBytes.buffer.slice(
             fontBytes.byteOffset,
             fontBytes.byteOffset + fontBytes.byteLength
           );
-          fontHost.postMessage(
+          hostPort.postMessage(
             {
               reason: "shell_fonts",
-              requestId: req.requestId,
+              requestId: msg.requestId,
               ok: true,
-              family: req.face,
+              family: msg.face,
               faceIndex: 0,
               bytes: ab,
             },
             [ab]
           );
         }
-      };
-      fontHost.start();
+        return;
+      }
+      origOnMsg(ev);
+    };
 
-      const faces = await hfBridge.listFonts();
-      assert.equal(faces.length, 1);
-      const loaded = await hfBridge.loadAndRegister(session, "Helvetica Neue", 0);
-      assert.equal(loaded.cached, false);
-      assert.ok(loaded.bytes > 1000);
-      const cached = await hfBridge.loadAndRegister(session, "Helvetica Neue", 0);
-      assert.equal(cached.cached, true);
-    }
-    fontHost.close();
-    fontGuest.close();
+    const hfEnable = await callRpc("enableHostFonts", { enabled: true, sync: true });
+    assert.equal(hfEnable.ok, true);
+    assert.equal(hfEnable.result.enabled, true);
+    assert.deepEqual(hfEnable.result.synced, ["Helvetica Neue"]);
+    assert.equal(bridge.isHostFontsEnabled(), true);
+
+    const blankRes = await callRpc("createBlankDocument");
+    assert.equal(blankRes.ok, true);
+    assert.ok(receivedEvents.some((e) => e.event === "ready"));
+    assert.ok(receivedEvents.some((e) => e.event === "document-changed"));
+    assert.ok(receivedEvents.some((e) => e.event === "shell_shortcut"));
   } finally {
     hostPort.close();
     guestPort.close();
@@ -417,10 +435,25 @@ test("4. 100.000% 0-LSB Native CLI PNG == Browser WASM RGBA8 pixel parity", asyn
   }
 });
 
-test("5. CSP-safe dev-server & React/Vue/WebComponent adapter exports", async () => {
+test("5. CSP-safe dev-server (--check), WebGPU renderer fallback, & React/Vue/WebComponent adapters", async () => {
   assert.equal(typeof createPgx2ReactAdapter, "function");
   assert.equal(typeof createPgx2VueAdapter, "function");
   assert.equal(typeof Pgx2ViewerElement, "function");
+  assert.ok(PGX2_WEBGPU_WGSL.includes("@fragment"));
+  assert.ok(PGX2_WEBGPU_WGSL.includes("textureSample"));
+
+  const fakeCanvas = {
+    width: 0,
+    height: 0,
+    getContext() {
+      return {
+        putImageData() {},
+      };
+    },
+  };
+  const gpu = new WebGpuPageRenderer(/** @type {any} */ (fakeCanvas));
+  const backend = await gpu.init();
+  assert.equal(backend, "canvas2d");
 
   const srv = createDevServer(webDir);
   await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));

@@ -2,10 +2,15 @@
 
 //! TST v5 bit-packed table archive codec, merges, conditional formats, and BID128 decimal engine.
 
+/// Submodule `bnc_v5`.
 pub mod bnc_v5;
+/// Submodule `format_cond`.
 pub mod format_cond;
+/// Submodule `merge_border`.
 pub mod merge_border;
+/// Submodule `page_slicer`.
 pub mod page_slicer;
+/// Submodule `sort_filter`.
 pub mod sort_filter;
 
 pub use bnc_v5::{

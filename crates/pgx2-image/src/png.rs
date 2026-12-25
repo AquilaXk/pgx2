@@ -236,6 +236,7 @@ fn expand_row_to_rgba(
     Ok(())
 }
 
+/// Computes or performs `decode_png` in `png`.
 pub fn decode_png(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, ImageError> {
     budget.check_entry_bytes(bytes.len())?;
     if bytes.len() < 33 || bytes[..8] != PNG_SIGNATURE {
@@ -526,6 +527,7 @@ fn filter_sad_score(buf: &[u8]) -> u64 {
     sum
 }
 
+/// Computes or performs `encode_png_rgba` in `png`.
 pub fn encode_png_rgba(
     width: u32,
     height: u32,

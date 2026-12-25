@@ -44,6 +44,10 @@ jobs:
           missing = []
           for cargo in sorted(pathlib.Path("crates").glob("*/Cargo.toml")):
               cdir = cargo.parent
+              for rs in sorted((cdir / "src").rglob("*.rs")):
+                  src = rs.read_text(encoding="utf-8")
+                  if re.search(r'\bunsafe\s*(\{|fn\b|impl\b|trait\b)', src):
+                      sys.exit(f"FAIL: unsafe block/item found in {rs}")
               entry = cdir / "src" / "lib.rs"
               if not entry.exists():
                   entry = cdir / "src" / "main.rs"
@@ -57,8 +61,13 @@ jobs:
                       missing.append(str(entry))
           if missing:
               sys.exit(f"FAIL: missing #![forbid(unsafe_code)] in {missing}")
-          print("OK: 0 external deps, 26/26 pure-Rust #![forbid(unsafe_code)] + wasm32-only ABI guard in pgx2-wasm")
+          print("OK: 0 external deps, 27/27 crates #![forbid(unsafe_code)] policy with 0 unsafe blocks")
           PY
+
+      - name: Verify Cargo.lock Consistency & MSRV Manifest
+        run: |
+          cargo metadata --locked --format-version 1 >/dev/null
+          grep -q 'rust-version = "1.88"' Cargo.toml
 
       - name: Check Formatting
         run: cargo fmt --all -- --check
@@ -73,6 +82,21 @@ jobs:
 
       - name: Run pgx2-cli verify-cleanroom
         run: cargo run --locked -p pgx2-cli -- verify-cleanroom .
+
+  msrv-check:
+    name: MSRV 1.88 Compilation Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install MSRV Rust 1.88
+        uses: dtolnay/rust-toolchain@1.88.0
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check Workspace on MSRV 1.88
+        run: cargo check --workspace --locked
 
   test:
     name: Test (${{ matrix.os }})
@@ -125,8 +149,9 @@ jobs:
           test -f target/wasm32-unknown-unknown/release/pgx2_wasm.wasm
           cargo build --release -p pgx2-cli --locked
 
-      - name: Verify Provenance, Run npm test & npm pack --dry-run
+      - name: Verify Provenance, Run npm test, dev-server --check & npm pack --dry-run
         run: |
           npm run verify:provenance
           npm test
+          node web/dev-server.mjs --check
           npm run pack:check

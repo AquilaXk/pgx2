@@ -8,11 +8,13 @@ use pgx2_wire::{decode_reference, encode_reference, ArchiveObject, ObjectId, Raw
 use std::collections::BTreeMap;
 
 impl PagesDocument {
+    /// Executes `open_zip_bytes` on `PagesDocument`.
     pub fn open_zip_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
         let package = PagesPackage::from_zip_bytes(bytes)?;
         Self::from_package(package)
     }
 
+    /// Executes `open_zip_bytes_with_budget` on `PagesDocument`.
     pub fn open_zip_bytes_with_budget(
         bytes: &[u8],
         budget: &pgx2_contracts::SecurityBudget,
@@ -21,11 +23,13 @@ impl PagesDocument {
         Self::from_package(package)
     }
 
+    /// Executes `open_path` on `PagesDocument`.
     pub fn open_path(path: &std::path::Path) -> Result<Self, ModelError> {
         let package = PagesPackage::open_path(path)?;
         Self::from_package(package)
     }
 
+    /// Constructs `PagesDocument` via `from_package`.
     pub fn from_package(mut package: PagesPackage) -> Result<Self, ModelError> {
         let (stylesheet_id, body_storage_id, needs_synth_body) = {
             let doc_slot = package
@@ -111,10 +115,12 @@ impl PagesDocument {
         Ok(doc)
     }
 
+    /// Executes `new_blank_korean_a4` on `PagesDocument`.
     pub fn new_blank_korean_a4(initial_text: &str) -> Result<Self, ModelError> {
         Self::new_with_setup(initial_text, PageSetup::default())
     }
 
+    /// Executes `new_page_layout_a4` on `PagesDocument`.
     pub fn new_page_layout_a4(canvas_page_count: usize) -> Result<Self, ModelError> {
         let mut doc = Self::new_with_setup("", PageSetup::default())?;
         let count = canvas_page_count.max(1);
@@ -130,6 +136,7 @@ impl PagesDocument {
         Ok(doc)
     }
 
+    /// Executes `new_with_setup` on `PagesDocument`.
     pub fn new_with_setup(initial_text: &str, setup: PageSetup) -> Result<Self, ModelError> {
         let mut pkg = PagesPackage::new(ContainerTopology::FlatZip);
 
@@ -566,6 +573,7 @@ impl PagesDocument {
         Ok(new_sid)
     }
 
+    /// Executes `document_mode` on `PagesDocument`.
     pub fn document_mode(&mut self) -> Result<DocumentMode, ModelError> {
         let doc_objs = self
             .package
@@ -597,6 +605,7 @@ impl PagesDocument {
         Ok(DocumentMode::from_has_body_flag(has_body))
     }
 
+    /// Updates `PagesDocument` via `set_document_mode`.
     pub fn set_document_mode(&mut self, mode: DocumentMode) -> Result<(), ModelError> {
         self.meta_generation = self.meta_generation.wrapping_add(1);
         let sid = self.ensure_tp_settings_id()?;
@@ -630,6 +639,7 @@ impl PagesDocument {
         Ok(())
     }
 
+    /// Executes `facing_pages_spec` on `PagesDocument`.
     pub fn facing_pages_spec(&mut self) -> Result<FacingPagesSpec, ModelError> {
         let setup = self.page_setup()?;
         let doc_objs = self
@@ -672,6 +682,7 @@ impl PagesDocument {
         )?)
     }
 
+    /// Updates `PagesDocument` via `set_facing_pages_spec`.
     pub fn set_facing_pages_spec(&mut self, spec: &FacingPagesSpec) -> Result<(), ModelError> {
         self.meta_generation = self.meta_generation.wrapping_add(1);
         let sid = self.ensure_tp_settings_id()?;
@@ -691,6 +702,7 @@ impl PagesDocument {
         Ok(())
     }
 
+    /// Executes `section_masters` on `PagesDocument`.
     pub fn section_masters(&mut self) -> Result<BTreeMap<ObjectId, SectionMasterSet>, ModelError> {
         let doc_objs = self
             .package
@@ -707,6 +719,7 @@ impl PagesDocument {
         Ok(out)
     }
 
+    /// Executes `resolved_section_masters` on `PagesDocument`.
     pub fn resolved_section_masters(&mut self) -> Result<Vec<SectionMasterSet>, ModelError> {
         let setup = self.page_setup()?;
         let sections = self.sections()?;
@@ -720,6 +733,7 @@ impl PagesDocument {
         ))
     }
 
+    /// Executes `upsert_section_master` on `PagesDocument`.
     pub fn upsert_section_master(
         &mut self,
         master: &SectionMasterSet,
@@ -750,6 +764,7 @@ impl PagesDocument {
         Ok(mid)
     }
 
+    /// Executes `linked_thread_graph` on `PagesDocument`.
     pub fn linked_thread_graph(&mut self) -> Result<LinkedTextThreadGraph, ModelError> {
         let doc_objs = self
             .package
@@ -765,6 +780,7 @@ impl PagesDocument {
         Ok(LinkedTextThreadGraph::new(ObjectId(0)))
     }
 
+    /// Updates `PagesDocument` via `set_linked_thread_graph`.
     pub fn set_linked_thread_graph(
         &mut self,
         graph: &LinkedTextThreadGraph,
@@ -794,6 +810,7 @@ impl PagesDocument {
         Ok(aid)
     }
 
+    /// Executes `toc_definitions` on `PagesDocument`.
     pub fn toc_definitions(&mut self) -> Result<Vec<TocDefinition>, ModelError> {
         let doc_objs = self
             .package
@@ -811,6 +828,7 @@ impl PagesDocument {
         Ok(out)
     }
 
+    /// Executes `upsert_toc_definition` on `PagesDocument`.
     pub fn upsert_toc_definition(&mut self, toc: &TocDefinition) -> Result<ObjectId, ModelError> {
         let mut copy = toc.clone();
         if copy.toc_id.0 == 0 {
@@ -822,6 +840,7 @@ impl PagesDocument {
         Ok(tid)
     }
 
+    /// Executes `harvest_toc_headings` on `PagesDocument`.
     pub fn harvest_toc_headings(&mut self) -> Result<Vec<TocCandidateHeading>, ModelError> {
         let snap = self.read_body_snapshot()?;
         let styles = self.paragraph_styles()?;
@@ -838,6 +857,7 @@ impl PagesDocument {
         ))
     }
 
+    /// Executes `footnote_layout_policy` on `PagesDocument`.
     pub fn footnote_layout_policy(&mut self) -> Result<FootnoteLayoutPolicy, ModelError> {
         let doc_objs = self
             .package
@@ -862,6 +882,7 @@ impl PagesDocument {
         Ok(FootnoteLayoutPolicy::default())
     }
 
+    /// Updates `PagesDocument` via `set_footnote_layout_policy`.
     pub fn set_footnote_layout_policy(
         &mut self,
         policy: &FootnoteLayoutPolicy,
@@ -885,6 +906,7 @@ impl PagesDocument {
         Ok(sid)
     }
 
+    /// Executes `paragraph_break_policies` on `PagesDocument`.
     pub fn paragraph_break_policies(
         &mut self,
     ) -> Result<BTreeMap<ObjectId, ParagraphBreakPolicy>, ModelError> {
@@ -922,6 +944,7 @@ impl PagesDocument {
         Ok(out)
     }
 
+    /// Updates `PagesDocument` via `set_paragraph_break_policy`.
     pub fn set_paragraph_break_policy(
         &mut self,
         style_id: ObjectId,
@@ -954,6 +977,7 @@ impl PagesDocument {
         Ok(false)
     }
 
+    /// Converts `PagesDocument` using `to_markdown`.
     pub fn to_markdown(&mut self) -> Result<String, ModelError> {
         render_document_markdown(self)
     }
@@ -1046,6 +1070,7 @@ impl PagesDocument {
         }
     }
 
+    /// Executes `find_decoded_object` on `PagesDocument`.
     pub fn find_decoded_object(&self, id: ObjectId) -> Option<&ArchiveObject> {
         self.refresh_object_index_cache();
         if let Ok(guard) = self.object_index_cache.read() {
@@ -1091,6 +1116,7 @@ impl PagesDocument {
         map
     }
 
+    /// Executes `page_setup` on `PagesDocument`.
     pub fn page_setup(&mut self) -> Result<PageSetup, ModelError> {
         let doc_objs = self
             .package
@@ -1216,6 +1242,7 @@ impl PagesDocument {
         })
     }
 
+    /// Updates `PagesDocument` via `set_header_footer`.
     pub fn set_header_footer(&mut self, header: &str, footer: &str) -> Result<(), ModelError> {
         self.meta_generation = self.meta_generation.wrapping_add(1);
         let split_triad = |s: &str| -> [String; 3] {

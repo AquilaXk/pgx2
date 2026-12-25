@@ -15,6 +15,7 @@ use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+/// Represents `DrawableSvgEmitter` (drawable svg emitter) in `svg_emit`.
 pub struct DrawableSvgEmitter<'a> {
     pub dpi: u32,
     pub scale_px_per_pt: f32,
@@ -23,6 +24,7 @@ pub struct DrawableSvgEmitter<'a> {
 }
 
 impl<'a> DrawableSvgEmitter<'a> {
+    /// Creates a new `DrawableSvgEmitter` instance.
     pub fn new(
         dpi: u32,
         budget: &'a SecurityBudget,
@@ -37,6 +39,7 @@ impl<'a> DrawableSvgEmitter<'a> {
         }
     }
 
+    /// Executes `emit_page_layer` on `DrawableSvgEmitter`.
     pub fn emit_page_layer(
         &self,
         scene: &DrawableSceneLayer,
@@ -590,6 +593,7 @@ fn xml_escape_minimal(input: &str) -> String {
     out
 }
 
+/// Computes or performs `render_standalone_drawable_svg` in `svg_emit`.
 pub fn render_standalone_drawable_svg<'a>(
     scene: &DrawableSceneLayer,
     page_index: u32,
@@ -623,6 +627,7 @@ pub fn render_standalone_drawable_svg<'a>(
     svg
 }
 
+/// Computes or performs `preview_style_summary` in `svg_emit`.
 pub fn preview_style_summary(style: &DrawableGraphicStyle) -> String {
     let fill_desc = match &style.fill {
         DrawableFill::None => "none".to_string(),

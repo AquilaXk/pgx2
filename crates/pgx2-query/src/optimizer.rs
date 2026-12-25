@@ -6,12 +6,7 @@ use crate::bloom_wand::{
     tokenize_multilingual_bm25, BlockMaxWandCorpusIndex, CorpusSearchHit, WandExecutionMetrics,
 };
 use crate::plan_types::*;
-use pgx2_container::{read_zip_entries, PagesPackage};
 use pgx2_contracts::SecurityBudget;
-use pgx2_crypto::{
-    decrypt_zip_entries_selective, inspect_encrypted_zip_entries, CryptoError, DecryptionStats,
-};
-use pgx2_drawable::ContourWrapBitGrid;
 use pgx2_edit::EditorSession;
 use pgx2_font::SfntTag;
 use pgx2_image::{probe_image_header, sniff_image_format, ImageHeader};
@@ -21,16 +16,15 @@ use pgx2_layout::{
 };
 use pgx2_model::{ModelError, PagesDocument};
 use pgx2_wire::{ColumnMask, DirtyBitSet};
-use std::collections::BTreeMap;
 
+const CONTOUR_MAX_BANDS: u32 = 64;
+
+/// Cost-based incremental layout planner and zone-map query optimizer.
 pub struct QueryOptimizer {
     pub zones: Vec<BlockZoneMap>,
     pub floating_zones: Vec<FloatingShapeZoneMap>,
     pub stats: CatalogStats,
     pub memo_cache: LayoutMemoCache,
-    pub chart_memo: BTreeMap<u64, pgx2_chart::ChartLayoutPlan>,
-    pub equation_memo: BTreeMap<u64, pgx2_equation::CompiledEquationBundle>,
-    pub page_raster_memo: BTreeMap<usize, pgx2_raster::IncrementalPageFramebuffer>,
     cached_scene: Option<SceneGraph>,
 }
 
@@ -41,113 +35,18 @@ impl Default for QueryOptimizer {
 }
 
 impl QueryOptimizer {
+    /// Creates an empty query optimizer with default statistics and layout caches.
     pub fn new() -> Self {
         Self {
             zones: Vec::new(),
             floating_zones: Vec::new(),
             stats: CatalogStats::default(),
             memo_cache: LayoutMemoCache::default(),
-            chart_memo: BTreeMap::new(),
-            equation_memo: BTreeMap::new(),
-            page_raster_memo: BTreeMap::new(),
             cached_scene: None,
         }
     }
 
-    pub fn open_encrypted_selective(
-        &mut self,
-        zip_bytes: &[u8],
-        password: &str,
-        budget: &SecurityBudget,
-        include_tables: bool,
-        include_media: bool,
-    ) -> Result<(PagesDocument, PhysicalPlan, DecryptionStats), EncryptedQueryError> {
-        let entries = read_zip_entries(zip_bytes)
-            .map_err(|e| EncryptedQueryError::Model(ModelError::Container(e)))?;
-        let summary = inspect_encrypted_zip_entries(&entries)
-            .map_err(EncryptedQueryError::Crypto)?
-            .ok_or(EncryptedQueryError::Crypto(CryptoError::MissingVerifier))?;
-
-        let mut active_components = Vec::new();
-        let mut pruned_components = Vec::new();
-        let mut active_bytes = 0usize;
-        let mut pruned_bytes = 0usize;
-
-        let should_keep = |name: &str| -> bool {
-            if name == "Index/Document.iwa"
-                || name == "Index/DocumentStylesheet.iwa"
-                || name == "Index/Metadata.iwa"
-                || name == "Index.zip"
-            {
-                return true;
-            }
-            if include_tables
-                && (name.starts_with("Index/Tables/")
-                    || name.starts_with("Index/CalculationEngine"))
-            {
-                return true;
-            }
-            if include_media && name.starts_with("Data/") {
-                return true;
-            }
-            false
-        };
-
-        for (name, data) in &entries {
-            if name == ".iwpv2" || name == ".iwph" {
-                continue;
-            }
-            if should_keep(name) {
-                active_components.push(name.clone());
-                active_bytes += data.len();
-            } else {
-                pruned_components.push(name.clone());
-                pruned_bytes += data.len();
-            }
-        }
-
-        let (decrypted_entries, dec_stats) =
-            decrypt_zip_entries_selective(&entries, password, budget, should_keep)
-                .map_err(EncryptedQueryError::Crypto)?;
-
-        let pkg = PagesPackage::from_outer_entries(decrypted_entries)
-            .map_err(|e| EncryptedQueryError::Model(ModelError::Container(e)))?;
-        let doc = PagesDocument::from_package(pkg).map_err(EncryptedQueryError::Model)?;
-
-        self.stats.pruned_encrypted_members = dec_stats.pruned_encrypted_members;
-        self.stats.pruned_ciphertext_bytes = dec_stats.pruned_ciphertext_bytes;
-        self.stats.pruned_iwa_compressed_bytes = pruned_bytes;
-
-        let pbkdf2_cost = (summary.pbkdf2_iterations as f64) * 0.0005;
-        let aes_cost = ((active_bytes as f64) / 1024.0) * 0.12;
-        let est_cost = pbkdf2_cost + aes_cost;
-
-        let plan = PhysicalPlan {
-            applied_rules: vec![
-                "MidstatePbkdf2KeyDerivation",
-                "EncryptedMemberPredicatePushdown",
-                "AesCbcStreamPruning",
-            ],
-            pruned_components,
-            active_components,
-            active_iwa_bytes: active_bytes,
-            pruned_iwa_bytes: pruned_bytes,
-            column_mask: ColumnMask::from_fields(&[1, 2, 3, 5, 8, 12, 16, 17]),
-            scan_strategy: PhysicalScanStrategy::EncryptedSelectiveMemberScan {
-                decrypted_members: dec_stats.decrypted_members,
-                pruned_members: dec_stats.pruned_encrypted_members,
-                pruned_ciphertext_bytes: dec_stats.pruned_ciphertext_bytes,
-                pbkdf2_iterations: dec_stats.pbkdf2_iterations,
-                estimated_cost: est_cost,
-            },
-            fused_intervals: Vec::new(),
-            use_memoized_delta_y_shift: false,
-            total_estimated_cost: est_cost,
-        };
-
-        Ok((doc, plan, dec_stats))
-    }
-
+    /// Refreshes document catalog statistics from current package and dirty-block state.
     pub fn refresh_catalog(&mut self, doc: &PagesDocument, dirty_bits: &DirtyBitSet) {
         let mut total_bytes = 0usize;
         let mut dirty_comp = 0usize;
@@ -165,9 +64,6 @@ impl QueryOptimizer {
         self.stats.total_iwa_compressed_bytes = total_bytes;
         self.stats.shaping_word_cache_hits = self.memo_cache.word_cache.hits;
         self.stats.shaping_word_cache_misses = self.memo_cache.word_cache.misses;
-        self.stats.memoized_charts = self.chart_memo.len();
-        self.stats.memoized_equations = self.equation_memo.len();
-        self.stats.rasterized_page_caches = self.page_raster_memo.len();
     }
 
     fn update_zones_from_scene(&mut self, scene: &SceneGraph, dpi: Dpi) {
@@ -217,6 +113,7 @@ impl QueryOptimizer {
         self.stats.linked_thread_frames = scene.thread_layout.frames.len();
     }
 
+    /// Executes `optimize` on `QueryOptimizer`.
     pub fn optimize(
         &mut self,
         doc: &PagesDocument,
@@ -658,9 +555,9 @@ impl QueryOptimizer {
             } => {
                 rules.push("ContourBand256BitmaskFilter");
                 rules.push("PreSlicedPolygonChordArena");
-                let occ = (*occupied_bands).min(ContourWrapBitGrid::MAX_BANDS as u32);
-                let fast_exits = (ContourWrapBitGrid::MAX_BANDS as u32).saturating_sub(occ);
-                let hit_ratio = (occ as f64) / (ContourWrapBitGrid::MAX_BANDS as f64);
+                let occ = (*occupied_bands).min(CONTOUR_MAX_BANDS);
+                let fast_exits = CONTOUR_MAX_BANDS.saturating_sub(occ);
+                let hit_ratio = (occ as f64) / (CONTOUR_MAX_BANDS as f64);
                 let avg_chords_per_occ = if occ == 0 {
                     0.0
                 } else {
@@ -1028,6 +925,7 @@ impl QueryOptimizer {
         }
     }
 
+    /// Executes `execute_corpus_wand_query` on `QueryOptimizer`.
     pub fn execute_corpus_wand_query(
         &mut self,
         anchor_doc: &PagesDocument,
@@ -1054,206 +952,7 @@ impl QueryOptimizer {
         (hits, metrics, plan)
     }
 
-    pub fn execute_incremental_page_raster(
-        &mut self,
-        doc: &PagesDocument,
-        dirty_bits: &DirtyBitSet,
-        page: &pgx2_layout::PageScene,
-        cfg: &pgx2_raster::RasterConfig,
-        budget: &SecurityBudget,
-    ) -> Result<
-        (
-            pgx2_image::RasterImage,
-            pgx2_raster::PageRasterStats,
-            PhysicalPlan,
-        ),
-        pgx2_raster::RasterError,
-    > {
-        let page_idx = page.page_number.saturating_sub(1);
-        let stats = if let Some(fb) = self.page_raster_memo.get_mut(&page_idx) {
-            fb.update_page_incremental(page, cfg, budget)?
-        } else {
-            let (fb, init_stats) =
-                pgx2_raster::IncrementalPageFramebuffer::new_for_page(page, cfg, budget)?;
-            self.page_raster_memo.insert(page_idx, fb);
-            init_stats
-        };
-        self.stats.rasterized_page_caches = self.page_raster_memo.len();
-        let img = self
-            .page_raster_memo
-            .get(&page_idx)
-            .ok_or(pgx2_raster::RasterError::PageOutOfRange {
-                requested: page_idx,
-                total: self.page_raster_memo.len(),
-            })?
-            .snapshot_image()?;
-        let plan = self.optimize(
-            doc,
-            dirty_bits,
-            &LogicalPlan::RasterTileDirtyScanQuery {
-                page_index: page_idx,
-                total_tiles: stats.total_tiles,
-                dirty_tiles: stats.dirty_tiles_rendered,
-                dpi: cfg.dpi.min(u16::MAX as u32) as u16,
-            },
-        );
-        Ok((img, stats, plan))
-    }
-
-    pub fn execute_pdf_export_with_dedup(
-        &mut self,
-        doc: &PagesDocument,
-        dirty_bits: &DirtyBitSet,
-        scene: &SceneGraph,
-        hyperlinks: &[pgx2_model::HyperlinkSpan],
-        cfg: &pgx2_pdf::PdfExportConfig,
-        budget: &SecurityBudget,
-    ) -> Result<(Vec<u8>, pgx2_pdf::PdfExportStats, PhysicalPlan), pgx2_pdf::PdfError> {
-        let (pdf_bytes, stats) = pgx2_pdf::export_scene_to_pdf17(scene, hyperlinks, cfg, budget)?;
-        self.stats.last_pdf_dedup_streams_saved = stats.deduped_stream_hits;
-        let total_candidates = stats.indirect_objects + stats.deduped_stream_hits;
-        let plan = self.optimize(
-            doc,
-            dirty_bits,
-            &LogicalPlan::PdfStreamDedupQuery {
-                page_count: stats.page_count,
-                candidate_xobjects: total_candidates,
-                unique_xobjects: stats.indirect_objects,
-                flate_compress: cfg.compress_streams,
-            },
-        );
-        Ok((pdf_bytes, stats, plan))
-    }
-
-    pub fn execute_memoized_chart_layout(
-        &mut self,
-        doc: &PagesDocument,
-        dirty_bits: &DirtyBitSet,
-        spec: &pgx2_chart::ChartSpec,
-        budget: &SecurityBudget,
-    ) -> Result<(pgx2_chart::ChartLayoutPlan, PhysicalPlan), pgx2_contracts::BudgetViolation> {
-        let curr_digest = spec.compute_digest().0;
-        let cached_opt = self.chart_memo.get(&curr_digest).cloned();
-        let raw_pts: usize = spec.series.iter().map(|s| s.values.len()).sum();
-        let plan = self.optimize(
-            doc,
-            dirty_bits,
-            &LogicalPlan::ChartLayoutMemoQuery {
-                series_count: spec.series.len(),
-                raw_data_points: raw_pts,
-                target_lttb_buckets: spec.max_lttb_points_per_series.max(64),
-                prev_chart_digest: cached_opt.as_ref().map(|_| curr_digest),
-                curr_chart_digest: curr_digest,
-            },
-        );
-        if let Some(existing) = cached_opt {
-            return Ok((existing, plan));
-        }
-        let solved = pgx2_chart::solve_chart_layout(spec, budget)?;
-        self.chart_memo.insert(curr_digest, solved.clone());
-        self.stats.memoized_charts = self.chart_memo.len();
-        Ok((solved, plan))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn execute_memoized_equation_typeset(
-        &mut self,
-        doc: &PagesDocument,
-        dirty_bits: &DirtyBitSet,
-        latex: &str,
-        font_size_pt: f32,
-        display_mode: bool,
-        color_rgba: u32,
-        budget: &SecurityBudget,
-    ) -> Result<(pgx2_equation::CompiledEquationBundle, PhysicalPlan), pgx2_equation::EquationError>
-    {
-        let (clean_body, delim_disp) = pgx2_equation::strip_outer_math_delimiters(latex);
-        let disp = delim_disp.unwrap_or(display_mode);
-        let curr_digest =
-            pgx2_equation::EquationDigest64::compute(clean_body, font_size_pt, disp, color_rgba).0;
-        let cached_opt = self.equation_memo.get(&curr_digest).cloned();
-        let plan = self.optimize(
-            doc,
-            dirty_bits,
-            &LogicalPlan::EquationTypesetMemoQuery {
-                latex_bytes: clean_body.len(),
-                estimated_ast_nodes: clean_body.len().div_ceil(2),
-                prev_eq_digest: cached_opt.as_ref().map(|_| curr_digest),
-                curr_eq_digest: curr_digest,
-            },
-        );
-        if let Some(existing) = cached_opt {
-            return Ok((existing, plan));
-        }
-        let compiled =
-            pgx2_equation::compile_latex_equation(latex, font_size_pt, disp, color_rgba, budget)?;
-        self.equation_memo.insert(curr_digest, compiled.clone());
-        self.stats.memoized_equations = self.equation_memo.len();
-        Ok((compiled, plan))
-    }
-
-    pub fn execute_incremental_workbook_recalc(
-        &mut self,
-        doc: &PagesDocument,
-        dirty_bits: &DirtyBitSet,
-        workbook: &mut pgx2_calc::CalcWorkbook,
-    ) -> Result<(pgx2_calc::RecalcStats, PhysicalPlan), pgx2_contracts::BudgetViolation> {
-        let total_cells: usize = workbook
-            .sheets
-            .iter()
-            .map(|s| (s.rows as usize) * (s.cols as usize))
-            .sum();
-        let formula_cells: usize = workbook.sheets.iter().map(|s| s.formula_coords.len()).sum();
-        let dirty_seed: usize = workbook
-            .sheets
-            .iter()
-            .map(|s| s.dirty_bits.count_ones())
-            .sum();
-        let cross = workbook.sheets.len() > 1;
-        let stats = workbook.recalc_dirty()?;
-        let plan = self.optimize(
-            doc,
-            dirty_bits,
-            &LogicalPlan::TableDirtyRecalcQuery {
-                total_cells,
-                formula_cells,
-                dirty_subgraph_cells: stats.evaluated_cells.max(dirty_seed),
-                has_cross_table_refs: cross,
-            },
-        );
-        Ok((stats, plan))
-    }
-
-    pub fn execute_bnc_column_projection_f64(
-        &mut self,
-        doc: &PagesDocument,
-        dirty_bits: &DirtyBitSet,
-        packed: &pgx2_table::PackedTableBncArchive,
-        col: u32,
-    ) -> (Vec<(u32, f64)>, PhysicalPlan) {
-        let occ_rows: usize = packed
-            .tiles
-            .iter()
-            .map(|t| t.row_occupancy.count_ones() as usize)
-            .sum();
-        let plan = self.optimize(
-            doc,
-            dirty_bits,
-            &LogicalPlan::TableBncColumnProjectionQuery {
-                total_rows: packed.rows as usize,
-                total_cols: packed.cols as usize,
-                occupied_rows: occ_rows,
-                projected_cols: vec![col],
-                popcnt_slot_flags: pgx2_table::BNC_FLAG_NUMBER_F64,
-            },
-        );
-        let mut vals = Vec::with_capacity(occ_rows);
-        for tile in &packed.tiles {
-            tile.project_column_f64_popcnt(col as usize, &mut vals);
-        }
-        (vals, plan)
-    }
-
+    /// Executes `execute_incremental_page_svgs` on `QueryOptimizer`.
     pub fn execute_incremental_page_svgs(
         &mut self,
         doc: &PagesDocument,
@@ -1282,6 +981,7 @@ impl QueryOptimizer {
         (out, mask, plan)
     }
 
+    /// Executes `execute_incremental_layout` on `QueryOptimizer`.
     pub fn execute_incremental_layout(
         &mut self,
         session: &mut EditorSession,
@@ -1292,6 +992,7 @@ impl QueryOptimizer {
         Ok((scene, report.plan))
     }
 
+    /// Executes `explain_analyze_incremental_layout` on `QueryOptimizer`.
     pub fn explain_analyze_incremental_layout(
         &mut self,
         session: &mut EditorSession,

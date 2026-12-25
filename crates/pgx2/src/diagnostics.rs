@@ -12,11 +12,32 @@ use pgx2_interop::InteropError;
 use pgx2_legacy09::Legacy09Error;
 use pgx2_model::ModelError;
 use pgx2_pdf::PdfError;
-use pgx2_query::EncryptedQueryError;
 use pgx2_raster::RasterError;
 use pgx2_wire::WireError;
 use std::fmt;
 
+/// Error returned when selectively decrypting and querying a password-protected `.pages` archive.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EncryptedQueryError {
+    /// Cryptographic verification or AES/PBKDF2 decryption failure.
+    Crypto(CryptoError),
+    /// Container or document model decoding failure.
+    Model(ModelError),
+}
+
+impl fmt::Display for EncryptedQueryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EncryptedQueryError::Crypto(e) => write!(f, "encrypted query crypto error: {}", e),
+            EncryptedQueryError::Model(e) => write!(f, "encrypted query model error: {}", e),
+        }
+    }
+}
+
+impl std::error::Error for EncryptedQueryError {}
+
+/// Enumerates `DiagnosticStage` variants for `diagnostics`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticStage {
     Contracts,
@@ -38,6 +59,8 @@ pub enum DiagnosticStage {
     Cancelled,
 }
 
+/// Represents `Pgx2Diagnostic` (pgx 2 diagnostic) in `diagnostics`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pgx2Diagnostic {
     pub code: &'static str,
@@ -126,6 +149,10 @@ impl From<DrawableError> for Pgx2Diagnostic {
             DrawableError::MediaDecode(_) => (
                 "PGX2-E755",
                 "Verify the referenced Data/* media asset exists inside the .pages package.",
+            ),
+            _ => (
+                "PGX2-E799",
+                "Inspect TSDrawables geometry and media attributes.",
             ),
         };
         Self {
@@ -220,13 +247,6 @@ impl From<EncryptedQueryError> for Pgx2Diagnostic {
         match e {
             EncryptedQueryError::Crypto(c) => Self::from(c),
             EncryptedQueryError::Model(m) => Self::from(m),
-            other => Self {
-                code: "PGX2-E499",
-                stage: DiagnosticStage::Crypto,
-                message: other.to_string(),
-                hint: "Verify encrypted archive password and document integrity.",
-                utf16_offset: None,
-            },
         }
     }
 }

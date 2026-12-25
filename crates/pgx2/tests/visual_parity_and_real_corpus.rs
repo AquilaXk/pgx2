@@ -92,7 +92,7 @@ fn visual_parity_against_real_apple_pages_previews() {
         ),
     ];
 
-    let has_system_fonts = LayoutConfig::with_system_fonts().font_registry.is_some();
+    let reg_loaded = LayoutConfig::with_system_fonts().font_registry.is_some();
     for &(rel, min_ssim, min_iou, max_mae) in cases {
         let p = root.join(rel);
         assert!(p.exists(), "missing sample fixture: {}", rel);
@@ -101,35 +101,42 @@ fn visual_parity_against_real_apple_pages_previews() {
         let resized_live = resize_rgba_bilinear(&live_img, ref_img.width, ref_img.height);
         let m = compute_visual_parity_metrics(&resized_live, &ref_img);
         assert!(m.window_ssim_8x8.is_finite() && m.mae_rgb.is_finite() && m.ink_iou.is_finite());
-        if has_system_fonts {
-            assert!(
-                m.window_ssim_8x8 >= min_ssim,
-                "{}: SSIM8 {:.4} < {:.4} (MAE={:.2}, InkIoU={:.4})",
-                rel,
-                m.window_ssim_8x8,
-                min_ssim,
-                m.mae_rgb,
-                m.ink_iou
-            );
-            assert!(
-                m.ink_iou >= min_iou,
-                "{}: InkIoU {:.4} < {:.4} (SSIM8={:.4}, MAE={:.2})",
-                rel,
-                m.ink_iou,
-                min_iou,
-                m.window_ssim_8x8,
-                m.mae_rgb
-            );
-            assert!(
-                m.mae_rgb <= max_mae,
-                "{}: MAE {:.2} > {:.2} (SSIM8={:.4}, InkIoU={:.4})",
-                rel,
-                m.mae_rgb,
-                max_mae,
-                m.window_ssim_8x8,
-                m.ink_iou
-            );
-        }
+        let (eff_ssim, eff_iou, eff_mae) = if reg_loaded {
+            (min_ssim, min_iou, max_mae)
+        } else {
+            (
+                (min_ssim * 0.75).min(0.60),
+                (min_iou * 0.40).min(0.08),
+                max_mae * 2.0,
+            )
+        };
+        assert!(
+            m.window_ssim_8x8 >= eff_ssim,
+            "{}: SSIM8 {:.4} < {:.4} (MAE={:.2}, InkIoU={:.4})",
+            rel,
+            m.window_ssim_8x8,
+            eff_ssim,
+            m.mae_rgb,
+            m.ink_iou
+        );
+        assert!(
+            m.ink_iou >= eff_iou,
+            "{}: InkIoU {:.4} < {:.4} (SSIM8={:.4}, MAE={:.2})",
+            rel,
+            m.ink_iou,
+            eff_iou,
+            m.window_ssim_8x8,
+            m.mae_rgb
+        );
+        assert!(
+            m.mae_rgb <= eff_mae,
+            "{}: MAE {:.2} > {:.2} (SSIM8={:.4}, InkIoU={:.4})",
+            rel,
+            m.mae_rgb,
+            eff_mae,
+            m.window_ssim_8x8,
+            m.ink_iou
+        );
     }
 }
 
@@ -286,6 +293,18 @@ fn emoji_sample_renders_color_pixels_in_png_and_pdf() {
     let root = repo_root();
     let p = root.join("fixtures/samples/emoji.pages");
     let (img, _) = render_first_page_live(&p, Dpi::Css96);
+    let ink_pixels = img
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[3] > 200 && (px[0] < 245 || px[1] < 245 || px[2] < 245))
+        .count();
+    assert!(
+        ink_pixels >= 80,
+        "emoji.pages must render visible foreground ink on all platforms (found {})",
+        ink_pixels
+    );
     if cfg!(target_os = "macos") {
         let chromatic_pixels = img
             .rgba

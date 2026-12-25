@@ -11,37 +11,67 @@ use pgx2_wire::{decode_reference, encode_reference, ObjectId, RawMessage, WireEr
 use std::collections::BTreeMap;
 use std::fmt;
 
+/// Constant `MSG_STYLESHEET` (MSG STYLESHEET).
 pub const MSG_STYLESHEET: u32 = 401;
+/// Constant `MSG_STORAGE` (MSG STORAGE).
 pub const MSG_STORAGE: u32 = 2001;
+/// Constant `MSG_DRAWABLE_ATTACHMENT` (MSG DRAWABLE ATTACHMENT).
 pub const MSG_DRAWABLE_ATTACHMENT: u32 = 2003;
+/// Constant `MSG_FOOTNOTE_ATTACHMENT` (MSG FOOTNOTE ATTACHMENT).
 pub const MSG_FOOTNOTE_ATTACHMENT: u32 = 2008;
+/// Constant `MSG_COMMENT_STORAGE` (MSG COMMENT STORAGE).
 pub const MSG_COMMENT_STORAGE: u32 = 2013;
+/// Constant `MSG_SHAPE_INFO` (MSG SHAPE INFO).
 pub const MSG_SHAPE_INFO: u32 = 2011;
+/// Constant `MSG_CHAR_STYLE` (MSG CHAR STYLE).
 pub const MSG_CHAR_STYLE: u32 = 2021;
+/// Constant `MSG_PARA_STYLE` (MSG PARA STYLE).
 pub const MSG_PARA_STYLE: u32 = 2022;
+/// Constant `MSG_LIST_STYLE` (MSG LIST STYLE).
 pub const MSG_LIST_STYLE: u32 = 2023;
+/// Constant `MSG_COLUMN_STYLE` (MSG COLUMN STYLE).
 pub const MSG_COLUMN_STYLE: u32 = 2024;
+/// Constant `MSG_SHAPE_STYLE` (MSG SHAPE STYLE).
 pub const MSG_SHAPE_STYLE: u32 = 2025;
+/// Constant `MSG_HYPERLINK_FIELD` (MSG HYPERLINK FIELD).
 pub const MSG_HYPERLINK_FIELD: u32 = 2032;
+/// Constant `MSG_CHANGE` (MSG CHANGE).
 pub const MSG_CHANGE: u32 = 2060;
+/// Constant `MSG_IMAGE` (MSG IMAGE).
 pub const MSG_IMAGE: u32 = 3005;
+/// Constant `MSG_ANNOTATION_AUTHOR` (MSG ANNOTATION AUTHOR).
 pub const MSG_ANNOTATION_AUTHOR: u32 = 212;
+/// Constant `MSG_ANNOTATION_AUTHOR_LEGACY` (MSG ANNOTATION AUTHOR LEGACY).
 pub const MSG_ANNOTATION_AUTHOR_LEGACY: u32 = 3055;
+/// Constant `MSG_COMMENT` (MSG COMMENT).
 pub const MSG_COMMENT: u32 = 3056;
+/// Constant `MSG_TABLE_INFO` (MSG TABLE INFO).
 pub const MSG_TABLE_INFO: u32 = 6000;
+/// Constant `MSG_TABLE_MODEL` (MSG TABLE MODEL).
 pub const MSG_TABLE_MODEL: u32 = 6001;
+/// Constant `MSG_TABLE_TILE` (MSG TABLE TILE).
 pub const MSG_TABLE_TILE: u32 = 6002;
+/// Constant `MSG_TABLE_DATA_LIST` (MSG TABLE DATA LIST).
 pub const MSG_TABLE_DATA_LIST: u32 = 6005;
+/// Constant `MSG_TABLE_RICH_PAYLOAD` (MSG TABLE RICH PAYLOAD).
 pub const MSG_TABLE_RICH_PAYLOAD: u32 = 6218;
+/// Constant `MSG_TP_DOCUMENT` (MSG TP DOCUMENT).
 pub const MSG_TP_DOCUMENT: u32 = 10_000;
+/// Constant `MSG_FLOATING_DRAWABLES` (MSG FLOATING DRAWABLES).
 pub const MSG_FLOATING_DRAWABLES: u32 = 10_010;
+/// Constant `MSG_SECTION` (MSG SECTION).
 pub const MSG_SECTION: u32 = 10_011;
+/// Constant `MSG_TP_SETTINGS` (MSG TP SETTINGS).
 pub const MSG_TP_SETTINGS: u32 = 10_012;
+/// Constant `MSG_HEADER_FOOTER_FRAGMENT` (MSG HEADER FOOTER FRAGMENT).
 pub const MSG_HEADER_FOOTER_FRAGMENT: u32 = 10_143;
+/// Constant `MSG_PACKAGE_METADATA` (MSG PACKAGE METADATA).
 pub const MSG_PACKAGE_METADATA: u32 = 11_006;
 
+/// Constant `OBJECT_REPLACEMENT_CHAR` (OBJECT REPLACEMENT CHAR).
 pub const OBJECT_REPLACEMENT_CHAR: char = '\u{FFFC}';
 
+/// Enumerates `TextAlignment` variants for `doc_types`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextAlignment {
     Left = 0,
@@ -52,6 +82,7 @@ pub enum TextAlignment {
 }
 
 impl TextAlignment {
+    /// Constructs `TextAlignment` via `from_u64`.
     pub fn from_u64(v: u64) -> Self {
         match v {
             1 => TextAlignment::Right,
@@ -63,6 +94,7 @@ impl TextAlignment {
     }
 }
 
+/// Represents `PageSetup` (page setup) in `doc_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PageSetup {
     pub page_width_pt: f32,
@@ -96,12 +128,14 @@ impl Default for PageSetup {
     }
 }
 
+/// Represents `StyleRun` (style run) in `doc_types`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StyleRun {
     pub utf16_index: u32,
     pub style_id: Option<ObjectId>,
 }
 
+/// Represents `ParagraphStyleSummary` (paragraph style summary) in `doc_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParagraphStyleSummary {
     pub id: ObjectId,
@@ -131,6 +165,7 @@ pub struct ParagraphStyleSummary {
     pub border_offset_pt: f32,
 }
 
+/// Represents `ParagraphBreakPolicy` (paragraph break policy) in `doc_types`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParagraphBreakPolicy {
     pub keep_lines_together: bool,
@@ -150,6 +185,7 @@ impl Default for ParagraphBreakPolicy {
     }
 }
 
+/// Represents `BodyStorageSnapshot` (body storage snapshot) in `doc_types`.
 #[derive(Debug, Clone, Default)]
 pub struct BodyStorageSnapshot {
     pub text: String,
@@ -168,6 +204,8 @@ pub struct BodyStorageSnapshot {
     pub para_starts: Vec<ParaDataEntry>,
 }
 
+/// Enumerates `ModelError` variants for `doc_types`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelError {
     Container(ContainerError),
@@ -243,6 +281,7 @@ impl fmt::Display for ModelError {
 
 impl std::error::Error for ModelError {}
 
+/// Computes or performs `decode_object_attribute_table` in `doc_types`.
 pub fn decode_object_attribute_table(bytes: &[u8]) -> Result<Vec<StyleRun>, WireError> {
     let tbl = RawMessage::decode(bytes)?;
     let mut runs = Vec::new();
@@ -263,6 +302,7 @@ pub fn decode_object_attribute_table(bytes: &[u8]) -> Result<Vec<StyleRun>, Wire
     Ok(runs)
 }
 
+/// Computes or performs `encode_object_attribute_table` in `doc_types`.
 pub fn encode_object_attribute_table(runs: &[StyleRun]) -> Vec<u8> {
     let mut entries = Vec::with_capacity(runs.len());
     for r in runs {
@@ -278,6 +318,7 @@ pub fn encode_object_attribute_table(runs: &[StyleRun]) -> Vec<u8> {
     tbl.encode()
 }
 
+/// Represents `AnnotationAuthorInfo` (annotation author info) in `doc_types`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnnotationAuthorInfo {
     pub id: ObjectId,
@@ -288,6 +329,7 @@ pub struct AnnotationAuthorInfo {
 pub(crate) type ObjectIndexCacheEntry = (u64, usize, BTreeMap<ObjectId, (String, usize)>);
 pub(crate) type ParaBorderSpec = (u8, f32, Option<RgbaColor>, f32);
 
+/// Represents `PagesDocument` (pages document) in `doc_types`.
 pub struct PagesDocument {
     pub package: PagesPackage,
     pub body_storage_id: ObjectId,

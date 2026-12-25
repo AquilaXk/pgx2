@@ -1,22 +1,26 @@
 #![forbid(unsafe_code)]
 
+/// Computes or performs `read_u64_le` in `bit_swar`.
 #[inline]
 pub fn read_u64_le(slice: &[u8], offset: usize) -> u64 {
     let b = &slice[offset..offset + 8];
     u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]])
 }
 
+/// Computes or performs `read_u32_le` in `bit_swar`.
 #[inline]
 pub fn read_u32_le(slice: &[u8], offset: usize) -> u32 {
     let b = &slice[offset..offset + 4];
     u32::from_le_bytes([b[0], b[1], b[2], b[3]])
 }
 
+/// Computes or performs `hash4_14bit` in `bit_swar`.
 #[inline]
 pub fn hash4_14bit(val: u32) -> usize {
     ((val.wrapping_mul(0x1E35_A7BD)) >> 18) as usize
 }
 
+/// Computes or performs `fast_match_len_swar` in `bit_swar`.
 #[inline]
 pub fn fast_match_len_swar(buf: &[u8], mut a: usize, mut b: usize) -> usize {
     let start_b = b;
@@ -38,6 +42,7 @@ pub fn fast_match_len_swar(buf: &[u8], mut a: usize, mut b: usize) -> usize {
     b - start_b
 }
 
+/// Computes or performs `fast_copy_backref` in `bit_swar`.
 #[inline]
 pub fn fast_copy_backref(out: &mut Vec<u8>, offset: usize, mut copy_len: usize) {
     if offset == 1 && copy_len > 0 {

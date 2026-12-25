@@ -1,0 +1,58 @@
+#![forbid(unsafe_code)]
+
+//! Comprehensive tests for `pgx2-corpus`: deterministic structure-aware fuzzing campaign,
+//! differential real `.pages` corpus audit, and structured `CorpusAuditError` fail-closed paths.
+
+use pgx2_corpus::*;
+use std::path::PathBuf;
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf()
+}
+
+#[test]
+fn splitmix64_prng_is_deterministic_and_bounds_modulo() {
+    let mut a = SplitMix64::new(0xDEAD_BEEF);
+    let mut b = SplitMix64::new(0xDEAD_BEEF);
+    for _ in 0..32 {
+        assert_eq!(a.next_u64(), b.next_u64());
+    }
+    assert_eq!(a.next_usize(0), 0);
+    assert_eq!(a.next_usize(1), 0);
+    for _ in 0..32 {
+        assert!(a.next_usize(12) < 12);
+    }
+}
+
+#[test]
+fn deterministic_fuzz_campaign_covers_all_twelve_operators_with_zero_panics() {
+    let sample = repo_root().join("fixtures/samples/formatting.pages");
+    let seed_bytes = std::fs::read(&sample).unwrap();
+    let sum1 = run_deterministic_fuzz_campaign(2026_1225, 48, &seed_bytes);
+    let sum2 = run_deterministic_fuzz_campaign(2026_1225, 48, &seed_bytes);
+    assert_eq!(sum1, sum2);
+    assert_eq!(sum1.total_cases, 48);
+    assert_eq!(sum1.panic_count, 0);
+    assert!(sum1.fail_closed_rejections > 0);
+    for count in sum1.operator_counts {
+        assert!(count > 0);
+    }
+    assert_eq!(MutationOperator::ALL_12.len(), 12);
+}
+
+#[test]
+fn real_pages_differential_audit_passes_on_fixtures_and_rejects_corrupt_bytes() {
+    let sample = repo_root().join("fixtures/samples/formatting.pages");
+    let raw = std::fs::read(&sample).unwrap();
+    let report = audit_real_pages_differential("formatting.pages", &raw).unwrap();
+    assert_eq!(report.sample_name, "formatting.pages");
+    assert!(report.edit_undo_exact_match);
+    assert!(report.docx_roundtrip_ok);
+
+    let err = audit_real_pages_differential("bad.pages", b"not a pages archive").unwrap_err();
+    assert!(!err.to_string().is_empty());
+}

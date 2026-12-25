@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+/// Enumerates `BreakClass` variants for `linebreak`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum BreakClass {
@@ -37,6 +38,7 @@ pub enum BreakClass {
     JV = 31,
 }
 
+/// Enumerates `PairBreakRule` variants for `linebreak`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PairBreakRule {
     Prohibited = 0,
@@ -44,6 +46,7 @@ pub enum PairBreakRule {
     DirectAllowed = 2,
 }
 
+/// Enumerates `CjkLineWrapPolicy` variants for `linebreak`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CjkLineWrapPolicy {
     KoreanKeepAllWord,
@@ -52,6 +55,7 @@ pub enum CjkLineWrapPolicy {
 }
 
 impl BreakClass {
+    /// Executes `classify` on `BreakClass`.
     pub const fn classify(ch: char, policy: CjkLineWrapPolicy) -> Self {
         let u = ch as u32;
         match u {
@@ -303,6 +307,7 @@ const fn compute_pair_rule(before: u8, after: u8) -> PairBreakRule {
 
 static PAIR_BREAK_MATRIX: [u64; 32] = build_pair_matrix();
 
+/// Computes or performs `query_pair_break` in `linebreak`.
 #[inline]
 pub fn query_pair_break(before: BreakClass, after: BreakClass) -> PairBreakRule {
     let row = PAIR_BREAK_MATRIX[before as usize];
@@ -313,6 +318,7 @@ pub fn query_pair_break(before: BreakClass, after: BreakClass) -> PairBreakRule 
     }
 }
 
+/// Enumerates `BreakKind` variants for `linebreak`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BreakKind {
     Prohibited,
@@ -320,6 +326,7 @@ pub enum BreakKind {
     Mandatory,
 }
 
+/// Computes or performs `analyze_line_break_opportunities` in `linebreak`.
 pub fn analyze_line_break_opportunities(text: &str, policy: CjkLineWrapPolicy) -> Vec<BreakKind> {
     let chars: Vec<char> = text.chars().collect();
     let n = chars.len();
@@ -414,6 +421,7 @@ pub fn analyze_line_break_opportunities(text: &str, policy: CjkLineWrapPolicy) -
     out
 }
 
+/// Represents `OptimalBreakSegment` (optimal break segment) in `linebreak`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OptimalBreakSegment {
     pub start_idx: usize,
@@ -421,6 +429,7 @@ pub struct OptimalBreakSegment {
     pub width_q26: i32,
 }
 
+/// Computes or performs `solve_knuth_plass_breaks` in `linebreak`.
 pub fn solve_knuth_plass_breaks(
     char_advances_q26: &[i32],
     is_trailing_space: &[bool],

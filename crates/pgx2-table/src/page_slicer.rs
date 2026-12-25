@@ -23,8 +23,10 @@ use pgx2_wire::WireError;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+/// Constant `MAX_HEADER_FOOTER_COUNT` (MAX HEADER FOOTER COUNT).
 pub const MAX_HEADER_FOOTER_COUNT: u32 = 5;
 
+/// Computes or performs `snap_pt_to_ppi` in `page_slicer`.
 #[inline]
 pub fn snap_pt_to_ppi(pt: f32, ppi: u32) -> f32 {
     let eff_ppi = ppi.max(72) as f32;
@@ -32,6 +34,7 @@ pub fn snap_pt_to_ppi(pt: f32, ppi: u32) -> f32 {
     px * 72.0 / eff_ppi
 }
 
+/// Represents `PackedTableBncArchive` (packed table bnc archive) in `page_slicer`.
 #[derive(Debug, Clone)]
 pub struct PackedTableBncArchive {
     pub name: String,
@@ -53,6 +56,7 @@ pub struct PackedTableBncArchive {
     pub visibility_words: Vec<u64>,
 }
 
+/// Represents `TablePageSlice` (table page slice) in `page_slicer`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TablePageSlice {
     pub vertical_slice_index: usize,
@@ -65,6 +69,7 @@ pub struct TablePageSlice {
     pub total_height_pt: f32,
 }
 
+/// Represents `TableSheetModel` (table sheet model) in `page_slicer`.
 #[derive(Debug, Clone)]
 pub struct TableSheetModel {
     pub name: String,
@@ -87,6 +92,7 @@ pub struct TableSheetModel {
 }
 
 impl TableSheetModel {
+    /// Creates a new `TableSheetModel` instance.
     pub fn new(
         name: impl Into<String>,
         rows: u32,
@@ -117,6 +123,7 @@ impl TableSheetModel {
         })
     }
 
+    /// Executes `configure_headers_footers` on `TableSheetModel`.
     pub fn configure_headers_footers(
         &mut self,
         header_rows: u32,
@@ -133,10 +140,12 @@ impl TableSheetModel {
         self.freeze_header_cols = freeze_header_cols;
     }
 
+    /// Reads `TableSheetModel` via `get_record`.
     pub fn get_record(&self, coord: CellCoord) -> BncV5CellRecord {
         self.cells.get(&coord).cloned().unwrap_or_default()
     }
 
+    /// Reads `TableSheetModel` via `get_value`.
     pub fn get_value(&self, coord: CellCoord) -> CalcValue {
         self.cells
             .get(&coord)
@@ -144,6 +153,7 @@ impl TableSheetModel {
             .unwrap_or(CalcValue::Empty)
     }
 
+    /// Updates `TableSheetModel` via `set_cell_value`.
     pub fn set_cell_value(&mut self, coord: CellCoord, val: CalcValue) {
         if coord.row >= self.rows || coord.col >= self.cols {
             return;
@@ -165,6 +175,7 @@ impl TableSheetModel {
         entry.value = val;
     }
 
+    /// Updates `TableSheetModel` via `set_cell_formula`.
     pub fn set_cell_formula(
         &mut self,
         coord: CellCoord,
@@ -186,6 +197,7 @@ impl TableSheetModel {
         Ok(())
     }
 
+    /// Updates `TableSheetModel` via `set_cell_format`.
     pub fn set_cell_format(&mut self, coord: CellCoord, fmt: CellDataFormat) {
         if coord.row >= self.rows || coord.col >= self.cols {
             return;
@@ -199,18 +211,21 @@ impl TableSheetModel {
         self.formats.insert(coord, fmt);
     }
 
+    /// Updates `TableSheetModel` via `set_cell_conditional`.
     pub fn set_cell_conditional(&mut self, coord: CellCoord, rules: ConditionalFormatRuleSet) {
         if coord.row < self.rows && coord.col < self.cols {
             self.cond_rules.insert(coord, rules);
         }
     }
 
+    /// Updates `TableSheetModel` via `set_cell_borders`.
     pub fn set_cell_borders(&mut self, coord: CellCoord, b: CellBorderBox) {
         if coord.row < self.rows && coord.col < self.cols {
             self.borders.insert(coord, b);
         }
     }
 
+    /// Updates `TableSheetModel` via `set_cell_style`.
     #[allow(clippy::too_many_arguments)]
     pub fn set_cell_style(
         &mut self,
@@ -235,6 +250,7 @@ impl TableSheetModel {
         rec.shaded = bg_rgba.is_some();
     }
 
+    /// Executes `add_merge_region` on `TableSheetModel`.
     pub fn add_merge_region(&mut self, region: MergeRegion) -> Result<(), MergeConflictError> {
         self.merges.add_merge(region)?;
         let origin = region.origin();
@@ -244,6 +260,7 @@ impl TableSheetModel {
         Ok(())
     }
 
+    /// Executes `apply_filter` on `TableSheetModel`.
     pub fn apply_filter(&mut self, spec: &TableFilterSpec) {
         let cells_ref = &self.cells;
         self.visibility =
@@ -255,10 +272,12 @@ impl TableSheetModel {
             });
     }
 
+    /// Executes `clear_filter` on `TableSheetModel`.
     pub fn clear_filter(&mut self) {
         self.visibility = RowVisibilityBitset::new_all_visible(self.rows);
     }
 
+    /// Executes `sort_body_rows` on `TableSheetModel`.
     pub fn sort_body_rows(&mut self, keys: &[SortColumnKey], budget: &SecurityBudget) {
         if keys.is_empty() {
             return;
@@ -346,6 +365,7 @@ impl TableSheetModel {
         self.merges = MergeOccupancyMap::new(self.rows, self.cols);
     }
 
+    /// Executes `pack_bnc_v5_tiles` on `TableSheetModel`.
     pub fn pack_bnc_v5_tiles(&self) -> PackedTableBncArchive {
         let mut string_interner = TableDataInterner::default();
         let mut formula_interner = TableDataInterner::default();
@@ -424,6 +444,7 @@ impl TableSheetModel {
         }
     }
 
+    /// Executes `unpack_bnc_v5_tiles` on `TableSheetModel`.
     pub fn unpack_bnc_v5_tiles(
         packed: &PackedTableBncArchive,
         budget: &SecurityBudget,
@@ -518,6 +539,7 @@ impl TableSheetModel {
         Ok(sheet)
     }
 
+    /// Executes `decode_wire_tile_rows` on `TableSheetModel`.
     pub fn decode_wire_tile_rows(
         &mut self,
         row_base: u32,
@@ -550,6 +572,7 @@ impl TableSheetModel {
         Ok(())
     }
 
+    /// Executes `row_height_pt` on `TableSheetModel`.
     #[inline]
     pub fn row_height_pt(&self, row: u32) -> f32 {
         self.row_heights_pt
@@ -559,6 +582,7 @@ impl TableSheetModel {
             .max(12.0)
     }
 
+    /// Executes `col_width_pt` on `TableSheetModel`.
     #[inline]
     pub fn col_width_pt(&self, col: u32) -> f32 {
         self.col_widths_pt
@@ -568,6 +592,7 @@ impl TableSheetModel {
             .max(16.0)
     }
 
+    /// Executes `slice_across_pages` on `TableSheetModel`.
     pub fn slice_across_pages(
         &self,
         first_page_avail_h_pt: f32,
@@ -732,6 +757,7 @@ impl TableSheetModel {
         bands
     }
 
+    /// Executes `column_summaries` on `TableSheetModel`.
     pub fn column_summaries(&self) -> Vec<ColumnNumericSummary> {
         let body_start = self.header_rows;
         let body_end = self.rows.saturating_sub(self.footer_rows).max(body_start);
@@ -750,6 +776,7 @@ impl TableSheetModel {
         summaries
     }
 
+    /// Executes `formatted_display_at` on `TableSheetModel`.
     pub fn formatted_display_at(
         &self,
         coord: CellCoord,
@@ -775,6 +802,7 @@ impl TableSheetModel {
         disp
     }
 
+    /// Executes `render_slice_svg` on `TableSheetModel`.
     pub fn render_slice_svg(
         &self,
         slice: &TablePageSlice,
@@ -1040,6 +1068,7 @@ impl TableSheetModel {
     }
 }
 
+/// Computes or performs `evaluate_tables_with_calc_dag` in `page_slicer`.
 pub fn evaluate_tables_with_calc_dag(
     tables: &mut [TableSheetModel],
     budget: &SecurityBudget,

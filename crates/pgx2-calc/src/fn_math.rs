@@ -3,6 +3,7 @@
 use crate::value::{CalcError, CalcValue};
 use std::f64::consts::PI;
 
+/// Constant `MATH_FUNCTION_NAMES` (MATH FUNCTION NAMES).
 pub const MATH_FUNCTION_NAMES: &[&str] = &[
     "SUM",
     "AVERAGE",
@@ -88,6 +89,7 @@ pub const MATH_FUNCTION_NAMES: &[&str] = &[
     "SUBTOTAL",
 ];
 
+/// Computes or performs `collect_numeric_args` in `fn_math`.
 pub fn collect_numeric_args(
     args: &[CalcValue],
     direct_coerce: bool,
@@ -151,6 +153,7 @@ fn collect_paired_vectors(a: &CalcValue, b: &CalcValue) -> Result<(Vec<f64>, Vec
     Ok((va, vb))
 }
 
+/// Computes or performs `lanczos_ln_gamma` in `fn_math`.
 pub fn lanczos_ln_gamma(z: f64) -> Result<f64, CalcError> {
     if z <= 0.0 || !z.is_finite() {
         return Err(CalcError::Num);
@@ -303,6 +306,7 @@ fn roman_to_int(raw: &str) -> Result<i64, CalcError> {
     Ok(total)
 }
 
+/// Computes or performs `eval_math_function` in `fn_math`.
 pub fn eval_math_function(name: &str, args: &[CalcValue], rng_seed: u64) -> Option<CalcValue> {
     let res: Result<CalcValue, CalcError> = (|| match name {
         "SUM" => {

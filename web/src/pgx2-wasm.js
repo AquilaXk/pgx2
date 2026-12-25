@@ -312,6 +312,68 @@ export class Pgx2Session {
     return this.mod.verifyBytes(bytes);
   }
 
+  /** Update the session caret offset in UTF-16 code units. */
+  setCaretUtf16(offset = 0) {
+    this.assertOpen();
+    this.checkRc(this.mod.exports.pgx2_set_caret_utf16(this.handle, offset >>> 0), "pgx2_set_caret_utf16");
+  }
+
+  /**
+   * Compute real layout caret coordinates in pixels for `utf16Offset` (or the active caret when omitted).
+   * @param {number} [utf16Offset]
+   * @param {number} [dpi]
+   */
+  getCaretRect(utf16Offset = -1, dpi = 96) {
+    this.assertOpen();
+    this.mod.syncHostClock();
+    const ex = this.mod.exports;
+    const offArg = typeof utf16Offset === "number" && utf16Offset >= 0 ? utf16Offset | 0 : -1;
+    const len = this.checkRc(
+      ex.pgx2_get_caret_rect_json(this.handle, offArg, dpi >>> 0),
+      "pgx2_get_caret_rect_json"
+    );
+    const ptr = ex.pgx2_last_out_ptr(this.handle);
+    return JSON.parse(textDecoder.decode(this.mod.viewBytes(ptr, len)));
+  }
+
+  /**
+   * Read a range of body paragraphs `[start, start + count)` for ConsorsOffice Copilot RPCs.
+   * @param {number} [start]
+   * @param {number} [count]
+   */
+  readParagraphRange(start = 0, count = 20) {
+    this.assertOpen();
+    const ex = this.mod.exports;
+    const len = this.checkRc(
+      ex.pgx2_read_paragraph_range_json(this.handle, start >>> 0, count >>> 0),
+      "pgx2_read_paragraph_range_json"
+    );
+    const ptr = ex.pgx2_last_out_ptr(this.handle);
+    return JSON.parse(textDecoder.decode(this.mod.viewBytes(ptr, len)));
+  }
+
+  /**
+   * Apply structured Copilot edits (`{ edits: [{ paragraphIndex, text } | { startUtf16, endUtf16, text }] }`).
+   * @param {unknown} payload
+   */
+  applyCopilotEdits(payload) {
+    this.assertOpen();
+    const jsonStr = typeof payload === "string" ? payload : JSON.stringify(payload);
+    const utf8 = textEncoder.encode(jsonStr);
+    const ptr = this.mod.allocAndCopy(utf8);
+    try {
+      const ex = this.mod.exports;
+      const len = this.checkRc(
+        ex.pgx2_apply_copilot_edits(this.handle, ptr, utf8.byteLength),
+        "pgx2_apply_copilot_edits"
+      );
+      const outPtr = ex.pgx2_last_out_ptr(this.handle);
+      return JSON.parse(textDecoder.decode(this.mod.viewBytes(outPtr, len)));
+    } finally {
+      this.mod.exports.pgx2_dealloc(ptr, utf8.byteLength);
+    }
+  }
+
   getState() {
     this.assertOpen();
     const ex = this.mod.exports;

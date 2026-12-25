@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+/// Computes or performs `open_pages09_zip_bytes` in `model09`.
 pub fn open_pages09_zip_bytes(
     bytes: &[u8],
     budget: &SecurityBudget,
@@ -58,6 +59,7 @@ pub fn open_pages09_zip_bytes(
     Ok(doc)
 }
 
+/// Computes or performs `open_pages09_dir` in `model09`.
 pub fn open_pages09_dir(
     dir: &Path,
     budget: &SecurityBudget,
@@ -107,6 +109,7 @@ pub fn open_pages09_dir(
     Ok(doc)
 }
 
+/// Computes or performs `parse_pages09_xml` in `model09`.
 pub fn parse_pages09_xml(
     xml_src: &str,
     budget: &SecurityBudget,

@@ -8,6 +8,7 @@ use pgx2_contracts::{Affine2DQ26, PointQ26, Q26Pt, RectQ26, Q26_SCALE};
 use pgx2_image::AlphaMaskBitGrid;
 use pgx2_wire::ObjectId;
 
+/// Enumerates `WrapFitMode` variants for `contour_wrap`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WrapFitMode {
     NoneOverlay,
@@ -20,6 +21,7 @@ pub enum WrapFitMode {
     AboveAndBelow,
 }
 
+/// Enumerates `WrapSidePolicy` variants for `contour_wrap`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WrapSidePolicy {
     #[default]
@@ -30,6 +32,7 @@ pub enum WrapSidePolicy {
 }
 
 impl WrapSidePolicy {
+    /// Constructs `WrapSidePolicy` via `from_u64`.
     pub fn from_u64(v: u64) -> Self {
         match v {
             1 => Self::LeftOnly,
@@ -40,6 +43,7 @@ impl WrapSidePolicy {
     }
 }
 
+/// Represents `WrapChordQ26` (wrap chord 26) in `contour_wrap`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WrapChordQ26 {
     pub x_left_q26: i32,
@@ -47,6 +51,7 @@ pub struct WrapChordQ26 {
 }
 
 impl WrapChordQ26 {
+    /// Creates a new `WrapChordQ26` instance.
     #[inline]
     pub const fn new(x_left_q26: i32, x_right_q26: i32) -> Self {
         Self {
@@ -55,12 +60,14 @@ impl WrapChordQ26 {
         }
     }
 
+    /// Executes `width_q26` on `WrapChordQ26`.
     #[inline]
     pub const fn width_q26(self) -> i32 {
         self.x_right_q26.saturating_sub(self.x_left_q26)
     }
 }
 
+/// Enumerates `ContourBandPlacement` variants for `contour_wrap`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContourBandPlacement {
     Unobstructed,
@@ -75,6 +82,7 @@ pub enum ContourBandPlacement {
     },
 }
 
+/// Represents `ContourObstacle` (contour obstacle) in `contour_wrap`.
 #[derive(Debug, Clone)]
 pub struct ContourObstacle {
     pub drawable_id: ObjectId,
@@ -87,6 +95,7 @@ pub struct ContourObstacle {
 }
 
 impl ContourObstacle {
+    /// Constructs `ContourObstacle` via `from_bounding_box`.
     pub fn from_bounding_box(
         drawable_id: ObjectId,
         rect_q26: RectQ26,
@@ -118,6 +127,7 @@ impl ContourObstacle {
         }
     }
 
+    /// Constructs `ContourObstacle` via `from_bezier_path`.
     pub fn from_bezier_path(
         drawable_id: ObjectId,
         local_path: &BezierPath,
@@ -179,6 +189,7 @@ impl ContourObstacle {
         }
     }
 
+    /// Constructs `ContourObstacle` via `from_alpha_mask`.
     pub fn from_alpha_mask(
         drawable_id: ObjectId,
         alpha_grid: &AlphaMaskBitGrid,
@@ -244,6 +255,7 @@ struct BandBlockedChord {
     anchor_center_x_q26: i32,
 }
 
+/// Represents `ContourWrapBitGrid` (contour wrap bit grid) in `contour_wrap`.
 #[derive(Debug, Clone)]
 pub struct ContourWrapBitGrid {
     words: [u64; 4],
@@ -260,10 +272,14 @@ impl Default for ContourWrapBitGrid {
 }
 
 impl ContourWrapBitGrid {
+    /// Constant `BAND_SHIFT_Q26` (BAND SHIFT Q26).
     pub const BAND_SHIFT_Q26: i32 = 8;
+    /// Constant `BAND_HEIGHT_Q26` (BAND HEIGHT Q26).
     pub const BAND_HEIGHT_Q26: i32 = 1 << Self::BAND_SHIFT_Q26;
+    /// Constant `MAX_BANDS` (MAX BANDS).
     pub const MAX_BANDS: usize = 256;
 
+    /// Creates a new `ContourWrapBitGrid` instance.
     pub fn new() -> Self {
         Self {
             words: [0; 4],
@@ -274,6 +290,7 @@ impl ContourWrapBitGrid {
         }
     }
 
+    /// Executes `build_from_obstacles` on `ContourWrapBitGrid`.
     pub fn build_from_obstacles(obstacles: &[ContourObstacle]) -> Self {
         let mut words = [0u64; 4];
         let mut per_band: Vec<Vec<BandBlockedChord>> = vec![Vec::new(); Self::MAX_BANDS];
@@ -401,21 +418,25 @@ impl ContourWrapBitGrid {
         }
     }
 
+    /// Returns whether `ContourWrapBitGrid` satisfies `is_empty`.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.or_summary == 0
     }
 
+    /// Executes `obstacle_count` on `ContourWrapBitGrid`.
     #[inline]
     pub fn obstacle_count(&self) -> usize {
         self.obstacle_count
     }
 
+    /// Executes `chord_entry_count` on `ContourWrapBitGrid`.
     #[inline]
     pub fn chord_entry_count(&self) -> usize {
         self.band_chords.len()
     }
 
+    /// Executes `occupied_band_count` on `ContourWrapBitGrid`.
     #[inline]
     pub fn occupied_band_count(&self) -> u32 {
         self.words[0].count_ones()
@@ -424,6 +445,7 @@ impl ContourWrapBitGrid {
             + self.words[3].count_ones()
     }
 
+    /// Executes `occupancy_words` on `ContourWrapBitGrid`.
     #[inline]
     pub fn occupancy_words(&self) -> [u64; 4] {
         self.words
@@ -435,6 +457,7 @@ impl ContourWrapBitGrid {
         (shifted as usize).min(Self::MAX_BANDS - 1)
     }
 
+    /// Executes `intersects_vertical_span` on `ContourWrapBitGrid`.
     #[inline]
     pub fn intersects_vertical_span(&self, y_top_q26: i32, height_q26: i32) -> bool {
         if self.or_summary == 0 || height_q26 <= 0 {
@@ -472,6 +495,7 @@ impl ContourWrapBitGrid {
         }
     }
 
+    /// Executes `resolve_band` on `ContourWrapBitGrid`.
     pub fn resolve_band(
         &self,
         col_x_q26: i32,
@@ -605,6 +629,7 @@ impl ContourWrapBitGrid {
     }
 }
 
+/// Computes or performs `naive_polygon_line_wrap` in `contour_wrap`.
 pub fn naive_polygon_line_wrap(
     obstacles: &[ContourObstacle],
     col_x_q26: i32,

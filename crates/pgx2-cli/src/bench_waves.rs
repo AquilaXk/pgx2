@@ -3,6 +3,13 @@
 //! Wave 1-5 interleaved performance benchmarks for `pgx2-cli`.
 
 use crate::cleanroom::resolve_korean_fonts;
+use pgx2::pgx2_container::{crc32_ieee, read_zip_entries};
+use pgx2::pgx2_crypto::{pbkdf2_hmac_sha1_midstate, pbkdf2_hmac_sha1_naive};
+use pgx2::pgx2_edit::BitRankUtfIndex;
+use pgx2::pgx2_layout::{naive_resolve_band_scan, paginate_document, LayoutConfig};
+use pgx2::pgx2_legacy09::{gunzip_bytes, gzip_compress_bytes};
+use pgx2::pgx2_snappy::{compress_iwa_chunks, decompress_iwa_chunks, DEFAULT_MAX_STREAM_BYTES};
+use pgx2::pgx2_wire::{decode_projected_message, RawMessage};
 use pgx2::prelude::*;
 use pgx2::{
     decode_image, naive_alpha_row_bounds_rgba, naive_polygon_line_wrap, probe_image_header,
@@ -10,13 +17,6 @@ use pgx2::{
     FloatingWrapBitGrid, LinkedThreadFlowEngine, ObjectId, OpenTypeMetrics, PagesDocument,
     PointQ26, Q26Pt, Utf8Offset, WrapObstacle,
 };
-use pgx2_container::{crc32_ieee, read_zip_entries};
-use pgx2_crypto::{pbkdf2_hmac_sha1_midstate, pbkdf2_hmac_sha1_naive};
-use pgx2_edit::BitRankUtfIndex;
-use pgx2_layout::{naive_resolve_band_scan, paginate_document, LayoutConfig};
-use pgx2_legacy09::{gunzip_bytes, gzip_compress_bytes};
-use pgx2_snappy::{compress_iwa_chunks, decompress_iwa_chunks, DEFAULT_MAX_STREAM_BYTES};
-use pgx2_wire::{decode_projected_message, RawMessage};
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
@@ -58,15 +58,14 @@ fn naive_cmap_linear_lookup(face: &FontFace, ch: char) -> u16 {
 }
 
 pub(crate) fn median_u128(mut v: Vec<u128>) -> (u128, u128, u128) {
+    if v.is_empty() {
+        return (0, 0, 0);
+    }
     v.sort_unstable();
-    (
-        v[v.len() / 2],
-        v[0],
-        *v.last().expect("pgx2-cli operation failed"),
-    )
+    (v[v.len() / 2], v[0], v.last().copied().unwrap_or(0))
 }
 
-pub(crate) fn run_interleaved_benchmarks() {
+pub(crate) fn run_interleaved_benchmarks() -> Result<(), String> {
     let unit = "클린룸 Rust 애플 Pages 문서 편집기 엔진 pgx2 비트 최적화 및 쿼리 플래너 성능 기준선 측정 문단입니다. 🦀 ABC 12345!\n";
     let large_text = unit.repeat(2000);
     let raw_bytes = large_text.as_bytes();
@@ -95,7 +94,7 @@ pub(crate) fn run_interleaved_benchmarks() {
 
         let t1 = Instant::now();
         let dec = decompress_iwa_chunks(&comp, DEFAULT_MAX_STREAM_BYTES)
-            .expect("pgx2-cli operation failed");
+            .map_err(|e| format!("{:?}", e))?;
         snap_dec_us.push(t1.elapsed().as_micros());
         assert_eq!(dec.len(), raw_bytes.len());
     }
@@ -111,7 +110,7 @@ pub(crate) fn run_interleaved_benchmarks() {
         gz_len = gz.len();
 
         let t1 = Instant::now();
-        let plain = gunzip_bytes(&gz, &budget).expect("pgx2-cli operation failed");
+        let plain = gunzip_bytes(&gz, &budget).map_err(|e| format!("{:?}", e))?;
         gz_dec_us.push(t1.elapsed().as_micros());
         assert_eq!(plain.len(), raw_bytes.len());
     }
@@ -148,7 +147,7 @@ pub(crate) fn run_interleaved_benchmarks() {
         bitrank_mem = br.heap_bytes();
         assert_eq!(
             br.to_utf16(Utf8Offset(large_text.len()))
-                .expect("pgx2-cli operation failed")
+                .map_err(|e| format!("{:?}", e))?
                 .0,
             (v1.len() - 1) as u32
         );
@@ -168,12 +167,12 @@ pub(crate) fn run_interleaved_benchmarks() {
     let mask = ColumnMask::from_fields(&[1, 44]);
     for _ in 0..7 {
         let t0 = Instant::now();
-        let full = RawMessage::decode(&wire_blob).expect("pgx2-cli operation failed");
+        let full = RawMessage::decode(&wire_blob).map_err(|e| format!("{:?}", e))?;
         wire_full_us.push(t0.elapsed().as_micros());
 
         let t1 = Instant::now();
         let (proj, _) =
-            decode_projected_message(&wire_blob, mask).expect("pgx2-cli operation failed");
+            decode_projected_message(&wire_blob, mask).map_err(|e| format!("{:?}", e))?;
         wire_proj_us.push(t1.elapsed().as_micros());
         assert_eq!(full.get_varint(44), proj.get_varint(44));
     }
@@ -233,23 +232,23 @@ pub(crate) fn run_interleaved_benchmarks() {
     let mut pruned_cipher_bytes = 0usize;
     let magnetar_path = Path::new("fixtures/samples/iwaread_go-magnetar.pages");
     if magnetar_path.exists() {
-        let mag_bytes = fs::read(magnetar_path).expect("pgx2-cli operation failed");
-        let mut mag_ed = Editor::open_bytes(&mag_bytes).expect("pgx2-cli operation failed");
+        let mag_bytes = fs::read(magnetar_path).map_err(|e| format!("{:?}", e))?;
+        let mut mag_ed = Editor::open_bytes(&mag_bytes).map_err(|e| format!("{:?}", e))?;
         let seed = sha256_digest(b"bench-iwpv2-seed");
         let enc_mag = mag_ed
             .save_encrypted_pages_bytes_with_options("BenchSecret#1", Some("bench"), 200, &seed)
-            .expect("pgx2-cli operation failed");
+            .map_err(|e| format!("{:?}", e))?;
         for _ in 0..7 {
             let t0 = Instant::now();
             let full_ed = Editor::open_bytes_with_password(&enc_mag, "BenchSecret#1")
-                .expect("pgx2-cli operation failed");
+                .map_err(|e| format!("{:?}", e))?;
             let full_len = full_ed.session.snapshot().text.len();
             enc_full_us.push(t0.elapsed().as_micros());
 
             let t1 = Instant::now();
             let (sel_ed, _plan, dstats) =
                 Editor::open_encrypted_projected(&enc_mag, "BenchSecret#1", false, false)
-                    .expect("pgx2-cli operation failed");
+                    .map_err(|e| format!("{:?}", e))?;
             let sel_len = sel_ed.session.snapshot().text.len();
             enc_sel_us.push(t1.elapsed().as_micros());
             assert_eq!(full_len, sel_len);
@@ -347,7 +346,7 @@ pub(crate) fn run_interleaved_benchmarks() {
                 for &gid in &outline_gids {
                     let out = face
                         .extract_scaled_outline(gid, q12, PointQ26::default(), false)
-                        .expect("pgx2-cli operation failed");
+                        .map_err(|e| format!("{:?}", e))?;
                     total_cmds += out.commands.len();
                 }
                 outline_extract_us.push(t0.elapsed().as_micros());
@@ -362,7 +361,7 @@ pub(crate) fn run_interleaved_benchmarks() {
         .join("\n");
 
     let mut full_doc =
-        pgx2::PagesDocument::new_blank_korean_a4(&doc_text).expect("pgx2-cli operation failed");
+        pgx2::PagesDocument::new_blank_korean_a4(&doc_text).map_err(|e| format!("{:?}", e))?;
     let mut cfg = LayoutConfig::default();
     if reg_ttc.exists() {
         cfg.regular_font = OpenTypeMetrics::load_path(&reg_ttc, "KR").ok();
@@ -373,20 +372,18 @@ pub(crate) fn run_interleaved_benchmarks() {
 
     let mut editor = Editor::from_session(
         pgx2::EditorSession::new(
-            pgx2::PagesDocument::new_blank_korean_a4(&doc_text).expect("pgx2-cli operation failed"),
+            pgx2::PagesDocument::new_blank_korean_a4(&doc_text).map_err(|e| format!("{:?}", e))?,
         ),
         cfg.clone(),
     );
-    let _ = editor
-        .layout(Dpi::Css96)
-        .expect("pgx2-cli operation failed");
+    let _ = editor.layout(Dpi::Css96).map_err(|e| format!("{:?}", e))?;
 
     let mut layout_unopt_us = Vec::new();
     let mut layout_opt_us = Vec::new();
     let mut last_analyze = None;
     for iter in 0..7 {
         let t0 = Instant::now();
-        let sg_full = paginate_document(&mut full_doc, &cfg).expect("pgx2-cli operation failed");
+        let sg_full = paginate_document(&mut full_doc, &cfg).map_err(|e| format!("{:?}", e))?;
         layout_unopt_us.push(t0.elapsed().as_micros());
 
         let rep = if iter % 2 == 0 { "수정A" } else { "수정B" };
@@ -394,10 +391,10 @@ pub(crate) fn run_interleaved_benchmarks() {
         editor
             .session
             .replace_text_utf16(Utf16Offset(0), Utf16Offset(3), rep, "keystroke")
-            .expect("pgx2-cli operation failed");
+            .map_err(|e| format!("{:?}", e))?;
         let (sg_inc, analyze) = editor
             .explain_analyze_layout(Dpi::Css96)
-            .expect("pgx2-cli operation failed");
+            .map_err(|e| format!("{:?}", e))?;
         layout_opt_us.push(t1.elapsed().as_micros());
         assert_eq!(sg_full.pages.len(), sg_inc.pages.len());
         last_analyze = Some(analyze);
@@ -555,10 +552,12 @@ pub(crate) fn run_interleaved_benchmarks() {
     if let Some(rep) = last_analyze {
         print!("{}", rep.format_tree(&editor.optimizer.stats));
     }
-    run_wave3_image_and_drawable_benchmarks(&budget);
+    run_wave3_image_and_drawable_benchmarks(&budget)
 }
 
-pub(crate) fn run_wave3_image_and_drawable_benchmarks(budget: &SecurityBudget) {
+pub(crate) fn run_wave3_image_and_drawable_benchmarks(
+    budget: &SecurityBudget,
+) -> Result<(), String> {
     let sample_names = [
         "swifttext_Sample.pages",
         "emoji.pages",
@@ -588,7 +587,7 @@ pub(crate) fn run_wave3_image_and_drawable_benchmarks(budget: &SecurityBudget) {
             let t0 = Instant::now();
             let mut px_dec = 0u64;
             for jb in &real_jpegs {
-                let img = decode_image(jb, budget).expect("pgx2-cli operation failed");
+                let img = decode_image(jb, budget).map_err(|e| format!("{:?}", e))?;
                 px_dec += (img.width as u64) * (img.height as u64);
             }
             full_dec_us.push(t0.elapsed().as_micros());
@@ -596,7 +595,7 @@ pub(crate) fn run_wave3_image_and_drawable_benchmarks(budget: &SecurityBudget) {
             let t1 = Instant::now();
             let mut px_hdr = 0u64;
             for jb in &real_jpegs {
-                let hdr = probe_image_header(jb, budget).expect("pgx2-cli operation failed");
+                let hdr = probe_image_header(jb, budget).map_err(|e| format!("{:?}", e))?;
                 px_hdr += (hdr.width as u64) * (hdr.height as u64);
             }
             header_probe_us.push(t1.elapsed().as_micros());
@@ -630,7 +629,7 @@ pub(crate) fn run_wave3_image_and_drawable_benchmarks(budget: &SecurityBudget) {
             }
         }
     }
-    let sil = RasterImage::new_rgba(512, 512, sil_rgba).expect("pgx2-cli operation failed");
+    let sil = RasterImage::new_rgba(512, 512, sil_rgba).map_err(|e| format!("{:?}", e))?;
     let mut alpha_naive_us = Vec::new();
     let mut alpha_bitgrid_us = Vec::new();
     for _ in 0..7 {
@@ -787,7 +786,7 @@ pub(crate) fn run_wave3_image_and_drawable_benchmarks(budget: &SecurityBudget) {
                     &mut wc,
                     &budget,
                 )
-                .expect("flow");
+                .map_err(|e| format!("{:?}", e))?;
                 naive_lines += r.summaries.get(&tid).map(|s| s.total_lines).unwrap_or(0);
             }
             naive_thread_ns.push(t0.elapsed().as_nanos());
@@ -801,7 +800,7 @@ pub(crate) fn run_wave3_image_and_drawable_benchmarks(budget: &SecurityBudget) {
                 &mut wc,
                 &budget,
             )
-            .expect("flow fast");
+            .map_err(|e| format!("{:?}", e))?;
             let occ = r_fast
                 .summaries
                 .get(&tid)
@@ -831,21 +830,21 @@ pub(crate) fn run_wave3_image_and_drawable_benchmarks(budget: &SecurityBudget) {
                 .heading1(&format!("제{}장 고정점 목차 수렴 검증 섹션", idx + 1))
                 .paragraph_justified("고정점 목차 조판기는 64비트 FNV-1a 페이지 번호 다이제스트가 일치하면 1패스에서 즉시 수렴 종료합니다.");
         }
-        let mut ed = builder.build_editor().expect("toc bench doc");
+        let mut ed = builder.build_editor().map_err(|e| format!("{:?}", e))?;
         ed.insert_table_of_contents("목차", TocScope::WholeDocument, None)
-            .expect("insert toc");
-        let _ = ed.layout(Dpi::Css96).expect("warm toc");
+            .map_err(|e| format!("{:?}", e))?;
+        let _ = ed.layout(Dpi::Css96).map_err(|e| format!("{:?}", e))?;
 
         let mut unmemo_toc_ns = Vec::with_capacity(7);
         let mut digest_toc_ns = Vec::with_capacity(7);
         for _ in 0..7 {
             let t0 = Instant::now();
             let s_full = paginate_document(&mut ed.session.doc, &LayoutConfig::default())
-                .expect("full toc paginate");
+                .map_err(|e| format!("{:?}", e))?;
             unmemo_toc_ns.push(t0.elapsed().as_nanos());
 
             let t1 = Instant::now();
-            let (s_fast, _) = ed.layout(Dpi::Css96).expect("cached toc layout");
+            let (s_fast, _) = ed.layout(Dpi::Css96).map_err(|e| format!("{:?}", e))?;
             digest_toc_ns.push(t1.elapsed().as_nanos());
             assert_eq!(s_full.toc_entries.len(), s_fast.toc_entries.len());
         }
@@ -873,17 +872,18 @@ pub(crate) fn run_wave3_image_and_drawable_benchmarks(budget: &SecurityBudget) {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let doc24 = PagesDocument::new_blank_korean_a4(&body_24p).expect("24p doc");
+        let doc24 =
+            PagesDocument::new_blank_korean_a4(&body_24p).map_err(|e| format!("{:?}", e))?;
         let mut ed24 =
             Editor::from_session(pgx2::EditorSession::new(doc24), LayoutConfig::default());
-        let (scene_a, _) = ed24.layout(Dpi::Css96).expect("layout 24p");
+        let (scene_a, _) = ed24.layout(Dpi::Css96).map_err(|e| format!("{:?}", e))?;
         let prev_svgs: Vec<String> = (0..scene_a.pages.len())
             .map(|i| {
                 scene_a
                     .render_page_svg_dpi(i, Dpi::Css96)
-                    .expect("pgx2-cli operation failed")
+                    .ok_or_else(|| "page svg out of range".to_string())
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         let prev_digests = scene_a.page_digests_fnv64.clone();
         let end_u16 = ed24.session.utf_index().total_utf16();
         ed24.session
@@ -893,8 +893,8 @@ pub(crate) fn run_wave3_image_and_drawable_benchmarks(budget: &SecurityBudget) {
                 "갱신됨",
                 "tail_patch",
             )
-            .expect("tail edit");
-        let (scene_b, _) = ed24.layout(Dpi::Css96).expect("relayout 24p");
+            .map_err(|e| format!("{:?}", e))?;
+        let (scene_b, _) = ed24.layout(Dpi::Css96).map_err(|e| format!("{:?}", e))?;
 
         let mut full_svg_ns = Vec::with_capacity(7);
         let mut reuse_svg_ns = Vec::with_capacity(7);
@@ -904,9 +904,9 @@ pub(crate) fn run_wave3_image_and_drawable_benchmarks(budget: &SecurityBudget) {
                 .map(|i| {
                     scene_b
                         .render_page_svg_dpi(i, Dpi::Css96)
-                        .expect("pgx2-cli operation failed")
+                        .ok_or_else(|| "page svg out of range".to_string())
                 })
-                .collect();
+                .collect::<Result<Vec<_>, _>>()?;
             full_svg_ns.push(t0.elapsed().as_nanos());
 
             let t1 = Instant::now();
@@ -936,13 +936,14 @@ pub(crate) fn run_wave3_image_and_drawable_benchmarks(budget: &SecurityBudget) {
             (fs_m as f64) / (rs_m.max(1) as f64)
         );
     }
+    Ok(())
 }
 
-pub(crate) fn run_wave5_table_calc_benchmarks() {
+pub(crate) fn run_wave5_table_calc_benchmarks() -> Result<(), String> {
     {
         let budget = SecurityBudget::batch_corpus();
-        let mut sheet = TableSheetModel::new("원장 4096", 4096, 12, &budget)
-            .expect("pgx2-cli operation failed");
+        let mut sheet =
+            TableSheetModel::new("원장 4096", 4096, 12, &budget).map_err(|e| format!("{:?}", e))?;
         sheet.configure_headers_footers(1, 1, 1, true, true);
         for c in 0..12u32 {
             sheet.set_cell_value(CellCoord::new(0, c), CalcValue::Text(format!("COL_{}", c)));
@@ -1063,7 +1064,7 @@ pub(crate) fn run_wave5_table_calc_benchmarks() {
         let mut wb = pgx2::pgx2_calc::CalcWorkbook::new(budget);
         let s0 = wb
             .add_sheet("원장", 1030, 8)
-            .expect("pgx2-cli operation failed");
+            .map_err(|e| format!("{:?}", e))?;
         for r in 0..1024u32 {
             let row1 = r + 1;
             for c in 0..4u32 {
@@ -1078,13 +1079,13 @@ pub(crate) fn run_wave5_table_calc_benchmarks() {
                 row1, row1, row1, row1
             );
             wb.set_formula(s0, CellCoord::new(r, 4), &f)
-                .expect("pgx2-cli operation failed");
+                .map_err(|e| format!("{:?}", e))?;
         }
         wb.set_formula(s0, CellCoord::new(1024, 4), "=E6 + E7")
-            .expect("pgx2-cli operation failed");
+            .map_err(|e| format!("{:?}", e))?;
         wb.set_formula(s0, CellCoord::new(1025, 4), "=ROUND(E1025 * 1.05, 2)")
-            .expect("pgx2-cli operation failed");
-        let init_stats = wb.recalc_all().expect("pgx2-cli operation failed");
+            .map_err(|e| format!("{:?}", e))?;
+        let init_stats = wb.recalc_all().map_err(|e| format!("{:?}", e))?;
         assert_eq!(init_stats.evaluated_cells, 1026);
 
         let mut full_recalc_ns = Vec::with_capacity(7);
@@ -1094,25 +1095,25 @@ pub(crate) fn run_wave5_table_calc_benchmarks() {
             if (run & 1) == 0 {
                 wb.set_value(s0, CellCoord::new(5, 0), CalcValue::Number(v));
                 let t0 = Instant::now();
-                let st_full = wb.recalc_all().expect("pgx2-cli operation failed");
+                let st_full = wb.recalc_all().map_err(|e| format!("{:?}", e))?;
                 full_recalc_ns.push(t0.elapsed().as_nanos());
                 assert_eq!(st_full.evaluated_cells, 1026);
 
                 wb.set_value(s0, CellCoord::new(5, 0), CalcValue::Number(v + 1.0));
                 let t1 = Instant::now();
-                let st_dirty = wb.recalc_dirty().expect("pgx2-cli operation failed");
+                let st_dirty = wb.recalc_dirty().map_err(|e| format!("{:?}", e))?;
                 dirty_dag_ns.push(t1.elapsed().as_nanos());
                 assert_eq!(st_dirty.evaluated_cells, 3);
             } else {
                 wb.set_value(s0, CellCoord::new(5, 0), CalcValue::Number(v + 1.0));
                 let t1 = Instant::now();
-                let st_dirty = wb.recalc_dirty().expect("pgx2-cli operation failed");
+                let st_dirty = wb.recalc_dirty().map_err(|e| format!("{:?}", e))?;
                 dirty_dag_ns.push(t1.elapsed().as_nanos());
                 assert_eq!(st_dirty.evaluated_cells, 3);
 
                 wb.set_value(s0, CellCoord::new(5, 0), CalcValue::Number(v));
                 let t0 = Instant::now();
-                let st_full = wb.recalc_all().expect("pgx2-cli operation failed");
+                let st_full = wb.recalc_all().map_err(|e| format!("{:?}", e))?;
                 full_recalc_ns.push(t0.elapsed().as_nanos());
                 assert_eq!(st_full.evaluated_cells, 1026);
             }
@@ -1134,7 +1135,7 @@ pub(crate) fn run_wave5_table_calc_benchmarks() {
     {
         let budget = SecurityBudget::batch_corpus();
         let mut sheet = TableSheetModel::new("대형 다중페이지 표", 512, 6, &budget)
-            .expect("pgx2-cli operation failed");
+            .map_err(|e| format!("{:?}", e))?;
         sheet.configure_headers_footers(2, 1, 1, true, true);
         let mut merge_list = Vec::new();
         for m in 0..48u32 {
@@ -1143,7 +1144,7 @@ pub(crate) fn run_wave5_table_calc_benchmarks() {
                 let reg = MergeRegion::new(r, 1, 3, 2);
                 sheet
                     .add_merge_region(reg)
-                    .expect("pgx2-cli operation failed");
+                    .map_err(|e| format!("{:?}", e))?;
                 merge_list.push(reg);
             }
         }
@@ -1253,4 +1254,5 @@ pub(crate) fn run_wave5_table_calc_benchmarks() {
             (nv_m as f64) / (bs_m.max(1) as f64)
         );
     }
+    Ok(())
 }

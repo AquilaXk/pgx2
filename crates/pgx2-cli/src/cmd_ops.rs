@@ -3,12 +3,13 @@
 //! CLI subcommand implementations for inspect, render, export, migrate, diff, and query.
 
 use crate::cleanroom::{collect_files, resolve_korean_fonts};
+use pgx2::pgx2_container::read_zip_entries;
 use pgx2::prelude::*;
 use pgx2::{
     decode_image, render_standalone_drawable_svg, sha256_digest, NameTable, PointQ26, Q26Pt,
     SfntDirectory, TtcDirectory, WaveStatus,
 };
-use pgx2_container::read_zip_entries;
+use pgx2::{pgx2_font, pgx2_layout};
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
@@ -830,7 +831,7 @@ pub(crate) fn run_render_sample(
     Ok(())
 }
 
-fn build_showcase_badge_png() -> Vec<u8> {
+fn build_showcase_badge_png() -> Result<Vec<u8>, String> {
     let mut rgba = vec![0u8; 72 * 72 * 4];
     for y in 0..72u32 {
         let dy = (y as i32) - 36;
@@ -845,9 +846,9 @@ fn build_showcase_badge_png() -> Vec<u8> {
         }
     }
     RasterImage::new_rgba(72, 72, rgba)
-        .expect("pgx2-cli operation failed")
+        .map_err(|e| e.to_string())?
         .to_png_bytes()
-        .expect("pgx2-cli operation failed")
+        .map_err(|e| e.to_string())
 }
 
 pub(crate) fn run_render_showcase(
@@ -857,7 +858,7 @@ pub(crate) fn run_render_showcase(
     out_p2_svg: &Path,
 ) -> Result<(), String> {
     let (reg_ttc, bld_ttc) = resolve_korean_fonts();
-    let badge_png = build_showcase_badge_png();
+    let badge_png = build_showcase_badge_png()?;
     let diamond_style = DrawableGraphicStyle::pages_accent_blue_gradient();
 
     let editor = DocumentBuilder::a4_korean()

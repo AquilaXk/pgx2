@@ -17,9 +17,32 @@
 mod builder;
 mod builder_build;
 mod editor;
+/// Submodule `query_exec`.
+pub mod query_exec;
 pub use builder::{ChartBuilder, FloatingBoxBuilder, Span, TableBuilder};
 pub use builder_build::DocumentBuilder;
 pub use editor::{BatchTx, Editor};
+pub use query_exec::{
+    execute_bnc_column_projection_f64, execute_incremental_page_raster,
+    execute_incremental_workbook_recalc, execute_memoized_chart_layout,
+    execute_memoized_equation_typeset, execute_pdf_export_with_dedup, open_encrypted_selective,
+    ExecutionMemoCache,
+};
+
+pub use pgx2_container;
+pub use pgx2_contracts;
+pub use pgx2_crypto;
+pub use pgx2_drawable;
+pub use pgx2_edit;
+pub use pgx2_font;
+pub use pgx2_image;
+pub use pgx2_layout;
+pub use pgx2_legacy09;
+pub use pgx2_model;
+pub use pgx2_query;
+pub use pgx2_shaping;
+pub use pgx2_snappy;
+pub use pgx2_wire;
 
 pub use pgx2_calc;
 pub use pgx2_calc::{CalcValue, CellCoord, RecalcStats};
@@ -63,10 +86,12 @@ pub use pgx2_table::{
     TableSheetModel,
 };
 
+/// Submodule `diagnostics`.
 pub mod diagnostics;
+/// Submodule `interop_dx`.
 pub mod interop_dx;
 
-pub use diagnostics::{DiagnosticStage, Pgx2Diagnostic};
+pub use diagnostics::{DiagnosticStage, EncryptedQueryError, Pgx2Diagnostic};
 /// Ergonomic alias for structured actionable `pgx2` diagnostics with stage, code, and hint context.
 pub type PgxError = Pgx2Diagnostic;
 /// Ergonomic fluent builder alias for authoring Apple Pages documents.
@@ -95,21 +120,25 @@ impl Default for RenderOptions {
 }
 
 impl RenderOptions {
+    /// Executes `with_dpi` on `RenderOptions`.
     pub fn with_dpi(mut self, dpi: u16) -> Self {
         self.dpi = dpi.max(36);
         self
     }
 
+    /// Executes `with_font_dir` on `RenderOptions`.
     pub fn with_font_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.font_dir = Some(dir.into());
         self
     }
 
+    /// Executes `with_procedural_fallback` on `RenderOptions`.
     pub fn with_procedural_fallback(mut self, enabled: bool) -> Self {
         self.force_procedural_glyphs = enabled;
         self
     }
 
+    /// Converts `RenderOptions` using `to_raster_config`.
     pub fn to_raster_config(&self) -> RasterConfig {
         RasterConfig {
             dpi: self.dpi as u32,
@@ -225,10 +254,10 @@ pub use pgx2_model::{
 };
 pub use pgx2_query::{
     BlockMaxWandCorpusIndex, BlockZoneMap, Bloom256, CatalogStats, CorpusDocEntry,
-    CorpusScanStrategy, CorpusSearchHit, CostBasedQueryPlanner, CostModel, EncryptedQueryError,
-    ExplainAnalyzeReport, FloatingShapeZoneMap, LogicalPlan, OptimizationGoal, PageDirtyMask256,
-    PhysicalPlan, PhysicalScanStrategy, PlannedQueryStats, QueryOptimizer, QueryPlan,
-    QueryPredicate, StrategyCostEstimate, WandExecutionMetrics,
+    CorpusScanStrategy, CorpusSearchHit, CostBasedQueryPlanner, CostModel, ExplainAnalyzeReport,
+    FloatingShapeZoneMap, LogicalPlan, OptimizationGoal, PageDirtyMask256, PhysicalPlan,
+    PhysicalScanStrategy, PlannedQueryStats, QueryOptimizer, QueryPlan, QueryPredicate,
+    StrategyCostEstimate, WandExecutionMetrics,
 };
 pub use pgx2_shaping::{
     analyze_line_break_opportunities, bidi_mirror_char, compose_hangul_nfd_preserving_utf16,
@@ -253,6 +282,7 @@ use pgx2_model::{
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Submodule `prelude`.
 pub mod prelude {
     pub use crate::{
         AlphaMaskBitGrid, ArrowheadKind, BezierPath, CalcValue, CanvasPageSpec, CellAlign,
@@ -285,6 +315,7 @@ pub mod prelude {
     };
 }
 
+/// Represents `TableInspectionItem` (table inspection item) in `pgx2`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableInspectionItem {
     pub name: String,
@@ -303,6 +334,7 @@ pub struct TableInspectionItem {
     pub page_slice_count: usize,
 }
 
+/// Represents `TableInspectionReport` (table inspection report) in `pgx2`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableInspectionReport {
     pub table_count: usize,
@@ -313,6 +345,7 @@ pub struct TableInspectionReport {
 }
 
 impl TableInspectionReport {
+    /// Executes `format_summary` on `TableInspectionReport`.
     pub fn format_summary(&self) -> String {
         format!(
             "tables={} builtin_fns={} evaluated_cells={} cycle_cells={}",
@@ -324,6 +357,7 @@ impl TableInspectionReport {
     }
 }
 
+/// Represents `LayoutInspectionReport` (layout inspection report) in `pgx2`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayoutInspectionReport {
     pub document_mode: DocumentMode,
@@ -344,6 +378,7 @@ pub struct LayoutInspectionReport {
 }
 
 impl LayoutInspectionReport {
+    /// Executes `format_summary` on `LayoutInspectionReport`.
     pub fn format_summary(&self) -> String {
         format!(
             "mode={:?} pages={} sections={} facing={} spreads={} threads={} frames={} overflow_threads={} tocs={} toc_entries={} toc_passes={} toc_converged={} footnotes={} placement={:?}",
@@ -655,6 +690,170 @@ mod tests {
         let inspection = Editor::inspect_pdf_bytes(&pdf_bytes).unwrap();
         assert_eq!(inspection.page_count, 1);
         assert!(inspection.extracted_unicode_text.contains("서브픽셀"));
+    }
+
+    #[test]
+    fn chart_lttb_and_equation_tex_box_memo_plans_prune_redundant_solves() {
+        let doc =
+            crate::PagesDocument::new_blank_korean_a4("차트 및 수식 메모이제이션 테스트").unwrap();
+        let dirty = crate::pgx2_wire::DirtyBitSet::with_capacity_bits(8);
+        let budget = SecurityBudget::strict_default();
+        let mut opt = crate::QueryOptimizer::new();
+        let mut memo = crate::ExecutionMemoCache::new();
+
+        let mut spec = ChartSpec::new("시계열 센서", ChartKind::Line, 420.0, 260.0);
+        spec.max_lttb_points_per_series = 64;
+        spec.series.push(ChartSeries::new(
+            "진폭",
+            (0..500).map(|i| ((i as f64) * 0.05).sin() * 20.0).collect(),
+        ));
+
+        let (solved1, cplan1) =
+            crate::execute_memoized_chart_layout(&mut opt, &mut memo, &doc, &dirty, &spec, &budget)
+                .unwrap();
+        assert!(matches!(
+            cplan1.scan_strategy,
+            crate::PhysicalScanStrategy::ChartLttbMemoPlan {
+                raw_data_points: 500,
+                digest_cache_hit: false,
+                ..
+            }
+        ));
+        let (solved2, cplan2) =
+            crate::execute_memoized_chart_layout(&mut opt, &mut memo, &doc, &dirty, &spec, &budget)
+                .unwrap();
+        assert_eq!(solved1.bars.len(), solved2.bars.len());
+        assert!(matches!(
+            cplan2.scan_strategy,
+            crate::PhysicalScanStrategy::ChartLttbMemoPlan {
+                digest_cache_hit: true,
+                ..
+            }
+        ));
+        assert!(cplan2.total_estimated_cost < 0.05);
+
+        let latex = r"\int_{0}^{\infty} e^{-x^2} \, dx = \frac{\sqrt{\pi}}{2}";
+        let (eq1, eplan1) = crate::execute_memoized_equation_typeset(
+            &mut opt,
+            &mut memo,
+            &doc,
+            &dirty,
+            latex,
+            14.0,
+            true,
+            0x0F17_2AFF,
+            &budget,
+        )
+        .unwrap();
+        assert!(matches!(
+            eplan1.scan_strategy,
+            crate::PhysicalScanStrategy::EquationTexBoxMemoPlan {
+                digest_cache_hit: false,
+                ..
+            }
+        ));
+        let (eq2, eplan2) = crate::execute_memoized_equation_typeset(
+            &mut opt,
+            &mut memo,
+            &doc,
+            &dirty,
+            latex,
+            14.0,
+            true,
+            0x0F17_2AFF,
+            &budget,
+        )
+        .unwrap();
+        assert_eq!(eq1.digest, eq2.digest);
+        assert!(matches!(
+            eplan2.scan_strategy,
+            crate::PhysicalScanStrategy::EquationTexBoxMemoPlan {
+                digest_cache_hit: true,
+                ..
+            }
+        ));
+        assert!(eplan2.total_estimated_cost < 0.02);
+    }
+
+    #[test]
+    fn raster_tile_dirty_and_pdf_dedup_plans_prune_unchanged_tiles() {
+        let text = (0..12)
+            .map(|i| {
+                format!(
+                    "{}번 문단: 쿼리 옵티마이저 64x64 타일 비트마스크 증분 래스터라이저 검증.",
+                    i + 1
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut doc = crate::PagesDocument::new_blank_korean_a4(&text).unwrap();
+        let dirty = crate::pgx2_wire::DirtyBitSet::with_capacity_bits(16);
+        let mut opt = crate::QueryOptimizer::new();
+        let mut memo = crate::ExecutionMemoCache::new();
+        opt.refresh_catalog(&doc, &dirty);
+        let budget = SecurityBudget::strict_default();
+
+        let scene1 =
+            crate::pgx2_layout::paginate_document(&mut doc, &crate::LayoutConfig::default())
+                .unwrap();
+        let rcfg = crate::RasterConfig {
+            dpi: 96,
+            force_procedural_glyphs: true,
+            ..crate::RasterConfig::default()
+        };
+        let (img1, rstats1, rplan1) = crate::execute_incremental_page_raster(
+            &mut opt,
+            &mut memo,
+            &doc,
+            &dirty,
+            &scene1.pages[0],
+            &rcfg,
+            &budget,
+        )
+        .unwrap();
+        assert_eq!(rstats1.dirty_tiles_rendered, rstats1.total_tiles);
+        assert!(matches!(
+            rplan1.scan_strategy,
+            crate::PhysicalScanStrategy::RasterTileDirtyScanPlan {
+                clean_tiles_pruned: 0,
+                ..
+            }
+        ));
+
+        let mut snap = doc.read_body_snapshot().unwrap();
+        snap.text = snap.text.replacen("1번 문단", "1번 수정", 1);
+        doc.write_body_snapshot(&snap).unwrap();
+        let scene2 =
+            crate::pgx2_layout::paginate_document(&mut doc, &crate::LayoutConfig::default())
+                .unwrap();
+        let (img2, rstats2, rplan2) = crate::execute_incremental_page_raster(
+            &mut opt,
+            &mut memo,
+            &doc,
+            &dirty,
+            &scene2.pages[0],
+            &rcfg,
+            &budget,
+        )
+        .unwrap();
+        assert_ne!(img1.rgba, img2.rgba);
+        assert!(rstats2.dirty_tiles_rendered < rstats2.total_tiles / 2);
+        assert!(rplan2.total_estimated_cost < rplan1.total_estimated_cost * 0.5);
+
+        let pcfg = crate::PdfExportConfig::default();
+        let (pdf_bytes, pstats, pplan) = crate::execute_pdf_export_with_dedup(
+            &mut opt,
+            &doc,
+            &dirty,
+            &scene2,
+            &[],
+            &pcfg,
+            &budget,
+        )
+        .unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-1.7\n"));
+        assert_eq!(pstats.page_count, scene2.pages.len());
+        assert!(pplan.explain(&opt.stats).contains("PdfStreamDedupPlan"));
     }
 }
 

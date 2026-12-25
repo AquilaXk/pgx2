@@ -2,6 +2,7 @@
 
 use crate::header::{ExifOrientation, PhysicalDpi};
 
+/// Represents `ExifMetadata` (exif metadata) in `exif`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExifMetadata {
     pub orientation: ExifOrientation,
@@ -15,6 +16,7 @@ pub struct ExifMetadata {
     pub has_gps_ifd: bool,
 }
 
+/// Computes or performs `parse_exif_tiff_block` in `exif`.
 pub fn parse_exif_tiff_block(tiff: &[u8]) -> Option<ExifMetadata> {
     if tiff.len() < 8 {
         return None;
@@ -170,6 +172,7 @@ pub fn parse_exif_tiff_block(tiff: &[u8]) -> Option<ExifMetadata> {
     Some(meta)
 }
 
+/// Computes or performs `build_minimal_exif_tiff_orientation` in `exif`.
 pub fn build_minimal_exif_tiff_orientation(
     orientation: ExifOrientation,
     dpi: PhysicalDpi,
@@ -216,6 +219,7 @@ pub fn build_minimal_exif_tiff_orientation(
     out
 }
 
+/// Computes or performs `apply_exif_orientation_rgba` in `exif`.
 pub fn apply_exif_orientation_rgba(
     width: u32,
     height: u32,

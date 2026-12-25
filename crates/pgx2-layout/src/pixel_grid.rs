@@ -2,6 +2,7 @@
 
 use crate::FpPt;
 
+/// Enumerates `Dpi` variants for `pixel_grid`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dpi {
     Points72,
@@ -12,6 +13,7 @@ pub enum Dpi {
 }
 
 impl Dpi {
+    /// Executes `ppi` on `Dpi`.
     #[inline]
     pub fn ppi(self) -> i32 {
         match self {
@@ -23,6 +25,7 @@ impl Dpi {
         }
     }
 
+    /// Executes `pt_to_px_round` on `Dpi`.
     #[inline]
     pub fn pt_to_px_round(self, pt: FpPt) -> i32 {
         let num = (pt.0 as i64) * (self.ppi() as i64);
@@ -34,17 +37,20 @@ impl Dpi {
         }
     }
 
+    /// Executes `pt_to_px_f32` on `Dpi`.
     #[inline]
     pub fn pt_to_px_f32(self, pt: FpPt) -> f32 {
         ((pt.0 as f32) * (self.ppi() as f32)) / (72.0 * (FpPt::SCALE as f32))
     }
 
+    /// Executes `hairline_center_px` on `Dpi`.
     #[inline]
     pub fn hairline_center_px(self, pt: FpPt) -> f32 {
         (self.pt_to_px_round(pt) as f32) + 0.5
     }
 }
 
+/// Computes or performs `distribute_justify_glue_q26` in `pixel_grid`.
 pub fn distribute_justify_glue_q26(total_slack_q26: i32, gap_count: usize) -> Vec<i32> {
     if gap_count == 0 || total_slack_q26 <= 0 {
         return vec![0; gap_count];

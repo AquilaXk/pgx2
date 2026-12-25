@@ -10,13 +10,6 @@ repository.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pgx2-contracts.workspace = true
-pgx2-container.workspace = true
-pgx2-crypto.workspace = true
-pgx2-font.workspace = true
-pgx2-layout.workspace = true
-pgx2-query.workspace = true
-pgx2-raster.workspace = true
 pgx2.workspace = true
 
 [lints]

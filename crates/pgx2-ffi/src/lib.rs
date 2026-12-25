@@ -20,21 +20,25 @@ pub const DEFAULT_MAX_LIVE_HANDLES: usize = 16_384;
 pub struct FfiHandle(pub u64);
 
 impl FfiHandle {
+    /// Executes `pack` on `FfiHandle`.
     #[inline]
     pub const fn pack(slot_index: u32, generation: u32) -> Self {
         Self(((generation as u64) << 32) | (slot_index as u64))
     }
 
+    /// Executes `slot_index` on `FfiHandle`.
     #[inline]
     pub const fn slot_index(self) -> u32 {
         (self.0 & 0xFFFF_FFFF) as u32
     }
 
+    /// Executes `generation` on `FfiHandle`.
     #[inline]
     pub const fn generation(self) -> u32 {
         (self.0 >> 32) as u32
     }
 
+    /// Returns whether `FfiHandle` satisfies `is_null`.
     #[inline]
     pub const fn is_null(self) -> bool {
         self.0 == PGX2_NULL_HANDLE || self.generation() == 0
@@ -57,6 +61,7 @@ pub enum Pgx2StatusCode {
 }
 
 impl Pgx2StatusCode {
+    /// Constructs `Pgx2StatusCode` via `from_diagnostic`.
     pub fn from_diagnostic(diag: &Pgx2Diagnostic) -> Self {
         if diag.code == "PGX2-B099" {
             Self::Cancelled
@@ -182,6 +187,7 @@ impl Default for FfiHandleArena {
 }
 
 impl FfiHandleArena {
+    /// Creates a new `FfiHandleArena` instance.
     pub fn new(max_live_handles: usize) -> Self {
         Self {
             inner: RwLock::new(ArenaInner {
@@ -194,14 +200,17 @@ impl FfiHandleArena {
         }
     }
 
+    /// Executes `abi_version_hex` on `FfiHandleArena`.
     pub const fn abi_version_hex(&self) -> u32 {
         PGX2_ABI_VERSION_HEX
     }
 
+    /// Executes `live_handle_count` on `FfiHandleArena`.
     pub fn live_handle_count(&self) -> usize {
         self.inner.read().map(|g| g.live_count).unwrap_or(0)
     }
 
+    /// Executes `contains_valid_handle` on `FfiHandleArena`.
     pub fn contains_valid_handle(&self, h: FfiHandle) -> bool {
         self.inner
             .read()
@@ -209,6 +218,7 @@ impl FfiHandleArena {
             .unwrap_or(false)
     }
 
+    /// Executes `last_diagnostic_json` on `FfiHandleArena`.
     pub fn last_diagnostic_json(&self) -> String {
         let Ok(guard) = self.inner.read() else {
             return "{\"code\":\"PGX2-LOCK\",\"message\":\"poisoned arena lock\"}".to_string();
@@ -224,6 +234,7 @@ impl FfiHandleArena {
         }
     }
 
+    /// Executes `open_document_bytes` on `FfiHandleArena`.
     pub fn open_document_bytes(
         &self,
         bytes: &[u8],
@@ -247,6 +258,7 @@ impl FfiHandleArena {
         g.alloc(FfiResource::Document(Box::new(editor)))
     }
 
+    /// Executes `open_encrypted_document_bytes` on `FfiHandleArena`.
     pub fn open_encrypted_document_bytes(
         &self,
         bytes: &[u8],
@@ -269,6 +281,7 @@ impl FfiHandleArena {
         g.alloc(FfiResource::Document(Box::new(editor)))
     }
 
+    /// Executes `create_corpus_index` on `FfiHandleArena`.
     pub fn create_corpus_index(&self) -> Result<FfiHandle, Pgx2StatusCode> {
         let mut g = self
             .inner
@@ -277,6 +290,7 @@ impl FfiHandleArena {
         g.alloc(FfiResource::CorpusIndex(BlockMaxWandCorpusIndex::new()))
     }
 
+    /// Executes `index_document_into_corpus` on `FfiHandleArena`.
     pub fn index_document_into_corpus(
         &self,
         corpus_h: FfiHandle,
@@ -301,6 +315,7 @@ impl FfiHandleArena {
         }
     }
 
+    /// Executes `replace_text_utf16` on `FfiHandleArena`.
     pub fn replace_text_utf16(
         &self,
         doc_h: FfiHandle,
@@ -327,6 +342,7 @@ impl FfiHandleArena {
         }
     }
 
+    /// Executes `undo` on `FfiHandleArena`.
     pub fn undo(&self, doc_h: FfiHandle) -> Pgx2StatusCode {
         let Ok(mut g) = self.inner.write() else {
             return Pgx2StatusCode::DiagnosticError;
@@ -342,6 +358,7 @@ impl FfiHandleArena {
         }
     }
 
+    /// Executes `redo` on `FfiHandleArena`.
     pub fn redo(&self, doc_h: FfiHandle) -> Pgx2StatusCode {
         let Ok(mut g) = self.inner.write() else {
             return Pgx2StatusCode::DiagnosticError;
@@ -357,6 +374,7 @@ impl FfiHandleArena {
         }
     }
 
+    /// Executes `snapshot_text_buffer` on `FfiHandleArena`.
     pub fn snapshot_text_buffer(&self, doc_h: FfiHandle) -> Result<FfiHandle, Pgx2StatusCode> {
         let mut g = self
             .inner
@@ -369,6 +387,7 @@ impl FfiHandleArena {
         g.alloc(FfiResource::ByteBuffer(bytes))
     }
 
+    /// Executes `save_pages_buffer` on `FfiHandleArena`.
     pub fn save_pages_buffer(&self, doc_h: FfiHandle) -> Result<FfiHandle, Pgx2StatusCode> {
         let mut g = self
             .inner
@@ -384,6 +403,7 @@ impl FfiHandleArena {
         }
     }
 
+    /// Executes `export_pdf_buffer` on `FfiHandleArena`.
     pub fn export_pdf_buffer(
         &self,
         doc_h: FfiHandle,
@@ -403,6 +423,7 @@ impl FfiHandleArena {
         }
     }
 
+    /// Executes `export_docx_buffer` on `FfiHandleArena`.
     pub fn export_docx_buffer(
         &self,
         doc_h: FfiHandle,
@@ -422,6 +443,7 @@ impl FfiHandleArena {
         }
     }
 
+    /// Executes `export_html5_buffer` on `FfiHandleArena`.
     pub fn export_html5_buffer(
         &self,
         doc_h: FfiHandle,
@@ -441,6 +463,7 @@ impl FfiHandleArena {
         }
     }
 
+    /// Executes `export_epub3_buffer` on `FfiHandleArena`.
     pub fn export_epub3_buffer(
         &self,
         doc_h: FfiHandle,
@@ -460,6 +483,7 @@ impl FfiHandleArena {
         }
     }
 
+    /// Executes `render_page_png_buffer` on `FfiHandleArena`.
     pub fn render_page_png_buffer(
         &self,
         doc_h: FfiHandle,
@@ -480,6 +504,7 @@ impl FfiHandleArena {
         }
     }
 
+    /// Executes `read_byte_buffer` on `FfiHandleArena`.
     pub fn read_byte_buffer(&self, buf_h: FfiHandle) -> Result<Vec<u8>, Pgx2StatusCode> {
         let g = self
             .inner
@@ -491,6 +516,7 @@ impl FfiHandleArena {
         }
     }
 
+    /// Executes `release_handle` on `FfiHandleArena`.
     pub fn release_handle(&self, h: FfiHandle) -> Pgx2StatusCode {
         let Ok(mut g) = self.inner.write() else {
             return Pgx2StatusCode::DiagnosticError;

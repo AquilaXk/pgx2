@@ -3,12 +3,13 @@
 //! Wave 6-10 chart, equation, raster, PDF, interop, WAND, and WASM benchmarks.
 
 use crate::bench_waves::median_u128;
+use pgx2::pgx2_layout::{paginate_document, LayoutConfig};
 use pgx2::prelude::*;
 use pgx2::PagesDocument;
-use pgx2_layout::{paginate_document, LayoutConfig};
+use pgx2::{pgx2_contracts, pgx2_drawable, pgx2_query, pgx2_raster};
 use std::time::Instant;
 
-pub(crate) fn run_wave6_chart_equation_benchmarks() {
+pub(crate) fn run_wave6_chart_equation_benchmarks() -> Result<(), String> {
     {
         let mut anchors = Vec::with_capacity(512);
         for i in 0..512usize {
@@ -202,9 +203,10 @@ pub(crate) fn run_wave6_chart_equation_benchmarks() {
             (nv_m as f64) / (lt_m.max(1) as f64)
         );
     }
+    Ok(())
 }
 
-pub(crate) fn run_wave7_raster_pdf_benchmarks() {
+pub(crate) fn run_wave7_raster_pdf_benchmarks() -> Result<(), String> {
     let budget = pgx2_contracts::SecurityBudget::strict_default();
     {
         let clip = pgx2_raster::IntRectPx::new(0, 0, 512, 512);
@@ -216,10 +218,10 @@ pub(crate) fn run_wave7_raster_pdf_benchmarks() {
         .build_bezier_path(pgx2_drawable::RectF32::from_xywh(68.1, 64.5, 374.0, 378.0));
         let mut segs = pgx2_raster::RasterPath2D::from_bezier_path_px(&star, 1.0, 0.0, 0.0)
             .flatten_segments_px(0.2, true, &budget)
-            .expect("flatten star");
+            .map_err(|e| format!("{:?}", e))?;
         let donut_segs = pgx2_raster::RasterPath2D::from_bezier_path_px(&donut, 1.0, 0.0, 0.0)
             .flatten_segments_px(0.2, true, &budget)
-            .expect("flatten donut");
+            .map_err(|e| format!("{:?}", e))?;
         segs.extend(donut_segs);
 
         let mut naive_ns = Vec::with_capacity(7);
@@ -240,7 +242,7 @@ pub(crate) fn run_wave7_raster_pdf_benchmarks() {
                     pgx2_drawable::FillRule::EvenOdd,
                     clip,
                 )
-                .expect("popcnt aa");
+                .map_err(|e| format!("{:?}", e))?;
                 popcnt_ns.push(t1.elapsed().as_nanos());
                 assert!(
                     fast.non_zero_pixel_count() > 20_000 && slow.non_zero_pixel_count() > 20_000
@@ -252,7 +254,7 @@ pub(crate) fn run_wave7_raster_pdf_benchmarks() {
                     pgx2_drawable::FillRule::EvenOdd,
                     clip,
                 )
-                .expect("popcnt aa");
+                .map_err(|e| format!("{:?}", e))?;
                 popcnt_ns.push(t1.elapsed().as_nanos());
 
                 let t0 = Instant::now();
@@ -285,12 +287,17 @@ pub(crate) fn run_wave7_raster_pdf_benchmarks() {
             .map(|i| format!("{}번 문단: 한글과 English 12345 서브픽셀 64x64 타일 더티 비트마스크 증분 렌더링 벤치마크.", i + 1))
             .collect::<Vec<_>>()
             .join("\n");
-        let mut doc_a = PagesDocument::new_blank_korean_a4(&text_a).expect("doc_a");
-        let scene_a = paginate_document(&mut doc_a, &LayoutConfig::default()).expect("scene_a");
-        let mut snap_b = doc_a.read_body_snapshot().expect("snap");
+        let mut doc_a =
+            PagesDocument::new_blank_korean_a4(&text_a).map_err(|e| format!("{:?}", e))?;
+        let scene_a = paginate_document(&mut doc_a, &LayoutConfig::default())
+            .map_err(|e| format!("{:?}", e))?;
+        let mut snap_b = doc_a.read_body_snapshot().map_err(|e| format!("{:?}", e))?;
         snap_b.text = snap_b.text.replacen("1번 문단", "1번 수정", 1);
-        doc_a.write_body_snapshot(&snap_b).expect("write snap");
-        let scene_b = paginate_document(&mut doc_a, &LayoutConfig::default()).expect("scene_b");
+        doc_a
+            .write_body_snapshot(&snap_b)
+            .map_err(|e| format!("{:?}", e))?;
+        let scene_b = paginate_document(&mut doc_a, &LayoutConfig::default())
+            .map_err(|e| format!("{:?}", e))?;
 
         let cfg = pgx2_raster::RasterConfig {
             dpi: 96,
@@ -299,13 +306,13 @@ pub(crate) fn run_wave7_raster_pdf_benchmarks() {
         };
         let (mut fb, _) =
             pgx2_raster::IncrementalPageFramebuffer::new_for_page(&scene_a.pages[0], &cfg, &budget)
-                .expect("base_fb");
+                .map_err(|e| format!("{:?}", e))?;
 
         let mut full_ns = Vec::with_capacity(7);
         let mut tile_ns = Vec::with_capacity(7);
         for run in 0..7usize {
             fb.update_page_incremental(&scene_a.pages[0], &cfg, &budget)
-                .expect("reset fb");
+                .map_err(|e| format!("{:?}", e))?;
             if run % 2 == 0 {
                 let t0 = Instant::now();
                 let (full_img, _) = pgx2_raster::render_page_scene_rgba(
@@ -313,13 +320,13 @@ pub(crate) fn run_wave7_raster_pdf_benchmarks() {
                     &cfg,
                     &budget,
                 )
-                .expect("full render");
+                .map_err(|e| format!("{:?}", e))?;
                 full_ns.push(t0.elapsed().as_nanos());
 
                 let t1 = Instant::now();
                 let st = fb
                     .update_page_incremental(std::hint::black_box(&scene_b.pages[0]), &cfg, &budget)
-                    .expect("tile update");
+                    .map_err(|e| format!("{:?}", e))?;
                 tile_ns.push(t1.elapsed().as_nanos());
                 assert!(
                     st.dirty_tiles_rendered > 0 && st.dirty_tiles_rendered < st.total_tiles / 2
@@ -329,7 +336,7 @@ pub(crate) fn run_wave7_raster_pdf_benchmarks() {
                 let t1 = Instant::now();
                 let st = fb
                     .update_page_incremental(std::hint::black_box(&scene_b.pages[0]), &cfg, &budget)
-                    .expect("tile update");
+                    .map_err(|e| format!("{:?}", e))?;
                 tile_ns.push(t1.elapsed().as_nanos());
 
                 let t0 = Instant::now();
@@ -338,7 +345,7 @@ pub(crate) fn run_wave7_raster_pdf_benchmarks() {
                     &cfg,
                     &budget,
                 )
-                .expect("full render");
+                .map_err(|e| format!("{:?}", e))?;
                 full_ns.push(t0.elapsed().as_nanos());
                 assert!(
                     st.dirty_tiles_rendered > 0 && st.dirty_tiles_rendered < st.total_tiles / 2
@@ -359,9 +366,10 @@ pub(crate) fn run_wave7_raster_pdf_benchmarks() {
             (fl_m as f64) / (tl_m.max(1) as f64)
         );
     }
+    Ok(())
 }
 
-pub(crate) fn run_wave8_interop_wand_benchmarks() {
+pub(crate) fn run_wave8_interop_wand_benchmarks() -> Result<(), String> {
     let budget = SecurityBudget::strict_default();
     let mut index = pgx2::BlockMaxWandCorpusIndex::new();
     let mut raw_docs: Vec<Vec<String>> = Vec::with_capacity(2048);
@@ -379,7 +387,7 @@ pub(crate) fn run_wave8_interop_wand_benchmarks() {
         };
         index
             .index_text_document(&format!("doc_{}.pages", i), "CorpusDoc", &body, &budget)
-            .expect("pgx2-cli operation failed");
+            .map_err(|e| format!("{:?}", e))?;
         raw_docs.push(pgx2_query::tokenize_multilingual_bm25(&body));
     }
 
@@ -462,9 +470,10 @@ pub(crate) fn run_wave8_interop_wand_benchmarks() {
         co_max,
         (cn_med as f64) / (co_med.max(1) as f64)
     );
+    Ok(())
 }
 
-pub(crate) fn run_wave9_and_wave10_benchmarks() {
+pub(crate) fn run_wave9_and_wave10_benchmarks() -> Result<(), String> {
     let mut builder = DocumentBuilder::a4_korean().heading1("Wave 9/10 벤치마크 문서");
     for i in 0..24 {
         builder = builder.paragraph(&format!(
@@ -472,10 +481,10 @@ pub(crate) fn run_wave9_and_wave10_benchmarks() {
             i + 1
         ));
     }
-    let mut ed = builder.build_editor().expect("pgx2-cli operation failed");
+    let mut ed = builder.build_editor().map_err(|e| format!("{:?}", e))?;
     let seed_pages = ed
         .flush_and_save_pages_bytes()
-        .expect("pgx2-cli operation failed");
+        .map_err(|e| format!("{:?}", e))?;
 
     let arena = pgx2_ffi::FfiHandleArena::new(1024);
     let mut handles = Vec::with_capacity(256);
@@ -483,7 +492,7 @@ pub(crate) fn run_wave9_and_wave10_benchmarks() {
     for i in 0..256u64 {
         let h = arena
             .create_corpus_index()
-            .expect("pgx2-cli operation failed");
+            .map_err(|e| format!("{:?}", e))?;
         handles.push(h);
         linear_table.push((h.0, i));
     }
@@ -520,13 +529,13 @@ pub(crate) fn run_wave9_and_wave10_benchmarks() {
         fl_med, fl_min, fl_max, fa_med, fa_min, fa_max
     );
 
-    let (scene1, _) = ed.layout(Dpi::Css96).expect("pgx2-cli operation failed");
+    let (scene1, _) = ed.layout(Dpi::Css96).map_err(|e| format!("{:?}", e))?;
     let mut vp = pgx2_wasm::WasmIncrementalViewport::new(96);
     let _ = vp.compile_next_frame(&scene1.pages[0]);
     ed.session
         .replace_text_utf16(Utf16Offset(0), Utf16Offset(0), "Δ", "bench_wasm")
-        .expect("pgx2-cli operation failed");
-    let (scene2, _) = ed.layout(Dpi::Css96).expect("pgx2-cli operation failed");
+        .map_err(|e| format!("{:?}", e))?;
+    let (scene2, _) = ed.layout(Dpi::Css96).map_err(|e| format!("{:?}", e))?;
 
     let mut wasm_full_us = Vec::new();
     let mut wasm_delta_us = Vec::new();
@@ -564,4 +573,5 @@ pub(crate) fn run_wave9_and_wave10_benchmarks() {
         "BENCH_CORPUS_FAIL_CLOSED_FUZZ_512: med={}us ({}..{}) | panics=0",
         fz_med, fz_min, fz_max
     );
+    Ok(())
 }

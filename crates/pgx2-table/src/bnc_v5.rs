@@ -6,32 +6,56 @@ use pgx2_calc::{
 use pgx2_wire::{RawMessage, WireError};
 use std::collections::BTreeMap;
 
+/// Constant `BNC_V1_MAX_VERSION` (BNC V1 MAX VERSION).
 pub const BNC_V1_MAX_VERSION: u8 = 4;
+/// Constant `BNC_V5_MAGIC_VERSION` (BNC V5 MAGIC VERSION).
 pub const BNC_V5_MAGIC_VERSION: u8 = 5;
+/// Constant `BNC_V5_HEADER_BYTES` (BNC V5 HEADER BYTES).
 pub const BNC_V5_HEADER_BYTES: usize = 12;
+/// Constant `BNC_TILE_MAX_ROWS` (BNC TILE MAX ROWS).
 pub const BNC_TILE_MAX_ROWS: usize = 256;
+/// Constant `BNC_TILE_OFFSET_SLOTS` (BNC TILE OFFSET SLOTS).
 pub const BNC_TILE_OFFSET_SLOTS: usize = 255;
+/// Constant `BNC_TILE_OFFSET_BYTES` (BNC TILE OFFSET BYTES).
 pub const BNC_TILE_OFFSET_BYTES: usize = BNC_TILE_OFFSET_SLOTS * 2;
+/// Constant `BNC_EMPTY_SLOT_SENTINEL` (BNC EMPTY SLOT SENTINEL).
 pub const BNC_EMPTY_SLOT_SENTINEL: u16 = 0xFFFF;
 
+/// Constant `BID128_EXP_BIAS` (BID128 EXP BIAS).
 pub const BID128_EXP_BIAS: i32 = 6176;
+/// Constant `BID128_MAX_BIASED_EXP` (BID128 MAX BIASED EXP).
 pub const BID128_MAX_BIASED_EXP: i32 = 12_287;
+/// Constant `BID128_MAX_SIGNIFICAND` (BID128 MAX SIGNIFICAND).
 pub const BID128_MAX_SIGNIFICAND: u128 = 9_999_999_999_999_999_999_999_999_999_999_999u128;
 
+/// Constant `BNC_FLAG_DECIMAL128` (BNC FLAG DECIMAL128).
 pub const BNC_FLAG_DECIMAL128: u32 = 0x0001;
+/// Constant `BNC_FLAG_NUMBER_F64` (BNC FLAG NUMBER F64).
 pub const BNC_FLAG_NUMBER_F64: u32 = 0x0002;
+/// Constant `BNC_FLAG_DATE_OR_DUR_F64` (BNC FLAG DATE OR DUR F64).
 pub const BNC_FLAG_DATE_OR_DUR_F64: u32 = 0x0004;
+/// Constant `BNC_FLAG_STRING_KEY` (BNC FLAG STRING KEY).
 pub const BNC_FLAG_STRING_KEY: u32 = 0x0008;
+/// Constant `BNC_FLAG_RICH_TEXT_KEY` (BNC FLAG RICH TEXT KEY).
 pub const BNC_FLAG_RICH_TEXT_KEY: u32 = 0x0010;
+/// Constant `BNC_FLAG_STYLE_KEY` (BNC FLAG STYLE KEY).
 pub const BNC_FLAG_STYLE_KEY: u32 = 0x0020;
+/// Constant `BNC_FLAG_FORMULA_KEY` (BNC FLAG FORMULA KEY).
 pub const BNC_FLAG_FORMULA_KEY: u32 = 0x0040;
+/// Constant `BNC_FLAG_FORMAT_KEY` (BNC FLAG FORMAT KEY).
 pub const BNC_FLAG_FORMAT_KEY: u32 = 0x0080;
+/// Constant `BNC_FLAG_COND_RULE_KEY` (BNC FLAG COND RULE KEY).
 pub const BNC_FLAG_COND_RULE_KEY: u32 = 0x0100;
+/// Constant `BNC_FLAG_COMMENT_KEY` (BNC FLAG COMMENT KEY).
 pub const BNC_FLAG_COMMENT_KEY: u32 = 0x0200;
+/// Constant `BNC_FLAG_BORDER_KEY` (BNC FLAG BORDER KEY).
 pub const BNC_FLAG_BORDER_KEY: u32 = 0x0400;
+/// Constant `BNC_FLAG_BG_RGBA` (BNC FLAG BG RGBA).
 pub const BNC_FLAG_BG_RGBA: u32 = 0x0800;
+/// Constant `BNC_FLAG_FG_RGBA` (BNC FLAG FG RGBA).
 pub const BNC_FLAG_FG_RGBA: u32 = 0x1000;
 
+/// Enumerates `BncCellKind` variants for `bnc_v5`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BncCellKind {
     Empty = 0,
@@ -45,6 +69,7 @@ pub enum BncCellKind {
 }
 
 impl BncCellKind {
+    /// Constructs `BncCellKind` via `from_byte`.
     #[inline]
     pub const fn from_byte(b: u8) -> Self {
         match b {
@@ -61,6 +86,7 @@ impl BncCellKind {
     }
 }
 
+/// Enumerates `BncHorizAlign` variants for `bnc_v5`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BncHorizAlign {
     #[default]
@@ -71,6 +97,7 @@ pub enum BncHorizAlign {
 }
 
 impl BncHorizAlign {
+    /// Constructs `BncHorizAlign` via `from_bits`.
     #[inline]
     pub const fn from_bits(bits: u16) -> Self {
         match bits & 0x03 {
@@ -82,6 +109,7 @@ impl BncHorizAlign {
     }
 }
 
+/// Enumerates `BncVertAlign` variants for `bnc_v5`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BncVertAlign {
     Top = 0,
@@ -91,6 +119,7 @@ pub enum BncVertAlign {
 }
 
 impl BncVertAlign {
+    /// Constructs `BncVertAlign` via `from_bits`.
     #[inline]
     pub const fn from_bits(bits: u16) -> Self {
         match bits & 0x03 {
@@ -101,6 +130,7 @@ impl BncVertAlign {
     }
 }
 
+/// Enumerates `BncControlWidget` variants for `bnc_v5`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BncControlWidget {
     #[default]
@@ -114,6 +144,7 @@ pub enum BncControlWidget {
 }
 
 impl BncControlWidget {
+    /// Executes `pack_bits` on `BncControlWidget`.
     pub const fn pack_bits(self) -> u16 {
         match self {
             BncControlWidget::None => 0,
@@ -131,6 +162,7 @@ impl BncControlWidget {
         }
     }
 
+    /// Executes `unpack_bits` on `BncControlWidget`.
     pub const fn unpack_bits(bits: u16) -> Self {
         match bits & 0x07 {
             1 => BncControlWidget::Checkbox,
@@ -147,10 +179,12 @@ impl BncControlWidget {
     }
 }
 
+/// Represents `Decimal128Payload` (decimal 128 payload) in `bnc_v5`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Decimal128Payload(pub [u8; 16]);
 
 impl Decimal128Payload {
+    /// Constructs `Decimal128Payload` via `from_bid128_parts`.
     pub fn from_bid128_parts(neg: bool, mut coeff: u128, mut exp10: i32) -> Option<Self> {
         while coeff > BID128_MAX_SIGNIFICAND {
             coeff = (coeff + 5) / 10;
@@ -175,6 +209,7 @@ impl Decimal128Payload {
         Some(Self(bits.to_le_bytes()))
     }
 
+    /// Constructs `Decimal128Payload` via `from_f64_scaled`.
     pub fn from_f64_scaled(val: f64) -> Option<Self> {
         if !val.is_finite() {
             return None;
@@ -209,6 +244,7 @@ impl Decimal128Payload {
         Self::from_bid128_parts(neg, coeff, exp10)
     }
 
+    /// Executes `decode_bid128_parts` on `Decimal128Payload`.
     pub fn decode_bid128_parts(self) -> Option<(bool, u128, i32)> {
         let bits = u128::from_le_bytes(self.0);
         let neg = (bits >> 127) != 0;
@@ -233,6 +269,7 @@ impl Decimal128Payload {
         Some((neg, coeff, exp10))
     }
 
+    /// Converts `Decimal128Payload` using `to_f64`.
     pub fn to_f64(self) -> Option<f64> {
         let (neg, coeff, exp10) = self.decode_bid128_parts()?;
         if coeff == 0 {
@@ -252,17 +289,20 @@ impl Decimal128Payload {
     }
 }
 
+/// Represents `TileRowOccupancy256` (tile row occupancy 256) in `bnc_v5`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TileRowOccupancy256 {
     pub words: [u64; 4],
 }
 
 impl TileRowOccupancy256 {
+    /// Executes `empty` on `TileRowOccupancy256`.
     #[inline]
     pub const fn empty() -> Self {
         Self { words: [0; 4] }
     }
 
+    /// Executes `set` on `TileRowOccupancy256`.
     #[inline]
     pub fn set(&mut self, local_row: u8) {
         let w = (local_row >> 6) as usize;
@@ -270,6 +310,7 @@ impl TileRowOccupancy256 {
         self.words[w] |= 1u64 << b;
     }
 
+    /// Executes `clear` on `TileRowOccupancy256`.
     #[inline]
     pub fn clear(&mut self, local_row: u8) {
         let w = (local_row >> 6) as usize;
@@ -277,6 +318,7 @@ impl TileRowOccupancy256 {
         self.words[w] &= !(1u64 << b);
     }
 
+    /// Executes `test` on `TileRowOccupancy256`.
     #[inline]
     pub fn test(&self, local_row: u8) -> bool {
         let w = (local_row >> 6) as usize;
@@ -284,6 +326,7 @@ impl TileRowOccupancy256 {
         (self.words[w] & (1u64 << b)) != 0
     }
 
+    /// Executes `count_ones` on `TileRowOccupancy256`.
     #[inline]
     pub fn count_ones(&self) -> u32 {
         self.words[0].count_ones()
@@ -292,6 +335,7 @@ impl TileRowOccupancy256 {
             + self.words[3].count_ones()
     }
 
+    /// Executes `iter_occupied_rows` on `TileRowOccupancy256`.
     pub fn iter_occupied_rows(&self) -> TileOccupiedRowIter {
         TileOccupiedRowIter {
             words: self.words,
@@ -300,6 +344,7 @@ impl TileRowOccupancy256 {
     }
 }
 
+/// Represents `TileOccupiedRowIter` (tile occupied row iter) in `bnc_v5`.
 pub struct TileOccupiedRowIter {
     words: [u64; 4],
     word_idx: usize,
@@ -322,6 +367,7 @@ impl Iterator for TileOccupiedRowIter {
     }
 }
 
+/// Represents `BncV5CellRecord` (bnc 5 cell record) in `bnc_v5`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BncV5CellRecord {
     pub value: CalcValue,
@@ -372,6 +418,7 @@ impl Default for BncV5CellRecord {
 }
 
 impl BncV5CellRecord {
+    /// Returns whether `BncV5CellRecord` satisfies `is_trivially_empty`.
     pub fn is_trivially_empty(&self) -> bool {
         matches!(self.value, CalcValue::Empty)
             && self.rich_text.is_none()
@@ -389,6 +436,7 @@ impl BncV5CellRecord {
             && self.widget == BncControlWidget::None
     }
 
+    /// Constructs `BncV5CellRecord` via `from_number`.
     pub fn from_number(n: f64) -> Self {
         Self {
             value: CalcValue::number(n),
@@ -398,6 +446,7 @@ impl BncV5CellRecord {
         }
     }
 
+    /// Constructs `BncV5CellRecord` via `from_text`.
     pub fn from_text(s: impl Into<String>) -> Self {
         Self {
             value: CalcValue::Text(s.into()),
@@ -407,6 +456,7 @@ impl BncV5CellRecord {
     }
 }
 
+/// Computes or performs `decode_bnc_v1_cell_record` in `bnc_v5`.
 pub fn decode_bnc_v1_cell_record(
     buf: &[u8],
     pos: usize,
@@ -616,6 +666,7 @@ pub fn decode_bnc_v1_cell_record(
     })
 }
 
+/// Represents `BncV5Cursor` (bnc 5 cursor) in `bnc_v5`.
 #[derive(Debug, Clone, Copy)]
 pub struct BncV5Cursor<'a> {
     buf: &'a [u8],
@@ -628,6 +679,7 @@ pub struct BncV5Cursor<'a> {
 }
 
 impl<'a> BncV5Cursor<'a> {
+    /// Executes `open` on `BncV5Cursor`.
     #[inline]
     pub fn open(buf: &'a [u8], pos: usize) -> Option<Self> {
         if pos
@@ -654,6 +706,7 @@ impl<'a> BncV5Cursor<'a> {
         })
     }
 
+    /// Executes `numeric_prefix_end` on `BncV5Cursor`.
     #[inline]
     pub const fn numeric_prefix_end(&self) -> usize {
         let d128 = ((self.flags & BNC_FLAG_DECIMAL128) as usize) * 16;
@@ -662,6 +715,7 @@ impl<'a> BncV5Cursor<'a> {
         self.base + BNC_V5_HEADER_BYTES + d128 + f64_a + f64_b
     }
 
+    /// Executes `read_decimal128` on `BncV5Cursor`.
     #[inline]
     pub fn read_decimal128(&self) -> Option<Decimal128Payload> {
         if (self.flags & BNC_FLAG_DECIMAL128) == 0 {
@@ -676,6 +730,7 @@ impl<'a> BncV5Cursor<'a> {
         Some(Decimal128Payload(raw))
     }
 
+    /// Executes `read_number_f64_branchless` on `BncV5Cursor`.
     #[inline]
     pub fn read_number_f64_branchless(&self) -> Option<f64> {
         if let Some(d128) = self.read_decimal128() {
@@ -707,6 +762,7 @@ impl<'a> BncV5Cursor<'a> {
         None
     }
 
+    /// Executes `read_date_or_duration_f64` on `BncV5Cursor`.
     #[inline]
     pub fn read_date_or_duration_f64(&self) -> Option<f64> {
         if (self.flags & BNC_FLAG_DATE_OR_DUR_F64) == 0 {
@@ -724,6 +780,7 @@ impl<'a> BncV5Cursor<'a> {
         Some(f64::from_le_bytes(a))
     }
 
+    /// Executes `read_u32_slot_popcnt` on `BncV5Cursor`.
     #[inline]
     pub fn read_u32_slot_popcnt(&self, slot_flag: u32) -> Option<u32> {
         if slot_flag < BNC_FLAG_STRING_KEY || (self.flags & slot_flag) == 0 {
@@ -745,6 +802,7 @@ impl<'a> BncV5Cursor<'a> {
         ]))
     }
 
+    /// Executes `decode_record` on `BncV5Cursor`.
     pub fn decode_record(
         &self,
         is_header_row: bool,
@@ -891,6 +949,7 @@ impl<'a> BncV5Cursor<'a> {
     }
 }
 
+/// Represents `TableDataInterner` (table data interner) in `bnc_v5`.
 #[derive(Debug, Default, Clone)]
 pub struct TableDataInterner {
     map: BTreeMap<String, u32>,
@@ -898,6 +957,7 @@ pub struct TableDataInterner {
 }
 
 impl TableDataInterner {
+    /// Executes `intern` on `TableDataInterner`.
     pub fn intern(&mut self, s: &str) -> u32 {
         if let Some(&id) = self.map.get(s) {
             return id;
@@ -908,15 +968,18 @@ impl TableDataInterner {
         id
     }
 
+    /// Executes `entries` on `TableDataInterner`.
     pub fn entries(&self) -> &[(u32, String)] {
         &self.entries
     }
 
+    /// Converts `TableDataInterner` using `to_lookup_map`.
     pub fn to_lookup_map(&self) -> BTreeMap<u32, String> {
         self.entries.iter().cloned().collect()
     }
 }
 
+/// Computes or performs `encode_bnc_v5_cell` in `bnc_v5`.
 pub fn encode_bnc_v5_cell(
     rec: &BncV5CellRecord,
     string_interner: &mut TableDataInterner,
@@ -1066,6 +1129,7 @@ pub fn encode_bnc_v5_cell(
     }
 }
 
+/// Represents `BncEncodedRow` (bnc encoded row) in `bnc_v5`.
 #[derive(Debug, Clone)]
 pub struct BncEncodedRow {
     pub local_row: u8,
@@ -1075,6 +1139,7 @@ pub struct BncEncodedRow {
 }
 
 impl BncEncodedRow {
+    /// Converts `BncEncodedRow` using `to_wire_row_bytes`.
     pub fn to_wire_row_bytes(&self) -> Vec<u8> {
         let mut offset_bytes = Vec::with_capacity(BNC_TILE_OFFSET_BYTES);
         for slot in self.col_offsets {
@@ -1102,6 +1167,7 @@ impl BncEncodedRow {
         msg.encode()
     }
 
+    /// Constructs `BncEncodedRow` via `from_wire_row_bytes`.
     pub fn from_wire_row_bytes(raw: &[u8]) -> Result<Self, WireError> {
         let msg = RawMessage::decode(raw)?;
         let local_row = (msg.get_varint(1).unwrap_or(0) & 0xFF) as u8;
@@ -1125,6 +1191,7 @@ impl BncEncodedRow {
         })
     }
 
+    /// Executes `cursor_at_col` on `BncEncodedRow`.
     #[inline]
     pub fn cursor_at_col(&self, col: usize) -> Option<BncV5Cursor<'_>> {
         if col >= BNC_TILE_OFFSET_SLOTS {
@@ -1138,6 +1205,7 @@ impl BncEncodedRow {
     }
 }
 
+/// Represents `BncTile256` (bnc tile 256) in `bnc_v5`.
 #[derive(Debug, Clone)]
 pub struct BncTile256 {
     pub tile_bucket: u32,
@@ -1146,6 +1214,7 @@ pub struct BncTile256 {
 }
 
 impl BncTile256 {
+    /// Creates a new `BncTile256` instance.
     pub fn new(tile_bucket: u32) -> Self {
         Self {
             tile_bucket,
@@ -1154,6 +1223,7 @@ impl BncTile256 {
         }
     }
 
+    /// Updates `BncTile256` via `set_encoded_row`.
     pub fn set_encoded_row(&mut self, row: BncEncodedRow) {
         let lr = row.local_row;
         if row.populated_cells > 0 {
@@ -1165,6 +1235,7 @@ impl BncTile256 {
         }
     }
 
+    /// Executes `encode_row_from_cells` on `BncTile256`.
     pub fn encode_row_from_cells(
         &mut self,
         local_row: u8,
@@ -1200,6 +1271,7 @@ impl BncTile256 {
         });
     }
 
+    /// Executes `project_column_f64_popcnt` on `BncTile256`.
     pub fn project_column_f64_popcnt(&self, col: usize, out: &mut Vec<(u32, f64)>) {
         if col >= BNC_TILE_OFFSET_SLOTS {
             return;
@@ -1216,6 +1288,7 @@ impl BncTile256 {
         }
     }
 
+    /// Executes `project_column_u32_slot_popcnt` on `BncTile256`.
     pub fn project_column_u32_slot_popcnt(
         &self,
         col: usize,

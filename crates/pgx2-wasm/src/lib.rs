@@ -3,21 +3,27 @@
 //! WebAssembly `cdylib` C-ABI exports, multi-session document runtime, and `PGXW`
 //! incremental Canvas2D command buffer encoder/decoder for `pgx2`.
 
+/// Submodule `session`.
 pub mod session;
 #[cfg(target_arch = "wasm32")]
 mod wasm_abi;
 
-pub use session::{verify_pages_bytes, WasmDocSession, WasmSessionStore, MAX_WASM_DOCUMENT_BYTES};
+pub use session::{
+    verify_pages_bytes, CaretRect, WasmDocSession, WasmSessionError, WasmSessionStore,
+    MAX_WASM_DOCUMENT_BYTES,
+};
 
+use pgx2::pgx2_contracts::{fnv1a64_fingerprint, SecurityBudget};
+use pgx2::pgx2_raster::{compute_page_tile_digests, IntRectPx, TileDirtyBitmask64, TILE_SIZE_PX};
 use pgx2::{Dpi, Editor, PagePrimitive, PageScene, Utf16Offset};
-use pgx2_contracts::{fnv1a64_fingerprint, SecurityBudget};
-use pgx2_raster::{compute_page_tile_digests, IntRectPx, TileDirtyBitmask64, TILE_SIZE_PX};
 use std::fmt;
 
 /// 4-byte binary magic prefix for compiled Canvas2D / WebGPU command streams.
 pub const PGXW_MAGIC: [u8; 4] = *b"PGXW";
+/// Constant `PGXW_STREAM_VERSION` (PGXW STREAM VERSION).
 pub const PGXW_STREAM_VERSION: u16 = 1;
 
+/// Enumerates `WasmOpCode` variants for `pgx2-wasm`.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WasmOpCode {
@@ -31,6 +37,7 @@ pub enum WasmOpCode {
     EndFrameChecksum64 = 0x7F,
 }
 
+/// Enumerates `WasmDrawCommand` variants for `pgx2-wasm`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WasmDrawCommand {
     BeginFrame {
@@ -88,6 +95,8 @@ pub enum WasmDrawCommand {
     },
 }
 
+/// Enumerates `WasmStreamError` variants for `pgx2-wasm`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WasmStreamError {
     InvalidMagic,
@@ -107,6 +116,7 @@ impl fmt::Display for WasmStreamError {
 
 impl std::error::Error for WasmStreamError {}
 
+/// Represents `WasmReplayStats` (wasm replay stats) in `pgx2-wasm`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WasmReplayStats {
     pub page_index: u32,
@@ -120,6 +130,7 @@ pub struct WasmReplayStats {
     pub checksum_fnv1a64: u64,
 }
 
+/// Represents `WasmCompiledFrame` (wasm compiled frame) in `pgx2-wasm`.
 #[derive(Debug, Clone)]
 pub struct WasmCompiledFrame {
     pub bytes: Vec<u8>,
@@ -176,6 +187,7 @@ fn read_str(buf: &[u8], pos: &mut usize) -> Result<String, WasmStreamError> {
     Ok(s.to_string())
 }
 
+/// Computes or performs `encode_wasm_commands` in `pgx2-wasm`.
 pub fn encode_wasm_commands(
     page_index: u32,
     width_px: u32,
@@ -294,6 +306,7 @@ pub fn encode_wasm_commands(
     (out, checksum)
 }
 
+/// Computes or performs `decode_wasm_command_stream` in `pgx2-wasm`.
 pub fn decode_wasm_command_stream(bytes: &[u8]) -> Result<Vec<WasmDrawCommand>, WasmStreamError> {
     if bytes.len() < 33 || bytes[..4] != PGXW_MAGIC {
         return Err(WasmStreamError::InvalidMagic);
@@ -433,6 +446,7 @@ pub fn decode_wasm_command_stream(bytes: &[u8]) -> Result<Vec<WasmDrawCommand>, 
     Ok(cmds)
 }
 
+/// Computes or performs `replay_wasm_command_stream` in `pgx2-wasm`.
 pub fn replay_wasm_command_stream(bytes: &[u8]) -> Result<WasmReplayStats, WasmStreamError> {
     let cmds = decode_wasm_command_stream(bytes)?;
     let mut stats = WasmReplayStats {
@@ -620,6 +634,7 @@ fn emit_page_commands_for_clip(
     }
 }
 
+/// Computes or performs `compile_full_page_wasm_commands` in `pgx2-wasm`.
 pub fn compile_full_page_wasm_commands(page: &PageScene, dpi: u32) -> WasmCompiledFrame {
     let q26_to_px = (dpi.max(1) as f32) / (72.0 * 64.0);
     let w_px = (((page.width.0 as f32) * q26_to_px).ceil() as u32).max(1);
@@ -648,6 +663,7 @@ pub struct WasmIncrementalViewport {
 }
 
 impl WasmIncrementalViewport {
+    /// Creates a new `WasmIncrementalViewport` instance.
     pub fn new(dpi: u32) -> Self {
         Self {
             tile_mask: None,
@@ -655,6 +671,7 @@ impl WasmIncrementalViewport {
         }
     }
 
+    /// Executes `compile_next_frame` on `WasmIncrementalViewport`.
     pub fn compile_next_frame(&mut self, page: &PageScene) -> WasmCompiledFrame {
         let q26_to_px = (self.dpi as f32) / (72.0 * 64.0);
         let w_px = (((page.width.0 as f32) * q26_to_px).ceil() as u32).max(1);
@@ -722,6 +739,7 @@ impl Default for WasmRpcSession {
 }
 
 impl WasmRpcSession {
+    /// Creates a new `WasmRpcSession` instance.
     pub fn new(dpi: u32) -> Self {
         Self {
             editor: None,
@@ -729,6 +747,7 @@ impl WasmRpcSession {
         }
     }
 
+    /// Executes `dispatch_packet` on `WasmRpcSession`.
     pub fn dispatch_packet(&mut self, req: &[u8]) -> Vec<u8> {
         if req.len() < 9 {
             return Self::pack_reply(1, 0, b"PGX2-WASM-RPC-TOO-SHORT");
@@ -857,6 +876,7 @@ impl WasmRpcSession {
         }
     }
 
+    /// Executes `build_request_packet` on `WasmRpcSession`.
     pub fn build_request_packet(op: u8, req_id: u32, payload: &[u8]) -> Vec<u8> {
         let mut pkt = Vec::with_capacity(9 + payload.len());
         pkt.push(op);
@@ -866,6 +886,7 @@ impl WasmRpcSession {
         pkt
     }
 
+    /// Executes `unpack_reply_packet` on `WasmRpcSession`.
     pub fn unpack_reply_packet(reply: &[u8]) -> Result<(u8, u32, &[u8]), WasmStreamError> {
         if reply.len() < 9 {
             return Err(WasmStreamError::RpcProtocolFault("reply header < 9B"));

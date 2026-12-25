@@ -3,6 +3,7 @@
 use crate::shaper::ShapedGlyph;
 use pgx2_contracts::Q26Pt;
 
+/// Represents `HyphenBreakCandidate` (hyphen break candidate) in `hyphen_justify`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HyphenBreakCandidate {
     pub char_index: usize,
@@ -10,6 +11,7 @@ pub struct HyphenBreakCandidate {
     pub is_explicit_soft_hyphen: bool,
 }
 
+/// Computes or performs `find_word_hyphenation_points` in `hyphen_justify`.
 pub fn find_word_hyphenation_points(word: &str, base_utf16: u32) -> Vec<HyphenBreakCandidate> {
     let chars: Vec<char> = word.chars().collect();
     if chars.len() < 5 {
@@ -106,6 +108,7 @@ const fn is_ascii_vowel(b: u8) -> bool {
     matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y')
 }
 
+/// Enumerates `JustificationPriority` variants for `hyphen_justify`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JustificationPriority {
     InterWordSpace = 1,
@@ -114,6 +117,7 @@ pub enum JustificationPriority {
     InterLetterFallback = 4,
 }
 
+/// Represents `JustifiedGlyphPosition` (justified glyph position) in `hyphen_justify`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JustifiedGlyphPosition {
     pub glyph_index: usize,
@@ -121,6 +125,7 @@ pub struct JustifiedGlyphPosition {
     pub effective_advance_q26: Q26Pt,
 }
 
+/// Computes or performs `justify_shaped_line_multi_priority` in `hyphen_justify`.
 pub fn justify_shaped_line_multi_priority(
     text_chars: &[char],
     base_utf16: u32,

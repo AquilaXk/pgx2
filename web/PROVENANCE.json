@@ -3,21 +3,21 @@
   "package": "@consorsoffice/pgx2-wasm",
   "version": "1.0.0",
   "license": "MIT",
-  "commit": "86c8ae592331ed37c387a658aa9e981ba1c54612",
+  "commit": "05efabb9840b782de2bcca7c4521a668b5b46738",
   "rustToolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "target": "wasm32-unknown-unknown",
-  "rustflags": "--remap-path-prefix=/Volumes/MACSSD/Projects/gemini/pgx2=/pgx2",
+  "rustflags": "--remap-path-prefix=$WORKSPACE=/pgx2",
   "buildCommand": "CARGO_BUILD_JOBS=2 cargo build -p pgx2-wasm --target wasm32-unknown-unknown --release --locked",
   "artifacts": [
     {
       "path": "dist/pgx2_wasm.wasm",
-      "bytes": 3801564,
-      "sha256": "853d3a0f83ddafd02df7846c436d3705736fe5e501aaddc9187a44b48e83be35"
+      "bytes": 3849451,
+      "sha256": "412536b9f37f9e8c8aca7d2f05fc2b4334e8409027c74a3a72a422f27f08ec05"
     },
     {
       "path": "src/index.js",
-      "bytes": 480,
-      "sha256": "230739d8f10de70feaa9241ac60d4d093fab11112e5479346c2a4d5da045b548"
+      "bytes": 567,
+      "sha256": "49c7c179c76af977f1d97f9ddfaf13e4aa39fd1ab0b7b454d8a732c4b7205063"
     },
     {
       "path": "src/index.d.ts",
@@ -26,38 +26,38 @@
     },
     {
       "path": "src/pgx2-wasm.js",
-      "bytes": 10675,
-      "sha256": "32238260c058f0ae9e4aaf9f7d2ff38c1ca1fdcf78fa57edbf7cda4403e635cd"
+      "bytes": 12925,
+      "sha256": "f23b722fe476375c4584a74a3e99d101785258b9aee0b7cd70eebea823a1c6f6"
     },
     {
       "path": "src/pgx2-wasm.d.ts",
-      "bytes": 1597,
-      "sha256": "e33a42f86b7ec4a62e3f4804bdf27eac1b69246231568912e235b04a1821a55b"
+      "bytes": 2259,
+      "sha256": "fd24952b12fcf11121ef0551446d786d5a83f635e22cee970a39d530991e686b"
     },
     {
       "path": "src/renderer.js",
-      "bytes": 8359,
-      "sha256": "a1b6c823f0ddfae17893713bbb3e1be29f307fa9e173c8152b2bd54ae7668309"
+      "bytes": 14603,
+      "sha256": "ceb89c2f6cd83291ff45c9fb43326d86dd8b5b88102cc96e1f920943fc2c7cd1"
     },
     {
       "path": "src/renderer.d.ts",
-      "bytes": 778,
-      "sha256": "85b65b889d9bbfd6033715b0a2c0e7689d2ff688eae518a9db10b21ddc5a7be0"
+      "bytes": 1232,
+      "sha256": "233c5bc1b04129379bc779760d64cc789d130cd13946ca3b2a14fd45bb3b8b77"
     },
     {
       "path": "embed/protocol.ts",
-      "bytes": 14301,
-      "sha256": "02a671cd83238d5b3638c6b9ca73bd175d3bc69c7d379fcf71d059f817318b9d"
+      "bytes": 19310,
+      "sha256": "2997e363fd66552b9e8001c40d8283038195b35b6753557f165b509273d0622c"
     },
     {
       "path": "embed/protocol.js",
-      "bytes": 11726,
-      "sha256": "82cb8f40c9a092f075ae2d210eeb3c1b2ce34068b9787d52ed4e12140779cf83"
+      "bytes": 15694,
+      "sha256": "ebb8460fd70d681d1fd5a1191750812d572193d723e72fe57883bccef06fb814"
     },
     {
       "path": "embed/protocol.d.ts",
-      "bytes": 2689,
-      "sha256": "61ae54c827f45ef1067b6ba3d79aadefdb9813d295bd83e0a560e221052430a3"
+      "bytes": 3885,
+      "sha256": "f6700b28f50b7fa074aded0fce4be8c7c6d67e4691b93018e25879eac943aa62"
     },
     {
       "path": "embed/host-fonts.ts",
@@ -106,8 +106,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 1901,
-      "sha256": "d831c3bd02e6e1573fc986808dc49442880d8f421e8761a8807838024df84c20"
+      "bytes": 2213,
+      "sha256": "d9e08112583ad6ede9ee0c56b12ec5fb2e4284a71b814b3b0cd0b63199b1ed04"
     },
     {
       "path": "studio.css",
@@ -116,13 +116,13 @@
     },
     {
       "path": "studio.js",
-      "bytes": 4030,
-      "sha256": "fd6c2ac6820acd74909f89cdc2bf76c304ebcc5126540178244aa1b38f00e7f1"
+      "bytes": 5412,
+      "sha256": "68f5f4e9447dd335c2d26fbf56a3ee1b3c9e7c325943e479300889ebce47acc5"
     },
     {
       "path": "dev-server.mjs",
-      "bytes": 2477,
-      "sha256": "71bce1e546d4f9d6d3da9682003526557a6f9979195e4811079b2da114f061cb"
+      "bytes": 4750,
+      "sha256": "7e67d8cd3358198caab8816636908df8b29062d84af72f0332cd8d5143c56c0c"
     },
     {
       "path": "LICENSE",

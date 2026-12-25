@@ -464,8 +464,10 @@ def main() -> int:
             )
 
     ok_items = [r for r in results if r.get("status") == "OK"]
+    render_errors = [r for r in results if r.get("status") == "RENDER_ERROR"]
     summary = {
         "fixtures_checked": len(ok_items),
+        "render_errors": len(render_errors),
         "dpi": args.dpi,
         "mean_window_ssim_8x8": round(sum(r["window_ssim_8x8"] for r in ok_items) / max(1, len(ok_items)), 4),
         "mean_fg_window_ssim_8x8": round(sum(r["fg_window_ssim_8x8"] for r in ok_items) / max(1, len(ok_items)), 4),
@@ -478,7 +480,7 @@ def main() -> int:
     report_path = out_dir / "visual_parity_report.json"
     report_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(
-        f"\nSUMMARY fixtures={summary['fixtures_checked']} "
+        f"\nSUMMARY fixtures={summary['fixtures_checked']} render_errors={summary['render_errors']} "
         f"mean_SSIM8={summary['mean_window_ssim_8x8']:.4f} "
         f"mean_fgSSIM8={summary['mean_fg_window_ssim_8x8']:.4f} "
         f"mean_w16={summary['mean_within16_pct']:.2f}% "
@@ -487,6 +489,16 @@ def main() -> int:
         f"mean_InkIoU={summary['mean_ink_iou']:.4f}"
     )
     failed = False
+    if render_errors:
+        for err in render_errors:
+            print(
+                f"FAIL: RENDER_ERROR on {err['fixture']}: {err.get('stderr', '')}",
+                file=sys.stderr,
+            )
+        failed = True
+    if not ok_items:
+        print("FAIL: zero fixtures successfully compared", file=sys.stderr)
+        failed = True
     if args.min_ssim > 0.0 and summary["mean_window_ssim_8x8"] < args.min_ssim:
         print(f"FAIL: mean_window_ssim_8x8 {summary['mean_window_ssim_8x8']} < {args.min_ssim}", file=sys.stderr)
         failed = True

@@ -590,15 +590,15 @@ fn suite_115_security_budgets_b018_b019_b020_and_query_memo_plans() {
     cspec.max_lttb_points_per_series = 64;
     cspec.series.push(ChartSeries::new("S1", vec![12.0; 300]));
 
-    let (_, cp1) = ed
-        .optimizer
-        .execute_memoized_chart_layout(
-            &ed.session.doc,
-            &ed.session.dirty_paragraphs,
-            &cspec,
-            &budget,
-        )
-        .unwrap();
+    let (_, cp1) = pgx2::execute_memoized_chart_layout(
+        &mut ed.optimizer,
+        &mut ed.exec_memo,
+        &ed.session.doc,
+        &ed.session.dirty_paragraphs,
+        &cspec,
+        &budget,
+    )
+    .unwrap();
     assert!(matches!(
         cp1.scan_strategy,
         PhysicalScanStrategy::ChartLttbMemoPlan {
@@ -606,15 +606,15 @@ fn suite_115_security_budgets_b018_b019_b020_and_query_memo_plans() {
             ..
         }
     ));
-    let (_, cp2) = ed
-        .optimizer
-        .execute_memoized_chart_layout(
-            &ed.session.doc,
-            &ed.session.dirty_paragraphs,
-            &cspec,
-            &budget,
-        )
-        .unwrap();
+    let (_, cp2) = pgx2::execute_memoized_chart_layout(
+        &mut ed.optimizer,
+        &mut ed.exec_memo,
+        &ed.session.doc,
+        &ed.session.dirty_paragraphs,
+        &cspec,
+        &budget,
+    )
+    .unwrap();
     assert!(matches!(
         cp2.scan_strategy,
         PhysicalScanStrategy::ChartLttbMemoPlan {
@@ -623,18 +623,18 @@ fn suite_115_security_budgets_b018_b019_b020_and_query_memo_plans() {
         }
     ));
 
-    let (_, ep1) = ed
-        .optimizer
-        .execute_memoized_equation_typeset(
-            &ed.session.doc,
-            &ed.session.dirty_paragraphs,
-            r"\sum_{i=1}^{n} i = \frac{n(n+1)}{2}",
-            12.0,
-            true,
-            0x0F17_2AFF,
-            &budget,
-        )
-        .unwrap();
+    let (_, ep1) = pgx2::execute_memoized_equation_typeset(
+        &mut ed.optimizer,
+        &mut ed.exec_memo,
+        &ed.session.doc,
+        &ed.session.dirty_paragraphs,
+        r"\sum_{i=1}^{n} i = \frac{n(n+1)}{2}",
+        12.0,
+        true,
+        0x0F17_2AFF,
+        &budget,
+    )
+    .unwrap();
     assert!(matches!(
         ep1.scan_strategy,
         PhysicalScanStrategy::EquationTexBoxMemoPlan {
@@ -642,18 +642,18 @@ fn suite_115_security_budgets_b018_b019_b020_and_query_memo_plans() {
             ..
         }
     ));
-    let (_, ep2) = ed
-        .optimizer
-        .execute_memoized_equation_typeset(
-            &ed.session.doc,
-            &ed.session.dirty_paragraphs,
-            r"\sum_{i=1}^{n} i = \frac{n(n+1)}{2}",
-            12.0,
-            true,
-            0x0F17_2AFF,
-            &budget,
-        )
-        .unwrap();
+    let (_, ep2) = pgx2::execute_memoized_equation_typeset(
+        &mut ed.optimizer,
+        &mut ed.exec_memo,
+        &ed.session.doc,
+        &ed.session.dirty_paragraphs,
+        r"\sum_{i=1}^{n} i = \frac{n(n+1)}{2}",
+        12.0,
+        true,
+        0x0F17_2AFF,
+        &budget,
+    )
+    .unwrap();
     assert!(matches!(
         ep2.scan_strategy,
         PhysicalScanStrategy::EquationTexBoxMemoPlan {

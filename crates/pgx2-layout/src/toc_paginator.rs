@@ -10,10 +10,12 @@ use pgx2_model::{
 };
 use pgx2_wire::ObjectId;
 
+/// Represents `TocPageDigest64` (toc page digest 64) in `toc_paginator`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TocPageDigest64(pub u64);
 
 impl TocPageDigest64 {
+    /// Executes `compute` on `TocPageDigest64`.
     pub fn compute(entries: &[TocResolvedEntry]) -> Self {
         let mut h: u64 = 0xCBF2_9CE4_8422_2325;
         for e in entries {
@@ -38,6 +40,7 @@ impl TocPageDigest64 {
     }
 }
 
+/// Represents `LaidOutTocEntryLine` (laid out toc entry line) in `toc_paginator`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaidOutTocEntryLine {
     pub toc_id: ObjectId,
@@ -58,6 +61,7 @@ pub struct LaidOutTocEntryLine {
     pub hit_rect: HitRect,
 }
 
+/// Represents `LaidOutTocPageSlice` (laid out toc page slice) in `toc_paginator`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaidOutTocPageSlice {
     pub toc_id: ObjectId,
@@ -70,6 +74,7 @@ pub struct LaidOutTocPageSlice {
     pub entries: Vec<LaidOutTocEntryLine>,
 }
 
+/// Represents `TocConvergenceReport` (toc convergence report) in `toc_paginator`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TocConvergenceReport {
     pub toc_count: usize,
@@ -83,6 +88,7 @@ pub struct TocConvergenceReport {
     pub digest_fnv64: u64,
 }
 
+/// Represents `TocNavigationHit` (toc navigation hit) in `toc_paginator`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TocNavigationHit {
     pub toc_id: ObjectId,
@@ -137,9 +143,11 @@ fn clip_title_to_width(
     (out, acc + ellipsis_w)
 }
 
+/// Represents `TocFixedPointSolver` (toc fixed point solver) in `toc_paginator`.
 pub struct TocFixedPointSolver;
 
 impl TocFixedPointSolver {
+    /// Executes `estimate_toc_total_height_q26` on `TocFixedPointSolver`.
     pub fn estimate_toc_total_height_q26(
         toc: &TocDefinition,
         all_tocs: &[TocDefinition],
@@ -164,6 +172,7 @@ impl TocFixedPointSolver {
         total_h + FpPt::from_f32(10.0).0
     }
 
+    /// Executes `estimate_toc_page_count` on `TocFixedPointSolver`.
     pub fn estimate_toc_page_count(
         toc: &TocDefinition,
         all_tocs: &[TocDefinition],
@@ -181,6 +190,7 @@ impl TocFixedPointSolver {
         ((h + cap - 1) / cap).max(1) as usize
     }
 
+    /// Executes `resolve_entries_for_all_tocs` on `TocFixedPointSolver`.
     pub fn resolve_entries_for_all_tocs(
         tocs: &[TocDefinition],
         candidates: &[TocCandidateHeading],
@@ -256,6 +266,7 @@ impl TocFixedPointSolver {
         resolved
     }
 
+    /// Executes `layout_toc_into_page_slices` on `TocFixedPointSolver`.
     #[allow(clippy::too_many_arguments)]
     pub fn layout_toc_into_page_slices(
         toc: &TocDefinition,
@@ -536,6 +547,7 @@ impl TocFixedPointSolver {
         slices
     }
 
+    /// Executes `count_page_number_diffs` on `TocFixedPointSolver`.
     pub fn count_page_number_diffs(prev: &[TocResolvedEntry], curr: &[TocResolvedEntry]) -> usize {
         if prev.len() != curr.len() {
             return prev.len().max(curr.len());

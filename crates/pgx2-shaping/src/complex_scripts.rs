@@ -12,16 +12,19 @@ const HANGUL_TCOUNT: u32 = 28;
 const HANGUL_NCOUNT: u32 = HANGUL_VCOUNT * HANGUL_TCOUNT;
 const HANGUL_SCOUNT: u32 = HANGUL_LCOUNT * HANGUL_NCOUNT;
 
+/// Represents `NormalizedTextMapping` (normalized text mapping) in `complex_scripts`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedTextMapping {
     pub normalized: String,
     pub char_to_source_utf16: Vec<(u32, u16)>,
 }
 
+/// Computes or performs `compose_hangul_nfd_preserving_utf16` in `complex_scripts`.
 pub fn compose_hangul_nfd_preserving_utf16(input: &str, base_utf16: u32) -> NormalizedTextMapping {
     compose_nfd_with_filter_preserving_utf16(input, base_utf16, |_| true)
 }
 
+/// Computes or performs `compose_nfd_with_filter_preserving_utf16` in `complex_scripts`.
 pub fn compose_nfd_with_filter_preserving_utf16<F>(
     input: &str,
     base_utf16: u32,
@@ -101,6 +104,7 @@ where
     }
 }
 
+/// Computes or performs `decompose_hangul_syllable_nfd` in `complex_scripts`.
 pub fn decompose_hangul_syllable_nfd(ch: char) -> [Option<char>; 3] {
     let cp = ch as u32;
     if !(HANGUL_SBASE..HANGUL_SBASE + HANGUL_SCOUNT).contains(&cp) {
@@ -156,6 +160,7 @@ const fn compose_canonical_latin_diacritic(base: char, mark: char) -> Option<cha
     }
 }
 
+/// Enumerates `YakumonoClass` variants for `complex_scripts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum YakumonoClass {
     NotYakumono,
@@ -166,6 +171,7 @@ pub enum YakumonoClass {
 }
 
 impl YakumonoClass {
+    /// Executes `classify` on `YakumonoClass`.
     pub const fn classify(ch: char) -> Self {
         match ch {
             '\u{3008}' | '\u{300A}' | '\u{300C}' | '\u{300E}' | '\u{3010}' | '\u{3014}'
@@ -179,6 +185,7 @@ impl YakumonoClass {
     }
 }
 
+/// Represents `CjkOpticalSpacingConfig` (cjk optical spacing config) in `complex_scripts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CjkOpticalSpacingConfig {
     pub compress_adjacent_yakumono: bool,
@@ -194,6 +201,7 @@ impl Default for CjkOpticalSpacingConfig {
     }
 }
 
+/// Computes or performs `compute_cjk_optical_spacings_q26` in `complex_scripts`.
 pub fn compute_cjk_optical_spacings_q26(
     chars: &[char],
     font_size: Q26Pt,

@@ -161,8 +161,50 @@ export function decodePgxwStream(bytes) {
 }
 
 /**
+ * Fullscreen textured quad WGSL shader for WebGPU RGBA8 page blitting.
+ */
+export const PGX2_WEBGPU_WGSL = /* wgsl */ `
+struct VsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
+  var positions = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -3.0),
+    vec2<f32>( 3.0,  1.0),
+    vec2<f32>(-1.0,  1.0)
+  );
+  var uvs = array<vec2<f32>, 3>(
+    vec2<f32>(0.0, 2.0),
+    vec2<f32>(2.0, 0.0),
+    vec2<f32>(0.0, 0.0)
+  );
+  var out: VsOut;
+  out.pos = vec4<f32>(positions[idx], 0.0, 1.0);
+  out.uv = uvs[idx];
+  return out;
+}
+
+@group(0) @binding(0) var page_sampler: sampler;
+@group(0) @binding(1) var page_tex: texture_2d<f32>;
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+  return textureSample(page_tex, page_sampler, in.uv);
+}
+`;
+
+/** Returns true when WebGPU (`navigator.gpu`) is available in the current environment. */
+export function isWebGpuSupported() {
+  return typeof globalThis.navigator !== "undefined" && Boolean(globalThis.navigator.gpu);
+}
+
+/**
  * Render a Zero-Copy WASM RGBA8 pixel frame directly onto an HTMLCanvasElement.
- * Uses `ImageData` backed by a `Uint8ClampedArray` copy/view.
+ * Constructs a zero-copy `Uint8ClampedArray` view over `WebAssembly.Memory` (copying only
+ * when backed by a `SharedArrayBuffer`, which `ImageData` rejects by specification).
  * @param {HTMLCanvasElement} canvas
  * @param {{ width: number, height: number, rgba: Uint8ClampedArray | Uint8Array }} frame
  */
@@ -171,12 +213,163 @@ export function blitRgbaToCanvas2D(canvas, frame) {
   if (canvas.height !== frame.height) canvas.height = frame.height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("CanvasRenderingContext2D unavailable");
-  const clamped =
-    frame.rgba instanceof Uint8ClampedArray
-      ? new Uint8ClampedArray(frame.rgba)
-      : new Uint8ClampedArray(frame.rgba.buffer, frame.rgba.byteOffset, frame.rgba.byteLength).slice();
+  const isShared =
+    typeof SharedArrayBuffer !== "undefined" && frame.rgba.buffer instanceof SharedArrayBuffer;
+  const clamped = isShared
+    ? new Uint8ClampedArray(frame.rgba)
+    : frame.rgba instanceof Uint8ClampedArray
+      ? frame.rgba
+      : new Uint8ClampedArray(frame.rgba.buffer, frame.rgba.byteOffset, frame.rgba.byteLength);
   const imgData = new ImageData(clamped, frame.width, frame.height);
   ctx.putImageData(imgData, 0, 0);
+}
+
+/**
+ * WebGPU RGBA8 textured-quad page renderer with automatic Canvas2D fallback.
+ */
+export class WebGpuPageRenderer {
+  /** @param {HTMLCanvasElement} canvas */
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.backend = "uninitialized";
+    this.device = null;
+    this.context = null;
+    this.format = "bgra8unorm";
+    this.pipeline = null;
+    this.sampler = null;
+    this.texture = null;
+    this.texWidth = 0;
+    this.texHeight = 0;
+  }
+
+  /** Initialize WebGPU pipeline if available, otherwise fall back cleanly to Canvas2D. */
+  async init() {
+    if (!isWebGpuSupported()) {
+      this.backend = "canvas2d";
+      return this.backend;
+    }
+    try {
+      const gpu = globalThis.navigator.gpu;
+      const adapter = await gpu.requestAdapter();
+      if (!adapter) {
+        this.backend = "canvas2d";
+        return this.backend;
+      }
+      const device = await adapter.requestDevice();
+      const ctx = this.canvas.getContext("webgpu");
+      if (!ctx) {
+        this.backend = "canvas2d";
+        return this.backend;
+      }
+      const format =
+        typeof gpu.getPreferredCanvasFormat === "function"
+          ? gpu.getPreferredCanvasFormat()
+          : "bgra8unorm";
+      ctx.configure({ device, format, alphaMode: "premultiplied" });
+      const module = device.createShaderModule({ code: PGX2_WEBGPU_WGSL });
+      const pipeline = device.createRenderPipeline({
+        layout: "auto",
+        vertex: { module, entryPoint: "vs_main" },
+        fragment: { module, entryPoint: "fs_main", targets: [{ format }] },
+        primitive: { topology: "triangle-list" },
+      });
+      const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+      this.device = device;
+      this.context = ctx;
+      this.format = format;
+      this.pipeline = pipeline;
+      this.sampler = sampler;
+      this.backend = "webgpu";
+      return this.backend;
+    } catch {
+      this.backend = "canvas2d";
+      return this.backend;
+    }
+  }
+
+  /**
+   * Present an RGBA8 page frame via WebGPU (with 256-byte row alignment) or Canvas2D fallback.
+   * @param {{ width: number, height: number, rgba: Uint8ClampedArray | Uint8Array }} frame
+   */
+  present(frame) {
+    if (this.backend !== "webgpu" || !this.device || !this.context || !this.pipeline) {
+      blitRgbaToCanvas2D(this.canvas, frame);
+      return "canvas2d";
+    }
+    if (this.canvas.width !== frame.width) this.canvas.width = frame.width;
+    if (this.canvas.height !== frame.height) this.canvas.height = frame.height;
+    if (!this.texture || this.texWidth !== frame.width || this.texHeight !== frame.height) {
+      if (this.texture && typeof this.texture.destroy === "function") {
+        this.texture.destroy();
+      }
+      const usage =
+        (typeof GPUTextureUsage !== "undefined"
+          ? GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+          : 0x06);
+      this.texture = this.device.createTexture({
+        size: [frame.width, frame.height, 1],
+        format: "rgba8unorm",
+        usage,
+      });
+      this.texWidth = frame.width;
+      this.texHeight = frame.height;
+    }
+    const unpaddedRow = frame.width * 4;
+    const alignedRow = Math.ceil(unpaddedRow / 256) * 256;
+    let uploadData;
+    if (alignedRow === unpaddedRow) {
+      uploadData = new Uint8Array(frame.rgba.buffer, frame.rgba.byteOffset, frame.rgba.byteLength);
+    } else {
+      uploadData = new Uint8Array(alignedRow * frame.height);
+      const src = new Uint8Array(frame.rgba.buffer, frame.rgba.byteOffset, frame.rgba.byteLength);
+      for (let y = 0; y < frame.height; y += 1) {
+        uploadData.set(
+          src.subarray(y * unpaddedRow, (y + 1) * unpaddedRow),
+          y * alignedRow
+        );
+      }
+    }
+    this.device.queue.writeTexture(
+      { texture: this.texture },
+      uploadData,
+      { bytesPerRow: alignedRow, rowsPerImage: frame.height },
+      [frame.width, frame.height, 1]
+    );
+    const bindGroup = this.device.createBindGroup({
+      layout: this.pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: this.sampler },
+        { binding: 1, resource: this.texture.createView() },
+      ],
+    });
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: this.context.getCurrentTexture().createView(),
+          clearValue: { r: 1, g: 1, b: 1, a: 1 },
+          loadOp: "clear",
+          storeOp: "store",
+        },
+      ],
+    });
+    pass.setPipeline(this.pipeline);
+    pass.setBindGroup(0, bindGroup);
+    pass.draw(3, 1, 0, 0);
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
+    return "webgpu";
+  }
+
+  dispose() {
+    if (this.texture && typeof this.texture.destroy === "function") {
+      this.texture.destroy();
+    }
+    this.texture = null;
+    this.pipeline = null;
+    this.context = null;
+    this.device = null;
+  }
 }
 
 /**

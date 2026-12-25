@@ -166,6 +166,7 @@ fn scan_rust_code_metrics(path: &Path, src: &str) -> (usize, usize, Option<usize
             let unquoted = strip_double_quoted_literals(trimmed);
             if prod_unwrap_line.is_none()
                 && (unquoted.contains(".unwrap()")
+                    || unquoted.contains(".expect(")
                     || unquoted.contains("todo!(")
                     || unquoted.contains("unimplemented!("))
             {
@@ -320,9 +321,9 @@ pub(crate) fn verify_cleanroom(root: &Path) -> Result<CleanroomAuditReport, Stri
             rust_files += 1;
             let src = fs::read_to_string(f).map_err(|e| e.to_string())?;
             let path_norm = f.to_string_lossy().replace('\\', "/");
-            let is_wasm_abi = path_norm.ends_with("crates/pgx2-wasm/src/wasm_abi.rs");
-            let is_wasm_root = path_norm.ends_with("crates/pgx2-wasm/src/lib.rs");
-            if !is_wasm_abi && !has_top_level_forbid_unsafe_attr(&src, is_wasm_root) {
+            let allow_wasm_cfg_attr = path_norm.ends_with("crates/pgx2-wasm/src/lib.rs")
+                || path_norm.ends_with("crates/pgx2-wasm/src/wasm_abi.rs");
+            if !has_top_level_forbid_unsafe_attr(&src, allow_wasm_cfg_attr) {
                 return Err(format!(
                     "missing top-level #![forbid(unsafe_code)] in {}",
                     f.display()
@@ -340,19 +341,17 @@ pub(crate) fn verify_cleanroom(root: &Path) -> Result<CleanroomAuditReport, Stri
             test_code_loc += t_loc;
             if let Some(ln) = unwrap_ln {
                 return Err(format!(
-                    "forbidden prod unwrap/todo macro in {} at line {}",
+                    "forbidden prod unwrap/expect/todo macro in {} at line {}",
                     f.display(),
                     ln
                 ));
             }
-            if !is_wasm_abi {
-                if let Some(ln) = unsafe_ln {
-                    return Err(format!(
-                        "forbidden unsafe block/item in {} at line {}",
-                        f.display(),
-                        ln
-                    ));
-                }
+            if let Some(ln) = unsafe_ln {
+                return Err(format!(
+                    "forbidden unsafe block/item in {} at line {}",
+                    f.display(),
+                    ln
+                ));
             }
         }
         if f.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml") {

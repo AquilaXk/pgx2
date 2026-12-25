@@ -2,17 +2,29 @@
 
 //! Pure-Rust PNG, JPEG, GIF, TIFF, WebP, HEIC/ISOBMFF header probing and decoding.
 
+/// Submodule `alpha_mask`.
 pub mod alpha_mask;
+/// Submodule `base64_uri`.
 pub mod base64_uri;
+/// Submodule `bmp`.
 pub mod bmp;
+/// Submodule `color_ops`.
 pub mod color_ops;
+/// Submodule `exif`.
 pub mod exif;
+/// Submodule `gif`.
 pub mod gif;
+/// Submodule `header`.
 pub mod header;
+/// Submodule `jpeg`.
 pub mod jpeg;
+/// Submodule `png`.
 pub mod png;
+/// Submodule `resample`.
 pub mod resample;
+/// Submodule `tiff`.
 pub mod tiff;
+/// Submodule `zlib`.
 pub mod zlib;
 
 pub use alpha_mask::{
@@ -49,6 +61,7 @@ pub use zlib::{
 use pgx2_contracts::SecurityBudget;
 use std::collections::BTreeMap;
 
+/// Represents `RasterImage` (raster image) in `pgx2-image`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RasterImage {
     pub format: ImageFormat,
@@ -65,6 +78,7 @@ pub struct RasterImage {
 }
 
 impl RasterImage {
+    /// Executes `new_rgba` on `RasterImage`.
     pub fn new_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, ImageError> {
         let expected = (width as usize)
             .checked_mul(height as usize)
@@ -93,6 +107,7 @@ impl RasterImage {
         })
     }
 
+    /// Executes `pixel_rgba` on `RasterImage`.
     #[inline]
     pub fn pixel_rgba(&self, x: u32, y: u32) -> [u8; 4] {
         let idx = ((y as usize) * (self.width as usize) + (x as usize)) * 4;
@@ -104,6 +119,7 @@ impl RasterImage {
         ]
     }
 
+    /// Executes `natural_size_pt` on `RasterImage`.
     pub fn natural_size_pt(&self) -> (f32, f32) {
         let dx = self.dpi.x_dpi.max(1.0);
         let dy = self.dpi.y_dpi.max(1.0);
@@ -113,18 +129,22 @@ impl RasterImage {
         )
     }
 
+    /// Executes `alpha_bitgrid` on `RasterImage`.
     pub fn alpha_bitgrid(&self, threshold: u8) -> AlphaMaskBitGrid {
         AlphaMaskBitGrid::from_image(self, threshold)
     }
 
+    /// Converts `RasterImage` using `to_png_bytes`.
     pub fn to_png_bytes(&self) -> Result<Vec<u8>, ImageError> {
         encode_png_rgba(self.width, self.height, &self.rgba, Some(self.dpi))
     }
 
+    /// Converts `RasterImage` using `to_jpeg_bytes`.
     pub fn to_jpeg_bytes(&self, quality: u8) -> Result<Vec<u8>, ImageError> {
         encode_jpeg_rgba(self.width, self.height, &self.rgba, quality, Some(self.dpi))
     }
 
+    /// Converts `RasterImage` using `to_tiff_bytes`.
     pub fn to_tiff_bytes(&self, compression: TiffCompression) -> Result<Vec<u8>, ImageError> {
         encode_tiff_rgba(
             self.width,
@@ -135,16 +155,19 @@ impl RasterImage {
         )
     }
 
+    /// Converts `RasterImage` using `to_gif_bytes`.
     pub fn to_gif_bytes(&self) -> Result<Vec<u8>, ImageError> {
         encode_gif_rgba(self.width, self.height, &self.rgba)
     }
 
+    /// Converts `RasterImage` using `to_svg_data_uri`.
     pub fn to_svg_data_uri(&self) -> Result<String, ImageError> {
         let png = self.to_png_bytes()?;
         Ok(format_data_uri(ImageFormat::Png.mime_type(), &png))
     }
 }
 
+/// Computes or performs `decode_image` in `pgx2-image`.
 pub fn decode_image(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, ImageError> {
     match sniff_image_format(bytes).ok_or(ImageError::UnrecognizedSignature)? {
         ImageFormat::Png => decode_png(bytes, budget),
@@ -161,6 +184,7 @@ pub fn decode_image(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage
     }
 }
 
+/// Computes or performs `decode_image_or_passthrough_placeholder` in `pgx2-image`.
 pub fn decode_image_or_passthrough_placeholder(
     bytes: &[u8],
     budget: &SecurityBudget,

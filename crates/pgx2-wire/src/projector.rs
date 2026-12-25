@@ -6,6 +6,7 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+/// Represents `DirtyBitSet` (dirty bit set) in `projector`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DirtyBitSet {
     words: Vec<u64>,
@@ -13,6 +14,7 @@ pub struct DirtyBitSet {
 }
 
 impl DirtyBitSet {
+    /// Executes `with_capacity_bits` on `DirtyBitSet`.
     pub fn with_capacity_bits(bits: usize) -> Self {
         let capped = bits.min(MAX_DENSE_DIRTY_BITS as usize);
         Self {
@@ -21,6 +23,7 @@ impl DirtyBitSet {
         }
     }
 
+    /// Executes `insert` on `DirtyBitSet`.
     #[inline]
     pub fn insert(&mut self, id: u64) {
         if id >= MAX_DENSE_DIRTY_BITS {
@@ -34,6 +37,7 @@ impl DirtyBitSet {
         self.words[idx] |= 1u64 << (id & 63);
     }
 
+    /// Executes `remove` on `DirtyBitSet`.
     #[inline]
     pub fn remove(&mut self, id: u64) {
         if id >= MAX_DENSE_DIRTY_BITS {
@@ -46,6 +50,7 @@ impl DirtyBitSet {
         }
     }
 
+    /// Executes `contains` on `DirtyBitSet`.
     #[inline]
     pub fn contains(&self, id: u64) -> bool {
         if id >= MAX_DENSE_DIRTY_BITS {
@@ -58,18 +63,21 @@ impl DirtyBitSet {
         }
     }
 
+    /// Executes `count_ones` on `DirtyBitSet`.
     #[inline]
     pub fn count_ones(&self) -> usize {
         let dense: usize = self.words.iter().map(|w| w.count_ones() as usize).sum();
         dense.saturating_add(self.overflow_sparse.len())
     }
 
+    /// Executes `clear` on `DirtyBitSet`.
     #[inline]
     pub fn clear(&mut self) {
         self.words.fill(0);
         self.overflow_sparse.clear();
     }
 
+    /// Executes `union_with` on `DirtyBitSet`.
     pub fn union_with(&mut self, other: &Self) {
         if other.words.len() > self.words.len() {
             self.words.resize(other.words.len(), 0);
@@ -82,6 +90,7 @@ impl DirtyBitSet {
         }
     }
 
+    /// Executes `iter_ones` on `DirtyBitSet`.
     pub fn iter_ones(&self) -> DirtyBitIter<'_> {
         let first_word = self.words.first().copied().unwrap_or(0);
         DirtyBitIter {
@@ -93,6 +102,7 @@ impl DirtyBitSet {
     }
 }
 
+/// Represents `DirtyBitIter` (dirty bit iter) in `projector`.
 pub struct DirtyBitIter<'a> {
     words: &'a [u64],
     word_idx: usize,
@@ -119,6 +129,7 @@ impl<'a> Iterator for DirtyBitIter<'a> {
     }
 }
 
+/// Represents `ColumnMask` (column mask) in `projector`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ColumnMask {
     low_128: u128,
@@ -126,6 +137,7 @@ pub struct ColumnMask {
 }
 
 impl ColumnMask {
+    /// Executes `empty` on `ColumnMask`.
     pub const fn empty() -> Self {
         Self {
             low_128: 0,
@@ -133,6 +145,7 @@ impl ColumnMask {
         }
     }
 
+    /// Executes `all` on `ColumnMask`.
     pub const fn all() -> Self {
         Self {
             low_128: u128::MAX,
@@ -140,6 +153,7 @@ impl ColumnMask {
         }
     }
 
+    /// Constructs `ColumnMask` via `from_fields`.
     pub fn from_fields(fields: &[u32]) -> Self {
         let mut mask = Self::empty();
         for &f in fields {
@@ -148,6 +162,7 @@ impl ColumnMask {
         mask
     }
 
+    /// Executes `with_field` on `ColumnMask`.
     #[inline]
     pub const fn with_field(mut self, field_no: u32) -> Self {
         if field_no < 128 {
@@ -158,6 +173,7 @@ impl ColumnMask {
         self
     }
 
+    /// Executes `matches` on `ColumnMask`.
     #[inline]
     pub const fn matches(&self, field_no: u32) -> bool {
         if field_no < 128 {
@@ -168,6 +184,7 @@ impl ColumnMask {
     }
 }
 
+/// Represents `ProjectionStats` (projection stats) in `projector`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ProjectionStats {
     pub matched_fields: usize,
@@ -175,6 +192,7 @@ pub struct ProjectionStats {
     pub skipped_bytes: usize,
 }
 
+/// Computes or performs `decode_projected_message` in `projector`.
 pub fn decode_projected_message(
     buf: &[u8],
     mask: ColumnMask,
@@ -289,6 +307,7 @@ pub fn decode_projected_message(
     Ok((RawMessage { fields }, stats))
 }
 
+/// Represents `ArchiveHeaderEntry` (archive header entry) in `projector`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArchiveHeaderEntry {
     pub id: ObjectId,
@@ -297,6 +316,7 @@ pub struct ArchiveHeaderEntry {
     pub payload_len: usize,
 }
 
+/// Computes or performs `scan_archive_headers_only` in `projector`.
 pub fn scan_archive_headers_only(
     uncompressed_stream: &[u8],
 ) -> Result<Vec<ArchiveHeaderEntry>, WireError> {

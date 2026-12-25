@@ -2,6 +2,7 @@
 
 //! Incremental UTF-16 piece-table editor, `BitRankUtfIndex`, undo/redo history, and batch TX.
 
+/// Submodule `bit_rank`.
 pub mod bit_rank;
 
 pub use bit_rank::BitRankUtfIndex;
@@ -15,20 +16,25 @@ use pgx2_model::{
 use pgx2_wire::{DirtyBitSet, ObjectId};
 use std::fmt;
 
+/// Type alias `UtfIndex` for `pgx2-edit`.
 pub type UtfIndex = BitRankUtfIndex;
 
+/// Represents `Utf8Offset` (utf 8 offset) in `pgx2-edit`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Utf8Offset(pub usize);
 
+/// Represents `Utf16Offset` (utf 16 offset) in `pgx2-edit`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Utf16Offset(pub u32);
 
+/// Represents `ImeComposition` (ime composition) in `pgx2-edit`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImeComposition {
     pub start: Utf16Offset,
     pub end: Utf16Offset,
 }
 
+/// Represents `FusedReplaceInterval` (fused replace interval) in `pgx2-edit`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FusedReplaceInterval {
     pub start_utf16: u32,
@@ -36,12 +42,14 @@ pub struct FusedReplaceInterval {
     pub replacement: String,
 }
 
+/// Represents `ParagraphSpanIndex` (paragraph span index) in `pgx2-edit`.
 #[derive(Debug, Clone, Default)]
 pub struct ParagraphSpanIndex {
     packed_spans: Vec<u64>,
 }
 
 impl ParagraphSpanIndex {
+    /// Executes `build` on `ParagraphSpanIndex`.
     pub fn build(text: &str) -> Self {
         let mut packed_spans = Vec::with_capacity(text.bytes().filter(|&b| b == b'\n').count() + 1);
         let mut cur_u16 = 0u32;
@@ -57,16 +65,19 @@ impl ParagraphSpanIndex {
         Self { packed_spans }
     }
 
+    /// Executes `len` on `ParagraphSpanIndex`.
     #[inline]
     pub fn len(&self) -> usize {
         self.packed_spans.len()
     }
 
+    /// Returns whether `ParagraphSpanIndex` satisfies `is_empty`.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.packed_spans.is_empty()
     }
 
+    /// Executes `unpack` on `ParagraphSpanIndex`.
     #[inline]
     pub fn unpack(&self, para_idx: usize) -> Option<(u32, u32)> {
         let w = *self.packed_spans.get(para_idx)?;
@@ -75,6 +86,7 @@ impl ParagraphSpanIndex {
         Some((start, len))
     }
 
+    /// Executes `paragraph_at_utf16` on `ParagraphSpanIndex`.
     #[inline]
     pub fn paragraph_at_utf16(&self, pos_u16: u32) -> usize {
         match self
@@ -86,6 +98,7 @@ impl ParagraphSpanIndex {
         }
     }
 
+    /// Executes `shift_single_paragraph_delta` on `ParagraphSpanIndex`.
     pub fn shift_single_paragraph_delta(&mut self, para_idx: usize, delta_u16: i64) {
         if para_idx >= self.packed_spans.len() {
             return;
@@ -104,6 +117,8 @@ impl ParagraphSpanIndex {
     }
 }
 
+/// Enumerates `EditError` variants for `pgx2-edit`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditError {
     Model(ModelError),
@@ -313,8 +328,10 @@ struct TransactionRecord {
     actions: Vec<UndoAction>,
 }
 
+/// Constant `DEFAULT_MAX_UNDO_ENTRIES` (DEFAULT MAX UNDO ENTRIES).
 pub const DEFAULT_MAX_UNDO_ENTRIES: usize = 256;
 
+/// Represents `EditorSession` (editor session) in `pgx2-edit`.
 pub struct EditorSession {
     pub doc: PagesDocument,
     pub dirty_paragraphs: DirtyBitSet,
@@ -329,6 +346,7 @@ pub struct EditorSession {
 }
 
 impl EditorSession {
+    /// Creates a new `EditorSession` instance.
     pub fn new(doc: PagesDocument) -> Self {
         let live_snap = doc.read_body_snapshot().unwrap_or_default();
         let para_spans = ParagraphSpanIndex::build(&live_snap.text);
@@ -352,6 +370,7 @@ impl EditorSession {
         }
     }
 
+    /// Executes `with_max_undo_entries` on `EditorSession`.
     pub fn with_max_undo_entries(mut self, max_entries: usize) -> Self {
         self.max_undo_entries = max_entries.max(1);
         if self.undo_stack.len() > self.max_undo_entries {
@@ -361,6 +380,7 @@ impl EditorSession {
         self
     }
 
+    /// Executes `max_undo_entries` on `EditorSession`.
     pub fn max_undo_entries(&self) -> usize {
         self.max_undo_entries
     }
@@ -373,11 +393,13 @@ impl EditorSession {
         self.undo_stack.push(record);
     }
 
+    /// Executes `snapshot` on `EditorSession`.
     #[inline]
     pub fn snapshot(&self) -> &BodyStorageSnapshot {
         &self.live_snap
     }
 
+    /// Executes `split_layout_parts` on `EditorSession`.
     #[inline]
     pub fn split_layout_parts(
         &mut self,
@@ -385,11 +407,13 @@ impl EditorSession {
         (&mut self.doc, &self.live_snap, &self.dirty_paragraphs)
     }
 
+    /// Executes `paragraph_spans` on `EditorSession`.
     #[inline]
     pub fn paragraph_spans(&self) -> &ParagraphSpanIndex {
         &self.para_spans
     }
 
+    /// Executes `flush_to_document` on `EditorSession`.
     pub fn flush_to_document(&mut self) -> Result<(), EditError> {
         if self.snap_dirty_for_doc {
             self.doc.write_body_snapshot(&self.live_snap)?;
@@ -398,6 +422,7 @@ impl EditorSession {
         Ok(())
     }
 
+    /// Executes `serialize_pages_bytes` on `EditorSession`.
     pub fn serialize_pages_bytes(&self) -> Result<Vec<u8>, EditError> {
         if !self.snap_dirty_for_doc {
             return Ok(self.doc.package.to_zip_bytes().map_err(ModelError::from)?);
@@ -407,18 +432,22 @@ impl EditorSession {
             .serialize_with_body_snapshot_zip_bytes(&self.live_snap)?)
     }
 
+    /// Executes `utf_index` on `EditorSession`.
     pub fn utf_index(&self) -> &BitRankUtfIndex {
         &self.utf_index
     }
 
+    /// Executes `undo_depth` on `EditorSession`.
     pub fn undo_depth(&self) -> usize {
         self.undo_stack.len()
     }
 
+    /// Executes `redo_depth` on `EditorSession`.
     pub fn redo_depth(&self) -> usize {
         self.redo_stack.len()
     }
 
+    /// Executes `clear_dirty_paragraphs` on `EditorSession`.
     pub fn clear_dirty_paragraphs(&mut self) {
         self.dirty_paragraphs.clear();
     }
@@ -445,6 +474,7 @@ impl EditorSession {
         self.dirty_paragraphs.insert(p_idx as u64);
     }
 
+    /// Executes `replace_text_utf16` on `EditorSession`.
     pub fn replace_text_utf16(
         &mut self,
         start: Utf16Offset,
@@ -455,10 +485,12 @@ impl EditorSession {
         self.replace_text_internal(start, end, replacement, label, false, true)
     }
 
+    /// Executes `type_char_coalesced` on `EditorSession`.
     pub fn type_char_coalesced(&mut self, pos: Utf16Offset, ch_str: &str) -> Result<(), EditError> {
         self.replace_text_internal(pos, pos, ch_str, "typing", true, true)
     }
 
+    /// Executes `delete_footnote_at` on `EditorSession`.
     pub fn delete_footnote_at(&mut self, anchor: Utf16Offset) -> Result<(), EditError> {
         let next = Utf16Offset(anchor.0 + 1);
         let b_start = self.utf_index.to_utf8(anchor)?.0;
@@ -610,6 +642,7 @@ impl EditorSession {
         Ok(())
     }
 
+    /// Executes `apply_fused_intervals` on `EditorSession`.
     pub fn apply_fused_intervals(
         &mut self,
         intervals_asc: &[FusedReplaceInterval],
@@ -674,6 +707,7 @@ impl EditorSession {
         Ok(())
     }
 
+    /// Updates `EditorSession` via `set_paragraph_alignment`.
     pub fn set_paragraph_alignment(
         &mut self,
         paragraph_utf16_pos: Utf16Offset,
@@ -736,6 +770,7 @@ impl EditorSession {
         Ok(variation_id)
     }
 
+    /// Executes `apply_character_style` on `EditorSession`.
     pub fn apply_character_style(
         &mut self,
         start: Utf16Offset,
@@ -795,6 +830,7 @@ impl EditorSession {
         Ok(cid)
     }
 
+    /// Executes `insert_hyperlink` on `EditorSession`.
     pub fn insert_hyperlink(
         &mut self,
         start: Utf16Offset,
@@ -850,6 +886,7 @@ impl EditorSession {
         Ok(link_id)
     }
 
+    /// Executes `insert_footnote_at` on `EditorSession`.
     pub fn insert_footnote_at(
         &mut self,
         pos: Utf16Offset,
@@ -895,6 +932,7 @@ impl EditorSession {
         Ok(fn_att)
     }
 
+    /// Executes `accept_all_tracked_changes` on `EditorSession`.
     pub fn accept_all_tracked_changes(&mut self) -> Result<usize, EditError> {
         let mut del_spans: Vec<(u32, u32)> = Vec::new();
         let total_u16 = self.utf_index.total_utf16().0;
@@ -985,6 +1023,7 @@ impl EditorSession {
         Ok(total_changes)
     }
 
+    /// Executes `reject_all_tracked_changes` on `EditorSession`.
     pub fn reject_all_tracked_changes(&mut self) -> Result<usize, EditError> {
         let mut ins_spans: Vec<(u32, u32)> = Vec::new();
         let total_u16 = self.utf_index.total_utf16().0;
@@ -1075,6 +1114,7 @@ impl EditorSession {
         Ok(total_changes)
     }
 
+    /// Updates `EditorSession` via `set_column_layout_range`.
     pub fn set_column_layout_range(
         &mut self,
         start: Utf16Offset,
@@ -1133,6 +1173,7 @@ impl EditorSession {
         Ok(col_id)
     }
 
+    /// Executes `insert_section_break` on `EditorSession`.
     pub fn insert_section_break(
         &mut self,
         pos: Utf16Offset,
@@ -1171,6 +1212,7 @@ impl EditorSession {
         Ok((sec_id, col_id))
     }
 
+    /// Executes `insert_floating_shape` on `EditorSession`.
     pub fn insert_floating_shape(&mut self, shape: FloatingShape) -> Result<ObjectId, EditError> {
         if let ShapeAnchor::TextAnchored {
             attachment_id,
@@ -1201,6 +1243,7 @@ impl EditorSession {
         Ok(shape.shape_id)
     }
 
+    /// Executes `mutate_table_cell` on `EditorSession`.
     pub fn mutate_table_cell(
         &mut self,
         table_idx: usize,
@@ -1237,6 +1280,7 @@ impl EditorSession {
         Ok(())
     }
 
+    /// Executes `undo` on `EditorSession`.
     pub fn undo(&mut self) -> Result<Option<String>, EditError> {
         let record = match self.undo_stack.pop() {
             Some(r) => r,
@@ -1285,6 +1329,7 @@ impl EditorSession {
         Ok(Some(label))
     }
 
+    /// Executes `redo` on `EditorSession`.
     pub fn redo(&mut self) -> Result<Option<String>, EditError> {
         let record = match self.redo_stack.pop() {
             Some(r) => r,
@@ -1334,6 +1379,7 @@ impl EditorSession {
     }
 }
 
+/// Computes or performs `splice_style_run` in `pgx2-edit`.
 pub fn splice_style_run(
     runs: &mut Vec<StyleRun>,
     start_u16: u32,

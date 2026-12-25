@@ -5,6 +5,7 @@ use crate::model::{ChartKind, MarkerSymbol};
 use pgx2_table::snap_pt_to_ppi;
 use std::fmt::Write as _;
 
+/// Computes or performs `rgba_to_hex_and_alpha` in `svg_emitter`.
 pub fn rgba_to_hex_and_alpha(rgba: u32) -> (String, f32) {
     let r = ((rgba >> 24) & 0xFF) as u8;
     let g = ((rgba >> 16) & 0xFF) as u8;
@@ -34,6 +35,7 @@ fn snap_hairline_pt(pt: f32, ppi: u32) -> f32 {
     (((pt * scale).floor()) + 0.5) / scale
 }
 
+/// Computes or performs `render_chart_standalone_svg` in `svg_emitter`.
 pub fn render_chart_standalone_svg(plan: &ChartLayoutPlan, ppi: u32) -> String {
     let eff_ppi = ppi.max(36);
     let scale = (eff_ppi as f32) / 72.0;
@@ -56,6 +58,7 @@ pub fn render_chart_standalone_svg(plan: &ChartLayoutPlan, ppi: u32) -> String {
     svg
 }
 
+/// Computes or performs `render_chart_group_svg` in `svg_emitter`.
 pub fn render_chart_group_svg(
     plan: &ChartLayoutPlan,
     origin_x_pt: f32,

@@ -7,31 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 [dependencies]
-pgx2-contracts.workspace = true
-pgx2-crypto.workspace = true
-pgx2-legacy09.workspace = true
-pgx2-font.workspace = true
-pgx2-shaping.workspace = true
-pgx2-image.workspace = true
-pgx2-drawable.workspace = true
-pgx2-snappy.workspace = true
-pgx2-wire.workspace = true
-pgx2-container.workspace = true
-pgx2-model.workspace = true
-pgx2-edit.workspace = true
-pgx2-layout.workspace = true
-pgx2-query.workspace = true
 pgx2.workspace = true
-pgx2-calc.workspace = true
-pgx2-table.workspace = true
-pgx2-chart.workspace = true
-pgx2-equation.workspace = true
-pgx2-raster.workspace = true
-pgx2-pdf.workspace = true
-pgx2-interop.workspace = true
+pgx2-corpus.workspace = true
 pgx2-ffi.workspace = true
 pgx2-wasm.workspace = true
-pgx2-corpus.workspace = true
 
 [lints]
 workspace = true

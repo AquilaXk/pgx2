@@ -22,6 +22,9 @@ export function verifyProvenance(webDir = __dirname) {
   if (prov.schemaVersion !== 1) {
     throw new Error(`PROVENANCE_SCHEMA: expected schemaVersion=1, got ${prov.schemaVersion}`);
   }
+  if (/\/(?:Volumes|Users|home)\//.test(raw) || /[A-Za-z]:\\\\/.test(raw)) {
+    throw new Error("PROVENANCE_HOST_PATH_LEAK: PROVENANCE.json must not contain local host paths");
+  }
   for (const field of ["package", "version", "commit", "rustToolchain", "target", "buildCommand", "artifacts"]) {
     if (!prov[field]) {
       throw new Error(`PROVENANCE_FIELD_MISSING: required field '${field}' is absent`);

@@ -6,8 +6,10 @@ use pgx2_calc::{
 };
 use std::cmp::Ordering;
 
+/// Constant `COLOR_NEGATIVE_RED_RGBA` (COLOR NEGATIVE RED RGBA).
 pub const COLOR_NEGATIVE_RED_RGBA: u32 = 0xC628_28FF;
 
+/// Enumerates `NegativeNumberStyle` variants for `format_cond`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NegativeNumberStyle {
     #[default]
@@ -17,6 +19,7 @@ pub enum NegativeNumberStyle {
     RedParentheses,
 }
 
+/// Enumerates `DateDisplayPattern` variants for `format_cond`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DateDisplayPattern {
     #[default]
@@ -29,6 +32,7 @@ pub enum DateDisplayPattern {
     TimeHm,
 }
 
+/// Enumerates `DurationDisplayUnit` variants for `format_cond`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DurationDisplayUnit {
     #[default]
@@ -38,6 +42,7 @@ pub enum DurationDisplayUnit {
     MinutesSeconds,
 }
 
+/// Enumerates `CellDataFormat` variants for `format_cond`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum CellDataFormat {
     #[default]
@@ -80,6 +85,7 @@ pub enum CellDataFormat {
     CustomPattern(String),
 }
 
+/// Represents `FormattedCellDisplay` (formatted cell display) in `format_cond`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FormattedCellDisplay {
     pub text: String,
@@ -90,6 +96,7 @@ pub struct FormattedCellDisplay {
 }
 
 impl CellDataFormat {
+    /// Executes `encode_spec_string` on `CellDataFormat`.
     pub fn encode_spec_string(&self) -> String {
         match self {
             CellDataFormat::Automatic => "AUTO".to_string(),
@@ -135,6 +142,7 @@ impl CellDataFormat {
         }
     }
 
+    /// Executes `decode_spec_string` on `CellDataFormat`.
     pub fn decode_spec_string(spec: &str) -> Self {
         let s = spec.trim();
         if s == "AUTO" || s.is_empty() {
@@ -186,6 +194,7 @@ impl CellDataFormat {
         }
     }
 
+    /// Executes `format_value` on `CellDataFormat`.
     pub fn format_value(&self, val: &CalcValue) -> FormattedCellDisplay {
         let scalar = val.scalar();
         if let CalcValue::Error(e) = scalar {
@@ -644,6 +653,7 @@ fn format_duration_unit(sec: f64, unit: DurationDisplayUnit) -> String {
     }
 }
 
+/// Represents `ColumnNumericSummary` (column numeric summary) in `format_cond`.
 #[derive(Debug, Clone, Default)]
 pub struct ColumnNumericSummary {
     pub count: usize,
@@ -652,6 +662,7 @@ pub struct ColumnNumericSummary {
 }
 
 impl ColumnNumericSummary {
+    /// Constructs `ColumnNumericSummary` via `from_column_values`.
     pub fn from_column_values(vals: &[CalcValue]) -> Self {
         let mut nums = Vec::new();
         for v in vals {
@@ -675,6 +686,7 @@ impl ColumnNumericSummary {
     }
 }
 
+/// Enumerates `ConditionalRulePredicate` variants for `format_cond`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConditionalRulePredicate {
     NumberBetween(f64, f64),
@@ -693,6 +705,7 @@ pub enum ConditionalRulePredicate {
     IsError,
 }
 
+/// Represents `ConditionalStylePatch` (conditional style patch) in `format_cond`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ConditionalStylePatch {
     pub bg_rgba: Option<u32>,
@@ -701,18 +714,21 @@ pub struct ConditionalStylePatch {
     pub italic: Option<bool>,
 }
 
+/// Represents `ConditionalFormatRule` (conditional format rule) in `format_cond`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConditionalFormatRule {
     pub predicate: ConditionalRulePredicate,
     pub patch: ConditionalStylePatch,
 }
 
+/// Represents `ConditionalFormatRuleSet` (conditional format rule set) in `format_cond`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ConditionalFormatRuleSet {
     pub rules: Vec<ConditionalFormatRule>,
 }
 
 impl ConditionalFormatRuleSet {
+    /// Executes `evaluate` on `ConditionalFormatRuleSet`.
     pub fn evaluate(
         &self,
         val: &CalcValue,
@@ -726,6 +742,7 @@ impl ConditionalFormatRuleSet {
         None
     }
 
+    /// Executes `apply_to_display` on `ConditionalFormatRuleSet`.
     pub fn apply_to_display(
         &self,
         val: &CalcValue,
@@ -748,6 +765,7 @@ impl ConditionalFormatRuleSet {
         }
     }
 
+    /// Executes `encode_spec_string` on `ConditionalFormatRuleSet`.
     pub fn encode_spec_string(&self) -> String {
         let mut parts = Vec::with_capacity(self.rules.len());
         for r in &self.rules {
@@ -806,6 +824,7 @@ impl ConditionalFormatRuleSet {
         parts.join(";;")
     }
 
+    /// Executes `decode_spec_string` on `ConditionalFormatRuleSet`.
     pub fn decode_spec_string(spec: &str) -> Self {
         let mut rules = Vec::new();
         for item in spec.split(";;") {

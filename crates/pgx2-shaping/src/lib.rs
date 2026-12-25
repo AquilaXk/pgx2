@@ -2,15 +2,25 @@
 
 //! OpenType GSUB/GPOS/BiDi/CJK shaping engine, vertical writing mode, and word shaping cache.
 
+/// Submodule `bidi`.
 pub mod bidi;
+/// Submodule `complex_scripts`.
 pub mod complex_scripts;
+/// Submodule `gpos`.
 pub mod gpos;
+/// Submodule `gsub`.
 pub mod gsub;
+/// Submodule `hyphen_justify`.
 pub mod hyphen_justify;
+/// Submodule `linebreak`.
 pub mod linebreak;
+/// Submodule `otl_common`.
 pub mod otl_common;
+/// Submodule `shaper`.
 pub mod shaper;
+/// Submodule `unicode_props`.
 pub mod unicode_props;
+/// Submodule `vertical`.
 pub mod vertical;
 
 pub use bidi::{bidi_mirror_char, BidiClass, BidiParagraph, ParagraphDirection, VisualBidiRun};

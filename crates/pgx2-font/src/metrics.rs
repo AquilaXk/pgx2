@@ -3,6 +3,7 @@
 use crate::sfnt::{be_i16_at, be_i32_at, be_u16_at, be_u32_at, FontError, SfntTag};
 use pgx2_contracts::Q26Pt;
 
+/// Represents `HeadTable` (head table) in `metrics`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadTable {
     pub units_per_em: u16,
@@ -16,6 +17,7 @@ pub struct HeadTable {
 }
 
 impl HeadTable {
+    /// Executes `parse` on `HeadTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 54 {
             return Err(FontError::CorruptTable {
@@ -49,17 +51,20 @@ impl HeadTable {
         })
     }
 
+    /// Returns whether `HeadTable` satisfies `is_mac_bold`.
     #[inline]
     pub const fn is_mac_bold(&self) -> bool {
         (self.mac_style & 0x0001) != 0
     }
 
+    /// Returns whether `HeadTable` satisfies `is_mac_italic`.
     #[inline]
     pub const fn is_mac_italic(&self) -> bool {
         (self.mac_style & 0x0002) != 0
     }
 }
 
+/// Represents `HheaTable` (hhea table) in `metrics`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HheaTable {
     pub ascender: i16,
@@ -76,6 +81,7 @@ pub struct HheaTable {
 }
 
 impl HheaTable {
+    /// Executes `parse` on `HheaTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 36 {
             return Err(FontError::CorruptTable {
@@ -99,6 +105,7 @@ impl HheaTable {
     }
 }
 
+/// Represents `MaxpTable` (maxp table) in `metrics`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MaxpTable {
     pub version_raw: u32,
@@ -111,6 +118,7 @@ pub struct MaxpTable {
 }
 
 impl MaxpTable {
+    /// Executes `parse` on `MaxpTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 6 {
             return Err(FontError::CorruptTable {
@@ -150,6 +158,7 @@ impl MaxpTable {
     }
 }
 
+/// Represents `UnicodeRangeMask128` (unicode range mask 128) in `metrics`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct UnicodeRangeMask128 {
     pub low_64: u64,
@@ -157,6 +166,7 @@ pub struct UnicodeRangeMask128 {
 }
 
 impl UnicodeRangeMask128 {
+    /// Constructs `UnicodeRangeMask128` via `from_os2_words`.
     pub const fn from_os2_words(r1: u32, r2: u32, r3: u32, r4: u32) -> Self {
         Self {
             low_64: (r1 as u64) | ((r2 as u64) << 32),
@@ -164,6 +174,7 @@ impl UnicodeRangeMask128 {
         }
     }
 
+    /// Returns whether `UnicodeRangeMask128` satisfies `has_bit`.
     #[inline]
     pub const fn has_bit(self, bit: u32) -> bool {
         if bit < 64 {
@@ -175,6 +186,7 @@ impl UnicodeRangeMask128 {
         }
     }
 
+    /// Executes `os2_bit_for_codepoint` on `UnicodeRangeMask128`.
     pub const fn os2_bit_for_codepoint(cp: u32) -> Option<u32> {
         match cp {
             0x0000..=0x007F => Some(0),
@@ -216,6 +228,7 @@ impl UnicodeRangeMask128 {
         }
     }
 
+    /// Executes `probably_supports_char` on `UnicodeRangeMask128`.
     #[inline]
     pub const fn probably_supports_char(self, ch: char) -> bool {
         if self.low_64 == 0 && self.high_64 == 0 {
@@ -228,6 +241,7 @@ impl UnicodeRangeMask128 {
     }
 }
 
+/// Represents `Os2Table` (os 2 table) in `metrics`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Os2Table {
     pub version: u16,
@@ -260,6 +274,7 @@ pub struct Os2Table {
 }
 
 impl Os2Table {
+    /// Executes `parse` on `Os2Table`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 78 {
             return Err(FontError::CorruptTable {
@@ -314,22 +329,26 @@ impl Os2Table {
         })
     }
 
+    /// Returns whether `Os2Table` satisfies `is_italic`.
     #[inline]
     pub const fn is_italic(&self) -> bool {
         (self.fs_selection & 0x0001) != 0
     }
 
+    /// Returns whether `Os2Table` satisfies `is_bold`.
     #[inline]
     pub const fn is_bold(&self) -> bool {
         (self.fs_selection & 0x0020) != 0 || self.weight_class >= 600
     }
 
+    /// Executes `use_typo_metrics` on `Os2Table`.
     #[inline]
     pub const fn use_typo_metrics(&self) -> bool {
         (self.fs_selection & 0x0080) != 0
     }
 }
 
+/// Represents `PostTable` (post table) in `metrics`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PostTable {
     pub version_raw: u32,
@@ -340,6 +359,7 @@ pub struct PostTable {
 }
 
 impl PostTable {
+    /// Executes `parse` on `PostTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 32 {
             return Err(FontError::CorruptTable {
@@ -356,12 +376,14 @@ impl PostTable {
         })
     }
 
+    /// Executes `italic_angle_deg` on `PostTable`.
     #[inline]
     pub fn italic_angle_deg(&self) -> f32 {
         (self.italic_angle_q16 as f32) / 65536.0
     }
 }
 
+/// Represents `NameTable` (name table) in `metrics`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NameTable {
     pub family: String,
@@ -373,6 +395,7 @@ pub struct NameTable {
 }
 
 impl NameTable {
+    /// Executes `parse` on `NameTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 6 {
             return Err(FontError::CorruptTable {
@@ -455,6 +478,7 @@ impl NameTable {
         })
     }
 
+    /// Executes `effective_family` on `NameTable`.
     pub fn effective_family(&self) -> &str {
         self.typographic_family
             .as_deref()
@@ -462,6 +486,7 @@ impl NameTable {
             .unwrap_or(&self.family)
     }
 
+    /// Executes `effective_subfamily` on `NameTable`.
     pub fn effective_subfamily(&self) -> &str {
         self.typographic_subfamily
             .as_deref()
@@ -539,6 +564,7 @@ const fn mac_roman_high_to_char(b: u8) -> char {
     HIGH[(b - 0x80) as usize]
 }
 
+/// Represents `HmtxTable` (hmtx table) in `metrics`.
 #[derive(Debug, Clone)]
 pub struct HmtxTable {
     advances: Vec<u16>,
@@ -547,6 +573,7 @@ pub struct HmtxTable {
 }
 
 impl HmtxTable {
+    /// Executes `parse` on `HmtxTable`.
     pub fn parse(
         raw: &[u8],
         number_of_hmetrics: u16,
@@ -583,6 +610,7 @@ impl HmtxTable {
         })
     }
 
+    /// Executes `advance_width` on `HmtxTable`.
     #[inline]
     pub fn advance_width(&self, gid: u16) -> u16 {
         self.advances
@@ -591,12 +619,14 @@ impl HmtxTable {
             .unwrap_or(self.last_advance)
     }
 
+    /// Executes `left_side_bearing` on `HmtxTable`.
     #[inline]
     pub fn left_side_bearing(&self, gid: u16) -> i16 {
         self.lsbs.get(gid as usize).copied().unwrap_or(0)
     }
 }
 
+/// Represents `VheaTable` (vhea table) in `metrics`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VheaTable {
     pub vert_typo_ascender: i16,
@@ -607,6 +637,7 @@ pub struct VheaTable {
 }
 
 impl VheaTable {
+    /// Executes `parse` on `VheaTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 36 {
             return Err(FontError::CorruptTable {
@@ -624,6 +655,7 @@ impl VheaTable {
     }
 }
 
+/// Represents `VmtxTable` (vmtx table) in `metrics`.
 #[derive(Debug, Clone)]
 pub struct VmtxTable {
     advance_heights: Vec<u16>,
@@ -632,6 +664,7 @@ pub struct VmtxTable {
 }
 
 impl VmtxTable {
+    /// Executes `parse` on `VmtxTable`.
     pub fn parse(
         raw: &[u8],
         num_long_ver_metrics: u16,
@@ -666,6 +699,7 @@ impl VmtxTable {
         })
     }
 
+    /// Executes `advance_height` on `VmtxTable`.
     #[inline]
     pub fn advance_height(&self, gid: u16) -> u16 {
         self.advance_heights
@@ -674,12 +708,14 @@ impl VmtxTable {
             .unwrap_or(self.last_advance_height)
     }
 
+    /// Executes `top_side_bearing` on `VmtxTable`.
     #[inline]
     pub fn top_side_bearing(&self, gid: u16) -> i16 {
         self.tsbs.get(gid as usize).copied().unwrap_or(0)
     }
 }
 
+/// Represents `VorgTable` (vorg table) in `metrics`.
 #[derive(Debug, Clone)]
 pub struct VorgTable {
     pub default_vert_origin_y: i16,
@@ -687,6 +723,7 @@ pub struct VorgTable {
 }
 
 impl VorgTable {
+    /// Executes `parse` on `VorgTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 8 {
             return Err(FontError::CorruptTable {
@@ -716,6 +753,7 @@ impl VorgTable {
         })
     }
 
+    /// Executes `vert_origin_y` on `VorgTable`.
     #[inline]
     pub fn vert_origin_y(&self, gid: u16) -> i16 {
         match self.metrics.binary_search_by_key(&gid, |m| m.0) {
@@ -725,12 +763,14 @@ impl VorgTable {
     }
 }
 
+/// Represents `TrakTrackEntry` (trak track entry) in `metrics`.
 #[derive(Debug, Clone)]
 pub struct TrakTrackEntry {
     pub track_fixed_q16: i32,
     pub per_size_values: Vec<i16>,
 }
 
+/// Represents `TrakTable` (trak table) in `metrics`.
 #[derive(Debug, Clone)]
 pub struct TrakTable {
     pub sizes_fixed_q16: Vec<i32>,
@@ -738,6 +778,7 @@ pub struct TrakTable {
 }
 
 impl TrakTable {
+    /// Executes `parse` on `TrakTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 12 {
             return Err(FontError::CorruptTable {
@@ -797,6 +838,7 @@ impl TrakTable {
         })
     }
 
+    /// Executes `tracking_units_for_size` on `TrakTable`.
     pub fn tracking_units_for_size(&self, font_size: Q26Pt, track_level_q16: i32) -> i16 {
         if self.sizes_fixed_q16.is_empty() || self.tracks.is_empty() {
             return 0;

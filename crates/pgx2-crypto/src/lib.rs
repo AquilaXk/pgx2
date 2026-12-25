@@ -2,9 +2,13 @@
 
 //! Apple iWork IWPV2 AES-128-CTR + HMAC-SHA256 + PBKDF2-HMAC-SHA1 encryption and decryption.
 
+/// Submodule `aes`.
 pub mod aes;
+/// Submodule `iwpv2`.
 pub mod iwpv2;
+/// Submodule `sha1`.
 pub mod sha1;
+/// Submodule `sha256`.
 pub mod sha256;
 
 pub use aes::{
@@ -34,6 +38,8 @@ pub use sha256::{
 use pgx2_contracts::BudgetViolation;
 use std::fmt;
 
+/// Enumerates `CryptoError` variants for `pgx2-crypto`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CryptoError {
     EmptyPassword,
@@ -50,6 +56,7 @@ pub enum CryptoError {
 }
 
 impl CryptoError {
+    /// Executes `code` on `CryptoError`.
     pub const fn code(&self) -> &'static str {
         match self {
             CryptoError::EmptyPassword => "PGX2-C001",

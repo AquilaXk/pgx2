@@ -18,6 +18,7 @@ const fn build_b64_decode_lut() -> [u8; 256] {
 
 const B64_DECODE_LUT: [u8; 256] = build_b64_decode_lut();
 
+/// Computes or performs `encode_base64` in `base64_uri`.
 pub fn encode_base64(bytes: &[u8]) -> String {
     let out_len = bytes.len().div_ceil(3) * 4;
     let mut out = Vec::with_capacity(out_len);
@@ -49,6 +50,7 @@ pub fn encode_base64(bytes: &[u8]) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
+/// Computes or performs `decode_base64` in `base64_uri`.
 pub fn decode_base64(text: &str) -> Result<Vec<u8>, ImageError> {
     let mut out = Vec::with_capacity((text.len() * 3) / 4);
     let mut quad = [0u8; 4];
@@ -105,6 +107,7 @@ pub fn decode_base64(text: &str) -> Result<Vec<u8>, ImageError> {
     Ok(out)
 }
 
+/// Computes or performs `format_data_uri` in `base64_uri`.
 pub fn format_data_uri(mime: &str, payload: &[u8]) -> String {
     let b64_len = payload.len().div_ceil(3) * 4;
     let mut uri = String::with_capacity(mime.len() + 13 + b64_len);
@@ -115,6 +118,7 @@ pub fn format_data_uri(mime: &str, payload: &[u8]) -> String {
     uri
 }
 
+/// Computes or performs `raw_bytes_to_svg_data_uri_fast` in `base64_uri`.
 pub fn raw_bytes_to_svg_data_uri_fast(
     bytes: &[u8],
     budget: &pgx2_contracts::SecurityBudget,

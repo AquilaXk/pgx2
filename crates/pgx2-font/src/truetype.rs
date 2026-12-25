@@ -19,18 +19,21 @@ const WE_HAVE_A_TWO_BY_TWO: u16 = 0x0080;
 
 const MAX_COMPOUND_DEPTH: u8 = 16;
 
+/// Enumerates `LocaFormat` variants for `truetype`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocaFormat {
     ShortOffsets,
     LongOffsets,
 }
 
+/// Represents `LocaTable` (loca table) in `truetype`.
 #[derive(Debug, Clone)]
 pub struct LocaTable {
     offsets: Vec<u32>,
 }
 
 impl LocaTable {
+    /// Executes `parse` on `LocaTable`.
     pub fn parse(raw: &[u8], index_to_loc_format: i16, num_glyphs: u16) -> Result<Self, FontError> {
         let count = (num_glyphs as usize) + 1;
         let fmt = if index_to_loc_format == 0 {
@@ -67,6 +70,7 @@ impl LocaTable {
         Ok(Self { offsets })
     }
 
+    /// Executes `glyph_range` on `LocaTable`.
     #[inline]
     pub fn glyph_range(&self, gid: u16) -> Option<(usize, usize)> {
         let idx = gid as usize;
@@ -127,6 +131,7 @@ impl ComponentTransform {
     }
 }
 
+/// Computes or performs `decode_truetype_glyph` in `truetype`.
 pub fn decode_truetype_glyph(
     glyf: &[u8],
     loca: &LocaTable,

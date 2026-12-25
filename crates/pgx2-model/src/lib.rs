@@ -2,15 +2,25 @@
 
 //! Apple Pages semantic document model (`.pages` IWA objects, styles, tables, charts, shapes).
 
+/// Submodule `chart_equation`.
 pub mod chart_equation;
+/// Submodule `linked_thread`.
 pub mod linked_thread;
+/// Submodule `markdown`.
 pub mod markdown;
+/// Submodule `media_drawable`.
 pub mod media_drawable;
+/// Submodule `page_master`.
 pub mod page_master;
+/// Submodule `rich`.
 pub mod rich;
+/// Submodule `section`.
 pub mod section;
+/// Submodule `shape`.
 pub mod shape;
+/// Submodule `table`.
 pub mod table;
+/// Submodule `toc_endnote`.
 pub mod toc_endnote;
 
 pub use chart_equation::{

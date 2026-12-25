@@ -7,6 +7,7 @@ use crate::RasterImage;
 use pgx2_contracts::SecurityBudget;
 use std::collections::BTreeMap;
 
+/// Enumerates `TiffCompression` variants for `tiff`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TiffCompression {
     Uncompressed,
@@ -266,6 +267,7 @@ fn apply_horizontal_differencing_predictor(
     }
 }
 
+/// Computes or performs `decode_tiff` in `tiff`.
 pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, ImageError> {
     budget.check_entry_bytes(bytes.len())?;
     if bytes.len() < 8 {
@@ -722,6 +724,7 @@ pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
     })
 }
 
+/// Computes or performs `encode_tiff_rgba` in `tiff`.
 pub fn encode_tiff_rgba(
     width: u32,
     height: u32,

@@ -2,7 +2,9 @@ import {
   loadPgx2Wasm,
   blitRgbaToCanvas2D,
   renderPgxwToCanvas2D,
+  WebGpuPageRenderer,
   Pgx2EmbedBridge,
+  HostFontsBridge,
   installWindowEmbedHandshake,
 } from "./src/index.js";
 
@@ -15,6 +17,8 @@ const editInput = /** @type {HTMLTextAreaElement} */ (document.getElementById("e
 const toolbar = document.getElementById("toolbar");
 
 let session = null;
+let gpuRenderer = null;
+let embedBridge = null;
 let currentPage = 0;
 
 function setStatus(text) {
@@ -27,10 +31,17 @@ function renderCurrentPage() {
   currentPage = Math.max(0, Math.min(total - 1, currentPage));
   if (pageLabel) pageLabel.textContent = `Page ${currentPage + 1} / ${total}`;
   const t0 = performance.now();
-  if (modeSelect && modeSelect.value === "pgxw") {
+  const mode = modeSelect ? modeSelect.value : "rgba8";
+  if (mode === "pgxw") {
     const pgxw = session.renderPgxw(currentPage, 96);
     renderPgxwToCanvas2D(canvas, pgxw);
     setStatus(`PGXW rendered (${pgxw.byteLength} B) in ${(performance.now() - t0).toFixed(1)} ms`);
+  } else if (mode === "webgpu" && gpuRenderer) {
+    const frame = session.renderPageRgbaZeroCopy(currentPage, 96);
+    const used = gpuRenderer.present(frame);
+    setStatus(
+      `${used.toUpperCase()} ${frame.width}x${frame.height} in ${(performance.now() - t0).toFixed(1)} ms`
+    );
   } else {
     const frame = session.renderPageRgbaZeroCopy(currentPage, 96);
     blitRgbaToCanvas2D(canvas, frame);
@@ -53,13 +64,37 @@ async function boot() {
     session = mod.createSession();
     session.createBlank();
 
-    const bridge = new Pgx2EmbedBridge({
+    gpuRenderer = new WebGpuPageRenderer(canvas);
+    await gpuRenderer.init();
+
+    embedBridge = new Pgx2EmbedBridge({
       runtime: session,
       onChromeSet(chrome) {
         if (toolbar) toolbar.hidden = chrome.toolbar === false;
       },
+      onHostFontsChanged(loaded) {
+        setStatus(`Synced host fonts (${loaded.join(", ")})`);
+        renderCurrentPage();
+      },
     });
-    installWindowEmbedHandshake(bridge);
+    installWindowEmbedHandshake(embedBridge, { allowOpaqueOrigin: true });
+
+    // Expose HostFontsBridge sync hook for embedded ConsorsOffice shells.
+    globalThis.__pgx2Studio = {
+      session,
+      bridge: embedBridge,
+      HostFontsBridge,
+      syncHostFonts: (families) => embedBridge.syncHostFonts(families),
+    };
+
+    window.addEventListener("keydown", (ev) => {
+      if (!(ev.metaKey || ev.ctrlKey)) return;
+      const key = ev.key.toLowerCase();
+      if (key === "s" || key === "o" || key === "p") {
+        ev.preventDefault();
+        embedBridge?.emitShellShortcut(`Mod+${key.toUpperCase()}`);
+      }
+    });
 
     renderCurrentPage();
 
@@ -83,16 +118,19 @@ async function boot() {
       if (!txt) return;
       session.replaceUtf16(0, 0, txt + "\n");
       if (editInput) editInput.value = "";
+      embedBridge?.emitDocumentChanged("studio.insert");
       renderCurrentPage();
     });
 
     document.getElementById("btn-undo")?.addEventListener("click", () => {
       session.undo();
+      embedBridge?.emitDocumentChanged("studio.undo");
       renderCurrentPage();
     });
 
     document.getElementById("btn-redo")?.addEventListener("click", () => {
       session.redo();
+      embedBridge?.emitDocumentChanged("studio.redo");
       renderCurrentPage();
     });
 

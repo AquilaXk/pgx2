@@ -2,16 +2,27 @@
 
 //! Pure-Rust SFNT/TrueType/OpenType/TTC font parser, outline decoder, `sbix` bitmap cache, and registry.
 
+/// Submodule `aat`.
 pub mod aat;
+/// Submodule `cff`.
 pub mod cff;
+/// Submodule `cmap`.
 pub mod cmap;
+/// Submodule `colr_cpal`.
 pub mod colr_cpal;
+/// Submodule `gvar_subset`.
 pub mod gvar_subset;
+/// Submodule `metrics`.
 pub mod metrics;
+/// Submodule `outline`.
 pub mod outline;
+/// Submodule `registry`.
 pub mod registry;
+/// Submodule `sfnt`.
 pub mod sfnt;
+/// Submodule `truetype`.
 pub mod truetype;
+/// Submodule `varfont`.
 pub mod varfont;
 
 pub use aat::{KernPair, KernTable, MorxTable};

@@ -724,14 +724,13 @@ fn suite_98_query_optimizer_dirty_dag_and_bnc_popcnt_projection_plans() {
     wb.recalc_all().unwrap();
     wb.set_value(s0, CellCoord::new(3, 0), CalcValue::Number(99.0));
 
-    let (stats, plan) = editor
-        .optimizer
-        .execute_incremental_workbook_recalc(
-            &editor.session.doc,
-            &editor.session.dirty_paragraphs,
-            &mut wb,
-        )
-        .unwrap();
+    let (stats, plan) = pgx2::execute_incremental_workbook_recalc(
+        &mut editor.optimizer,
+        &editor.session.doc,
+        &editor.session.dirty_paragraphs,
+        &mut wb,
+    )
+    .unwrap();
     assert_eq!(stats.evaluated_cells, 1);
     assert!(matches!(
         plan.scan_strategy,
@@ -749,7 +748,8 @@ fn suite_98_query_optimizer_dirty_dag_and_bnc_popcnt_projection_plans() {
         sheet.set_cell_value(CellCoord::new(r, 4), CalcValue::Number((r as f64) * 3.0));
     }
     let packed = sheet.pack_bnc_v5_tiles();
-    let (proj, bnc_plan) = editor.optimizer.execute_bnc_column_projection_f64(
+    let (proj, bnc_plan) = pgx2::execute_bnc_column_projection_f64(
+        &mut editor.optimizer,
         &editor.session.doc,
         &editor.session.dirty_paragraphs,
         &packed,

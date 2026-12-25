@@ -13,6 +13,7 @@ use pgx2_layout::{InlineSegment, PagePrimitive, PageScene, PositionedLine, Scene
 use pgx2_model::{CellAlign, HyperlinkSpan, MasterBorderOrnament, TextAlignment, TocLeaderKind};
 use std::collections::BTreeMap;
 
+/// Represents `PdfExportConfig` (pdf export config) in `writer`.
 #[derive(Debug, Clone)]
 pub struct PdfExportConfig {
     pub title: String,
@@ -38,6 +39,7 @@ impl Default for PdfExportConfig {
     }
 }
 
+/// Represents `PdfExportStats` (pdf export stats) in `writer`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PdfExportStats {
     pub pdf_bytes: usize,
@@ -306,6 +308,7 @@ fn build_two_color_function(
     )
 }
 
+/// Computes or performs `export_scene_to_pdf17` in `writer`.
 pub fn export_scene_to_pdf17(
     scene: &SceneGraph,
     hyperlinks: &[HyperlinkSpan],

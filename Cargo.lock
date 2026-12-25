@@ -50,30 +50,9 @@ name = "pgx2-cli"
 version = "1.0.0"
 dependencies = [
  "pgx2",
- "pgx2-calc",
- "pgx2-chart",
- "pgx2-container",
- "pgx2-contracts",
  "pgx2-corpus",
- "pgx2-crypto",
- "pgx2-drawable",
- "pgx2-edit",
- "pgx2-equation",
  "pgx2-ffi",
- "pgx2-font",
- "pgx2-image",
- "pgx2-interop",
- "pgx2-layout",
- "pgx2-legacy09",
- "pgx2-model",
- "pgx2-pdf",
- "pgx2-query",
- "pgx2-raster",
- "pgx2-shaping",
- "pgx2-snappy",
- "pgx2-table",
  "pgx2-wasm",
- "pgx2-wire",
 ]
 
 [[package]]
@@ -271,21 +250,12 @@ dependencies = [
 name = "pgx2-query"
 version = "1.0.0"
 dependencies = [
- "pgx2-calc",
- "pgx2-chart",
- "pgx2-container",
  "pgx2-contracts",
- "pgx2-crypto",
- "pgx2-drawable",
  "pgx2-edit",
- "pgx2-equation",
  "pgx2-font",
  "pgx2-image",
  "pgx2-layout",
  "pgx2-model",
- "pgx2-pdf",
- "pgx2-raster",
- "pgx2-table",
  "pgx2-wire",
 ]
 
@@ -331,13 +301,6 @@ name = "pgx2-wasm"
 version = "1.0.0"
 dependencies = [
  "pgx2",
- "pgx2-container",
- "pgx2-contracts",
- "pgx2-crypto",
- "pgx2-font",
- "pgx2-layout",
- "pgx2-query",
- "pgx2-raster",
 ]
 
 [[package]]

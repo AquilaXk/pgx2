@@ -289,6 +289,7 @@ fn decrypt_rounds<const ROUNDS: usize>(dk: &[u32], block: &[u8; 16]) -> [u8; 16]
     out
 }
 
+/// Represents `Aes128` (aes 128) in `aes`.
 #[derive(Clone, Copy)]
 pub struct Aes128 {
     enc_rk: [u32; 44],
@@ -296,6 +297,7 @@ pub struct Aes128 {
 }
 
 impl Aes128 {
+    /// Creates a new `Aes128` instance.
     pub fn new(key: &[u8; 16]) -> Self {
         let mut enc_rk = [0u32; 44];
         let mut i = 0usize;
@@ -332,17 +334,20 @@ impl Aes128 {
         Self { enc_rk, dec_rk }
     }
 
+    /// Executes `encrypt_block` on `Aes128`.
     #[inline]
     pub fn encrypt_block(&self, block: &[u8; 16]) -> [u8; 16] {
         encrypt_rounds::<10>(&self.enc_rk, block)
     }
 
+    /// Executes `decrypt_block` on `Aes128`.
     #[inline]
     pub fn decrypt_block(&self, block: &[u8; 16]) -> [u8; 16] {
         decrypt_rounds::<10>(&self.dec_rk, block)
     }
 }
 
+/// Represents `Aes256` (aes 256) in `aes`.
 #[derive(Clone, Copy)]
 pub struct Aes256 {
     enc_rk: [u32; 60],
@@ -350,6 +355,7 @@ pub struct Aes256 {
 }
 
 impl Aes256 {
+    /// Creates a new `Aes256` instance.
     pub fn new(key: &[u8; 32]) -> Self {
         let mut enc_rk = [0u32; 60];
         let mut i = 0usize;
@@ -388,17 +394,20 @@ impl Aes256 {
         Self { enc_rk, dec_rk }
     }
 
+    /// Executes `encrypt_block` on `Aes256`.
     #[inline]
     pub fn encrypt_block(&self, block: &[u8; 16]) -> [u8; 16] {
         encrypt_rounds::<14>(&self.enc_rk, block)
     }
 
+    /// Executes `decrypt_block` on `Aes256`.
     #[inline]
     pub fn decrypt_block(&self, block: &[u8; 16]) -> [u8; 16] {
         decrypt_rounds::<14>(&self.dec_rk, block)
     }
 }
 
+/// Computes or performs `pkcs7_pad_16` in `aes`.
 pub fn pkcs7_pad_16(data: &[u8]) -> Vec<u8> {
     let pad_len = 16 - (data.len() % 16);
     let mut out = Vec::with_capacity(data.len() + pad_len);
@@ -407,6 +416,7 @@ pub fn pkcs7_pad_16(data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Computes or performs `pkcs7_unpad_16_in_place` in `aes`.
 pub fn pkcs7_unpad_16_in_place(buf: &mut Vec<u8>) -> Result<(), &'static str> {
     if buf.is_empty() || !buf.len().is_multiple_of(16) {
         return Err("invalid CBC block alignment");
@@ -429,6 +439,7 @@ pub fn pkcs7_unpad_16_in_place(buf: &mut Vec<u8>) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Computes or performs `aes128_cbc_encrypt_raw` in `aes`.
 pub fn aes128_cbc_encrypt_raw(
     key: &[u8; 16],
     iv: &[u8; 16],
@@ -453,6 +464,7 @@ pub fn aes128_cbc_encrypt_raw(
     Ok(out)
 }
 
+/// Computes or performs `aes128_cbc_decrypt_raw` in `aes`.
 pub fn aes128_cbc_decrypt_raw(
     key: &[u8; 16],
     iv: &[u8; 16],
@@ -479,11 +491,26 @@ pub fn aes128_cbc_decrypt_raw(
     Ok(out)
 }
 
+/// Computes or performs `aes128_cbc_encrypt_pkcs7` in `aes`.
 pub fn aes128_cbc_encrypt_pkcs7(key: &[u8; 16], iv: &[u8; 16], plaintext: &[u8]) -> Vec<u8> {
     let padded = pkcs7_pad_16(plaintext);
-    aes128_cbc_encrypt_raw(key, iv, &padded).expect("padded to 16 bytes")
+    let cipher = Aes128::new(key);
+    let mut out = Vec::with_capacity(padded.len());
+    let mut prev = *iv;
+    for chunk in padded.as_chunks::<16>().0 {
+        let mut blk = [0u8; 16];
+        let mut i = 0usize;
+        while i < 16 {
+            blk[i] = chunk[i] ^ prev[i];
+            i += 1;
+        }
+        prev = cipher.encrypt_block(&blk);
+        out.extend_from_slice(&prev);
+    }
+    out
 }
 
+/// Computes or performs `aes128_cbc_decrypt_pkcs7` in `aes`.
 pub fn aes128_cbc_decrypt_pkcs7(
     key: &[u8; 16],
     iv: &[u8; 16],
@@ -497,6 +524,7 @@ pub fn aes128_cbc_decrypt_pkcs7(
     Ok(plain)
 }
 
+/// Computes or performs `aes256_cbc_encrypt_pkcs7` in `aes`.
 pub fn aes256_cbc_encrypt_pkcs7(key: &[u8; 32], iv: &[u8; 16], plaintext: &[u8]) -> Vec<u8> {
     let padded = pkcs7_pad_16(plaintext);
     let cipher = Aes256::new(key);
@@ -515,6 +543,7 @@ pub fn aes256_cbc_encrypt_pkcs7(key: &[u8; 32], iv: &[u8; 16], plaintext: &[u8])
     out
 }
 
+/// Computes or performs `aes256_cbc_decrypt_pkcs7` in `aes`.
 pub fn aes256_cbc_decrypt_pkcs7(
     key: &[u8; 32],
     iv: &[u8; 16],
@@ -542,6 +571,7 @@ pub fn aes256_cbc_decrypt_pkcs7(
     Ok(out)
 }
 
+/// Constant `RFC3394_DEFAULT_IV` (RFC3394 DEFAULT IV).
 pub const RFC3394_DEFAULT_IV: [u8; 8] = [0xA6; 8];
 
 fn rfc3394_wrap_with<F>(key_data: &[u8], mut encrypt_blk: F) -> Result<Vec<u8>, &'static str>
@@ -622,21 +652,25 @@ where
     Ok(out)
 }
 
+/// Computes or performs `aes128_key_wrap` in `aes`.
 pub fn aes128_key_wrap(kek: &[u8; 16], key_data: &[u8]) -> Result<Vec<u8>, &'static str> {
     let cipher = Aes128::new(kek);
     rfc3394_wrap_with(key_data, |b| cipher.encrypt_block(b))
 }
 
+/// Computes or performs `aes128_key_unwrap` in `aes`.
 pub fn aes128_key_unwrap(kek: &[u8; 16], wrapped: &[u8]) -> Result<Vec<u8>, &'static str> {
     let cipher = Aes128::new(kek);
     rfc3394_unwrap_with(wrapped, |b| cipher.decrypt_block(b))
 }
 
+/// Computes or performs `aes256_key_wrap` in `aes`.
 pub fn aes256_key_wrap(kek: &[u8; 32], key_data: &[u8]) -> Result<Vec<u8>, &'static str> {
     let cipher = Aes256::new(kek);
     rfc3394_wrap_with(key_data, |b| cipher.encrypt_block(b))
 }
 
+/// Computes or performs `aes256_key_unwrap` in `aes`.
 pub fn aes256_key_unwrap(kek: &[u8; 32], wrapped: &[u8]) -> Result<Vec<u8>, &'static str> {
     let cipher = Aes256::new(kek);
     rfc3394_unwrap_with(wrapped, |b| cipher.decrypt_block(b))

@@ -20,6 +20,7 @@ use pgx2_model::{
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
 
+/// Computes or performs `migrate_pages09_to_iwa` in `bridge`.
 pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, Legacy09Error> {
     let pi = &doc09.print_info;
     let setup = PageSetup {
@@ -171,6 +172,7 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
     let mut pending_charts: Vec<PagesChart> = Vec::new();
     let mut pending_equations: Vec<PagesEquation> = Vec::new();
     let eq_budget = SecurityBudget::strict_default();
+    let mut footnote_seq_idx = 0usize;
 
     for (sec_i, sec) in doc09.sections.iter().enumerate() {
         for (lay_i, lay) in sec.layouts.iter().enumerate() {
@@ -389,10 +391,12 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                         Pages09Inline::FootnoteRef { index, .. } => {
                             let fn_txt = doc09
                                 .footnotes
-                                .get(*index as usize)
+                                .get(footnote_seq_idx)
+                                .or_else(|| doc09.footnotes.get(*index as usize))
                                 .or_else(|| doc09.footnotes.first())
                                 .map(|f| f.text.as_str())
                                 .unwrap_or("Footnote");
+                            footnote_seq_idx += 1;
                             let fn_att = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
                             let fn_st = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
                             let (fa, fs) =
@@ -971,6 +975,7 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
     Ok(doc)
 }
 
+/// Computes or performs `export_iwa_to_pages09` in `bridge`.
 pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document, Legacy09Error> {
     let setup = doc.page_setup().map_err(Legacy09Error::Model)?;
     let doc_mode = doc.document_mode().map_err(Legacy09Error::Model)?;

@@ -866,6 +866,7 @@ fn decode_progressive_refine_or_ac_scan(
     Ok(())
 }
 
+/// Computes or performs `decode_jpeg` in `jpeg`.
 pub fn decode_jpeg(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, ImageError> {
     budget.check_entry_bytes(bytes.len())?;
     if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
@@ -1606,6 +1607,7 @@ fn scale_quant_table(base: &[u16; 64], quality: u8) -> [u16; 64] {
     out
 }
 
+/// Computes or performs `encode_jpeg_rgba` in `jpeg`.
 pub fn encode_jpeg_rgba(
     width: u32,
     height: u32,

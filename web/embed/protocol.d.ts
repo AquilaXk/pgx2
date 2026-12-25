@@ -1,3 +1,5 @@
+import type { HostFontsBridge } from "./host-fonts.d.ts";
+
 export declare const PGX2_EMBED_PROTOCOL_VERSION: 1;
 export declare const PGX2_MAX_FILE_BYTES: number;
 
@@ -7,12 +9,16 @@ export type Pgx2EmbedCapability =
   | "document-change-events-v1"
   | "zero-copy-rgba8"
   | "pgxw-canvas2d"
+  | "webgpu-renderer"
+  | "copilot-edits-v1"
   | "export-pages"
   | "export-pdf"
   | "export-docx"
   | "export-html";
 
 export declare const PGX2_DEFAULT_CAPABILITIES: readonly Pgx2EmbedCapability[];
+
+export declare function isUsableParentOrigin(origin: string): boolean;
 
 export type Pgx2RpcMethod =
   | "ready"
@@ -31,6 +37,10 @@ export type Pgx2RpcMethod =
   | "setShellContext"
   | "setDragOver"
   | "getCaretRect"
+  | "readParagraphRange"
+  | "applyCopilotEdits"
+  | "enableHostFonts"
+  | "hostFontsReply"
   | "shell_shortcut"
   | "shell_command";
 
@@ -51,9 +61,31 @@ export interface DocumentState {
   revision: number;
   pageCount: number;
   charCount: number;
+  caretUtf16?: number;
   canUndo: boolean;
   canRedo: boolean;
   fileName: string;
+}
+
+export interface CaretRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  pageIndex: number;
+  utf16Offset: number;
+}
+
+export interface ParagraphRangeResult {
+  totalParagraphs: number;
+  start: number;
+  paragraphs: Array<{ index: number; startUtf16: number; endUtf16: number; text: string }>;
+}
+
+export interface CopilotEditResult {
+  applied: number;
+  revision: number;
+  dirty: boolean;
 }
 
 export interface Pgx2EmbedRuntime {
@@ -70,6 +102,10 @@ export interface Pgx2EmbedRuntime {
   undo(): void;
   redo(): void;
   registerFontBytes?(family: string, bytes: Uint8Array, faceIndex?: number): void;
+  setCaretUtf16?(offset: number): void;
+  getCaretRect(utf16Offset?: number, dpi?: number): CaretRect;
+  readParagraphRange(start?: number, count?: number): ParagraphRangeResult;
+  applyCopilotEdits(payload: unknown): CopilotEditResult;
 }
 
 export interface Pgx2EmbedBridgeOptions {
@@ -78,11 +114,15 @@ export interface Pgx2EmbedBridgeOptions {
   onShellContext?: (ctx: Record<string, unknown>) => void;
   onDragOver?: (active: boolean) => void;
   onShellCommand?: (command: string, args?: Record<string, unknown>) => unknown;
+  onHostFontsChanged?: (loadedFamilies: string[]) => void;
 }
 
 export declare class Pgx2EmbedBridge {
   constructor(opts: Pgx2EmbedBridgeOptions);
+  getHostFontsBridge(): HostFontsBridge | null;
+  isHostFontsEnabled(): boolean;
   attachPort(port: MessagePort, sessionId: string): void;
+  syncHostFonts(requestedFamilies?: string[]): Promise<string[]>;
   emitEvent(event: Pgx2EmbedEvent["event"], payload?: Record<string, unknown>, transfer?: Transferable[]): void;
   emitDocumentChanged(reason: string): void;
   emitShellShortcut(shortcut: string, meta?: Record<string, unknown>): void;
@@ -90,4 +130,7 @@ export declare class Pgx2EmbedBridge {
   handleMessage(data: unknown): Promise<void>;
 }
 
-export declare function installWindowEmbedHandshake(bridge: Pgx2EmbedBridge): () => void;
+export declare function installWindowEmbedHandshake(
+  bridge: Pgx2EmbedBridge,
+  options?: { allowOpaqueOrigin?: boolean }
+): () => void;

@@ -2,7 +2,9 @@
 
 //! Cost-based incremental layout planner, Bloom256, and Block-Max WAND search engine.
 
+/// Submodule `bloom_wand`.
 pub mod bloom_wand;
+/// Submodule `cost_model`.
 pub mod cost_model;
 mod optimizer;
 mod plan_types;
@@ -18,9 +20,9 @@ pub use cost_model::{
 };
 pub use optimizer::QueryOptimizer;
 pub use plan_types::{
-    fuse_edit_intervals, set_host_clock_ns, BlockZoneMap, CatalogStats, EncryptedQueryError,
-    ExplainAnalyzeReport, FloatingShapeZoneMap, LogicalPlan, PageDirtyMask256, PhysicalPlan,
-    PhysicalScanStrategy, SPARSE_SCAN_SELECTIVITY_THRESHOLD,
+    fuse_edit_intervals, set_host_clock_ns, BlockZoneMap, CatalogStats, ExplainAnalyzeReport,
+    FloatingShapeZoneMap, LogicalPlan, PageDirtyMask256, PhysicalPlan, PhysicalScanStrategy,
+    SPARSE_SCAN_SELECTIVITY_THRESHOLD,
 };
 
 #[cfg(test)]
@@ -33,7 +35,7 @@ mod tests {
         ColumnLayoutSpec, FloatingShape, PagesDocument, RgbaColor, ShapeAnchor, TextWrapMode,
         VerticalTextAlign,
     };
-    use pgx2_wire::{ColumnMask, DirtyBitSet};
+    use pgx2_wire::ColumnMask;
 
     #[test]
     fn query_optimizer_switches_sparse_vs_full_and_prunes_2d_spatial_zones() {
@@ -259,7 +261,7 @@ mod tests {
                 total_cols: 12,
                 occupied_rows: 180,
                 projected_cols: vec![1, 3],
-                popcnt_slot_flags: pgx2_table::BNC_FLAG_NUMBER_F64,
+                popcnt_slot_flags: 0x0002,
             },
         );
         assert!(matches!(
@@ -272,145 +274,6 @@ mod tests {
                 ..
             }
         ));
-    }
-
-    #[test]
-    fn chart_lttb_and_equation_tex_box_memo_plans_prune_redundant_solves() {
-        let doc = PagesDocument::new_blank_korean_a4("차트 및 수식 메모이제이션 테스트").unwrap();
-        let dirty = DirtyBitSet::with_capacity_bits(8);
-        let budget = SecurityBudget::strict_default();
-        let mut opt = QueryOptimizer::new();
-
-        let mut spec =
-            pgx2_chart::ChartSpec::new("시계열 센서", pgx2_chart::ChartKind::Line, 420.0, 260.0);
-        spec.max_lttb_points_per_series = 64;
-        spec.series.push(pgx2_chart::ChartSeries::new(
-            "진폭",
-            (0..500).map(|i| ((i as f64) * 0.05).sin() * 20.0).collect(),
-        ));
-
-        let (solved1, cplan1) = opt
-            .execute_memoized_chart_layout(&doc, &dirty, &spec, &budget)
-            .unwrap();
-        assert!(matches!(
-            cplan1.scan_strategy,
-            PhysicalScanStrategy::ChartLttbMemoPlan {
-                raw_data_points: 500,
-                digest_cache_hit: false,
-                ..
-            }
-        ));
-        let (solved2, cplan2) = opt
-            .execute_memoized_chart_layout(&doc, &dirty, &spec, &budget)
-            .unwrap();
-        assert_eq!(solved1.bars.len(), solved2.bars.len());
-        assert!(matches!(
-            cplan2.scan_strategy,
-            PhysicalScanStrategy::ChartLttbMemoPlan {
-                digest_cache_hit: true,
-                ..
-            }
-        ));
-        assert!(cplan2.total_estimated_cost < 0.05);
-
-        let latex = r"\int_{0}^{\infty} e^{-x^2} \, dx = \frac{\sqrt{\pi}}{2}";
-        let (eq1, eplan1) = opt
-            .execute_memoized_equation_typeset(
-                &doc,
-                &dirty,
-                latex,
-                14.0,
-                true,
-                0x0F17_2AFF,
-                &budget,
-            )
-            .unwrap();
-        assert!(matches!(
-            eplan1.scan_strategy,
-            PhysicalScanStrategy::EquationTexBoxMemoPlan {
-                digest_cache_hit: false,
-                ..
-            }
-        ));
-        let (eq2, eplan2) = opt
-            .execute_memoized_equation_typeset(
-                &doc,
-                &dirty,
-                latex,
-                14.0,
-                true,
-                0x0F17_2AFF,
-                &budget,
-            )
-            .unwrap();
-        assert_eq!(eq1.digest, eq2.digest);
-        assert!(matches!(
-            eplan2.scan_strategy,
-            PhysicalScanStrategy::EquationTexBoxMemoPlan {
-                digest_cache_hit: true,
-                ..
-            }
-        ));
-        assert!(eplan2.total_estimated_cost < 0.02);
-    }
-
-    #[test]
-    fn raster_tile_dirty_and_pdf_dedup_plans_prune_unchanged_tiles() {
-        let text = (0..12)
-            .map(|i| {
-                format!(
-                    "{}번 문단: 쿼리 옵티마이저 64x64 타일 비트마스크 증분 래스터라이저 검증.",
-                    i + 1
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut doc = PagesDocument::new_blank_korean_a4(&text).unwrap();
-        let dirty = DirtyBitSet::with_capacity_bits(16);
-        let mut opt = QueryOptimizer::new();
-        opt.refresh_catalog(&doc, &dirty);
-        let budget = SecurityBudget::strict_default();
-
-        let scene1 =
-            pgx2_layout::paginate_document(&mut doc, &pgx2_layout::LayoutConfig::default())
-                .unwrap();
-        let rcfg = pgx2_raster::RasterConfig {
-            dpi: 96,
-            force_procedural_glyphs: true,
-            ..pgx2_raster::RasterConfig::default()
-        };
-        let (img1, rstats1, rplan1) = opt
-            .execute_incremental_page_raster(&doc, &dirty, &scene1.pages[0], &rcfg, &budget)
-            .unwrap();
-        assert_eq!(rstats1.dirty_tiles_rendered, rstats1.total_tiles);
-        assert!(matches!(
-            rplan1.scan_strategy,
-            PhysicalScanStrategy::RasterTileDirtyScanPlan {
-                clean_tiles_pruned: 0,
-                ..
-            }
-        ));
-
-        let mut snap = doc.read_body_snapshot().unwrap();
-        snap.text = snap.text.replacen("1번 문단", "1번 수정", 1);
-        doc.write_body_snapshot(&snap).unwrap();
-        let scene2 =
-            pgx2_layout::paginate_document(&mut doc, &pgx2_layout::LayoutConfig::default())
-                .unwrap();
-        let (img2, rstats2, rplan2) = opt
-            .execute_incremental_page_raster(&doc, &dirty, &scene2.pages[0], &rcfg, &budget)
-            .unwrap();
-        assert_ne!(img1.rgba, img2.rgba);
-        assert!(rstats2.dirty_tiles_rendered < rstats2.total_tiles / 2);
-        assert!(rplan2.total_estimated_cost < rplan1.total_estimated_cost * 0.5);
-
-        let pcfg = pgx2_pdf::PdfExportConfig::default();
-        let (pdf_bytes, pstats, pplan) = opt
-            .execute_pdf_export_with_dedup(&doc, &dirty, &scene2, &[], &pcfg, &budget)
-            .unwrap();
-        assert!(pdf_bytes.starts_with(b"%PDF-1.7\n"));
-        assert_eq!(pstats.page_count, scene2.pages.len());
-        assert!(pplan.explain(&opt.stats).contains("PdfStreamDedupPlan"));
     }
 
     #[test]

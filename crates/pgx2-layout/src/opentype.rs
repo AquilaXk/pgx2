@@ -2,11 +2,40 @@
 
 use crate::FpPt;
 use pgx2_contracts::{Q26Pt, SecurityBudget};
-use pgx2_font::FontFace;
+use pgx2_font::{FontError, FontFace};
+use std::fmt;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
+/// Structured error returned when loading OpenType font metrics from disk or memory.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenTypeMetricsError {
+    /// Filesystem read error while opening a font path.
+    Io(String),
+    /// SFNT/OpenType binary parse failure.
+    Font(FontError),
+}
+
+impl fmt::Display for OpenTypeMetricsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(msg) => write!(f, "failed to read font file: {}", msg),
+            Self::Font(err) => write!(f, "invalid OpenType font metrics: {}", err),
+        }
+    }
+}
+
+impl std::error::Error for OpenTypeMetricsError {}
+
+impl From<FontError> for OpenTypeMetricsError {
+    fn from(err: FontError) -> Self {
+        Self::Font(err)
+    }
+}
+
+/// Extracted vertical and horizontal OpenType metrics bound to a parsed font face.
 #[derive(Debug, Clone)]
 pub struct OpenTypeMetrics {
     pub family_name: String,
@@ -18,20 +47,23 @@ pub struct OpenTypeMetrics {
 }
 
 impl OpenTypeMetrics {
-    pub fn load_path(path: &Path, preferred_region: &str) -> Result<Self, String> {
-        let data = fs::read(path).map_err(|e| e.to_string())?;
+    /// Loads OpenType metrics from a font file path, preferring `preferred_region` in TTC collections.
+    pub fn load_path(path: &Path, preferred_region: &str) -> Result<Self, OpenTypeMetricsError> {
+        let data = fs::read(path).map_err(|e| OpenTypeMetricsError::Io(e.to_string()))?;
         Self::from_bytes(&data, preferred_region)
     }
 
-    pub fn from_bytes(data: &[u8], preferred_region: &str) -> Result<Self, String> {
+    /// Parses OpenType metrics from raw SFNT/TTC bytes.
+    pub fn from_bytes(data: &[u8], preferred_region: &str) -> Result<Self, OpenTypeMetricsError> {
         let budget = SecurityBudget::batch_corpus();
         let arc = Arc::new(data.to_vec());
         let face = FontFace::from_arc_matching(Arc::clone(&arc), preferred_region, &budget)
             .or_else(|_| FontFace::from_arc_matching(arc, "", &budget))
-            .map_err(|e| e.to_string())?;
+            .map_err(OpenTypeMetricsError::Font)?;
         Ok(Self::from_font_face(face))
     }
 
+    /// Constructs `OpenTypeMetrics` via `from_font_face`.
     pub fn from_font_face(face: FontFace) -> Self {
         let family_name = if !face.names.effective_family().is_empty() {
             face.names.effective_family().to_string()
@@ -48,21 +80,25 @@ impl OpenTypeMetrics {
         }
     }
 
+    /// Executes `inner_face` on `OpenTypeMetrics`.
     #[inline]
     pub fn inner_face(&self) -> &FontFace {
         &self.face
     }
 
+    /// Executes `glyph_id` on `OpenTypeMetrics`.
     #[inline]
     pub fn glyph_id(&self, ch: char) -> u16 {
         self.face.glyph_id(ch)
     }
 
+    /// Executes `advance_q26` on `OpenTypeMetrics`.
     #[inline]
     pub fn advance_q26(&self, ch: char, font_size: FpPt) -> i32 {
         self.face.char_advance_q26(ch, Q26Pt(font_size.0)).0
     }
 
+    /// Executes `natural_line_height_q26` on `OpenTypeMetrics`.
     #[inline]
     pub fn natural_line_height_q26(&self, font_size: FpPt, multiplier_x64: i32) -> i32 {
         let span =
@@ -72,6 +108,7 @@ impl OpenTypeMetrics {
         ((base.max(font_size.0) * multiplier_x64) + 32) >> 6
     }
 
+    /// Executes `baseline_offset_q26` on `OpenTypeMetrics`.
     #[inline]
     pub fn baseline_offset_q26(&self, font_size: FpPt) -> i32 {
         let asc = (self.ascender.max(1)) as i64;

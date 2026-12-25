@@ -8,6 +8,7 @@ use pgx2_font::{be_i16_at, be_u16_at, be_u32_at, SfntTag};
 
 const MAX_GPOS_NESTING: u8 = 6;
 
+/// Represents `GlyphPosAdjust` (glyph pos adjust) in `gpos`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GlyphPosAdjust {
     pub x_placement: i32,
@@ -17,6 +18,7 @@ pub struct GlyphPosAdjust {
 }
 
 impl GlyphPosAdjust {
+    /// Executes `add_assign` on `GlyphPosAdjust`.
     #[inline]
     pub fn add_assign(&mut self, rhs: Self) {
         self.x_placement = self.x_placement.saturating_add(rhs.x_placement);
@@ -69,6 +71,7 @@ fn read_anchor_xy(raw: &[u8], off: usize) -> Option<(i32, i32)> {
     Some((x, y))
 }
 
+/// Computes or performs `apply_gpos_table` in `gpos`.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_gpos_table(
     gpos_raw: &[u8],

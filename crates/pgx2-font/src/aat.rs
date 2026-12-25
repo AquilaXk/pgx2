@@ -2,6 +2,7 @@
 
 use crate::sfnt::{be_i16_at, be_u16_at, be_u32_at, FontError, SfntTag};
 
+/// Represents `KernPair` (kern pair) in `aat`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KernPair {
     pub key: u32,
@@ -80,12 +81,14 @@ fn lookup_fmt2_class_offset(sub: &[u8], table_off: usize, gid: u16) -> Option<us
     Some(be_u16_at(sub, table_off + 4 + idx * 2)? as usize)
 }
 
+/// Represents `KernTable` (kern table) in `aat`.
 #[derive(Debug, Clone, Default)]
 pub struct KernTable {
     subtables: Vec<(bool, KernSubtable)>,
 }
 
 impl KernTable {
+    /// Executes `parse` on `KernTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 4 {
             return Err(FontError::CorruptTable {
@@ -168,6 +171,7 @@ impl KernTable {
         Ok(Self { subtables })
     }
 
+    /// Executes `horizontal_kerning` on `KernTable`.
     pub fn horizontal_kerning(&self, left_gid: u16, right_gid: u16) -> i16 {
         let mut total: i32 = 0;
         for (is_override, st) in &self.subtables {
@@ -182,6 +186,7 @@ impl KernTable {
         total.clamp(i16::MIN as i32, i16::MAX as i32) as i16
     }
 
+    /// Executes `subtable_count` on `KernTable`.
     pub fn subtable_count(&self) -> usize {
         self.subtables.len()
     }
@@ -282,12 +287,14 @@ enum MorxSubtable {
     },
 }
 
+/// Represents `MorxTable` (morx table) in `aat`.
 #[derive(Debug, Clone, Default)]
 pub struct MorxTable {
     subtables: Vec<MorxSubtable>,
 }
 
 impl MorxTable {
+    /// Executes `parse` on `MorxTable`.
     pub fn parse(raw: &[u8], num_glyphs: u16) -> Result<Self, FontError> {
         if raw.len() < 12 {
             return Ok(Self::default());
@@ -359,10 +366,12 @@ impl MorxTable {
         Ok(Self { subtables })
     }
 
+    /// Executes `subtable_count` on `MorxTable`.
     pub fn subtable_count(&self) -> usize {
         self.subtables.len()
     }
 
+    /// Executes `apply_default_substitutions` on `MorxTable`.
     pub fn apply_default_substitutions(&self, glyphs: &mut Vec<(u16, u32, u16)>) {
         if self.subtables.is_empty() || glyphs.is_empty() {
             return;

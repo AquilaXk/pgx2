@@ -24,10 +24,12 @@ pub struct SplitMix64 {
 }
 
 impl SplitMix64 {
+    /// Creates a new `SplitMix64` instance.
     pub const fn new(seed: u64) -> Self {
         Self { state: seed }
     }
 
+    /// Executes `next_u64` on `SplitMix64`.
     #[inline]
     pub fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -37,6 +39,7 @@ impl SplitMix64 {
         z ^ (z >> 31)
     }
 
+    /// Executes `next_usize` on `SplitMix64`.
     #[inline]
     pub fn next_usize(&mut self, modulo: usize) -> usize {
         if modulo <= 1 {
@@ -65,6 +68,7 @@ pub enum MutationOperator {
 }
 
 impl MutationOperator {
+    /// Constant `ALL_12` (ALL 12).
     pub const ALL_12: [Self; 12] = [
         Self::SnappyVarintInflationBomb,
         Self::SnappyInvalidCopyOffset,
@@ -81,6 +85,7 @@ impl MutationOperator {
     ];
 }
 
+/// Represents `FuzzCampaignSummary` (fuzz campaign summary) in `pgx2-corpus`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FuzzCampaignSummary {
     pub seed: u64,
@@ -246,6 +251,7 @@ pub fn run_deterministic_fuzz_campaign(
     summary
 }
 
+/// Represents `SampleDifferentialReport` (sample differential report) in `pgx2-corpus`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SampleDifferentialReport {
     pub sample_name: String,
@@ -289,14 +295,41 @@ fn preserves_semantic_tokens(expected_tokens: &[String], candidate_text: &str) -
     matched * 100 >= expected_tokens.len() * 60
 }
 
+/// Structured error returned by real-corpus differential audits.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CorpusAuditError {
+    /// Failed while opening, editing, or exporting a sample document.
+    SampleFailure {
+        /// Sample fixture identifier.
+        sample: String,
+        /// Human-readable diagnostic message.
+        detail: String,
+    },
+}
+
+impl std::fmt::Display for CorpusAuditError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SampleFailure { sample, detail } => write!(f, "{}: {}", sample, detail),
+        }
+    }
+}
+
+impl std::error::Error for CorpusAuditError {}
+
 /// Differential roundtrip verifier across real `.pages` documents and all Wave 0..10 subsystems.
 pub fn audit_real_pages_differential(
     sample_name: &str,
     raw_bytes: &[u8],
-) -> Result<SampleDifferentialReport, String> {
+) -> Result<SampleDifferentialReport, CorpusAuditError> {
+    let err = |detail: String| CorpusAuditError::SampleFailure {
+        sample: sample_name.to_string(),
+        detail,
+    };
     let budget = SecurityBudget::strict_default();
     let pkg_initial = PagesPackage::from_zip_bytes_with_budget(raw_bytes, &budget)
-        .map_err(|e| format!("{}: package open failed: {}", sample_name, e))?;
+        .map_err(|e| err(format!("package open failed: {}", e)))?;
     let clean_count = pkg_initial
         .iwa_components
         .values()
@@ -304,21 +337,21 @@ pub fn audit_real_pages_differential(
         .count();
 
     let mut ed = Editor::open_bytes_with_budget(raw_bytes, &budget)
-        .map_err(|e| format!("{}: editor open failed: {}", sample_name, e))?;
+        .map_err(|e| err(format!("editor open failed: {}", e)))?;
     let orig_text = ed.session.snapshot().text.clone();
     let probe_tokens = extract_semantic_probe_tokens(&orig_text);
 
     ed.session
         .replace_text_utf16(Utf16Offset(0), Utf16Offset(0), "가", "diff_probe")
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| err(e.to_string()))?;
     let after_insert_text = ed.session.snapshot().text.clone();
-    ed.undo().map_err(|e| e.to_string())?;
+    ed.undo().map_err(|e| err(e.to_string()))?;
     let edit_undo_exact_match =
         after_insert_text.starts_with('가') && ed.session.snapshot().text == orig_text;
 
     let (docx_bytes, _) = ed
         .export_docx_bytes(Some(sample_name))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| err(e.to_string()))?;
     let docx_roundtrip_ok = Editor::import_docx_bytes(&docx_bytes)
         .map(|imported| {
             let txt = &imported.session.snapshot().text;
@@ -328,7 +361,7 @@ pub fn audit_real_pages_differential(
 
     let (html5_str, _) = ed
         .export_html5(Some(sample_name))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| err(e.to_string()))?;
     let html5_roundtrip_ok = html5_str.contains("<html")
         && Editor::import_html5(&html5_str)
             .map(|imported| {
@@ -339,7 +372,7 @@ pub fn audit_real_pages_differential(
 
     let (epub_bytes, _) = ed
         .export_epub3_bytes(Some(sample_name))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| err(e.to_string()))?;
     let epub3_roundtrip_ok = verify_ocf_uncompressed_mimetype(&epub_bytes)
         && Editor::import_epub3_bytes(&epub_bytes)
             .map(|imported| {
@@ -350,7 +383,7 @@ pub fn audit_real_pages_differential(
 
     let pages09_zip = ed
         .export_pages09_zip_bytes(true)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| err(e.to_string()))?;
     let pages09_roundtrip_ok = Editor::open_bytes_with_budget(&pages09_zip, &budget)
         .map(|imported| {
             let txt = &imported.session.snapshot().text;
@@ -360,7 +393,7 @@ pub fn audit_real_pages_differential(
 
     let (pdf_bytes, _, _) = ed
         .export_pdf_bytes(Some(sample_name))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| err(e.to_string()))?;
     let pdf_str = String::from_utf8_lossy(&pdf_bytes);
     let has_non_ascii_body = orig_text
         .chars()
@@ -374,13 +407,13 @@ pub fn audit_real_pages_differential(
     let arena = FfiHandleArena::new(16);
     let h = arena
         .open_document_bytes(raw_bytes, &budget, None)
-        .map_err(|c| format!("ffi open failed: {:?}", c))?;
+        .map_err(|c| err(format!("ffi open failed: {:?}", c)))?;
     let png_buf = arena
         .render_page_png_buffer(h, 0, Dpi::Points72)
-        .map_err(|c| format!("ffi png failed: {:?}", c))?;
+        .map_err(|c| err(format!("ffi png failed: {:?}", c)))?;
     let png_bytes = arena
         .read_byte_buffer(png_buf)
-        .map_err(|c| format!("ffi read failed: {:?}", c))?;
+        .map_err(|c| err(format!("ffi read failed: {:?}", c)))?;
     let rel1 = arena.release_handle(png_buf);
     let rel2 = arena.release_handle(h);
 
@@ -441,6 +474,7 @@ pub struct EasyOfficeReadinessReport {
 }
 
 impl EasyOfficeReadinessReport {
+    /// Returns whether `EasyOfficeReadinessReport` satisfies `is_go_for_selective_integration`.
     pub fn is_go_for_selective_integration(&self) -> bool {
         self.all_11_waves_completed
             && self.real_apple_iwa_schema_verified
@@ -451,6 +485,7 @@ impl EasyOfficeReadinessReport {
     }
 }
 
+/// Computes or performs `run_easyoffice_readiness_audit` in `pgx2-corpus`.
 pub fn run_easyoffice_readiness_audit() -> EasyOfficeReadinessReport {
     let manifest = EngineCapabilityManifest::current();
     let all_11_waves_completed = manifest.waves.len() == 11

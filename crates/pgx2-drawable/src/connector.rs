@@ -5,6 +5,7 @@ use crate::style::DrawableStroke;
 use pgx2_wire::{decode_reference, encode_reference, ObjectId, RawMessage, WireError};
 use std::collections::BTreeMap;
 
+/// Enumerates `MagnetAnchor` variants for `connector`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum MagnetAnchor {
     #[default]
@@ -24,6 +25,7 @@ pub enum MagnetAnchor {
 }
 
 impl MagnetAnchor {
+    /// Converts `MagnetAnchor` using `to_tag_and_norm`.
     pub fn to_tag_and_norm(self) -> (u64, f32, f32) {
         match self {
             Self::AutoNearest => (0, 0.5, 0.5),
@@ -39,6 +41,7 @@ impl MagnetAnchor {
         }
     }
 
+    /// Constructs `MagnetAnchor` via `from_tag_and_norm`.
     pub fn from_tag_and_norm(tag: u64, nx: f32, ny: f32) -> Self {
         match tag {
             1 => Self::North,
@@ -57,6 +60,7 @@ impl MagnetAnchor {
         }
     }
 
+    /// Executes `resolve_on_rect` on `MagnetAnchor`.
     pub fn resolve_on_rect(self, rect: RectF32, toward: PointF32) -> (PointF32, PointF32) {
         if !rect.is_valid() {
             return (PointF32::ZERO, PointF32::new(1.0, 0.0));
@@ -137,6 +141,7 @@ impl MagnetAnchor {
     }
 }
 
+/// Enumerates `ConnectorEndpoint` variants for `connector`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConnectorEndpoint {
     FreePoint(PointF32),
@@ -153,6 +158,7 @@ impl Default for ConnectorEndpoint {
 }
 
 impl ConnectorEndpoint {
+    /// Executes `encode_bytes` on `ConnectorEndpoint`.
     pub fn encode_bytes(&self) -> Vec<u8> {
         let mut msg = RawMessage::default();
         match self {
@@ -173,6 +179,7 @@ impl ConnectorEndpoint {
         msg.encode()
     }
 
+    /// Executes `decode_bytes` on `ConnectorEndpoint`.
     pub fn decode_bytes(bytes: &[u8]) -> Result<Self, WireError> {
         let msg = RawMessage::decode(bytes)?;
         if msg.get_varint(1).unwrap_or(0) == 1 {
@@ -194,6 +201,7 @@ impl ConnectorEndpoint {
     }
 }
 
+/// Enumerates `ConnectorCurveKind` variants for `connector`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConnectorCurveKind {
     Straight,
@@ -216,6 +224,7 @@ impl Default for ConnectorCurveKind {
 }
 
 impl ConnectorCurveKind {
+    /// Executes `encode_bytes` on `ConnectorCurveKind`.
     pub fn encode_bytes(&self) -> Vec<u8> {
         let mut msg = RawMessage::default();
         match self {
@@ -238,6 +247,7 @@ impl ConnectorCurveKind {
         msg.encode()
     }
 
+    /// Executes `decode_bytes` on `ConnectorCurveKind`.
     pub fn decode_bytes(bytes: &[u8]) -> Result<Self, WireError> {
         let msg = RawMessage::decode(bytes)?;
         Ok(match msg.get_varint(1).unwrap_or(0) {
@@ -253,6 +263,7 @@ impl ConnectorCurveKind {
     }
 }
 
+/// Represents `RoutedConnectorGeometry` (routed connector geometry) in `connector`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoutedConnectorGeometry {
     pub full_path: BezierPath,
@@ -266,6 +277,7 @@ pub struct RoutedConnectorGeometry {
     pub end_marker: Option<(BezierPath, bool)>,
 }
 
+/// Computes or performs `solve_connector_route` in `connector`.
 pub fn solve_connector_route(
     start: ConnectorEndpoint,
     end: ConnectorEndpoint,

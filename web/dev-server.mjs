@@ -2,6 +2,7 @@
 /**
  * Zero-dependency CSP-safe static dev server for @consorsoffice/pgx2-wasm studio.
  * Enforces strict CSP (no 'unsafe-eval', no external CDN origins, no inline scripts).
+ * Supports `--check` for automated fail-closed HTTP/CSP/COOP/COEP self-verification.
  */
 import fs from "node:fs";
 import http from "node:http";
@@ -67,9 +68,63 @@ export function createDevServer(rootDir = __dirname) {
   });
 }
 
+export async function runSelfCheck(rootDir = __dirname) {
+  const srv = createDevServer(rootDir);
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  try {
+    const addr = srv.address();
+    if (!addr || typeof addr !== "object") {
+      throw new Error("Failed to bind ephemeral port");
+    }
+    const base = `http://127.0.0.1:${addr.port}`;
+    const routes = [
+      ["/", "text/html"],
+      ["/studio.js", "application/javascript"],
+      ["/studio.css", "text/css"],
+      ["/src/index.js", "application/javascript"],
+      ["/dist/pgx2_wasm.wasm", "application/wasm"],
+      ["/PROVENANCE.json", "application/json"],
+    ];
+    for (const [route, expectedMime] of routes) {
+      const resp = await fetch(`${base}${route}`);
+      if (resp.status !== 200) {
+        throw new Error(`Route ${route} returned HTTP ${resp.status}`);
+      }
+      const ct = resp.headers.get("content-type") || "";
+      if (!ct.includes(expectedMime)) {
+        throw new Error(`Route ${route} expected MIME '${expectedMime}', got '${ct}'`);
+      }
+      const csp = resp.headers.get("content-security-policy") || "";
+      if (!csp.includes("default-src 'self'") || csp.includes("'unsafe-eval'")) {
+        throw new Error(`Route ${route} violated strict CSP: ${csp}`);
+      }
+      if (resp.headers.get("cross-origin-opener-policy") !== "same-origin") {
+        throw new Error(`Route ${route} missing COOP same-origin`);
+      }
+      if (resp.headers.get("cross-origin-embedder-policy") !== "require-corp") {
+        throw new Error(`Route ${route} missing COEP require-corp`);
+      }
+      const body = await resp.arrayBuffer();
+      if (body.byteLength === 0) {
+        throw new Error(`Route ${route} returned empty body`);
+      }
+    }
+    console.log(`DEV_SERVER_CHECK_OK routes=${routes.length} csp=strict coop=same-origin coep=require-corp`);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const server = createDevServer(__dirname);
-  server.listen(PORT, HOST, () => {
-    console.log(`pgx2-studio dev server listening on http://${HOST}:${PORT}`);
-  });
+  if (process.argv.includes("--check")) {
+    runSelfCheck(__dirname).catch((err) => {
+      console.error(`DEV_SERVER_CHECK_FAIL: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    });
+  } else {
+    const server = createDevServer(__dirname);
+    server.listen(PORT, HOST, () => {
+      console.log(`pgx2-studio dev server listening on http://${HOST}:${PORT}`);
+    });
+  }
 }

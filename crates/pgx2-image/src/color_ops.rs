@@ -3,6 +3,7 @@
 use crate::RasterImage;
 use pgx2_contracts::fnv1a64_fingerprint;
 
+/// Represents `ImageAdjustments` (image adjustments) in `color_ops`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImageAdjustments {
     pub exposure_ev: f32,
@@ -35,6 +36,7 @@ impl Default for ImageAdjustments {
 }
 
 impl ImageAdjustments {
+    /// Returns whether `ImageAdjustments` satisfies `is_identity`.
     pub fn is_identity(&self) -> bool {
         self.exposure_ev.abs() < 1e-4
             && self.contrast.abs() < 1e-4
@@ -70,6 +72,7 @@ fn linear_to_srgb(l: f32) -> u8 {
     (s.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// Computes or performs `apply_image_adjustments` in `color_ops`.
 pub fn apply_image_adjustments(img: &RasterImage, adj: &ImageAdjustments) -> RasterImage {
     if adj.is_identity() {
         return img.clone();
@@ -147,6 +150,7 @@ pub fn apply_image_adjustments(img: &RasterImage, adj: &ImageAdjustments) -> Ras
     res
 }
 
+/// Computes or performs `premultiply_alpha_in_place` in `color_ops`.
 pub fn premultiply_alpha_in_place(rgba: &mut [u8]) {
     for px in rgba.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
@@ -158,6 +162,7 @@ pub fn premultiply_alpha_in_place(rgba: &mut [u8]) {
     }
 }
 
+/// Computes or performs `unpremultiply_alpha_in_place` in `color_ops`.
 pub fn unpremultiply_alpha_in_place(rgba: &mut [u8]) {
     for px in rgba.as_chunks_mut::<4>().0 {
         let a = px[3] as u32;
@@ -169,6 +174,7 @@ pub fn unpremultiply_alpha_in_place(rgba: &mut [u8]) {
     }
 }
 
+/// Computes or performs `compute_psnr_rgba_db` in `color_ops`.
 pub fn compute_psnr_rgba_db(a: &[u8], b: &[u8], compare_alpha: bool) -> f64 {
     let n_px = (a.len().min(b.len())) / 4;
     if n_px == 0 {
@@ -190,6 +196,7 @@ pub fn compute_psnr_rgba_db(a: &[u8], b: &[u8], compare_alpha: bool) -> f64 {
     10.0 * ((255.0 * 255.0) / mse).log10()
 }
 
+/// Computes or performs `pixel_fingerprint_fnv1a64` in `color_ops`.
 pub fn pixel_fingerprint_fnv1a64(img: &RasterImage) -> u64 {
     let mut h = fnv1a64_fingerprint(&img.width.to_le_bytes());
     h ^= fnv1a64_fingerprint(&img.height.to_le_bytes());

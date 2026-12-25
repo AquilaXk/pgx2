@@ -11,7 +11,7 @@ use pgx2_model::{
     decode_section_object, BodyStorageSnapshot, CellAlign, CellValue, CharacterStyleSummary,
     ColumnLayoutSpec, ColumnStyleSummary, FloatingShape, HyperlinkSpan, ModelError, PagesDocument,
     PagesSection, PagesTable, ParagraphStyleSummary, SectionStartKind, StyleRun, TextAlignment,
-    TrackedChangeKind, TrackedChangeSpan, VerticalTextAlign, SECTION_BREAK_CHAR,
+    TrackedChangeSpan, VerticalTextAlign, SECTION_BREAK_CHAR,
 };
 use pgx2_shaping::ShapingWordCache;
 use pgx2_wire::ObjectId;
@@ -860,8 +860,7 @@ pub(crate) fn build_inline_segments_from_runs(
             None => active_style.italic || cs.is_some_and(|c| c.italic),
         };
         let seg_under = in_link || cs.is_some_and(|c| c.underline);
-        let seg_strike = cs.is_some_and(|c| c.strikethru)
-            || matches!(tc.map(|t| t.kind), Some(TrackedChangeKind::Deletion));
+        let seg_strike = cs.is_some_and(|c| c.strikethru);
         let seg_sup = is_fn_sup || cs.is_some_and(|c| c.superscript);
         let seg_sub = !seg_sup && cs.is_some_and(|c| c.subscript);
         let seg_mono = cs.map_or(para_mono, |c| c.monospace || para_mono);

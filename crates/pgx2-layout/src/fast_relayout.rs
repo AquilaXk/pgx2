@@ -14,6 +14,7 @@ use pgx2_model::{
 };
 use pgx2_wire::DirtyBitSet;
 
+/// Computes or performs `try_fast_single_block_relayout_in_place` in `fast_relayout`.
 pub fn try_fast_single_block_relayout_in_place(
     doc: &mut PagesDocument,
     snap: &BodyStorageSnapshot,
@@ -247,6 +248,7 @@ pub fn try_fast_single_block_relayout_in_place(
     Ok(true)
 }
 
+/// Computes or performs `paginate_document` in `fast_relayout`.
 pub fn paginate_document(
     doc: &mut PagesDocument,
     cfg: &LayoutConfig,
@@ -255,6 +257,7 @@ pub fn paginate_document(
     paginate_document_cached(doc, cfg, &mut cache)
 }
 
+/// Computes or performs `paginate_document_cached` in `fast_relayout`.
 pub fn paginate_document_cached(
     doc: &mut PagesDocument,
     cfg: &LayoutConfig,

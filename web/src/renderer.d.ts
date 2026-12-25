@@ -14,6 +14,9 @@ export interface DecodedPgxwStream {
   commands: Array<Record<string, unknown>>;
 }
 
+export declare const PGX2_WEBGPU_WGSL: string;
+export declare function isWebGpuSupported(): boolean;
+
 export declare function decodePgxwStream(bytes: Uint8Array): DecodedPgxwStream;
 
 export declare function blitRgbaToCanvas2D(
@@ -25,3 +28,12 @@ export declare function renderPgxwToCanvas2D(
   canvas: HTMLCanvasElement,
   pgxwBytes: Uint8Array
 ): number;
+
+export declare class WebGpuPageRenderer {
+  readonly canvas: HTMLCanvasElement;
+  backend: "uninitialized" | "webgpu" | "canvas2d";
+  constructor(canvas: HTMLCanvasElement);
+  init(): Promise<"webgpu" | "canvas2d">;
+  present(frame: { width: number; height: number; rgba: Uint8ClampedArray | Uint8Array }): "webgpu" | "canvas2d";
+  dispose(): void;
+}

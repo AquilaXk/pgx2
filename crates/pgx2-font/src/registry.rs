@@ -24,6 +24,7 @@ use std::sync::{Arc, OnceLock};
 static SHARED_SYSTEM_REGISTRY: OnceLock<Arc<FontRegistry>> = OnceLock::new();
 static SHARED_EMOJI_FACE: OnceLock<Option<FontFace>> = OnceLock::new();
 
+/// Represents `FontFace` (font face) in `registry`.
 #[derive(Debug, Clone)]
 pub struct FontFace {
     backing: Arc<Vec<u8>>,
@@ -57,6 +58,7 @@ pub struct FontFace {
 }
 
 impl FontFace {
+    /// Constructs `FontFace` via `from_vec`.
     pub fn from_vec(
         raw: Vec<u8>,
         face_index: usize,
@@ -65,6 +67,7 @@ impl FontFace {
         Self::from_arc(Arc::new(raw), face_index, budget)
     }
 
+    /// Constructs `FontFace` via `from_bytes`.
     pub fn from_bytes(
         raw: &[u8],
         face_index: usize,
@@ -73,6 +76,7 @@ impl FontFace {
         Self::from_arc(Arc::new(raw.to_vec()), face_index, budget)
     }
 
+    /// Executes `load_path` on `FontFace`.
     pub fn load_path(
         path: &Path,
         face_index: usize,
@@ -82,6 +86,7 @@ impl FontFace {
         Self::from_vec(bytes, face_index, budget)
     }
 
+    /// Executes `load_preferred_face` on `FontFace`.
     pub fn load_preferred_face(
         path: &Path,
         preferred_query: &str,
@@ -91,6 +96,7 @@ impl FontFace {
         Self::from_arc_matching(bytes, preferred_query, budget)
     }
 
+    /// Constructs `FontFace` via `from_arc_matching`.
     pub fn from_arc_matching(
         backing: Arc<Vec<u8>>,
         preferred_query: &str,
@@ -138,6 +144,7 @@ impl FontFace {
         Self::from_arc(backing, 0, budget)
     }
 
+    /// Constructs `FontFace` via `from_arc`.
     pub fn from_arc(
         backing: Arc<Vec<u8>>,
         face_index: usize,
@@ -288,36 +295,43 @@ impl FontFace {
         })
     }
 
+    /// Executes `table_mask` on `FontFace`.
     #[inline]
     pub fn table_mask(&self) -> FontTableBitmask64 {
         self.directory.table_mask
     }
 
+    /// Executes `flavor` on `FontFace`.
     #[inline]
     pub fn flavor(&self) -> SfntFlavor {
         self.directory.flavor
     }
 
+    /// Executes `raw_table` on `FontFace`.
     #[inline]
     pub fn raw_table(&self, tag: SfntTag) -> Option<&[u8]> {
         self.directory.table_slice(&self.backing, tag)
     }
 
+    /// Executes `verify_table_checksum` on `FontFace`.
     #[inline]
     pub fn verify_table_checksum(&self, tag: SfntTag) -> Option<bool> {
         self.directory.verify_table_checksum(&self.backing, tag)
     }
 
+    /// Executes `units_per_em` on `FontFace`.
     #[inline]
     pub fn units_per_em(&self) -> u16 {
         self.head.units_per_em
     }
 
+    /// Executes `num_glyphs` on `FontFace`.
     #[inline]
     pub fn num_glyphs(&self) -> u16 {
         self.maxp.num_glyphs
     }
 
+    /// Executes `weight_class` on `FontFace`.
     #[inline]
     pub fn weight_class(&self) -> u16 {
         self.os2
@@ -326,6 +340,7 @@ impl FontFace {
             .unwrap_or_else(|| if self.head.is_mac_bold() { 700 } else { 400 })
     }
 
+    /// Returns whether `FontFace` satisfies `is_italic`.
     #[inline]
     pub fn is_italic(&self) -> bool {
         self.os2.as_ref().is_some_and(|o| o.is_italic())
@@ -333,11 +348,13 @@ impl FontFace {
             || self.post.as_ref().is_some_and(|p| p.italic_angle_q16 != 0)
     }
 
+    /// Returns whether `FontFace` satisfies `is_bold`.
     #[inline]
     pub fn is_bold(&self) -> bool {
         self.os2.as_ref().is_some_and(|o| o.is_bold()) || self.head.is_mac_bold()
     }
 
+    /// Executes `typographic_ascender` on `FontFace`.
     #[inline]
     pub fn typographic_ascender(&self) -> i16 {
         if let Some(o) = &self.os2 {
@@ -348,6 +365,7 @@ impl FontFace {
         self.hhea.ascender
     }
 
+    /// Executes `typographic_descender` on `FontFace`.
     #[inline]
     pub fn typographic_descender(&self) -> i16 {
         if let Some(o) = &self.os2 {
@@ -358,6 +376,7 @@ impl FontFace {
         self.hhea.descender
     }
 
+    /// Executes `typographic_line_gap` on `FontFace`.
     #[inline]
     pub fn typographic_line_gap(&self) -> i16 {
         if let Some(o) = &self.os2 {
@@ -368,12 +387,14 @@ impl FontFace {
         self.hhea.line_gap
     }
 
+    /// Executes `with_variation_coords` on `FontFace`.
     pub fn with_variation_coords(&self, user_coords: &[(SfntTag, f32)]) -> Self {
         let mut cloned = self.clone();
         cloned.set_variation_coords(user_coords);
         cloned
     }
 
+    /// Updates `FontFace` via `set_variation_coords`.
     pub fn set_variation_coords(&mut self, user_coords: &[(SfntTag, f32)]) {
         if let Some(fv) = &self.fvar {
             self.active_norm_coords_q14 = fv.normalize_user_coords(user_coords, self.avar.as_ref());
@@ -385,21 +406,25 @@ impl FontFace {
         }
     }
 
+    /// Executes `normalized_coords_q14` on `FontFace`.
     #[inline]
     pub fn normalized_coords_q14(&self) -> &[i16] {
         &self.active_norm_coords_q14
     }
 
+    /// Executes `glyph_id` on `FontFace`.
     #[inline]
     pub fn glyph_id(&self, ch: char) -> u16 {
         self.cmap.lookup(ch)
     }
 
+    /// Executes `glyph_id_with_variation` on `FontFace`.
     #[inline]
     pub fn glyph_id_with_variation(&self, base: char, selector: char) -> UvsLookup {
         self.cmap.lookup_variation(base, selector)
     }
 
+    /// Executes `supports_char` on `FontFace`.
     #[inline]
     pub fn supports_char(&self, ch: char) -> bool {
         if let Some(o) = &self.os2 {
@@ -410,6 +435,7 @@ impl FontFace {
         self.cmap.lookup(ch) != 0
     }
 
+    /// Executes `glyph_advance_units` on `FontFace`.
     #[inline]
     pub fn glyph_advance_units(&self, gid: u16) -> i32 {
         let base = self.hmtx.advance_width(gid) as i32;
@@ -421,6 +447,7 @@ impl FontFace {
         (base + delta).max(0)
     }
 
+    /// Executes `glyph_vertical_advance_units` on `FontFace`.
     #[inline]
     pub fn glyph_vertical_advance_units(&self, gid: u16) -> i32 {
         self.vmtx
@@ -429,6 +456,7 @@ impl FontFace {
             .unwrap_or(self.head.units_per_em as i32)
     }
 
+    /// Executes `glyph_vert_origin_y_units` on `FontFace`.
     #[inline]
     pub fn glyph_vert_origin_y_units(&self, gid: u16) -> i32 {
         if let Some(vo) = &self.vorg {
@@ -437,6 +465,7 @@ impl FontFace {
         self.typographic_ascender() as i32
     }
 
+    /// Executes `design_units_to_q26` on `FontFace`.
     #[inline]
     pub fn design_units_to_q26(&self, units: i32, font_size: Q26Pt) -> Q26Pt {
         let upem = (self.head.units_per_em.max(1)) as i64;
@@ -449,22 +478,26 @@ impl FontFace {
         Q26Pt(q.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
     }
 
+    /// Executes `glyph_advance_q26` on `FontFace`.
     #[inline]
     pub fn glyph_advance_q26(&self, gid: u16, font_size: Q26Pt) -> Q26Pt {
         self.design_units_to_q26(self.glyph_advance_units(gid), font_size)
     }
 
+    /// Executes `char_advance_q26` on `FontFace`.
     #[inline]
     pub fn char_advance_q26(&self, ch: char, font_size: Q26Pt) -> Q26Pt {
         self.glyph_advance_q26(self.glyph_id(ch), font_size)
     }
 
+    /// Executes `baseline_offset_q26` on `FontFace`.
     #[inline]
     pub fn baseline_offset_q26(&self, font_size: Q26Pt) -> Q26Pt {
         let asc = self.typographic_ascender().max(1) as i32;
         self.design_units_to_q26(asc, font_size)
     }
 
+    /// Executes `natural_line_height_q26` on `FontFace`.
     #[inline]
     pub fn natural_line_height_q26(&self, font_size: Q26Pt, multiplier_x64: i32) -> Q26Pt {
         let span = (self.typographic_ascender() as i32) - (self.typographic_descender() as i32)
@@ -476,6 +509,7 @@ impl FontFace {
         Q26Pt(((base * multiplier_x64) + 32) >> 6)
     }
 
+    /// Executes `pair_kerning_units` on `FontFace`.
     #[inline]
     pub fn pair_kerning_units(&self, left_gid: u16, right_gid: u16) -> i16 {
         self.kern
@@ -484,6 +518,7 @@ impl FontFace {
             .unwrap_or(0)
     }
 
+    /// Executes `extract_design_outline` on `FontFace`.
     pub fn extract_design_outline(&self, glyph_id: u16) -> Result<DesignGlyphOutline, FontError> {
         if let (Some(loca), Some(glyf)) = (&self.loca, self.raw_table(SfntTag::GLYF)) {
             let mut outline = decode_truetype_glyph(glyf, loca, self.maxp.num_glyphs, glyph_id)?;
@@ -505,6 +540,7 @@ impl FontFace {
         Ok(DesignGlyphOutline::empty(glyph_id))
     }
 
+    /// Executes `extract_colored_outline_layers` on `FontFace`.
     pub fn extract_colored_outline_layers(
         &self,
         glyph_id: u16,
@@ -533,6 +569,7 @@ impl FontFace {
         Ok(Some(layers))
     }
 
+    /// Executes `extract_scaled_outline` on `FontFace`.
     pub fn extract_scaled_outline(
         &self,
         glyph_id: u16,
@@ -549,6 +586,7 @@ impl FontFace {
         Ok(design.scale_to_page_q26(self.head.units_per_em, font_size, origin, shear_q16))
     }
 
+    /// Executes `extract_sbix_bitmap` on `FontFace`.
     pub fn extract_sbix_bitmap(
         &self,
         glyph_id: u16,
@@ -559,6 +597,7 @@ impl FontFace {
         sbix.glyph_bitmap(raw, self.maxp.num_glyphs, glyph_id, target_ppem)
     }
 
+    /// Returns whether `FontFace` satisfies `has_color_glyph`.
     #[inline]
     pub fn has_color_glyph(&self, glyph_id: u16) -> bool {
         if let (Some(colr), Some(_)) = (&self.colr, &self.cpal) {
@@ -569,6 +608,7 @@ impl FontFace {
         self.sbix.is_some() && self.extract_sbix_bitmap(glyph_id, 64).is_some()
     }
 
+    /// Executes `with_weight_variation` on `FontFace`.
     pub fn with_weight_variation(&self, target_weight: f32) -> Option<Self> {
         let fv = self.fvar.as_ref()?;
         let wght_tag = SfntTag::from_bytes(*b"wght");
@@ -579,6 +619,7 @@ impl FontFace {
     }
 }
 
+/// Enumerates `FallbackScriptGroup` variants for `registry`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FallbackScriptGroup {
     Latin,
@@ -593,6 +634,7 @@ pub enum FallbackScriptGroup {
 }
 
 impl FallbackScriptGroup {
+    /// Executes `classify_char` on `FallbackScriptGroup`.
     pub const fn classify_char(ch: char) -> Self {
         let u = ch as u32;
         match u {
@@ -619,6 +661,7 @@ impl FallbackScriptGroup {
     }
 }
 
+/// Represents `FontRegistry` (font registry) in `registry`.
 #[derive(Debug, Clone, Default)]
 pub struct FontRegistry {
     faces: Vec<FontFace>,
@@ -627,10 +670,12 @@ pub struct FontRegistry {
 }
 
 impl FontRegistry {
+    /// Creates a new `FontRegistry` instance.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Executes `shared_system_defaults` on `FontRegistry`.
     pub fn shared_system_defaults() -> Arc<Self> {
         Arc::clone(SHARED_SYSTEM_REGISTRY.get_or_init(|| {
             let budget = SecurityBudget::strict_default();
@@ -638,6 +683,7 @@ impl FontRegistry {
         }))
     }
 
+    /// Executes `shared_emoji_face` on `FontRegistry`.
     pub fn shared_emoji_face() -> Option<&'static FontFace> {
         SHARED_EMOJI_FACE
             .get_or_init(|| {
@@ -683,6 +729,7 @@ impl FontRegistry {
             .as_ref()
     }
 
+    /// Executes `load_font_dir` on `FontRegistry`.
     pub fn load_font_dir(&mut self, dir: &Path, budget: &SecurityBudget) -> usize {
         let mut loaded = 0usize;
         let Ok(rd) = fs::read_dir(dir) else {
@@ -712,6 +759,7 @@ impl FontRegistry {
         loaded
     }
 
+    /// Executes `with_system_defaults` on `FontRegistry`.
     pub fn with_system_defaults(budget: &SecurityBudget) -> Self {
         let mut reg = Self::new();
         if let Ok(font_dir) = std::env::var("PGX2_FONT_DIR") {
@@ -864,6 +912,7 @@ impl FontRegistry {
         reg
     }
 
+    /// Executes `register_face` on `FontRegistry`.
     pub fn register_face(&mut self, face: FontFace) -> usize {
         if let Some(existing) = self
             .faces
@@ -900,6 +949,7 @@ impl FontRegistry {
         id
     }
 
+    /// Executes `add_alias` on `FontRegistry`.
     pub fn add_alias(&mut self, alias_name: &str, face_id: usize) {
         if face_id < self.faces.len() {
             self.alias_to_face
@@ -907,16 +957,19 @@ impl FontRegistry {
         }
     }
 
+    /// Executes `face` on `FontRegistry`.
     #[inline]
     pub fn face(&self, face_id: usize) -> Option<&FontFace> {
         self.faces.get(face_id)
     }
 
+    /// Executes `face_count` on `FontRegistry`.
     #[inline]
     pub fn face_count(&self) -> usize {
         self.faces.len()
     }
 
+    /// Executes `resolve_font_style` on `FontRegistry`.
     pub fn resolve_font_style(
         &self,
         pages_font_name: &str,
@@ -981,6 +1034,7 @@ impl FontRegistry {
             .or_else(|| self.faces.first().map(|f| (0, f)))
     }
 
+    /// Executes `resolve_pages_font` on `FontRegistry`.
     pub fn resolve_pages_font(
         &self,
         pages_font_name: &str,
@@ -1013,6 +1067,7 @@ impl FontRegistry {
         self.faces.first().map(|f| (0, f))
     }
 
+    /// Executes `resolve_char_fallback` on `FontRegistry`.
     pub fn resolve_char_fallback(&self, primary_face_id: usize, ch: char) -> Option<(usize, u16)> {
         if let Some(primary) = self.faces.get(primary_face_id) {
             let gid = primary.glyph_id(ch);
@@ -1046,6 +1101,7 @@ impl FontRegistry {
         None
     }
 
+    /// Executes `register_font_bytes` on `FontRegistry`.
     pub fn register_font_bytes(
         &mut self,
         bytes: Vec<u8>,
@@ -1056,6 +1112,7 @@ impl FontRegistry {
         Ok(self.register_face(face))
     }
 
+    /// Executes `register_font_collection_bytes` on `FontRegistry`.
     pub fn register_font_collection_bytes(
         &mut self,
         bytes: Vec<u8>,
@@ -1079,6 +1136,7 @@ impl FontRegistry {
         Ok(vec![self.register_face(face)])
     }
 
+    /// Executes `discover_default_unicode_face` on `FontRegistry`.
     pub fn discover_default_unicode_face(budget: &SecurityBudget) -> Option<FontFace> {
         let candidates: &[(&str, &str)] = &[
             (
@@ -1115,6 +1173,7 @@ impl FontRegistry {
         None
     }
 
+    /// Executes `discover_system_font_paths` on `FontRegistry`.
     pub fn discover_system_font_paths() -> Vec<PathBuf> {
         let candidates = [
             "/System/Library/Fonts/AppleSDGothicNeo.ttc",
@@ -1143,6 +1202,7 @@ impl FontRegistry {
     }
 }
 
+/// Computes or performs `canonical_font_key` in `registry`.
 pub fn canonical_font_key(name: &str) -> String {
     let mut s = String::with_capacity(name.len());
     for ch in name.chars() {

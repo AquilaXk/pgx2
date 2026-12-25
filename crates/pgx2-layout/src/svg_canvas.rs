@@ -69,6 +69,7 @@ fn emit_master_gradient_def(page: &PageScene) -> String {
     String::new()
 }
 
+/// Computes or performs `render_single_page_svg` in `svg_canvas`.
 pub fn render_single_page_svg(page: &PageScene, dpi: Dpi) -> String {
     let w_px = dpi.pt_to_px_round(page.width);
     let h_px = dpi.pt_to_px_round(page.height);
@@ -92,6 +93,7 @@ pub fn render_single_page_svg(page: &PageScene, dpi: Dpi) -> String {
     svg
 }
 
+/// Computes or performs `emit_embedded_page_into_svg` in `svg_canvas`.
 pub fn emit_embedded_page_into_svg(svg: &mut String, page: &PageScene, dpi: Dpi, ox: i32, oy: i32) {
     let pw = dpi.pt_to_px_round(page.width);
     let ph = dpi.pt_to_px_round(page.height);
@@ -135,6 +137,7 @@ fn resolve_page_base_fill(page: &PageScene) -> String {
     "#ffffff".to_string()
 }
 
+/// Computes or performs `render_workspace_canvas_svg` in `svg_canvas`.
 pub fn render_workspace_canvas_svg(scene: &SceneGraph, dpi: Dpi) -> String {
     if scene.pages.is_empty() {
         return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"/>"

@@ -2,8 +2,11 @@
  * ConsorsOffice Sandbox Embed Protocol (pgx2-connect / MessagePort RPC).
  * Supports opaque-origin <iframe sandbox="allow-scripts allow-modals"> hosting
  * with zero-copy Transferable ArrayBuffer (<= 64 MiB), host-fonts-v1 (PD-128),
+ * Copilot paragraph read/edit RPCs, real layout caret geometry,
  * shell shortcut/command delegation, and document-change-events-v1.
  */
+
+import { HostFontsBridge } from "./host-fonts.js";
 
 export const PGX2_EMBED_PROTOCOL_VERSION = 1 as const;
 export const PGX2_MAX_FILE_BYTES = 64 * 1024 * 1024; // 64 MiB
@@ -14,6 +17,8 @@ export type Pgx2EmbedCapability =
   | "document-change-events-v1"
   | "zero-copy-rgba8"
   | "pgxw-canvas2d"
+  | "webgpu-renderer"
+  | "copilot-edits-v1"
   | "export-pages"
   | "export-pdf"
   | "export-docx"
@@ -25,11 +30,34 @@ export const PGX2_DEFAULT_CAPABILITIES: readonly Pgx2EmbedCapability[] = [
   "document-change-events-v1",
   "zero-copy-rgba8",
   "pgxw-canvas2d",
+  "webgpu-renderer",
+  "copilot-edits-v1",
   "export-pages",
   "export-pdf",
   "export-docx",
   "export-html",
 ];
+
+/**
+ * Validates whether a postMessage parent origin is usable for ConsorsOffice embedding.
+ * Permits http:, https:, tauri:, and app: origins; rejects null, opaque, file:, javascript:, and data:.
+ */
+export function isUsableParentOrigin(origin: string): boolean {
+  if (typeof origin !== "string" || !origin || origin === "null") {
+    return false;
+  }
+  try {
+    const parsed = new URL(origin);
+    return (
+      parsed.protocol === "https:" ||
+      parsed.protocol === "http:" ||
+      parsed.protocol === "tauri:" ||
+      parsed.protocol === "app:"
+    );
+  } catch {
+    return false;
+  }
+}
 
 export interface Pgx2ConnectMessage {
   type: "pgx2-connect";
@@ -82,6 +110,10 @@ export type Pgx2RpcMethod =
   | "setShellContext"
   | "setDragOver"
   | "getCaretRect"
+  | "readParagraphRange"
+  | "applyCopilotEdits"
+  | "enableHostFonts"
+  | "hostFontsReply"
   | "shell_shortcut"
   | "shell_command";
 
@@ -90,6 +122,7 @@ export interface DocumentState {
   revision: number;
   pageCount: number;
   charCount: number;
+  caretUtf16?: number;
   canUndo: boolean;
   canRedo: boolean;
   fileName: string;
@@ -101,6 +134,26 @@ export interface CaretRect {
   width: number;
   height: number;
   pageIndex: number;
+  utf16Offset: number;
+}
+
+export interface ParagraphRangeItem {
+  index: number;
+  startUtf16: number;
+  endUtf16: number;
+  text: string;
+}
+
+export interface ParagraphRangeResult {
+  totalParagraphs: number;
+  start: number;
+  paragraphs: ParagraphRangeItem[];
+}
+
+export interface CopilotEditResult {
+  applied: number;
+  revision: number;
+  dirty: boolean;
 }
 
 export interface PrintPageDescriptor {
@@ -125,6 +178,10 @@ export interface Pgx2EmbedRuntime {
   undo(): void;
   redo(): void;
   registerFontBytes?(family: string, bytes: Uint8Array, faceIndex?: number): void;
+  setCaretUtf16?(offset: number): void;
+  getCaretRect(utf16Offset?: number, dpi?: number): CaretRect;
+  readParagraphRange(start?: number, count?: number): ParagraphRangeResult;
+  applyCopilotEdits(payload: unknown): CopilotEditResult;
 }
 
 export interface Pgx2EmbedBridgeOptions {
@@ -133,12 +190,15 @@ export interface Pgx2EmbedBridgeOptions {
   onShellContext?: (ctx: Record<string, unknown>) => void;
   onDragOver?: (active: boolean) => void;
   onShellCommand?: (command: string, args?: Record<string, unknown>) => unknown;
+  onHostFontsChanged?: (loadedFamilies: string[]) => void;
 }
 
 export class Pgx2EmbedBridge {
   private readonly runtime: Pgx2EmbedRuntime;
   private readonly opts: Pgx2EmbedBridgeOptions;
   private port: MessagePort | null = null;
+  private hostFonts: HostFontsBridge | null = null;
+  private hostFontsEnabled = false;
   private sessionId = "";
   private savedRevision = 0;
   private revision = 0;
@@ -146,16 +206,24 @@ export class Pgx2EmbedBridge {
   private chromeState: Record<string, unknown> = { toolbar: true, sidebar: false, statusbar: true };
   private shellContext: Record<string, unknown> = {};
   private dragOver = false;
-  private caretRect: CaretRect = { x: 72, y: 72, width: 2, height: 16, pageIndex: 0 };
 
   constructor(opts: Pgx2EmbedBridgeOptions) {
     this.runtime = opts.runtime;
     this.opts = opts;
   }
 
+  getHostFontsBridge(): HostFontsBridge | null {
+    return this.hostFonts;
+  }
+
+  isHostFontsEnabled(): boolean {
+    return this.hostFontsEnabled;
+  }
+
   attachPort(port: MessagePort, sessionId: string): void {
     this.port = port;
     this.sessionId = sessionId;
+    this.hostFonts = new HostFontsBridge(port);
     port.onmessage = (ev: MessageEvent) => {
       void this.handleMessage(ev.data);
     };
@@ -167,6 +235,29 @@ export class Pgx2EmbedBridge {
       sessionId: this.sessionId,
       capabilities: [...PGX2_DEFAULT_CAPABILITIES],
     });
+  }
+
+  async syncHostFonts(requestedFamilies?: string[]): Promise<string[]> {
+    if (!this.hostFonts || typeof this.runtime.registerFontBytes !== "function") {
+      return [];
+    }
+    const faces = await this.hostFonts.listFonts();
+    const wanted = requestedFamilies && requestedFamilies.length > 0
+      ? faces.filter((f) => requestedFamilies.includes(f.family))
+      : faces;
+    const loaded: string[] = [];
+    for (const face of wanted) {
+      await this.hostFonts.loadAndRegister(
+        this.runtime as { registerFontBytes(family: string, bytes: Uint8Array, faceIndex?: number): void },
+        face.family,
+        face.faceIndex ?? 0
+      );
+      loaded.push(face.family);
+    }
+    if (loaded.length > 0) {
+      this.opts.onHostFontsChanged?.(loaded);
+    }
+    return loaded;
   }
 
   emitEvent(event: Pgx2EmbedEvent["event"], payload?: Record<string, unknown>, transfer?: Transferable[]): void {
@@ -205,6 +296,9 @@ export class Pgx2EmbedBridge {
 
   async handleMessage(data: unknown): Promise<void> {
     if (!data || typeof data !== "object") return;
+    if (this.hostFonts && this.hostFonts.handleHostMessage(data)) {
+      return;
+    }
     const req = data as Partial<Pgx2RpcRequest>;
     if (req.type !== "pgx2-request" || typeof req.id !== "string" || typeof req.method !== "string") {
       return;
@@ -372,6 +466,12 @@ export class Pgx2EmbedBridge {
           this.emitDocumentChanged("automation.replaceUtf16");
           return { result: { ok: true, state: this.computeDocumentState() }, transfer: [] };
         }
+        if (action === "setCaretUtf16" && typeof this.runtime.setCaretUtf16 === "function") {
+          this.runtime.setCaretUtf16(Number(params.offset ?? 0));
+          const rect = this.runtime.getCaretRect(undefined, Number(params.dpi ?? 96));
+          this.emitEvent("caret-changed", { ...rect });
+          return { result: { ok: true, caret: rect }, transfer: [] };
+        }
         if (action === "undo") {
           this.runtime.undo();
           this.emitDocumentChanged("automation.undo");
@@ -399,8 +499,50 @@ export class Pgx2EmbedBridge {
         return { result: { active: this.dragOver }, transfer: [] };
       }
 
-      case "getCaretRect":
-        return { result: { ...this.caretRect }, transfer: [] };
+      case "getCaretRect": {
+        const offset = typeof params.utf16Offset === "number" ? params.utf16Offset : -1;
+        const dpi = typeof params.dpi === "number" ? Math.max(36, Math.min(300, params.dpi)) : 96;
+        const rect = this.runtime.getCaretRect(offset, dpi);
+        return { result: rect, transfer: [] };
+      }
+
+      case "readParagraphRange": {
+        const start = typeof params.start === "number" ? Math.max(0, Math.floor(params.start)) : 0;
+        const count = typeof params.count === "number" ? Math.max(1, Math.floor(params.count)) : 20;
+        const range = this.runtime.readParagraphRange(start, count);
+        return { result: range, transfer: [] };
+      }
+
+      case "applyCopilotEdits": {
+        const editsPayload = Array.isArray(params.edits) ? { edits: params.edits } : params;
+        const summary = this.runtime.applyCopilotEdits(editsPayload);
+        if (summary.applied > 0) {
+          this.emitDocumentChanged("applyCopilotEdits");
+        }
+        return { result: { ...summary, state: this.computeDocumentState() }, transfer: [] };
+      }
+
+      case "enableHostFonts": {
+        this.hostFontsEnabled = params.enabled !== false;
+        const families = Array.isArray(params.families)
+          ? params.families.map((f) => String(f))
+          : undefined;
+        let synced: string[] = [];
+        if (this.hostFontsEnabled && params.sync === true) {
+          synced = await this.syncHostFonts(families);
+        }
+        return {
+          result: { enabled: this.hostFontsEnabled, protocol: "host-fonts-v1", synced },
+          transfer: [],
+        };
+      }
+
+      case "hostFontsReply": {
+        const handled = this.hostFonts
+          ? this.hostFonts.handleHostMessage({ reason: "shell_fonts", ...params })
+          : false;
+        return { result: { handled }, transfer: [] };
+      }
 
       case "shell_shortcut": {
         const shortcut = String(params.shortcut ?? "");
@@ -422,8 +564,15 @@ export class Pgx2EmbedBridge {
   }
 }
 
-export function installWindowEmbedHandshake(bridge: Pgx2EmbedBridge): () => void {
+export function installWindowEmbedHandshake(
+  bridge: Pgx2EmbedBridge,
+  options?: { allowOpaqueOrigin?: boolean }
+): () => void {
+  const allowOpaque = options?.allowOpaqueOrigin === true;
   const listener = (ev: MessageEvent) => {
+    if (!allowOpaque && !isUsableParentOrigin(ev.origin)) {
+      return;
+    }
     const data = ev.data as Partial<Pgx2ConnectMessage> | null;
     if (!data || data.type !== "pgx2-connect" || data.version !== PGX2_EMBED_PROTOCOL_VERSION) {
       return;

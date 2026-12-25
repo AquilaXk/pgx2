@@ -2,16 +2,27 @@
 
 //! Apple Pages layout engine: shaping, column pagination, text wrap, TOC, and SVG scene graphs.
 
+/// Submodule `frame_threader`.
 pub mod frame_threader;
+/// Submodule `keep_widow_solver`.
 pub mod keep_widow_solver;
+/// Submodule `master_header_footer`.
 pub mod master_header_footer;
+/// Submodule `opentype`.
 pub mod opentype;
+/// Submodule `pixel_grid`.
 pub mod pixel_grid;
+/// Submodule `shaping_bridge`.
 pub mod shaping_bridge;
+/// Submodule `svg_canvas`.
 pub mod svg_canvas;
+/// Submodule `table_paginator`.
 pub mod table_paginator;
+/// Submodule `toc_paginator`.
 pub mod toc_paginator;
+/// Submodule `wave4_orchestrator`.
 pub mod wave4_orchestrator;
+/// Submodule `wrap_bitgrid`.
 pub mod wrap_bitgrid;
 
 pub use table_paginator::RichTablePaginatedPlan;
@@ -30,7 +41,7 @@ pub use master_header_footer::{
     render_facing_spreads_svg, section_requires_blank_parity_page, FacingSpreadSlot,
     ResolvedHeaderFooterBand, ResolvedPageMasterInfo, SpreadLayoutPlan, StampedMasterBackdrop,
 };
-pub use opentype::OpenTypeMetrics;
+pub use opentype::{OpenTypeMetrics, OpenTypeMetricsError};
 pub use pixel_grid::{distribute_justify_glue_q26, Dpi};
 pub use shaping_bridge::{
     emit_shaped_line_vector_svg, render_vertical_body_page_svg_fragment,

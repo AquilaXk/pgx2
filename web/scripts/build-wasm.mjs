@@ -15,6 +15,7 @@ const webDir = path.resolve(__dirname, "..");
 const repoDir = path.resolve(webDir, "..");
 
 const rustflags = `--remap-path-prefix=${repoDir}=/pgx2`;
+const sanitizedRustflags = "--remap-path-prefix=$WORKSPACE=/pgx2";
 const buildCmd =
   "CARGO_BUILD_JOBS=2 cargo build -p pgx2-wasm --target wasm32-unknown-unknown --release --locked";
 
@@ -98,7 +99,7 @@ const provenance = {
   commit: gitCommit,
   rustToolchain: rustcVersion,
   target: "wasm32-unknown-unknown",
-  rustflags,
+  rustflags: sanitizedRustflags,
   buildCommand: buildCmd,
   artifacts,
 };

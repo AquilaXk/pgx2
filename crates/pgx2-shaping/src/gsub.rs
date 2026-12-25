@@ -9,6 +9,7 @@ use pgx2_font::{be_i16_at, be_u16_at, be_u32_at, SfntTag};
 const MAX_GSUB_NESTING: u8 = 6;
 const MAX_GLYPH_EXPANSION: usize = 8_192;
 
+/// Represents `ShapingSlot` (shaping slot) in `gsub`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShapingSlot {
     pub gid: u16,
@@ -20,6 +21,7 @@ pub struct ShapingSlot {
 }
 
 impl ShapingSlot {
+    /// Creates a new `ShapingSlot` instance.
     #[inline]
     pub const fn new(
         gid: u16,
@@ -38,6 +40,7 @@ impl ShapingSlot {
     }
 }
 
+/// Computes or performs `apply_gsub_table` in `gsub`.
 pub fn apply_gsub_table(
     gsub_raw: &[u8],
     gdef: Option<&GdefTable>,

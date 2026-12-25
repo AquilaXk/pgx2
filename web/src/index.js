@@ -7,15 +7,19 @@ export {
 
 export {
   PGXW_OP,
+  PGX2_WEBGPU_WGSL,
+  isWebGpuSupported,
   decodePgxwStream,
   blitRgbaToCanvas2D,
   renderPgxwToCanvas2D,
+  WebGpuPageRenderer,
 } from "./renderer.js";
 
 export {
   PGX2_EMBED_PROTOCOL_VERSION,
   PGX2_MAX_FILE_BYTES,
   PGX2_DEFAULT_CAPABILITIES,
+  isUsableParentOrigin,
   Pgx2EmbedBridge,
   installWindowEmbedHandshake,
 } from "../embed/protocol.js";

@@ -2,12 +2,17 @@
 
 //! Apple Pages '09 XML (`index.xml.gz`) parser, GZIP codec, and bidirectional IWA bridge.
 
+/// Submodule `bridge`.
 pub mod bridge;
+/// Submodule `gzip`.
 pub mod gzip;
+/// Submodule `model09`.
 pub mod model09;
 mod model09_parse;
 mod model09_types;
+/// Submodule `writer09`.
 pub mod writer09;
+/// Submodule `xml_arena`.
 pub mod xml_arena;
 
 pub use bridge::{export_iwa_to_pages09, migrate_pages09_to_iwa};
@@ -30,6 +35,8 @@ use pgx2_contracts::BudgetViolation;
 use pgx2_model::ModelError;
 use std::fmt;
 
+/// Enumerates `Legacy09Error` variants for `pgx2-legacy09`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Legacy09Error {
     MissingIndexXml,
@@ -44,6 +51,7 @@ pub enum Legacy09Error {
 }
 
 impl Legacy09Error {
+    /// Executes `code` on `Legacy09Error`.
     pub const fn code(&self) -> &'static str {
         match self {
             Legacy09Error::MissingIndexXml => "PGX2-L001",

@@ -60,6 +60,9 @@ jobs:
       - name: Build Release pgx2-cli
         run: cargo build --release -p pgx2-cli --locked
 
+      - name: Run Workspace Benchmarks
+        run: cargo bench --workspace --locked
+
       - name: Run Conformance & Enforced Visual Parity Gate vs Apple Pages Previews / QuickLook
         run: |
           cargo test --release -p pgx2-conformance -p pgx2-corpus -p pgx2 --locked -- --nocapture
@@ -68,11 +71,11 @@ jobs:
             --fixtures fixtures/samples \
             --out-dir target/visual-regression \
             --dpi 96 \
-            --min-ssim 0.770 \
-            --min-fg-ssim 0.255 \
-            --min-ink-iou 0.365 \
-            --min-w16 86.5 \
-            --min-fg-w16 12.5
+            --min-ssim 0.775 \
+            --min-fg-ssim 0.260 \
+            --min-ink-iou 0.375 \
+            --min-w16 86.8 \
+            --min-fg-w16 12.8
 
       - name: Upload Visual Parity Report
         if: always()

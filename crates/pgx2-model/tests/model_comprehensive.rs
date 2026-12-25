@@ -1,0 +1,567 @@
+#![forbid(unsafe_code)]
+
+//! Comprehensive tests for `pgx2-model`: document creation, UTF-16 run invariants,
+//! styles, tables, shapes, masters, linked threads, TOC, footnotes, hyperlinks, and Markdown.
+
+use pgx2_contracts::SecurityBudget;
+use pgx2_model::*;
+use pgx2_wire::ObjectId;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf()
+}
+
+#[test]
+fn blank_korean_a4_and_custom_page_setup_roundtrip_zip_bytes() {
+    let mut doc = PagesDocument::new_blank_korean_a4("안녕하세요 모델 테스트").unwrap();
+    let setup = doc.page_setup().unwrap();
+    assert!((setup.page_width_pt - 595.28).abs() < 1.0);
+    assert!((setup.page_height_pt - 841.89).abs() < 1.0);
+    let bytes = doc.package.to_zip_bytes().unwrap();
+    let reopened = PagesDocument::open_zip_bytes(&bytes).unwrap();
+    assert_eq!(
+        reopened.read_body_snapshot().unwrap().text,
+        "안녕하세요 모델 테스트"
+    );
+}
+
+#[test]
+fn paper_presets_cover_a4_letter_legal_and_orientation_swap() {
+    let a4 = PaperPreset::IsoA4.dimensions_for_orientation(PageOrientation::Portrait);
+    let a4_land = PaperPreset::IsoA4.dimensions_for_orientation(PageOrientation::Landscape);
+    assert!((a4.0 - a4_land.1).abs() < 0.01);
+    assert!((a4.1 - a4_land.0).abs() < 0.01);
+
+    let letter = PaperPreset::UsLetter.dimensions_for_orientation(PageOrientation::Portrait);
+    assert!((letter.0 - 612.0).abs() < 0.5);
+    assert!((letter.1 - 792.0).abs() < 0.5);
+    assert_eq!(
+        PaperPreset::from_paper_id("na-letter"),
+        PaperPreset::UsLetter
+    );
+    assert_eq!(PaperPreset::IsoA4.canonical_id(), "iso-a4");
+}
+
+#[test]
+fn utf16_slice_handles_surrogate_pairs_and_empty_ranges() {
+    let s = "A😀한B";
+    assert_eq!(slice_utf16_range(s, 0, 1), "A");
+    assert_eq!(slice_utf16_range(s, 1, 3), "😀");
+    assert_eq!(slice_utf16_range(s, 3, 4), "한");
+    assert_eq!(slice_utf16_range(s, 4, 5), "B");
+    assert_eq!(slice_utf16_range(s, 5, 2), "");
+    assert_eq!(slice_utf16_range(s, 10, 20), "");
+}
+
+#[test]
+fn strip_leading_footnote_mark_removes_only_leading_markers() {
+    assert_eq!(
+        strip_leading_footnote_mark("\u{FFFC} First note"),
+        "First note"
+    );
+    assert_eq!(
+        strip_leading_footnote_mark("\u{FFFC}\tTabbed note"),
+        "Tabbed note"
+    );
+    assert_eq!(strip_leading_footnote_mark("Plain note"), "Plain note");
+}
+
+#[test]
+fn rgba_color_css_hex_and_tsp_color_roundtrip() {
+    let c = RgbaColor {
+        r: 0x12,
+        g: 0x34,
+        b: 0x56,
+        a: 0xFF,
+    };
+    assert_eq!(c.to_css_hex(), "#123456");
+    let raw = c.to_tsp_color_bytes();
+    assert!(!raw.is_empty());
+    let decoded = RgbaColor::from_tsp_color_bytes(&raw).expect("decode TSP color");
+    assert!((decoded.r as i16 - c.r as i16).abs() <= 1);
+    assert!((decoded.g as i16 - c.g as i16).abs() <= 1);
+    assert!((decoded.b as i16 - c.b as i16).abs() <= 1);
+}
+
+#[test]
+fn object_attribute_table_and_para_data_table_roundtrip() {
+    let runs = vec![
+        StyleRun {
+            utf16_index: 0,
+            style_id: Some(ObjectId(101)),
+        },
+        StyleRun {
+            utf16_index: 12,
+            style_id: Some(ObjectId(102)),
+        },
+        StyleRun {
+            utf16_index: 25,
+            style_id: None,
+        },
+    ];
+    let enc = encode_object_attribute_table(&runs);
+    let dec = decode_object_attribute_table(&enc).unwrap();
+    assert_eq!(dec, runs);
+
+    let pdata = vec![
+        ParaDataEntry {
+            utf16_index: 0,
+            first: 1,
+            second: 0,
+        },
+        ParaDataEntry {
+            utf16_index: 14,
+            first: 2,
+            second: 1,
+        },
+    ];
+    let penc = encode_para_data_table(&pdata);
+    let pdec = decode_para_data_table(&penc).unwrap();
+    assert_eq!(pdec, pdata);
+}
+
+#[test]
+fn paired_object_spans_closes_open_and_explicitly_terminated_runs() {
+    let runs = vec![
+        StyleRun {
+            utf16_index: 2,
+            style_id: Some(ObjectId(500)),
+        },
+        StyleRun {
+            utf16_index: 7,
+            style_id: None,
+        },
+        StyleRun {
+            utf16_index: 10,
+            style_id: Some(ObjectId(501)),
+        },
+    ];
+    let spans = paired_object_spans(&runs, 15);
+    assert_eq!(spans, vec![(2, 7, ObjectId(500)), (10, 15, ObjectId(501))]);
+}
+
+#[test]
+fn smart_field_template_parsing_and_expansion_supports_all_tokens() {
+    let tpl =
+        "Page {page} of {pages} | {section_name} | {chapter} | {date} | {author} | {prop:doc_id}";
+    let tokens = parse_smart_field_template(tpl);
+    assert!(tokens.len() >= 7);
+    let mut custom = BTreeMap::new();
+    custom.insert("doc_id".to_string(), "PGX-42".to_string());
+    let ctx = SmartFieldContext {
+        display_page_label: "III".to_string(),
+        raw_page_number: 3,
+        total_pages: 10,
+        section_number: 2,
+        section_page_number: 2,
+        section_page_count: 5,
+        document_title: "Spec".to_string(),
+        section_name: "Architecture".to_string(),
+        chapter_title: "Overview".to_string(),
+        iso_date: "2026-12-25".to_string(),
+        author_name: "QA".to_string(),
+        custom_properties: custom,
+    };
+    let expanded = expand_smart_field_template(tpl, &ctx);
+    assert!(expanded.contains("Page III of 10"));
+    assert!(expanded.contains("Architecture"));
+    assert!(expanded.contains("Overview"));
+    assert!(expanded.contains("2026-12-25"));
+    assert!(expanded.contains("QA"));
+    assert!(expanded.contains("PGX-42"));
+}
+
+#[test]
+fn page_number_formats_render_arabic_roman_alpha_and_korean() {
+    assert_eq!(PageNumberFormat::Arabic.format_number(4), "4");
+    assert_eq!(PageNumberFormat::RomanLower.format_number(4), "iv");
+    assert_eq!(PageNumberFormat::RomanUpper.format_number(9), "IX");
+    assert_eq!(PageNumberFormat::AlphaLower.format_number(1), "a");
+    assert_eq!(PageNumberFormat::AlphaUpper.format_number(26), "Z");
+    assert_eq!(PageNumberFormat::KoreanGanada.format_number(1), "가");
+    assert_eq!(PageNumberFormat::PaddedArabic3.format_number(7), "007");
+}
+
+#[test]
+fn facing_pages_mirrored_margins_resolve_recto_and_verso() {
+    let spec = FacingPagesSpec::mirrored(72.0, 48.0, 12.0);
+    let odd = spec.resolve_horizontal_margins_q26(0, 54.0, 54.0);
+    let even = spec.resolve_horizontal_margins_q26(1, 54.0, 54.0);
+    assert!(odd.parity.is_recto());
+    assert!(even.parity.is_verso());
+    assert!(odd.left_margin_q26 > odd.right_margin_q26);
+    assert!(even.right_margin_q26 > even.left_margin_q26);
+}
+
+#[test]
+fn document_mode_and_facing_pages_persist_across_save_and_reopen() {
+    let mut doc = PagesDocument::new_blank_korean_a4("Mode persistence").unwrap();
+    doc.set_document_mode(DocumentMode::PageLayout).unwrap();
+    doc.set_facing_pages_spec(&FacingPagesSpec::mirrored(64.0, 40.0, 8.0))
+        .unwrap();
+    let bytes = doc.package.to_zip_bytes().unwrap();
+    let mut reopened = PagesDocument::open_zip_bytes(&bytes).unwrap();
+    assert_eq!(reopened.document_mode().unwrap(), DocumentMode::PageLayout);
+    assert!(reopened.facing_pages_spec().unwrap().enabled);
+}
+
+#[test]
+fn character_list_and_paragraph_styles_roundtrip_in_stylesheet() {
+    let mut doc = PagesDocument::new_blank_korean_a4("Styled text").unwrap();
+    let cid = doc.allocate_object_id().unwrap();
+    let cobj = build_character_style_object(
+        cid,
+        doc.stylesheet_id,
+        &CharacterStyleSummary {
+            id: cid,
+            bold: true,
+            italic: true,
+            underline: true,
+            strikethru: true,
+            superscript: false,
+            subscript: false,
+            monospace: true,
+            font_size_pt: Some(15.0),
+            color: Some(RgbaColor {
+                r: 20,
+                g: 40,
+                b: 200,
+                a: 255,
+            }),
+            ..CharacterStyleSummary::default()
+        },
+    );
+    doc.upsert_stylesheet_style(cobj).unwrap();
+    let lid = doc.allocate_object_id().unwrap();
+    let lobj = build_list_style_object(lid, doc.stylesheet_id, ListKind::Numbered);
+    doc.upsert_stylesheet_style(lobj).unwrap();
+
+    let cstyles = doc.character_styles().unwrap();
+    let cs = cstyles.get(&cid).expect("char style decoded");
+    assert!(cs.bold && cs.italic && cs.underline && cs.strikethru);
+    assert_eq!(cs.font_size_pt, Some(15.0));
+
+    let lstyles = doc.list_styles().unwrap();
+    assert_eq!(lstyles.get(&lid), Some(&ListKind::Numbered));
+}
+
+#[test]
+fn hyperlinks_and_footnotes_persist_and_decode_accurately() {
+    let mut doc = PagesDocument::new_blank_korean_a4("Visit site\u{FFFC}").unwrap();
+    let hid = doc.allocate_object_id().unwrap();
+    let hobj = build_hyperlink_object(hid, "https://consorsoffice.example/docs", 4);
+    let fn_att = doc.allocate_object_id().unwrap();
+    let fn_st = doc.allocate_object_id().unwrap();
+    let (fa, fs) = build_footnote_objects(fn_att, fn_st, doc.stylesheet_id, "Reference citation");
+    doc.upsert_document_objects(vec![hobj, fa, fs]).unwrap();
+
+    let mut snap = doc.read_body_snapshot().unwrap();
+    snap.smartfield_runs.push(StyleRun {
+        utf16_index: 6,
+        style_id: Some(hid),
+    });
+    snap.smartfield_runs.push(StyleRun {
+        utf16_index: 10,
+        style_id: None,
+    });
+    snap.footnote_runs.push(StyleRun {
+        utf16_index: 10,
+        style_id: Some(fn_att),
+    });
+    doc.write_body_snapshot(&snap).unwrap();
+
+    let links = doc.hyperlinks().unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].url, "https://consorsoffice.example/docs");
+
+    let fns = doc.footnotes().unwrap();
+    assert_eq!(fns.len(), 1);
+    assert_eq!(fns[0].text, "Reference citation");
+}
+
+#[test]
+fn media_asset_registration_and_inline_image_decoding() {
+    let mut doc = PagesDocument::new_blank_korean_a4("\u{FFFC}").unwrap();
+    let fake_png = pgx2_image::encode_png_rgba(2, 2, &[255u8; 16], None).unwrap();
+    let data_id = doc.register_media_asset("photo.png", fake_png).unwrap();
+    let att_id = doc.allocate_object_id().unwrap();
+    let img_id = doc.allocate_object_id().unwrap();
+    let img = InlineImage {
+        attachment_id: att_id,
+        image_id: img_id,
+        data_id,
+        anchor_utf16: 0,
+        file_name: "photo.png".to_string(),
+        width_pt: 120.0,
+        height_pt: 80.0,
+    };
+    let (a_obj, i_obj) = build_inline_image_objects(&img);
+    doc.upsert_document_objects(vec![a_obj, i_obj]).unwrap();
+    let mut snap = doc.read_body_snapshot().unwrap();
+    snap.attachment_runs.push(StyleRun {
+        utf16_index: 0,
+        style_id: Some(att_id),
+    });
+    doc.write_body_snapshot(&snap).unwrap();
+
+    let imgs = doc.inline_images().unwrap();
+    assert_eq!(imgs.len(), 1);
+    assert_eq!(imgs[0].file_name, "photo.png");
+    assert!((imgs[0].width_pt - 120.0).abs() < 0.1);
+}
+
+#[test]
+fn table_archive_objects_encode_and_decode_cells_numbers_and_alignments() {
+    let mut doc = PagesDocument::new_blank_korean_a4("\u{FFFC}").unwrap();
+    let att_id = doc.allocate_object_id().unwrap();
+    let table_info_id = doc.allocate_object_id().unwrap();
+    let table_model_id = doc.allocate_object_id().unwrap();
+    let tile_id = doc.allocate_object_id().unwrap();
+    let string_table_id = doc.allocate_object_id().unwrap();
+    let mut cells = BTreeMap::new();
+    cells.insert((0, 0), TableCell::text("Item"));
+    cells.insert((0, 1), TableCell::text("Cost"));
+    cells.insert((1, 0), TableCell::text("Engine"));
+    cells.insert((1, 1), TableCell::number(42.5));
+    let tbl = PagesTable {
+        attachment_id: att_id,
+        table_info_id,
+        table_model_id,
+        tile_id,
+        string_table_id,
+        anchor_utf16: 0,
+        name: "Budget".to_string(),
+        rows: 2,
+        cols: 2,
+        header_rows: 1,
+        repeat_header_rows: true,
+        col_widths_pt: vec![120.0, 120.0],
+        default_row_height_pt: 24.0,
+        cells,
+        ext: Default::default(),
+    };
+    let objs = encode_table_archive_objects(&tbl);
+    doc.upsert_document_objects(objs).unwrap();
+    let mut snap = doc.read_body_snapshot().unwrap();
+    snap.attachment_runs.push(StyleRun {
+        utf16_index: 0,
+        style_id: Some(att_id),
+    });
+    doc.write_body_snapshot(&snap).unwrap();
+
+    let decoded = doc.tables().unwrap();
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0].rows, 2);
+    assert_eq!(decoded[0].cols, 2);
+    assert_eq!(decoded[0].get_cell(0, 0).value.display_text(), "Item");
+    assert_eq!(decoded[0].get_cell(1, 1).value.display_text(), "42.5");
+}
+
+#[test]
+fn floating_shape_roundtrip_and_drawable_node_conversion() {
+    let mut doc = PagesDocument::new_blank_korean_a4("Body").unwrap();
+    let shape_id = doc.allocate_object_id().unwrap();
+    let storage_id = doc.allocate_object_id().unwrap();
+    let style_id = doc.allocate_object_id().unwrap();
+    let shape = FloatingShape {
+        shape_id,
+        style_id: Some(style_id),
+        storage_id,
+        anchor: ShapeAnchor::PageFloating { page_index: 0 },
+        x_pt: 120.0,
+        y_pt: 150.0,
+        width_pt: 200.0,
+        height_pt: 90.0,
+        corner_radius_pt: 6.0,
+        padding_pt: [8.0, 8.0, 8.0, 8.0],
+        fill_color: Some(RgbaColor {
+            r: 230,
+            g: 240,
+            b: 255,
+            a: 255,
+        }),
+        stroke_color: Some(RgbaColor {
+            r: 20,
+            g: 60,
+            b: 140,
+            a: 255,
+        }),
+        stroke_width_pt: 1.5,
+        has_shadow: true,
+        wrap_mode: TextWrapMode::AroundBoundingBox { margin_pt: 10.0 },
+        vertical_align: VerticalTextAlign::Middle,
+        internal_columns: ColumnLayoutSpec::single(),
+        z_order: 2,
+        text: "Callout box".to_string(),
+        para_runs: Vec::new(),
+        char_runs: Vec::new(),
+        bezier_path: None,
+        tail_arrow: false,
+    };
+    let node = floating_shape_to_drawable_node(&shape);
+    assert_eq!(node.id, shape_id);
+    doc.register_floating_shape(&shape).unwrap();
+    let loaded = doc.floating_shapes().unwrap();
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].text, "Callout box");
+    assert_eq!(loaded[0].z_order, 2);
+}
+
+#[test]
+fn column_layout_spec_resolves_equal_and_custom_widths() {
+    let eq = ColumnLayoutSpec::equal(3, 12.0);
+    assert_eq!(eq.column_count(), 3);
+    let geom = eq.resolve_columns_q26(450 * 64, 64);
+    assert_eq!(geom.len(), 3);
+    assert_eq!(geom[0].0, 0);
+    assert!(geom[1].0 > geom[0].1);
+    assert!(geom[2].0 > geom[1].0 + geom[1].1);
+}
+
+#[test]
+fn section_master_set_selects_first_even_and_odd_headers_footers() {
+    let mut master = SectionMasterSet {
+        different_left_right: true,
+        hide_on_first_page: true,
+        ..SectionMasterSet::default()
+    };
+    master.odd_recto_header.left.template = "Odd Header".to_string();
+    master.even_verso_header.right.template = "Even Header".to_string();
+    master.first_page_header.center.template = "First Header".to_string();
+
+    let (h_first, _) = master.select_header_footer_for_page(true, PageParity::RectoOdd, true);
+    assert!(h_first.is_none());
+
+    master.hide_on_first_page = false;
+    let (h_even, _) = master.select_header_footer_for_page(false, PageParity::VersoEven, true);
+    assert_eq!(h_even.unwrap().right.template, "Even Header");
+
+    let (h_odd, _) = master.select_header_footer_for_page(false, PageParity::RectoOdd, true);
+    assert_eq!(h_odd.unwrap().left.template, "Odd Header");
+}
+
+#[test]
+fn linked_text_thread_graph_persists_stories_and_frames() {
+    let mut doc = PagesDocument::new_blank_korean_a4("").unwrap();
+    let mut graph = LinkedTextThreadGraph::default();
+    graph
+        .canvas_pages
+        .push(CanvasPageSpec::standard(0, ObjectId(10)));
+    let frame = LinkedTextFrame {
+        frame_id: ObjectId(9001),
+        thread_id: 1,
+        order_in_thread: 0,
+        color_tag: ThreadColorTag::Blue,
+        name: "Frame 1".to_string(),
+        page_index: 0,
+        x_pt: 50.0,
+        y_pt: 80.0,
+        width_pt: 220.0,
+        height_pt: 180.0,
+        rotation_deg: 0.0,
+        padding: FrameInsetPadding::default(),
+        columns: FrameColumnSpec::default(),
+        wrap_mode: TextWrapMode::NoneOverlay,
+        wrap_margin_pt: 0.0,
+        vertical_align: VerticalTextAlign::Top,
+        fill_rgba: None,
+        stroke_rgba: None,
+        stroke_width_pt: 0.0,
+        corner_radius_pt: 0.0,
+        locked: false,
+    };
+    let _tid = graph.create_thread(
+        ObjectId(9000),
+        ThreadColorTag::Blue,
+        "Linked story text",
+        vec![frame],
+    );
+    doc.set_linked_thread_graph(&graph).unwrap();
+    let loaded = doc.linked_thread_graph().unwrap();
+    assert_eq!(loaded.stories.len(), 1);
+    assert_eq!(loaded.frames.len(), 1);
+}
+
+#[test]
+fn toc_candidate_harvesting_extracts_body_headings_with_levels() {
+    let mut doc = PagesDocument::new_blank_korean_a4("Chapter 1\nBody paragraph").unwrap();
+    let mut snap = doc.read_body_snapshot().unwrap();
+    snap.para_runs = vec![
+        StyleRun {
+            utf16_index: 0,
+            style_id: Some(ObjectId(102)),
+        },
+        StyleRun {
+            utf16_index: 10,
+            style_id: Some(ObjectId(101)),
+        },
+    ];
+    doc.write_body_snapshot(&snap).unwrap();
+    let styles = doc.paragraph_styles().unwrap();
+    let candidates = harvest_toc_candidates(&snap, &styles, &[0], None, false);
+    assert!(!candidates.is_empty());
+    assert_eq!(candidates[0].raw_title, "Chapter 1");
+    let toc_def = TocDefinition::standard_document_toc(ObjectId(9100), "Contents", 0);
+    assert_eq!(toc_def.title, "Contents");
+}
+
+#[test]
+fn markdown_renderer_formats_headings_and_paragraphs() {
+    let mut doc = PagesDocument::new_blank_korean_a4("Main Title\nBody line").unwrap();
+    let mut snap = doc.read_body_snapshot().unwrap();
+    snap.para_runs = vec![
+        StyleRun {
+            utf16_index: 0,
+            style_id: Some(ObjectId(102)),
+        },
+        StyleRun {
+            utf16_index: 11,
+            style_id: Some(ObjectId(101)),
+        },
+    ];
+    doc.write_body_snapshot(&snap).unwrap();
+    let md = doc.to_markdown().unwrap();
+    assert!(md.contains("# Main Title"));
+    assert!(md.contains("Body line"));
+}
+
+#[test]
+fn real_kitchen_sink_fixture_decodes_tracked_changes_and_footnotes() {
+    let p = repo_root().join("fixtures/samples/kitchen-sink.pages");
+    let mut doc = PagesDocument::open_path(&p).unwrap();
+    let tc = doc.tracked_changes().unwrap();
+    assert!(tc.iter().any(|c| c.kind == TrackedChangeKind::Insertion));
+    assert!(tc.iter().any(|c| c.kind == TrackedChangeKind::Deletion));
+    let fns = doc.footnotes().unwrap();
+    assert_eq!(fns.len(), 1);
+    assert!(fns[0].text.contains("What about it"));
+}
+
+#[test]
+fn real_native_dir_bundle_opens_and_decodes_media_data_names() {
+    let p = repo_root().join("fixtures/samples/native_pages/native_dir_bundle.pages");
+    let mut doc = PagesDocument::open_path(&p).unwrap();
+    let media = doc.media_data_names().unwrap();
+    assert!(!media.is_empty());
+    let snap = doc.read_body_snapshot().unwrap();
+    assert!(!snap.text.is_empty());
+}
+
+#[test]
+fn write_body_snapshot_rejects_out_of_bounds_utf16_run_fail_closed() {
+    let mut doc = PagesDocument::new_blank_korean_a4("Short").unwrap();
+    let mut snap = doc.read_body_snapshot().unwrap();
+    snap.char_runs.push(StyleRun {
+        utf16_index: 9999,
+        style_id: Some(ObjectId(101)),
+    });
+    let err = doc.write_body_snapshot(&snap).unwrap_err();
+    assert!(matches!(err, ModelError::InvalidUtf16RunBounds { .. }));
+    let _ = SecurityBudget::strict_default();
+}

@@ -8,6 +8,8 @@ use pgx2_model::ModelError;
 use std::collections::BTreeMap;
 use std::fmt;
 
+/// Enumerates `InteropError` variants for `xml_pull`.
+#[non_exhaustive]
 #[derive(Debug)]
 pub enum InteropError {
     Budget(BudgetViolation),
@@ -67,9 +69,11 @@ impl From<ImageError> for InteropError {
     }
 }
 
+/// Represents `XmlNodeId` (xml node id) in `xml_pull`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct XmlNodeId(pub usize);
 
+/// Enumerates `XmlNodeKind` variants for `xml_pull`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum XmlNodeKind {
     DocumentRoot,
@@ -82,6 +86,7 @@ pub enum XmlNodeKind {
     Text(String),
 }
 
+/// Represents `XmlNode` (xml node) in `xml_pull`.
 #[derive(Debug, Clone)]
 pub struct XmlNode {
     pub id: XmlNodeId,
@@ -91,6 +96,7 @@ pub struct XmlNode {
 }
 
 impl XmlNode {
+    /// Returns whether `XmlNode` satisfies `is_element_local`.
     pub fn is_element_local(&self, target_local: &str) -> bool {
         match &self.kind {
             XmlNodeKind::Element { local, .. } => local.eq_ignore_ascii_case(target_local),
@@ -98,6 +104,7 @@ impl XmlNode {
         }
     }
 
+    /// Returns whether `XmlNode` satisfies `is_element_qname`.
     pub fn is_element_qname(&self, target_qname: &str) -> bool {
         match &self.kind {
             XmlNodeKind::Element { qname, .. } => qname.eq_ignore_ascii_case(target_qname),
@@ -105,6 +112,7 @@ impl XmlNode {
         }
     }
 
+    /// Executes `attr` on `XmlNode`.
     pub fn attr(&self, key: &str) -> Option<&str> {
         match &self.kind {
             XmlNodeKind::Element { attrs, .. } => {
@@ -123,6 +131,7 @@ impl XmlNode {
         }
     }
 
+    /// Executes `local_name` on `XmlNode`.
     pub fn local_name(&self) -> &str {
         match &self.kind {
             XmlNodeKind::Element { local, .. } => local.as_str(),
@@ -131,6 +140,7 @@ impl XmlNode {
     }
 }
 
+/// Computes or performs `split_qname` in `xml_pull`.
 #[inline]
 pub fn split_qname(qname: &str) -> (&str, &str) {
     if let Some(colon) = qname.find(':') {
@@ -161,6 +171,7 @@ fn is_html_void_tag(local: &str) -> bool {
     )
 }
 
+/// Computes or performs `decode_xml_entities` in `xml_pull`.
 pub fn decode_xml_entities(raw: &str) -> String {
     if !raw.contains('&') {
         return raw.to_string();
@@ -219,6 +230,7 @@ pub fn decode_xml_entities(raw: &str) -> String {
     out
 }
 
+/// Computes or performs `escape_xml_text` in `xml_pull`.
 pub fn escape_xml_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     for ch in s.chars() {
@@ -233,6 +245,7 @@ pub fn escape_xml_text(s: &str) -> String {
     out
 }
 
+/// Computes or performs `escape_xml_attr` in `xml_pull`.
 pub fn escape_xml_attr(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     for ch in s.chars() {
@@ -249,6 +262,7 @@ pub fn escape_xml_attr(s: &str) -> String {
     out
 }
 
+/// Represents `XmlArena` (xml arena) in `xml_pull`.
 #[derive(Debug, Clone)]
 pub struct XmlArena {
     pub nodes: Vec<XmlNode>,
@@ -257,6 +271,7 @@ pub struct XmlArena {
 }
 
 impl XmlArena {
+    /// Executes `parse_xml` on `XmlArena`.
     pub fn parse_xml(
         input: &str,
         html_mode: bool,
@@ -495,14 +510,17 @@ impl XmlArena {
         })
     }
 
+    /// Executes `node` on `XmlArena`.
     pub fn node(&self, id: XmlNodeId) -> &XmlNode {
         &self.nodes[id.0]
     }
 
+    /// Executes `children_of` on `XmlArena`.
     pub fn children_of(&self, id: XmlNodeId) -> &[XmlNodeId] {
         &self.nodes[id.0].children
     }
 
+    /// Executes `collect_text` on `XmlArena`.
     pub fn collect_text(&self, id: XmlNodeId) -> String {
         let mut out = String::new();
         self.collect_text_into(id, &mut out);
@@ -528,6 +546,7 @@ impl XmlArena {
         }
     }
 
+    /// Executes `find_first_local` on `XmlArena`.
     pub fn find_first_local(&self, start: XmlNodeId, target_local: &str) -> Option<XmlNodeId> {
         if self.nodes[start.0].is_element_local(target_local) {
             return Some(start);
@@ -540,6 +559,7 @@ impl XmlArena {
         None
     }
 
+    /// Executes `find_all_local` on `XmlArena`.
     pub fn find_all_local(&self, start: XmlNodeId, target_local: &str, out: &mut Vec<XmlNodeId>) {
         if self.nodes[start.0].is_element_local(target_local) {
             out.push(start);
@@ -642,28 +662,33 @@ fn parse_tag_name_and_attrs(
     Ok((qname, attrs))
 }
 
+/// Represents `XmlWriter` (xml writer) in `xml_pull`.
 #[derive(Debug, Clone, Default)]
 pub struct XmlWriter {
     buf: String,
 }
 
 impl XmlWriter {
+    /// Executes `with_xml_declaration` on `XmlWriter`.
     pub fn with_xml_declaration() -> Self {
         let mut buf = String::with_capacity(2048);
         buf.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n");
         Self { buf }
     }
 
+    /// Creates a new `XmlWriter` instance.
     pub fn new() -> Self {
         Self {
             buf: String::with_capacity(2048),
         }
     }
 
+    /// Executes `push_raw` on `XmlWriter`.
     pub fn push_raw(&mut self, raw: &str) {
         self.buf.push_str(raw);
     }
 
+    /// Executes `open_tag` on `XmlWriter`.
     pub fn open_tag(&mut self, name: &str, attrs: &[(&str, &str)]) {
         self.buf.push('<');
         self.buf.push_str(name);
@@ -677,6 +702,7 @@ impl XmlWriter {
         self.buf.push('>');
     }
 
+    /// Executes `empty_tag` on `XmlWriter`.
     pub fn empty_tag(&mut self, name: &str, attrs: &[(&str, &str)]) {
         self.buf.push('<');
         self.buf.push_str(name);
@@ -690,31 +716,37 @@ impl XmlWriter {
         self.buf.push_str("/>");
     }
 
+    /// Executes `close_tag` on `XmlWriter`.
     pub fn close_tag(&mut self, name: &str) {
         self.buf.push_str("</");
         self.buf.push_str(name);
         self.buf.push('>');
     }
 
+    /// Executes `text_elem` on `XmlWriter`.
     pub fn text_elem(&mut self, name: &str, attrs: &[(&str, &str)], text: &str) {
         self.open_tag(name, attrs);
         self.buf.push_str(&escape_xml_text(text));
         self.close_tag(name);
     }
 
+    /// Executes `text` on `XmlWriter`.
     pub fn text(&mut self, text: &str) {
         self.buf.push_str(&escape_xml_text(text));
     }
 
+    /// Converts `XmlWriter` using `into_string`.
     pub fn into_string(self) -> String {
         self.buf
     }
 
+    /// Converts `XmlWriter` using `into_bytes`.
     pub fn into_bytes(self) -> Vec<u8> {
         self.buf.into_bytes()
     }
 }
 
+/// Represents `ZipOutEntry` (zip out entry) in `xml_pull`.
 #[derive(Debug, Clone)]
 pub struct ZipOutEntry {
     pub path: String,
@@ -723,6 +755,7 @@ pub struct ZipOutEntry {
 }
 
 impl ZipOutEntry {
+    /// Executes `stored` on `ZipOutEntry`.
     pub fn stored(path: impl Into<String>, data: Vec<u8>) -> Self {
         Self {
             path: path.into(),
@@ -731,6 +764,7 @@ impl ZipOutEntry {
         }
     }
 
+    /// Executes `deflated` on `ZipOutEntry`.
     pub fn deflated(path: impl Into<String>, data: Vec<u8>) -> Self {
         Self {
             path: path.into(),
@@ -740,6 +774,7 @@ impl ZipOutEntry {
     }
 }
 
+/// Computes or performs `write_opc_ocf_zip` in `xml_pull`.
 pub fn write_opc_ocf_zip(
     entries: &[ZipOutEntry],
     budget: &SecurityBudget,
@@ -818,6 +853,7 @@ pub fn write_opc_ocf_zip(
     Ok(out)
 }
 
+/// Computes or performs `read_opc_ocf_zip` in `xml_pull`.
 pub fn read_opc_ocf_zip(
     bytes: &[u8],
     budget: &SecurityBudget,

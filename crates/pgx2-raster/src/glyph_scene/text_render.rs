@@ -725,6 +725,7 @@ pub(super) fn render_text_run_styled(
     Ok(pen_x)
 }
 
+/// Computes or performs `render_plain_text_run` in `text_render`.
 #[allow(clippy::too_many_arguments)]
 pub fn render_plain_text_run(
     canvas: &mut RasterCanvas,
@@ -758,6 +759,7 @@ pub fn render_plain_text_run(
     Ok(())
 }
 
+/// Computes or performs `estimate_text_width_px` in `text_render`.
 #[inline]
 pub fn estimate_text_width_px(text: &str, font_size_px: f32) -> f32 {
     text.chars()

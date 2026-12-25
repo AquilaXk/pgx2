@@ -2,9 +2,13 @@
 
 //! Pure-Rust PDF 1.7 document writer, ToUnicode CMap/CID font embedding, and xref inspector.
 
+/// Submodule `content_stream`.
 pub mod content_stream;
+/// Submodule `font_cmap`.
 pub mod font_cmap;
+/// Submodule `objects`.
 pub mod objects;
+/// Submodule `writer`.
 pub mod writer;
 
 pub use content_stream::{estimate_pdf_text_width_pt, PdfContentStream};

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+/// Enumerates `DeflateError` variants for `deflate`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeflateError {
@@ -371,6 +372,7 @@ fn copy_lz77_match(out: &mut Vec<u8>, dist: usize, length: usize) -> Result<(), 
     Ok(())
 }
 
+/// Computes or performs `inflate_raw_deflate` in `deflate`.
 pub fn inflate_raw_deflate(
     compressed: &[u8],
     expected_hint: usize,

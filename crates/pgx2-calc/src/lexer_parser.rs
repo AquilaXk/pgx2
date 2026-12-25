@@ -7,6 +7,8 @@ use crate::value::CalcError;
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use std::fmt;
 
+/// Enumerates `FormulaParseError` variants for `lexer_parser`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum FormulaParseError {
     Budget(BudgetViolation),
@@ -55,6 +57,7 @@ impl fmt::Display for FormulaParseError {
 
 impl std::error::Error for FormulaParseError {}
 
+/// Enumerates `FormulaToken` variants for `lexer_parser`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FormulaToken {
     Number(f64),
@@ -86,6 +89,7 @@ pub enum FormulaToken {
     Ge,
 }
 
+/// Enumerates `UnaryOp` variants for `lexer_parser`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnaryOp {
     Plus,
@@ -93,6 +97,7 @@ pub enum UnaryOp {
     Percent,
 }
 
+/// Enumerates `BinaryOp` variants for `lexer_parser`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinaryOp {
     Add,
@@ -110,6 +115,7 @@ pub enum BinaryOp {
 }
 
 impl BinaryOp {
+    /// Executes `binding_power` on `BinaryOp`.
     #[inline]
     pub const fn binding_power(self) -> (u8, u8) {
         match self {
@@ -127,6 +133,7 @@ impl BinaryOp {
     }
 }
 
+/// Enumerates `FormulaExpr` variants for `lexer_parser`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FormulaExpr {
     EmptyArg,
@@ -158,6 +165,7 @@ pub enum FormulaExpr {
 }
 
 impl FormulaExpr {
+    /// Executes `shift_references` on `FormulaExpr`.
     pub fn shift_references(&self, delta_row: i32, delta_col: i32) -> Self {
         match self {
             FormulaExpr::Cell(c) => match c.shifted(delta_row, delta_col) {
@@ -222,6 +230,7 @@ impl FormulaExpr {
         }
     }
 
+    /// Executes `format_canonical` on `FormulaExpr`.
     pub fn format_canonical(&self) -> String {
         let mut s = String::from("=");
         self.write_expr(&mut s);
@@ -344,6 +353,7 @@ impl FormulaExpr {
     }
 }
 
+/// Computes or performs `tokenize_formula` in `lexer_parser`.
 pub fn tokenize_formula(raw: &str) -> Result<Vec<(usize, FormulaToken)>, FormulaParseError> {
     let trimmed = raw.trim();
     let src = trimmed.strip_prefix('=').unwrap_or(trimmed);
@@ -605,6 +615,7 @@ fn looks_like_table_scope_ahead(rem: &str) -> bool {
     false
 }
 
+/// Computes or performs `parse_formula_ast` in `lexer_parser`.
 pub fn parse_formula_ast(
     raw: &str,
     budget: &SecurityBudget,

@@ -8,6 +8,7 @@ use pgx2_model::{
     PagesSection, RgbaColor, SectionMasterSet, SectionStartKind, SmartFieldContext, TextAlignment,
 };
 
+/// Represents `ResolvedHeaderFooterBand` (resolved header footer band) in `master_header_footer`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedHeaderFooterBand {
     pub is_header: bool,
@@ -19,6 +20,7 @@ pub struct ResolvedHeaderFooterBand {
     pub summary_text: String,
 }
 
+/// Represents `StampedMasterBackdrop` (stamped master backdrop) in `master_header_footer`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StampedMasterBackdrop {
     pub fill_top_hex: Option<String>,
@@ -53,6 +55,7 @@ impl Default for StampedMasterBackdrop {
 }
 
 impl StampedMasterBackdrop {
+    /// Constructs `StampedMasterBackdrop` via `from_spec`.
     pub fn from_spec(spec: &MasterBackgroundWatermark) -> Self {
         let wm_opt = if spec.watermark_text.trim().is_empty() {
             None
@@ -78,6 +81,7 @@ impl StampedMasterBackdrop {
         }
     }
 
+    /// Returns whether `StampedMasterBackdrop` satisfies `is_empty`.
     pub fn is_empty(&self) -> bool {
         self.fill_top_hex.is_none()
             && self.fill_bottom_hex.is_none()
@@ -86,6 +90,7 @@ impl StampedMasterBackdrop {
     }
 }
 
+/// Represents `ResolvedPageMasterInfo` (resolved page master info) in `master_header_footer`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedPageMasterInfo {
     pub global_page_index: usize,
@@ -150,6 +155,7 @@ fn estimate_text_width_q26(text: &str, font_size: FpPt, bold: bool, cfg: &Layout
     sum
 }
 
+/// Computes or performs `expand_triad_into_band` in `master_header_footer`.
 #[allow(clippy::too_many_arguments)]
 pub fn expand_triad_into_band(
     triad: &HeaderFooterTriad,
@@ -258,6 +264,7 @@ pub fn expand_triad_into_band(
     })
 }
 
+/// Computes or performs `horizontal_margins_for_page` in `master_header_footer`.
 pub fn horizontal_margins_for_page(
     page_index: usize,
     setup: &PageSetup,
@@ -277,6 +284,7 @@ pub fn horizontal_margins_for_page(
     )
 }
 
+/// Computes or performs `section_requires_blank_parity_page` in `master_header_footer`.
 pub fn section_requires_blank_parity_page(
     current_page_count: usize,
     start_kind: SectionStartKind,
@@ -288,6 +296,7 @@ pub fn section_requires_blank_parity_page(
     facing.requires_parity_blank_before(current_page_count, start_kind)
 }
 
+/// Computes or performs `finalize_page_masters_on_pages` in `master_header_footer`.
 #[allow(clippy::too_many_arguments)]
 pub fn finalize_page_masters_on_pages(
     pages: &mut [PageScene],
@@ -461,6 +470,7 @@ pub fn finalize_page_masters_on_pages(
     infos
 }
 
+/// Enumerates `FacingSpreadSlot` variants for `master_header_footer`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FacingSpreadSlot {
     SoloRectoRight {
@@ -475,6 +485,7 @@ pub enum FacingSpreadSlot {
     },
 }
 
+/// Represents `SpreadLayoutPlan` (spread layout plan) in `master_header_footer`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpreadLayoutPlan {
     pub facing_enabled: bool,
@@ -482,6 +493,7 @@ pub struct SpreadLayoutPlan {
 }
 
 impl SpreadLayoutPlan {
+    /// Executes `build` on `SpreadLayoutPlan`.
     pub fn build(page_count: usize, facing: &FacingPagesSpec) -> Self {
         if page_count == 0 {
             return Self {
@@ -524,6 +536,7 @@ impl SpreadLayoutPlan {
     }
 }
 
+/// Computes or performs `render_facing_spreads_svg` in `master_header_footer`.
 pub fn render_facing_spreads_svg(scene: &SceneGraph, facing: &FacingPagesSpec, dpi: Dpi) -> String {
     if scene.pages.is_empty() {
         return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"/>"

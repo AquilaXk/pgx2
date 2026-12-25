@@ -2,7 +2,9 @@
 
 //! Apple Pages ZIP/directory container topology, CRC32, and bounded DEFLATE codecs.
 
+/// Submodule `crc32_fast`.
 pub mod crc32_fast;
+/// Submodule `deflate`.
 pub mod deflate;
 
 pub use crc32_fast::{crc32_ieee_fast as crc32_ieee, fnv1a_64};
@@ -17,18 +19,25 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Constant `MACOS_ALIAS_MAGIC` (MACOS ALIAS MAGIC).
 pub const MACOS_ALIAS_MAGIC: [u8; 16] = [
     0x62, 0x6F, 0x6F, 0x6B, 0x00, 0x00, 0x00, 0x00, 0x6D, 0x61, 0x72, 0x6B, 0x00, 0x00, 0x00, 0x00,
 ];
 
+/// Constant `MAX_ZIP_ENTRIES` (MAX ZIP ENTRIES).
 pub const MAX_ZIP_ENTRIES: usize = 10_000;
+/// Constant `MAX_ENTRY_BYTES` (MAX ENTRY BYTES).
 pub const MAX_ENTRY_BYTES: usize = 64 * 1024 * 1024;
+/// Constant `MAX_TOTAL_BYTES` (MAX TOTAL BYTES).
 pub const MAX_TOTAL_BYTES: usize = 256 * 1024 * 1024;
+/// Constant `MAX_ZIP_COMPRESSION_RATIO` (MAX ZIP COMPRESSION RATIO).
 pub const MAX_ZIP_COMPRESSION_RATIO: usize = 100;
+/// Constant `MAX_DIR_WALK_DEPTH` (MAX DIR WALK DEPTH).
 pub const MAX_DIR_WALK_DEPTH: usize = 16;
 
 static ATOMIC_SAVE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+/// Enumerates `ContainerTopology` variants for `pgx2-container`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContainerTopology {
     FlatZip,
@@ -36,6 +45,8 @@ pub enum ContainerTopology {
     PackageDirectory,
 }
 
+/// Enumerates `ContainerError` variants for `pgx2-container`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContainerError {
     MacOsAliasPlaceholder,
@@ -471,10 +482,12 @@ fn read_zip_via_central_directory(
     Ok(entries)
 }
 
+/// Computes or performs `read_zip_entries` in `pgx2-container`.
 pub fn read_zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ContainerError> {
     read_zip_entries_with_budget(bytes, &SecurityBudget::strict_default())
 }
 
+/// Computes or performs `read_zip_entries_with_budget` in `pgx2-container`.
 pub fn read_zip_entries_with_budget(
     bytes: &[u8],
     budget: &SecurityBudget,
@@ -588,10 +601,12 @@ pub fn read_zip_entries_with_budget(
     Ok(entries)
 }
 
+/// Computes or performs `extract_quicklook_thumbnail` in `pgx2-container`.
 pub fn extract_quicklook_thumbnail(bytes: &[u8]) -> Result<Option<Vec<u8>>, ContainerError> {
     extract_quicklook_thumbnail_with_budget(bytes, &SecurityBudget::strict_default())
 }
 
+/// Computes or performs `extract_quicklook_thumbnail_with_budget` in `pgx2-container`.
 pub fn extract_quicklook_thumbnail_with_budget(
     bytes: &[u8],
     budget: &SecurityBudget,
@@ -642,6 +657,7 @@ fn strip_single_bundle_prefix_path(name: &str) -> &str {
     name
 }
 
+/// Computes or performs `normalize_bundle_outer_entries` in `pgx2-container`.
 pub fn normalize_bundle_outer_entries(
     entries: Vec<(String, Vec<u8>)>,
 ) -> Result<Vec<(String, Vec<u8>)>, ContainerError> {
@@ -701,6 +717,7 @@ pub fn normalize_bundle_outer_entries(
     Ok(normalized)
 }
 
+/// Computes or performs `properties_plist_indicates_encrypted` in `pgx2-container`.
 pub fn properties_plist_indicates_encrypted(plist_bytes: &[u8]) -> bool {
     if plist_bytes.starts_with(b"bplist00") {
         if let Some(key_pos) = find_subslice(plist_bytes, b"isEncrypted") {
@@ -849,10 +866,12 @@ fn parse_bplist00_bool_key(buf: &[u8], target_key: &[u8]) -> Option<bool> {
     None
 }
 
+/// Computes or performs `read_stored_zip` in `pgx2-container`.
 pub fn read_stored_zip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ContainerError> {
     read_zip_entries(bytes)
 }
 
+/// Computes or performs `write_stored_zip` in `pgx2-container`.
 pub fn write_stored_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, ContainerError> {
     let refs: Vec<(&str, &[u8])> = entries
         .iter()
@@ -861,6 +880,7 @@ pub fn write_stored_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, Contai
     write_stored_zip_slices(&refs)
 }
 
+/// Computes or performs `write_stored_zip_slices` in `pgx2-container`.
 pub fn write_stored_zip_slices(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, ContainerError> {
     if entries.len() >= (u16::MAX as usize) {
         return Err(ContainerError::ZipLimitExceeded("entry count exceeds u16"));
@@ -941,6 +961,7 @@ pub fn write_stored_zip_slices(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, Con
     Ok(out)
 }
 
+/// Enumerates `ComponentSlot` variants for `pgx2-container`.
 #[derive(Debug, Clone)]
 pub enum ComponentSlot {
     Clean(Vec<u8>),
@@ -952,6 +973,7 @@ pub enum ComponentSlot {
 }
 
 impl ComponentSlot {
+    /// Executes `compressed_len_hint` on `ComponentSlot`.
     pub fn compressed_len_hint(&self) -> usize {
         match self {
             ComponentSlot::Clean(b) => b.len(),
@@ -959,14 +981,17 @@ impl ComponentSlot {
         }
     }
 
+    /// Returns whether `ComponentSlot` satisfies `is_decoded`.
     pub fn is_decoded(&self) -> bool {
         matches!(self, ComponentSlot::Decoded { .. })
     }
 
+    /// Executes `ensure_decoded` on `ComponentSlot`.
     pub fn ensure_decoded(&mut self) -> Result<&mut Vec<ArchiveObject>, ContainerError> {
         self.ensure_decoded_with_limit(pgx2_snappy::DEFAULT_MAX_STREAM_BYTES)
     }
 
+    /// Executes `ensure_decoded_with_limit` on `ComponentSlot`.
     pub fn ensure_decoded_with_limit(
         &mut self,
         max_stream_bytes: usize,
@@ -986,6 +1011,7 @@ impl ComponentSlot {
         }
     }
 
+    /// Executes `decode_mut` on `ComponentSlot`.
     pub fn decode_mut(&mut self) -> Result<&mut Vec<ArchiveObject>, ContainerError> {
         let _ = self.ensure_decoded()?;
         match self {
@@ -997,6 +1023,7 @@ impl ComponentSlot {
         }
     }
 
+    /// Returns whether `ComponentSlot` satisfies `is_dirty`.
     pub fn is_dirty(&self) -> bool {
         match self {
             ComponentSlot::Clean(_) => false,
@@ -1004,6 +1031,7 @@ impl ComponentSlot {
         }
     }
 
+    /// Converts `ComponentSlot` using `to_iwa_bytes`.
     pub fn to_iwa_bytes(&self) -> Vec<u8> {
         match self {
             ComponentSlot::Clean(raw) => raw.clone(),
@@ -1022,6 +1050,7 @@ impl ComponentSlot {
     }
 }
 
+/// Represents `PagesPackage` (pages package) in `pgx2-container`.
 #[derive(Debug, Clone)]
 pub struct PagesPackage {
     pub topology: ContainerTopology,
@@ -1030,6 +1059,7 @@ pub struct PagesPackage {
 }
 
 impl PagesPackage {
+    /// Creates a new `PagesPackage` instance.
     pub fn new(topology: ContainerTopology) -> Self {
         Self {
             topology,
@@ -1038,10 +1068,12 @@ impl PagesPackage {
         }
     }
 
+    /// Executes `open_path` on `PagesPackage`.
     pub fn open_path(path: &Path) -> Result<Self, ContainerError> {
         Self::open_path_with_budget(path, &SecurityBudget::strict_default())
     }
 
+    /// Executes `open_path_with_budget` on `PagesPackage`.
     pub fn open_path_with_budget(
         path: &Path,
         budget: &SecurityBudget,
@@ -1060,10 +1092,12 @@ impl PagesPackage {
         Self::from_zip_bytes_with_budget(&bytes, budget)
     }
 
+    /// Constructs `PagesPackage` via `from_package_dir`.
     pub fn from_package_dir(dir: &Path) -> Result<Self, ContainerError> {
         Self::from_package_dir_with_budget(dir, &SecurityBudget::strict_default())
     }
 
+    /// Constructs `PagesPackage` via `from_package_dir_with_budget`.
     pub fn from_package_dir_with_budget(
         dir: &Path,
         budget: &SecurityBudget,
@@ -1133,10 +1167,12 @@ impl PagesPackage {
         Ok(pkg)
     }
 
+    /// Constructs `PagesPackage` via `from_zip_bytes`.
     pub fn from_zip_bytes(bytes: &[u8]) -> Result<Self, ContainerError> {
         Self::from_zip_bytes_with_budget(bytes, &SecurityBudget::strict_default())
     }
 
+    /// Constructs `PagesPackage` via `from_zip_bytes_with_budget`.
     pub fn from_zip_bytes_with_budget(
         bytes: &[u8],
         budget: &SecurityBudget,
@@ -1145,10 +1181,12 @@ impl PagesPackage {
         Self::from_outer_entries_with_budget(outer, budget)
     }
 
+    /// Constructs `PagesPackage` via `from_outer_entries`.
     pub fn from_outer_entries(outer: Vec<(String, Vec<u8>)>) -> Result<Self, ContainerError> {
         Self::from_outer_entries_with_budget(outer, &SecurityBudget::strict_default())
     }
 
+    /// Constructs `PagesPackage` via `from_outer_entries_with_budget`.
     pub fn from_outer_entries_with_budget(
         raw_outer: Vec<(String, Vec<u8>)>,
         budget: &SecurityBudget,
@@ -1228,6 +1266,7 @@ impl PagesPackage {
         })
     }
 
+    /// Executes `quicklook_thumbnail` on `PagesPackage`.
     pub fn quicklook_thumbnail(&self) -> Option<&[u8]> {
         self.raw_assets
             .get("QuickLook/Thumbnail.jpg")
@@ -1236,6 +1275,7 @@ impl PagesPackage {
             .map(|v| v.as_slice())
     }
 
+    /// Converts `PagesPackage` using `to_zip_entries`.
     pub fn to_zip_entries(&self) -> Result<Vec<(String, Vec<u8>)>, ContainerError> {
         match self.topology {
             ContainerTopology::FlatZip | ContainerTopology::PackageDirectory => {
@@ -1268,10 +1308,12 @@ impl PagesPackage {
         }
     }
 
+    /// Converts `PagesPackage` using `to_zip_bytes`.
     pub fn to_zip_bytes(&self) -> Result<Vec<u8>, ContainerError> {
         self.to_zip_bytes_with_override(None)
     }
 
+    /// Converts `PagesPackage` using `to_zip_bytes_with_override`.
     pub fn to_zip_bytes_with_override(
         &self,
         override_iwa: Option<(&str, &[u8])>,
@@ -1357,6 +1399,7 @@ impl PagesPackage {
         }
     }
 
+    /// Executes `save_zip_atomic` on `PagesPackage`.
     pub fn save_zip_atomic(&self, dst: &Path) -> Result<(), ContainerError> {
         let zip_bytes = self.to_zip_bytes()?;
         let pid = std::process::id();
@@ -1492,10 +1535,12 @@ fn collect_dir_assets(
     Ok(())
 }
 
+/// Computes or performs `classify_container_bytes` in `pgx2-container`.
 pub fn classify_container_bytes(bytes: &[u8]) -> Result<ContainerFormatKind, ContainerError> {
     classify_container_bytes_with_budget(bytes, &SecurityBudget::strict_default())
 }
 
+/// Computes or performs `classify_container_bytes_with_budget` in `pgx2-container`.
 pub fn classify_container_bytes_with_budget(
     bytes: &[u8],
     budget: &SecurityBudget,
@@ -1549,6 +1594,7 @@ pub fn classify_container_bytes_with_budget(
     Ok(ContainerFormatKind::UnknownBinary)
 }
 
+/// Computes or performs `classify_container_path` in `pgx2-container`.
 pub fn classify_container_path(path: &Path) -> Result<ContainerFormatKind, ContainerError> {
     let meta = fs::symlink_metadata(path).map_err(|e| ContainerError::IoError(e.to_string()))?;
     if meta.file_type().is_symlink() {

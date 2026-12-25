@@ -19,6 +19,7 @@ const NS_OPF: &str = "http://www.idpf.org/2007/opf";
 const NS_DC: &str = "http://purl.org/dc/elements/1.1/";
 const NS_CONTAINER: &str = "urn:oasis:names:tc:opendocument:xmlns:container";
 
+/// Represents `Epub3ExportStats` (epub 3 export stats) in `epub3`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Epub3ExportStats {
     pub epub_bytes: usize,
@@ -29,6 +30,7 @@ pub struct Epub3ExportStats {
     pub has_svg: bool,
 }
 
+/// Represents `Epub3InspectionReport` (epub 3 inspection report) in `epub3`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Epub3InspectionReport {
     pub valid_ocf_mimetype_header: bool,
@@ -43,9 +45,11 @@ pub struct Epub3InspectionReport {
     pub extracted_text: String,
 }
 
+/// Represents `Epub3Inspector` (epub 3 inspector) in `epub3`.
 pub struct Epub3Inspector;
 
 impl Epub3Inspector {
+    /// Executes `inspect` on `Epub3Inspector`.
     pub fn inspect(
         epub_bytes: &[u8],
         budget: &SecurityBudget,
@@ -191,6 +195,7 @@ impl Epub3Inspector {
     }
 }
 
+/// Computes or performs `verify_ocf_uncompressed_mimetype` in `epub3`.
 pub fn verify_ocf_uncompressed_mimetype(epub_bytes: &[u8]) -> bool {
     if epub_bytes.len() < 58 {
         return false;
@@ -216,6 +221,7 @@ fn resolve_opf_href(opf_dir: &str, href: &str) -> String {
     }
 }
 
+/// Computes or performs `export_pages_to_epub3` in `epub3`.
 pub fn export_pages_to_epub3(
     doc: &mut PagesDocument,
     title_override: Option<&str>,
@@ -225,6 +231,7 @@ pub fn export_pages_to_epub3(
     export_ir_to_epub3(&ir, budget)
 }
 
+/// Computes or performs `export_ir_to_epub3` in `epub3`.
 pub fn export_ir_to_epub3(
     ir: &InteropDocumentIr,
     budget: &SecurityBudget,
@@ -493,6 +500,7 @@ fn build_epub_opf_xml(
     w.into_bytes()
 }
 
+/// Computes or performs `import_epub3_to_pages` in `epub3`.
 pub fn import_epub3_to_pages(
     epub_bytes: &[u8],
     budget: &SecurityBudget,

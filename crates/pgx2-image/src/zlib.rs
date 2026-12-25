@@ -5,6 +5,7 @@ use crate::header::ImageError;
 const ADLER_MOD: u32 = 65_521;
 const ADLER_NMAX: usize = 5_552;
 
+/// Computes or performs `adler32_fast` in `zlib`.
 pub fn adler32_fast(data: &[u8]) -> u32 {
     let mut a: u32 = 1;
     let mut b: u32 = 0;
@@ -65,10 +66,12 @@ const fn build_crc32_slice4_tables() -> [[u32; 256]; 4] {
 
 const CRC32_TABLES: [[u32; 256]; 4] = build_crc32_slice4_tables();
 
+/// Computes or performs `crc32_png` in `zlib`.
 pub fn crc32_png(data: &[u8]) -> u32 {
     crc32_png_update(0xFFFF_FFFF, data) ^ 0xFFFF_FFFF
 }
 
+/// Computes or performs `crc32_png_pair` in `zlib`.
 pub fn crc32_png_pair(tag: &[u8; 4], payload: &[u8]) -> u32 {
     let c = crc32_png_update(0xFFFF_FFFF, tag);
     crc32_png_update(c, payload) ^ 0xFFFF_FFFF
@@ -428,6 +431,7 @@ fn copy_lz77_window(out: &mut Vec<u8>, dist: usize, length: usize) -> Result<(),
     Ok(())
 }
 
+/// Computes or performs `inflate_deflate_with_consumed` in `zlib`.
 pub fn inflate_deflate_with_consumed(
     compressed: &[u8],
     expected_hint: usize,
@@ -511,6 +515,7 @@ pub fn inflate_deflate_with_consumed(
     Ok((out, br.consumed_bytes()))
 }
 
+/// Computes or performs `inflate_deflate` in `zlib`.
 pub fn inflate_deflate(
     compressed: &[u8],
     expected_hint: usize,
@@ -519,6 +524,7 @@ pub fn inflate_deflate(
     Ok(inflate_deflate_with_consumed(compressed, expected_hint, max_output)?.0)
 }
 
+/// Computes or performs `zlib_decompress` in `zlib`.
 pub fn zlib_decompress(
     zlib_stream: &[u8],
     expected_hint: usize,
@@ -652,6 +658,7 @@ fn hash4_lz(bytes: &[u8], pos: usize) -> usize {
     ((v.wrapping_mul(0x1E35_A7BD)) >> 19) as usize
 }
 
+/// Computes or performs `deflate_compress` in `zlib`.
 pub fn deflate_compress(plain: &[u8]) -> Vec<u8> {
     let mut bw = BitWriterLsb::with_capacity(plain.len() / 2 + 64);
     bw.write_bits(1, 1);
@@ -768,6 +775,7 @@ pub fn deflate_compress(plain: &[u8]) -> Vec<u8> {
     bw.finish()
 }
 
+/// Computes or performs `zlib_compress` in `zlib`.
 pub fn zlib_compress(plain: &[u8]) -> Vec<u8> {
     let deflate = deflate_compress(plain);
     let adler = adler32_fast(plain);

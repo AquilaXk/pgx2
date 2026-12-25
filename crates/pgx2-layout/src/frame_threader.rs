@@ -11,6 +11,7 @@ use pgx2_shaping::{ParagraphDirection, ShapingWordCache, TextShaper};
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
 
+/// Represents `LinkedFrameCapacityMask64` (linked frame capacity mask 64) in `frame_threader`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LinkedFrameCapacityMask64 {
     pub occupied_mask: u64,
@@ -20,6 +21,7 @@ pub struct LinkedFrameCapacityMask64 {
 }
 
 impl LinkedFrameCapacityMask64 {
+    /// Executes `record_frame` on `LinkedFrameCapacityMask64`.
     #[inline]
     pub fn record_frame(&mut self, order_idx: usize, has_lines: bool, is_saturated: bool) {
         self.total_frames_tracked = self.total_frames_tracked.max((order_idx + 1) as u32);
@@ -34,16 +36,19 @@ impl LinkedFrameCapacityMask64 {
         }
     }
 
+    /// Executes `occupied_frame_count` on `LinkedFrameCapacityMask64`.
     #[inline]
     pub const fn occupied_frame_count(self) -> u32 {
         self.occupied_mask.count_ones()
     }
 
+    /// Executes `saturated_frame_count` on `LinkedFrameCapacityMask64`.
     #[inline]
     pub const fn saturated_frame_count(self) -> u32 {
         self.saturated_mask.count_ones()
     }
 
+    /// Executes `first_unsaturated_frame` on `LinkedFrameCapacityMask64`.
     #[inline]
     pub const fn first_unsaturated_frame(self) -> Option<usize> {
         let limit = if self.total_frames_tracked > 64 {
@@ -63,6 +68,7 @@ impl LinkedFrameCapacityMask64 {
     }
 }
 
+/// Represents `LaidOutLinkedFrame` (laid out linked frame) in `frame_threader`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaidOutLinkedFrame {
     pub frame_id: ObjectId,
@@ -87,6 +93,7 @@ pub struct LaidOutLinkedFrame {
     pub is_overflowing: bool,
 }
 
+/// Represents `LinkedThreadHitResult` (linked thread hit result) in `frame_threader`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedThreadHitResult {
     pub thread_id: u32,
@@ -97,6 +104,7 @@ pub struct LinkedThreadHitResult {
     pub hyperlink_url: Option<String>,
 }
 
+/// Represents `ThreadCaretLocation` (thread caret location) in `frame_threader`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadCaretLocation {
     pub thread_id: u32,
@@ -107,6 +115,7 @@ pub struct ThreadCaretLocation {
     pub height: FpPt,
 }
 
+/// Represents `ThreadLayoutSummary` (thread layout summary) in `frame_threader`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadLayoutSummary {
     pub thread_id: u32,
@@ -121,6 +130,7 @@ pub struct ThreadLayoutSummary {
     pub heading_page_locations: Vec<(usize, u32, usize)>,
 }
 
+/// Represents `LinkedThreadLayoutResult` (linked thread layout result) in `frame_threader`.
 #[derive(Debug, Clone, Default)]
 pub struct LinkedThreadLayoutResult {
     pub frames: Vec<LaidOutLinkedFrame>,
@@ -128,6 +138,7 @@ pub struct LinkedThreadLayoutResult {
 }
 
 impl LinkedThreadLayoutResult {
+    /// Executes `frames_on_page` on `LinkedThreadLayoutResult`.
     pub fn frames_on_page(&self, page_index: usize) -> Vec<&LaidOutLinkedFrame> {
         self.frames
             .iter()
@@ -135,6 +146,7 @@ impl LinkedThreadLayoutResult {
             .collect()
     }
 
+    /// Executes `hit_test_point` on `LinkedThreadLayoutResult`.
     pub fn hit_test_point(
         &self,
         graph: &LinkedTextThreadGraph,
@@ -194,6 +206,7 @@ impl LinkedThreadLayoutResult {
         None
     }
 
+    /// Executes `caret_for_utf16` on `LinkedThreadLayoutResult`.
     pub fn caret_for_utf16(
         &self,
         thread_id: u32,
@@ -495,9 +508,11 @@ fn build_thread_line_segments(
     out
 }
 
+/// Represents `LinkedThreadFlowEngine` (linked thread flow engine) in `frame_threader`.
 pub struct LinkedThreadFlowEngine;
 
 impl LinkedThreadFlowEngine {
+    /// Executes `flow_all_threads` on `LinkedThreadFlowEngine`.
     pub fn flow_all_threads(
         graph: &LinkedTextThreadGraph,
         page_wrap_grids: &BTreeMap<usize, FloatingWrapBitGrid>,

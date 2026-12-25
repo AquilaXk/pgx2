@@ -2,8 +2,11 @@
 
 //! Subpixel 4x4 POPCNT anti-aliased rasterizer, Porter-Duff blending, dirty tiles, and SSIM metrics.
 
+/// Submodule `glyph_scene`.
 pub mod glyph_scene;
+/// Submodule `paint_blend`.
 pub mod paint_blend;
+/// Submodule `subpixel_edge`.
 pub mod subpixel_edge;
 
 pub use glyph_scene::{

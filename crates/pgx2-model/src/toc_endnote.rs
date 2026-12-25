@@ -10,12 +10,18 @@ use pgx2_wire::{
 };
 use std::collections::BTreeMap;
 
+/// Constant `MSG_TOC_INFO` (MSG TOC INFO).
 pub const MSG_TOC_INFO: u32 = 2240;
+/// Constant `MSG_TOC_ENTRY` (MSG TOC ENTRY).
 pub const MSG_TOC_ENTRY: u32 = 2241;
+/// Constant `MSG_TOC_INFO_LEGACY` (MSG TOC INFO LEGACY).
 pub const MSG_TOC_INFO_LEGACY: u32 = 10_818;
+/// Constant `MSG_ENDNOTE_CONFIG` (MSG ENDNOTE CONFIG).
 pub const MSG_ENDNOTE_CONFIG: u32 = 10_012;
+/// Constant `MSG_ENDNOTE_CONFIG_LEGACY` (MSG ENDNOTE CONFIG LEGACY).
 pub const MSG_ENDNOTE_CONFIG_LEGACY: u32 = 10_820;
 
+/// Enumerates `TocScope` variants for `toc_endnote`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TocScope {
     WholeDocument = 0,
@@ -24,6 +30,7 @@ pub enum TocScope {
 }
 
 impl TocScope {
+    /// Constructs `TocScope` via `from_u64`.
     pub const fn from_u64(v: u64) -> Self {
         match v {
             1 => TocScope::CurrentSection,
@@ -33,6 +40,7 @@ impl TocScope {
     }
 }
 
+/// Enumerates `TocLeaderKind` variants for `toc_endnote`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TocLeaderKind {
     None = 0,
@@ -43,6 +51,7 @@ pub enum TocLeaderKind {
 }
 
 impl TocLeaderKind {
+    /// Constructs `TocLeaderKind` via `from_u64`.
     pub const fn from_u64(v: u64) -> Self {
         match v {
             0 => TocLeaderKind::None,
@@ -53,6 +62,7 @@ impl TocLeaderKind {
         }
     }
 
+    /// Executes `glyph_pattern` on `TocLeaderKind`.
     pub const fn glyph_pattern(self) -> &'static str {
         match self {
             TocLeaderKind::None => "",
@@ -64,6 +74,7 @@ impl TocLeaderKind {
     }
 }
 
+/// Enumerates `TocNumberPosition` variants for `toc_endnote`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TocNumberPosition {
     RightAlignedWithLeader = 0,
@@ -72,6 +83,7 @@ pub enum TocNumberPosition {
 }
 
 impl TocNumberPosition {
+    /// Constructs `TocNumberPosition` via `from_u64`.
     pub const fn from_u64(v: u64) -> Self {
         match v {
             1 => TocNumberPosition::InlineAfterTitle,
@@ -81,6 +93,7 @@ impl TocNumberPosition {
     }
 }
 
+/// Represents `TocLevelRule` (toc level rule) in `toc_endnote`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TocLevelRule {
     pub heading_level: u8,
@@ -98,6 +111,7 @@ pub struct TocLevelRule {
 }
 
 impl TocLevelRule {
+    /// Executes `default_for_level` on `TocLevelRule`.
     pub fn default_for_level(level: u8) -> Self {
         let lvl = level.clamp(1, 6);
         let indent_pt = ((lvl - 1) as f32) * 16.0;
@@ -129,6 +143,7 @@ impl TocLevelRule {
     }
 }
 
+/// Represents `TocDefinition` (toc definition) in `toc_endnote`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TocDefinition {
     pub toc_id: ObjectId,
@@ -146,6 +161,7 @@ pub struct TocDefinition {
 }
 
 impl TocDefinition {
+    /// Executes `standard_document_toc` on `TocDefinition`.
     pub fn standard_document_toc(toc_id: ObjectId, title: &str, anchor_utf16: u32) -> Self {
         Self {
             toc_id,
@@ -167,6 +183,7 @@ impl TocDefinition {
         }
     }
 
+    /// Executes `canvas_framed_toc` on `TocDefinition`.
     pub fn canvas_framed_toc(
         toc_id: ObjectId,
         title: &str,
@@ -182,11 +199,13 @@ impl TocDefinition {
         def
     }
 
+    /// Executes `canvas_rect_q26` on `TocDefinition`.
     pub fn canvas_rect_q26(&self) -> Option<RectQ26> {
         self.canvas_rect_pt
             .map(|(x, y, w, h)| RectQ26::from_pt_xywh(x, y, w, h))
     }
 
+    /// Executes `rule_for_level` on `TocDefinition`.
     pub fn rule_for_level(&self, level: u8) -> Option<&TocLevelRule> {
         if level == 0 || level > self.max_heading_level {
             return None;
@@ -195,6 +214,7 @@ impl TocDefinition {
     }
 }
 
+/// Enumerates `HeadingSourceOrigin` variants for `toc_endnote`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeadingSourceOrigin {
     BodyParagraph {
@@ -208,6 +228,7 @@ pub enum HeadingSourceOrigin {
     },
 }
 
+/// Represents `TocCandidateHeading` (toc candidate heading) in `toc_endnote`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TocCandidateHeading {
     pub heading_level: u8,
@@ -219,6 +240,7 @@ pub struct TocCandidateHeading {
 }
 
 impl TocCandidateHeading {
+    /// Executes `display_title` on `TocCandidateHeading`.
     pub fn display_title(&self, include_auto_prefix: bool) -> String {
         if include_auto_prefix && !self.hierarchical_prefix.is_empty() {
             format!("{} {}", self.hierarchical_prefix, self.raw_title)
@@ -228,6 +250,7 @@ impl TocCandidateHeading {
     }
 }
 
+/// Represents `TocResolvedEntry` (toc resolved entry) in `toc_endnote`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TocResolvedEntry {
     pub toc_id: ObjectId,
@@ -248,6 +271,7 @@ pub struct TocResolvedEntry {
     pub space_after_pt: f32,
 }
 
+/// Computes or performs `infer_style_heading_level` in `toc_endnote`.
 pub fn infer_style_heading_level(style: &ParagraphStyleSummary) -> Option<u8> {
     if let Some(hl) = style.heading_level {
         if (1..=6).contains(&hl) {
@@ -278,6 +302,7 @@ pub fn infer_style_heading_level(style: &ParagraphStyleSummary) -> Option<u8> {
     None
 }
 
+/// Computes or performs `assign_hierarchical_prefixes` in `toc_endnote`.
 pub fn assign_hierarchical_prefixes(candidates: &mut [TocCandidateHeading]) {
     let mut counters = [0u32; 6];
     for cand in candidates.iter_mut() {
@@ -299,6 +324,7 @@ pub fn assign_hierarchical_prefixes(candidates: &mut [TocCandidateHeading]) {
     }
 }
 
+/// Computes or performs `harvest_toc_candidates` in `toc_endnote`.
 pub fn harvest_toc_candidates(
     snap: &BodyStorageSnapshot,
     para_styles: &[ParagraphStyleSummary],
@@ -409,6 +435,7 @@ pub fn harvest_toc_candidates(
     out
 }
 
+/// Computes or performs `filter_candidates_for_toc` in `toc_endnote`.
 pub fn filter_candidates_for_toc<'a>(
     toc: &TocDefinition,
     all_tocs: &[TocDefinition],
@@ -446,6 +473,7 @@ pub fn filter_candidates_for_toc<'a>(
         .collect()
 }
 
+/// Enumerates `FootnotePlacementKind` variants for `toc_endnote`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FootnotePlacementKind {
     PageBottomFootnote = 0,
@@ -454,6 +482,7 @@ pub enum FootnotePlacementKind {
 }
 
 impl FootnotePlacementKind {
+    /// Constructs `FootnotePlacementKind` via `from_u64`.
     pub const fn from_u64(v: u64) -> Self {
         match v {
             1 => FootnotePlacementKind::SectionEndnote,
@@ -462,6 +491,7 @@ impl FootnotePlacementKind {
         }
     }
 
+    /// Executes `short_name` on `FootnotePlacementKind`.
     pub const fn short_name(self) -> &'static str {
         match self {
             FootnotePlacementKind::PageBottomFootnote => "page-footnote",
@@ -471,6 +501,7 @@ impl FootnotePlacementKind {
     }
 }
 
+/// Enumerates `FootnoteNumberingRestart` variants for `toc_endnote`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FootnoteNumberingRestart {
     Continuous = 0,
@@ -479,6 +510,7 @@ pub enum FootnoteNumberingRestart {
 }
 
 impl FootnoteNumberingRestart {
+    /// Constructs `FootnoteNumberingRestart` via `from_u64`.
     pub const fn from_u64(v: u64) -> Self {
         match v {
             1 => FootnoteNumberingRestart::RestartEachPage,
@@ -488,6 +520,7 @@ impl FootnoteNumberingRestart {
     }
 }
 
+/// Enumerates `FootnoteMarkFormat` variants for `toc_endnote`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FootnoteMarkFormat {
     Arabic = 0,
@@ -498,6 +531,7 @@ pub enum FootnoteMarkFormat {
 }
 
 impl FootnoteMarkFormat {
+    /// Constructs `FootnoteMarkFormat` via `from_u64`.
     pub const fn from_u64(v: u64) -> Self {
         match v {
             1 => FootnoteMarkFormat::RomanLower,
@@ -508,6 +542,7 @@ impl FootnoteMarkFormat {
         }
     }
 
+    /// Executes `format_mark` on `FootnoteMarkFormat`.
     pub fn format_mark(self, number: u32) -> String {
         let n = number.max(1);
         match self {
@@ -525,6 +560,7 @@ impl FootnoteMarkFormat {
     }
 }
 
+/// Represents `FootnoteLayoutPolicy` (footnote layout policy) in `toc_endnote`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FootnoteLayoutPolicy {
     pub config_id: ObjectId,
@@ -563,6 +599,7 @@ impl Default for FootnoteLayoutPolicy {
 }
 
 impl FootnoteLayoutPolicy {
+    /// Executes `section_endnotes` on `FootnoteLayoutPolicy`.
     pub fn section_endnotes(heading: &str) -> Self {
         Self {
             placement: FootnotePlacementKind::SectionEndnote,
@@ -572,6 +609,7 @@ impl FootnoteLayoutPolicy {
         }
     }
 
+    /// Executes `document_endnotes` on `FootnoteLayoutPolicy`.
     pub fn document_endnotes(heading: &str) -> Self {
         Self {
             placement: FootnotePlacementKind::DocumentEndnote,
@@ -633,6 +671,7 @@ fn decode_toc_rule_msg(bytes: &[u8]) -> Result<TocLevelRule, WireError> {
     })
 }
 
+/// Computes or performs `encode_toc_definition_object` in `toc_endnote`.
 pub fn encode_toc_definition_object(toc: &TocDefinition) -> ArchiveObject {
     let mut m = RawMessage::default();
     if !toc.title.is_empty() {
@@ -663,6 +702,7 @@ pub fn encode_toc_definition_object(toc: &TocDefinition) -> ArchiveObject {
     ArchiveObject::new_single(toc.toc_id, MSG_TOC_INFO, vec![1, 0, 5], m)
 }
 
+/// Computes or performs `decode_toc_definition_object` in `toc_endnote`.
 pub fn decode_toc_definition_object(
     obj: &ArchiveObject,
 ) -> Result<Option<TocDefinition>, WireError> {
@@ -714,6 +754,7 @@ pub fn decode_toc_definition_object(
     }))
 }
 
+/// Computes or performs `write_footnote_policy_into_settings_msg` in `toc_endnote`.
 pub fn write_footnote_policy_into_settings_msg(
     settings_msg: &mut RawMessage,
     policy: &FootnoteLayoutPolicy,
@@ -749,6 +790,7 @@ pub fn write_footnote_policy_into_settings_msg(
     settings_msg.set_f32(42, policy.line_gap_pt);
 }
 
+/// Computes or performs `decode_footnote_policy_from_settings_msg` in `toc_endnote`.
 pub fn decode_footnote_policy_from_settings_msg(
     id: ObjectId,
     m: &RawMessage,
@@ -794,6 +836,7 @@ pub fn decode_footnote_policy_from_settings_msg(
     })
 }
 
+/// Computes or performs `encode_footnote_policy_object` in `toc_endnote`.
 pub fn encode_footnote_policy_object(policy: &FootnoteLayoutPolicy) -> ArchiveObject {
     let mut m = RawMessage::default();
     m.set_bool(1, true);
@@ -807,6 +850,7 @@ pub fn encode_footnote_policy_object(policy: &FootnoteLayoutPolicy) -> ArchiveOb
     ArchiveObject::new_single(cid, MSG_ENDNOTE_CONFIG, vec![1, 0, 5], m)
 }
 
+/// Computes or performs `decode_footnote_policy_object` in `toc_endnote`.
 pub fn decode_footnote_policy_object(
     obj: &ArchiveObject,
 ) -> Result<Option<FootnoteLayoutPolicy>, WireError> {

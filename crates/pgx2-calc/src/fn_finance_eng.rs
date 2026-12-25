@@ -3,6 +3,7 @@
 use crate::fn_math::collect_numeric_args;
 use crate::value::{format_clean_f64, CalcError, CalcValue};
 
+/// Constant `FINANCE_ENG_FUNCTION_NAMES` (FINANCE ENG FUNCTION NAMES).
 pub const FINANCE_ENG_FUNCTION_NAMES: &[&str] = &[
     "PMT",
     "IPMT",
@@ -485,6 +486,7 @@ fn lookup_unit(u: &str) -> Option<(UnitDomain, f64)> {
     }
 }
 
+/// Computes or performs `eval_finance_eng_function` in `fn_finance_eng`.
 pub fn eval_finance_eng_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> {
     let res: Result<CalcValue, CalcError> = (|| match name {
         "PMT" => {

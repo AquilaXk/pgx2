@@ -22,6 +22,7 @@ fn extract_masked_channel(val: u32, mask: u32) -> u8 {
     }
 }
 
+/// Computes or performs `decode_bmp` in `bmp`.
 pub fn decode_bmp(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, ImageError> {
     budget.check_entry_bytes(bytes.len())?;
     if bytes.len() < 26 || &bytes[..2] != b"BM" {
@@ -320,6 +321,7 @@ pub fn decode_bmp(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
     })
 }
 
+/// Computes or performs `encode_bmp_rgba` in `bmp`.
 pub fn encode_bmp_rgba(
     width: u32,
     height: u32,

@@ -47,6 +47,7 @@ pub(super) fn decode_sbix_png_cached(
     Some(img)
 }
 
+/// Represents `RasterConfig` (raster config) in `tiles`.
 #[derive(Debug, Clone, Copy)]
 pub struct RasterConfig {
     pub dpi: u32,
@@ -67,6 +68,7 @@ impl Default for RasterConfig {
 }
 
 impl RasterConfig {
+    /// Executes `with_dpi` on `RasterConfig`.
     pub fn with_dpi(dpi: u32) -> Self {
         Self {
             dpi: dpi.max(36),
@@ -75,6 +77,7 @@ impl RasterConfig {
     }
 }
 
+/// Represents `PageRasterStats` (page raster stats) in `tiles`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageRasterStats {
     pub page_index: usize,
@@ -103,6 +106,7 @@ pub(super) fn parse_css_color(s: &str, fallback: ColorRgba8) -> ColorRgba8 {
     }
 }
 
+/// Computes or performs `render_page_scene_rgba` in `tiles`.
 pub fn render_page_scene_rgba(
     page: &PageScene,
     cfg: &RasterConfig,
@@ -139,6 +143,7 @@ pub fn render_page_scene_rgba(
     Ok((img, stats))
 }
 
+/// Represents `IncrementalPageFramebuffer` (incremental page framebuffer) in `tiles`.
 #[derive(Debug, Clone)]
 pub struct IncrementalPageFramebuffer {
     pub canvas: RasterCanvas,
@@ -147,6 +152,7 @@ pub struct IncrementalPageFramebuffer {
 }
 
 impl IncrementalPageFramebuffer {
+    /// Executes `new_for_page` on `IncrementalPageFramebuffer`.
     pub fn new_for_page(
         page: &PageScene,
         cfg: &RasterConfig,
@@ -185,6 +191,7 @@ impl IncrementalPageFramebuffer {
         ))
     }
 
+    /// Executes `update_page_incremental` on `IncrementalPageFramebuffer`.
     pub fn update_page_incremental(
         &mut self,
         page: &PageScene,
@@ -236,11 +243,13 @@ impl IncrementalPageFramebuffer {
         })
     }
 
+    /// Executes `snapshot_image` on `IncrementalPageFramebuffer`.
     pub fn snapshot_image(&self) -> Result<RasterImage, RasterError> {
         self.canvas.clone().into_raster_image()
     }
 }
 
+/// Computes or performs `compute_page_tile_digests` in `tiles`.
 pub fn compute_page_tile_digests(
     page: &PageScene,
     grid: &TileDirtyBitmask64,
@@ -394,6 +403,7 @@ pub fn compute_page_tile_digests(
     digests
 }
 
+/// Computes or performs `render_scene_pages_png_parallel` in `tiles`.
 pub fn render_scene_pages_png_parallel(
     scene: &SceneGraph,
     cfg: &RasterConfig,

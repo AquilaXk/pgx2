@@ -2,13 +2,10 @@
 
 //! Query plan IR, zone maps, dirty masks, and cost report types.
 
-use pgx2_crypto::CryptoError;
 use pgx2_edit::FusedReplaceInterval;
 use pgx2_font::FontTableBitmask64;
 use pgx2_layout::Dpi;
-use pgx2_model::ModelError;
 use pgx2_wire::{ColumnMask, ObjectId};
-use std::fmt;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
@@ -58,8 +55,10 @@ impl MonotonicStamp {
     }
 }
 
+/// Constant `SPARSE_SCAN_SELECTIVITY_THRESHOLD` (SPARSE SCAN SELECTIVITY THRESHOLD).
 pub const SPARSE_SCAN_SELECTIVITY_THRESHOLD: f64 = 0.22;
 
+/// Represents `BlockZoneMap` (block zone map) in `plan_types`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockZoneMap {
     pub block_index: usize,
@@ -75,6 +74,7 @@ pub struct BlockZoneMap {
     pub fingerprint: u64,
 }
 
+/// Represents `FloatingShapeZoneMap` (floating shape zone map) in `plan_types`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FloatingShapeZoneMap {
     pub shape_id: ObjectId,
@@ -87,6 +87,7 @@ pub struct FloatingShapeZoneMap {
     pub wrap_active: bool,
 }
 
+/// Represents `CatalogStats` (catalog stats) in `plan_types`.
 #[derive(Debug, Clone, Default)]
 pub struct CatalogStats {
     pub total_components: usize,
@@ -117,6 +118,7 @@ pub struct CatalogStats {
     pub indexed_corpus_postings: usize,
 }
 
+/// Represents `PageDirtyMask256` (page dirty mask 256) in `plan_types`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PageDirtyMask256 {
     pub words: [u64; 4],
@@ -125,6 +127,7 @@ pub struct PageDirtyMask256 {
 }
 
 impl PageDirtyMask256 {
+    /// Executes `diff_digests` on `PageDirtyMask256`.
     pub fn diff_digests(prev: &[u64], curr: &[u64]) -> Self {
         let max_len = prev.len().max(curr.len());
         let mut words = [0u64; 4];
@@ -149,6 +152,7 @@ impl PageDirtyMask256 {
         }
     }
 
+    /// Executes `changed_page_count` on `PageDirtyMask256`.
     #[inline]
     pub fn changed_page_count(&self) -> usize {
         (self.words[0].count_ones()
@@ -158,6 +162,7 @@ impl PageDirtyMask256 {
             + self.overflow_dirty_pages
     }
 
+    /// Executes `unchanged_prefix_pages` on `PageDirtyMask256`.
     #[inline]
     pub fn unchanged_prefix_pages(&self) -> usize {
         let mut prefix = 0usize;
@@ -172,6 +177,7 @@ impl PageDirtyMask256 {
         prefix.min(self.total_pages)
     }
 
+    /// Returns whether `PageDirtyMask256` satisfies `is_page_dirty`.
     #[inline]
     pub fn is_page_dirty(&self, page_idx: usize) -> bool {
         if page_idx < 256 {
@@ -181,6 +187,7 @@ impl PageDirtyMask256 {
         }
     }
 
+    /// Executes `iter_changed_pages` on `PageDirtyMask256`.
     pub fn iter_changed_pages(&self) -> Vec<usize> {
         let mut out = Vec::with_capacity(self.changed_page_count());
         for (wi, &word) in self.words.iter().enumerate() {
@@ -199,6 +206,7 @@ impl PageDirtyMask256 {
 }
 
 impl CatalogStats {
+    /// Executes `dirty_selectivity` on `CatalogStats`.
     pub fn dirty_selectivity(&self) -> f64 {
         if self.total_blocks == 0 {
             1.0
@@ -208,6 +216,7 @@ impl CatalogStats {
     }
 }
 
+/// Enumerates `LogicalPlan` variants for `plan_types`.
 #[derive(Debug, Clone)]
 pub enum LogicalPlan {
     ViewportRender {
@@ -318,6 +327,7 @@ pub enum LogicalPlan {
     },
 }
 
+/// Enumerates `PhysicalScanStrategy` variants for `plan_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PhysicalScanStrategy {
     SparseDirtyBitsetScan {
@@ -443,6 +453,7 @@ pub enum PhysicalScanStrategy {
     },
 }
 
+/// Represents `PhysicalPlan` (physical plan) in `plan_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PhysicalPlan {
     pub applied_rules: Vec<&'static str>,
@@ -457,6 +468,7 @@ pub struct PhysicalPlan {
     pub total_estimated_cost: f64,
 }
 
+/// Represents `ExplainAnalyzeReport` (explain analyze report) in `plan_types`.
 #[derive(Debug, Clone)]
 pub struct ExplainAnalyzeReport {
     pub plan: PhysicalPlan,
@@ -469,6 +481,7 @@ pub struct ExplainAnalyzeReport {
 }
 
 impl ExplainAnalyzeReport {
+    /// Executes `format_tree` on `ExplainAnalyzeReport`.
     pub fn format_tree(&self, stats: &CatalogStats) -> String {
         let mut s = self.plan.explain(stats);
         s.push_str(&format!(
@@ -487,6 +500,7 @@ impl ExplainAnalyzeReport {
 }
 
 impl PhysicalPlan {
+    /// Executes `explain` on `PhysicalPlan`.
     pub fn explain(&self, stats: &CatalogStats) -> String {
         let mut out = String::with_capacity(800);
         out.push_str(&format!(
@@ -803,6 +817,7 @@ impl PhysicalPlan {
     }
 }
 
+/// Computes or performs `fuse_edit_intervals` in `plan_types`.
 pub fn fuse_edit_intervals(mut edits: Vec<FusedReplaceInterval>) -> Vec<FusedReplaceInterval> {
     if edits.len() <= 1 {
         return edits;
@@ -822,21 +837,3 @@ pub fn fuse_edit_intervals(mut edits: Vec<FusedReplaceInterval>) -> Vec<FusedRep
     }
     fused
 }
-
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EncryptedQueryError {
-    Crypto(CryptoError),
-    Model(ModelError),
-}
-
-impl fmt::Display for EncryptedQueryError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            EncryptedQueryError::Crypto(e) => write!(f, "encrypted query crypto error: {}", e),
-            EncryptedQueryError::Model(e) => write!(f, "encrypted query model error: {}", e),
-        }
-    }
-}
-
-impl std::error::Error for EncryptedQueryError {}

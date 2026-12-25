@@ -20,8 +20,25 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
+fn req_arg<'a>(args: &'a [String], idx: usize, name: &str) -> Result<&'a str, String> {
+    args.get(idx)
+        .map(String::as_str)
+        .ok_or_else(|| format!("missing required argument <{}>", name))
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if let Err(code_msg) = run_cli(&args) {
+        if let Some(code_str) = code_msg.strip_prefix("EXIT:") {
+            let code = code_str.parse::<i32>().unwrap_or(1);
+            process::exit(code);
+        }
+        eprintln!("{}", code_msg);
+        process::exit(1);
+    }
+}
+
+fn run_cli(args: &[String]) -> Result<(), String> {
     match args.get(1).map(|s| s.as_str()) {
         Some("verify-cleanroom") => {
             let root = Path::new(args.get(2).map(|s| s.as_str()).unwrap_or("."));
@@ -36,11 +53,9 @@ fn main() {
                         rep.verified_fixtures,
                         rep.lock_workspace_packages
                     );
+                    Ok(())
                 }
-                Err(e) => {
-                    eprintln!("CLEANROOM_VIOLATION: {}", e);
-                    process::exit(1);
-                }
+                Err(e) => Err(format!("CLEANROOM_VIOLATION: {}", e)),
             }
         }
         Some("--help" | "-h" | "help") => {
@@ -55,9 +70,10 @@ fn main() {
             println!("  bench                                      Run interleaved micro-benchmarks across all subsystems");
             println!("  fuzz-corpus <seed.pages> [iters]           Run deterministic fail-closed mutation fuzzer");
             println!("  audit-easyoffice                           Run selective integration readiness audit");
+            Ok(())
         }
         Some("diff") => {
-            let a = Path::new(args.get(2).expect("a.pages"));
+            let a = Path::new(req_arg(args, 2, "a.pages")?);
             let mut b_opt: Option<&Path> = None;
             let mut dpi_num: u16 = 96;
             let mut idx = 3usize;
@@ -75,14 +91,11 @@ fn main() {
                     }
                 }
             }
-            if let Err(e) = run_diff_cmd(a, b_opt, dpi_num) {
-                eprintln!("DIFF_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_diff_cmd(a, b_opt, dpi_num).map_err(|e| format!("DIFF_FAILED: {}", e))
         }
         Some("explain-query") => {
-            let dir_p = Path::new(args.get(2).expect("corpus_dir"));
-            let query = args.get(3).expect("query");
+            let dir_p = Path::new(req_arg(args, 2, "corpus_dir")?);
+            let query = req_arg(args, 3, "query")?;
             let mut goal = pgx2::OptimizationGoal::default();
             let mut top_k = 5usize;
             let mut conjunctive = false;
@@ -112,59 +125,44 @@ fn main() {
                     _ => idx += 1,
                 }
             }
-            if let Err(e) = run_explain_query_cmd(dir_p, query, goal, top_k, conjunctive) {
-                eprintln!("EXPLAIN_QUERY_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_explain_query_cmd(dir_p, query, goal, top_k, conjunctive)
+                .map_err(|e| format!("EXPLAIN_QUERY_FAILED: {}", e))
         }
         Some("roadmap") => {
             print_roadmap();
+            Ok(())
         }
         Some("inspect") => {
-            let p = Path::new(args.get(2).expect("file.pages"));
-            if let Err(e) = run_inspect(p) {
-                eprintln!("INSPECT_FAILED: {}", e);
-                process::exit(1);
-            }
+            let p = Path::new(req_arg(args, 2, "file.pages")?);
+            run_inspect(p).map_err(|e| format!("INSPECT_FAILED: {}", e))
         }
         Some("inspect-font") => {
-            let p = Path::new(args.get(2).expect("font.ttf|.otf|.ttc"));
+            let p = Path::new(req_arg(args, 2, "font.ttf|.otf|.ttc")?);
             let face_idx = args.get(3).and_then(|s| s.parse::<usize>().ok());
-            if let Err(e) = run_inspect_font(p, face_idx) {
-                eprintln!("INSPECT_FONT_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_inspect_font(p, face_idx).map_err(|e| format!("INSPECT_FONT_FAILED: {}", e))
         }
         Some("inspect-image") => {
-            let p = Path::new(args.get(2).expect("image_or_doc.pages"));
+            let p = Path::new(req_arg(args, 2, "image_or_doc.pages")?);
             let full = args.get(3).map(|s| s == "--decode").unwrap_or(false);
-            if let Err(e) = run_inspect_image(p, full) {
-                eprintln!("INSPECT_IMAGE_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_inspect_image(p, full).map_err(|e| format!("INSPECT_IMAGE_FAILED: {}", e))
         }
         Some("inspect-drawables") => {
-            let p = Path::new(args.get(2).expect("in.pages"));
+            let p = Path::new(req_arg(args, 2, "in.pages")?);
             let out_svg = args.get(3).map(|s| Path::new(s.as_str()));
-            if let Err(e) = run_inspect_drawables(p, out_svg) {
-                eprintln!("INSPECT_DRAWABLES_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_inspect_drawables(p, out_svg)
+                .map_err(|e| format!("INSPECT_DRAWABLES_FAILED: {}", e))
         }
         Some("inspect-layout") => {
-            let p = Path::new(args.get(2).expect("in.pages"));
+            let p = Path::new(req_arg(args, 2, "in.pages")?);
             let spread_svg = if args.get(3).map(|s| s.as_str()) == Some("--spread") {
                 args.get(4).map(|s| Path::new(s.as_str()))
             } else {
                 args.get(3).map(|s| Path::new(s.as_str()))
             };
-            if let Err(e) = run_inspect_layout(p, spread_svg) {
-                eprintln!("INSPECT_LAYOUT_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_inspect_layout(p, spread_svg).map_err(|e| format!("INSPECT_LAYOUT_FAILED: {}", e))
         }
         Some("inspect-table") => {
-            let p = Path::new(args.get(2).expect("in.pages"));
+            let p = Path::new(req_arg(args, 2, "in.pages")?);
             let mut evaluate = false;
             let mut out_svg: Option<&Path> = None;
             let mut idx = 3usize;
@@ -186,13 +184,11 @@ fn main() {
                     }
                 }
             }
-            if let Err(e) = run_inspect_table(p, evaluate, out_svg) {
-                eprintln!("INSPECT_TABLE_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_inspect_table(p, evaluate, out_svg)
+                .map_err(|e| format!("INSPECT_TABLE_FAILED: {}", e))
         }
         Some("inspect-chart") => {
-            let p = Path::new(args.get(2).expect("in.pages"));
+            let p = Path::new(req_arg(args, 2, "in.pages")?);
             let mut evaluate = false;
             let mut out_svg: Option<&Path> = None;
             let mut idx = 3usize;
@@ -214,13 +210,11 @@ fn main() {
                     }
                 }
             }
-            if let Err(e) = run_inspect_chart(p, evaluate, out_svg) {
-                eprintln!("INSPECT_CHART_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_inspect_chart(p, evaluate, out_svg)
+                .map_err(|e| format!("INSPECT_CHART_FAILED: {}", e))
         }
         Some("render-equation") => {
-            let target = args.get(2).expect("latex_or_doc.pages");
+            let target = req_arg(args, 2, "latex_or_doc.pages")?;
             let mut emit_mathml = false;
             let mut out_svg: Option<&Path> = None;
             let mut idx = 3usize;
@@ -242,92 +236,75 @@ fn main() {
                     }
                 }
             }
-            if let Err(e) = run_render_equation(target, emit_mathml, out_svg) {
-                eprintln!("RENDER_EQUATION_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_render_equation(target, emit_mathml, out_svg)
+                .map_err(|e| format!("RENDER_EQUATION_FAILED: {}", e))
         }
         Some("shape-text") => {
-            let p = Path::new(args.get(2).expect("font.ttf|.otf|.ttc"));
-            let txt = args.get(3).expect("text");
+            let p = Path::new(req_arg(args, 2, "font.ttf|.otf|.ttc")?);
+            let txt = req_arg(args, 3, "text")?;
             let pt: f32 = args
                 .get(4)
                 .and_then(|s| s.parse::<f32>().ok())
                 .unwrap_or(18.0);
             let out_svg = args.get(5).map(|s| Path::new(s.as_str()));
-            if let Err(e) = run_shape_text(p, txt, pt, out_svg) {
-                eprintln!("SHAPE_TEXT_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_shape_text(p, txt, pt, out_svg).map_err(|e| format!("SHAPE_TEXT_FAILED: {}", e))
         }
         Some("encrypt") => {
-            let in_p = Path::new(args.get(2).expect("in.pages"));
-            let out_p = Path::new(args.get(3).expect("out.pages"));
-            let pw = args.get(4).expect("password");
+            let in_p = Path::new(req_arg(args, 2, "in.pages")?);
+            let out_p = Path::new(req_arg(args, 3, "out.pages")?);
+            let pw = req_arg(args, 4, "password")?;
             let hint = args.get(5).map(|s| s.as_str());
             let iters: u32 = args
                 .get(6)
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(IWPV2_DEFAULT_ITERATIONS);
-            if let Err(e) = run_encrypt(in_p, out_p, pw, hint, iters) {
-                eprintln!("ENCRYPT_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_encrypt(in_p, out_p, pw, hint, iters).map_err(|e| format!("ENCRYPT_FAILED: {}", e))
         }
         Some("decrypt") => {
-            let in_p = Path::new(args.get(2).expect("in.pages"));
-            let out_p = Path::new(args.get(3).expect("out.pages"));
-            let pw = args.get(4).expect("password");
-            if let Err(e) = run_decrypt(in_p, out_p, pw) {
-                eprintln!("DECRYPT_FAILED: {}", e);
-                process::exit(1);
-            }
+            let in_p = Path::new(req_arg(args, 2, "in.pages")?);
+            let out_p = Path::new(req_arg(args, 3, "out.pages")?);
+            let pw = req_arg(args, 4, "password")?;
+            run_decrypt(in_p, out_p, pw).map_err(|e| format!("DECRYPT_FAILED: {}", e))
         }
         Some("migrate-09") => {
-            let in_p = Path::new(args.get(2).expect("in_09.pages"));
-            let out_p = Path::new(args.get(3).expect("out_iwa.pages"));
-            if let Err(e) = run_migrate_09(in_p, out_p) {
-                eprintln!("MIGRATE_09_FAILED: {}", e);
-                process::exit(1);
-            }
+            let in_p = Path::new(req_arg(args, 2, "in_09.pages")?);
+            let out_p = Path::new(req_arg(args, 3, "out_iwa.pages")?);
+            run_migrate_09(in_p, out_p).map_err(|e| format!("MIGRATE_09_FAILED: {}", e))
         }
         Some("export-09") => {
-            let in_p = Path::new(args.get(2).expect("in_iwa.pages"));
-            let out_p = Path::new(args.get(3).expect("out_09.pages"));
-            if let Err(e) = run_export_09(in_p, out_p) {
-                eprintln!("EXPORT_09_FAILED: {}", e);
-                process::exit(1);
-            }
+            let in_p = Path::new(req_arg(args, 2, "in_iwa.pages")?);
+            let out_p = Path::new(req_arg(args, 3, "out_09.pages")?);
+            run_export_09(in_p, out_p).map_err(|e| format!("EXPORT_09_FAILED: {}", e))
         }
         Some("bench") => {
-            run_interleaved_benchmarks();
-            run_wave5_table_calc_benchmarks();
-            run_wave6_chart_equation_benchmarks();
-            run_wave7_raster_pdf_benchmarks();
-            run_wave8_interop_wand_benchmarks();
-            run_wave9_and_wave10_benchmarks();
+            run_interleaved_benchmarks()?;
+            run_wave5_table_calc_benchmarks()?;
+            run_wave6_chart_equation_benchmarks()?;
+            run_wave7_raster_pdf_benchmarks()?;
+            run_wave8_interop_wand_benchmarks()?;
+            run_wave9_and_wave10_benchmarks()?;
+            Ok(())
         }
         Some("emit-c-header") => {
             let hdr = pgx2_ffi::emit_c11_header();
             if let Some(out_p) = args.get(2) {
-                fs::write(out_p, hdr.as_bytes()).expect("write pgx2.h");
+                fs::write(out_p, hdr.as_bytes()).map_err(|e| format!("write pgx2.h: {}", e))?;
                 println!("EMIT_C_HEADER_OK out={} bytes={}", out_p, hdr.len());
             } else {
                 print!("{}", hdr);
             }
+            Ok(())
         }
         Some("compile-wasm-cmds") => {
-            let in_p = Path::new(args.get(2).expect("in.pages"));
+            let in_p = Path::new(req_arg(args, 2, "in.pages")?);
             let out_p = args.get(3).map(|s| Path::new(s.as_str()));
-            if let Err(e) = run_compile_wasm_cmds(in_p, out_p) {
-                eprintln!("COMPILE_WASM_CMDS_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_compile_wasm_cmds(in_p, out_p)
+                .map_err(|e| format!("COMPILE_WASM_CMDS_FAILED: {}", e))
         }
         Some("fuzz-corpus") => {
-            let in_p = Path::new(args.get(2).expect("seed.pages"));
+            let in_p = Path::new(req_arg(args, 2, "seed.pages")?);
             let iters: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(512);
-            let raw = fs::read(in_p).expect("read seed.pages");
+            let raw = fs::read(in_p).map_err(|e| format!("read seed.pages: {}", e))?;
             let summary =
                 pgx2_corpus::run_deterministic_fuzz_campaign(0x5047_5832_0100_0000, iters, &raw);
             println!(
@@ -338,8 +315,9 @@ fn main() {
                 summary.clean_decodes
             );
             if summary.panic_count > 0 {
-                process::exit(1);
+                return Err("EXIT:1".to_string());
             }
+            Ok(())
         }
         Some("audit-easyoffice") => {
             let rep = pgx2_corpus::run_easyoffice_readiness_audit();
@@ -354,72 +332,55 @@ fn main() {
                 rep.fail_closed_budget_verified
             );
             if !rep.is_go_for_selective_integration() {
-                process::exit(1);
+                return Err("EXIT:1".to_string());
             }
+            Ok(())
         }
         Some("export-docx") => {
-            let in_p = Path::new(args.get(2).expect("in.pages"));
-            let out_p = Path::new(args.get(3).expect("out.docx"));
+            let in_p = Path::new(req_arg(args, 2, "in.pages")?);
+            let out_p = Path::new(req_arg(args, 3, "out.docx")?);
             let title = args.get(4).map(|s| s.as_str());
-            if let Err(e) = run_export_docx_cmd(in_p, out_p, title) {
-                eprintln!("EXPORT_DOCX_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_export_docx_cmd(in_p, out_p, title)
+                .map_err(|e| format!("EXPORT_DOCX_FAILED: {}", e))
         }
         Some("import-docx") => {
-            let in_p = Path::new(args.get(2).expect("in.docx"));
-            let out_p = Path::new(args.get(3).expect("out.pages"));
-            if let Err(e) = run_import_docx_cmd(in_p, out_p) {
-                eprintln!("IMPORT_DOCX_FAILED: {}", e);
-                process::exit(1);
-            }
+            let in_p = Path::new(req_arg(args, 2, "in.docx")?);
+            let out_p = Path::new(req_arg(args, 3, "out.pages")?);
+            run_import_docx_cmd(in_p, out_p).map_err(|e| format!("IMPORT_DOCX_FAILED: {}", e))
         }
         Some("export-html" | "export-html5") => {
-            let in_p = Path::new(args.get(2).expect("in.pages"));
-            let out_p = Path::new(args.get(3).expect("out.html"));
+            let in_p = Path::new(req_arg(args, 2, "in.pages")?);
+            let out_p = Path::new(req_arg(args, 3, "out.html")?);
             let title = args.get(4).map(|s| s.as_str());
-            if let Err(e) = run_export_html_cmd(in_p, out_p, title) {
-                eprintln!("EXPORT_HTML_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_export_html_cmd(in_p, out_p, title)
+                .map_err(|e| format!("EXPORT_HTML_FAILED: {}", e))
         }
         Some("import-html" | "import-html5") => {
-            let in_p = Path::new(args.get(2).expect("in.html"));
-            let out_p = Path::new(args.get(3).expect("out.pages"));
-            if let Err(e) = run_import_html_cmd(in_p, out_p) {
-                eprintln!("IMPORT_HTML_FAILED: {}", e);
-                process::exit(1);
-            }
+            let in_p = Path::new(req_arg(args, 2, "in.html")?);
+            let out_p = Path::new(req_arg(args, 3, "out.pages")?);
+            run_import_html_cmd(in_p, out_p).map_err(|e| format!("IMPORT_HTML_FAILED: {}", e))
         }
         Some("export-epub" | "export-epub3") => {
-            let in_p = Path::new(args.get(2).expect("in.pages"));
-            let out_p = Path::new(args.get(3).expect("out.epub"));
+            let in_p = Path::new(req_arg(args, 2, "in.pages")?);
+            let out_p = Path::new(req_arg(args, 3, "out.epub")?);
             let title = args.get(4).map(|s| s.as_str());
-            if let Err(e) = run_export_epub_cmd(in_p, out_p, title) {
-                eprintln!("EXPORT_EPUB_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_export_epub_cmd(in_p, out_p, title)
+                .map_err(|e| format!("EXPORT_EPUB_FAILED: {}", e))
         }
         Some("import-epub" | "import-epub3") => {
-            let in_p = Path::new(args.get(2).expect("in.epub"));
-            let out_p = Path::new(args.get(3).expect("out.pages"));
-            if let Err(e) = run_import_epub_cmd(in_p, out_p) {
-                eprintln!("IMPORT_EPUB_FAILED: {}", e);
-                process::exit(1);
-            }
+            let in_p = Path::new(req_arg(args, 2, "in.epub")?);
+            let out_p = Path::new(req_arg(args, 3, "out.pages")?);
+            run_import_epub_cmd(in_p, out_p).map_err(|e| format!("IMPORT_EPUB_FAILED: {}", e))
         }
         Some("query-corpus") => {
-            let dir_p = Path::new(args.get(2).expect("corpus_dir"));
-            let q = args.get(3).expect("query");
+            let dir_p = Path::new(req_arg(args, 2, "corpus_dir")?);
+            let q = req_arg(args, 3, "query")?;
             let top_k: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(5);
-            if let Err(e) = run_query_corpus_cmd(dir_p, q, top_k) {
-                eprintln!("QUERY_CORPUS_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_query_corpus_cmd(dir_p, q, top_k).map_err(|e| format!("QUERY_CORPUS_FAILED: {}", e))
         }
         Some("render-png" | "render") => {
-            let in_p = Path::new(args.get(2).expect("in.pages"));
-            let out_p = Path::new(args.get(3).expect("out_dir_or_png"));
+            let in_p = Path::new(req_arg(args, 2, "in.pages")?);
+            let out_p = Path::new(req_arg(args, 3, "out_dir_or_png")?);
             let mut dpi_num: u16 = 96;
             let mut parallel_all = false;
             let mut font_dir: Option<PathBuf> = None;
@@ -462,7 +423,7 @@ fn main() {
                     }
                 }
             }
-            if let Err(e) = run_render_png(
+            run_render_png(
                 in_p,
                 out_p,
                 dpi_num,
@@ -470,14 +431,12 @@ fn main() {
                 font_dir.as_deref(),
                 font_file.as_deref(),
                 no_system_fonts,
-            ) {
-                eprintln!("RENDER_PNG_FAILED: {}", e);
-                process::exit(1);
-            }
+            )
+            .map_err(|e| format!("RENDER_PNG_FAILED: {}", e))
         }
         Some("export-pdf" | "pdf") => {
-            let in_p = Path::new(args.get(2).expect("in.pages"));
-            let out_p = Path::new(args.get(3).expect("out.pdf"));
+            let in_p = Path::new(req_arg(args, 2, "in.pages")?);
+            let out_p = Path::new(req_arg(args, 3, "out.pdf")?);
             let mut title_opt: Option<String> = None;
             let mut inspect_after = false;
             let mut idx = 4usize;
@@ -498,33 +457,26 @@ fn main() {
                     }
                 }
             }
-            if let Err(e) = run_export_pdf(in_p, out_p, title_opt.as_deref(), inspect_after) {
-                eprintln!("EXPORT_PDF_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_export_pdf(in_p, out_p, title_opt.as_deref(), inspect_after)
+                .map_err(|e| format!("EXPORT_PDF_FAILED: {}", e))
         }
         Some("render-sample") => {
-            let in_p = Path::new(args.get(2).expect("in.pages"));
-            let out_d = Path::new(args.get(3).expect("out_dir"));
+            let in_p = Path::new(req_arg(args, 2, "in.pages")?);
+            let out_d = Path::new(req_arg(args, 3, "out_dir")?);
             let dpi: u32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(96);
-            if let Err(e) = run_render_sample(in_p, out_d, dpi) {
-                eprintln!("RENDER_SAMPLE_FAILED: {}", e);
-                process::exit(1);
-            }
+            run_render_sample(in_p, out_d, dpi).map_err(|e| format!("RENDER_SAMPLE_FAILED: {}", e))
         }
         Some("render-showcase") => {
-            let p_pages = Path::new(args.get(2).expect("out.pages"));
-            let p_canvas = Path::new(args.get(3).expect("out_canvas.svg"));
-            let p_s1 = Path::new(args.get(4).expect("out_p1.svg"));
-            let p_s2 = Path::new(args.get(5).expect("out_p2.svg"));
-            if let Err(e) = run_render_showcase(p_pages, p_canvas, p_s1, p_s2) {
-                eprintln!("SHOWCASE_FAILED: {}", e);
-                process::exit(1);
-            }
+            let p_pages = Path::new(req_arg(args, 2, "out.pages")?);
+            let p_canvas = Path::new(req_arg(args, 3, "out_canvas.svg")?);
+            let p_s1 = Path::new(req_arg(args, 4, "out_p1.svg")?);
+            let p_s2 = Path::new(req_arg(args, 5, "out_p2.svg")?);
+            run_render_showcase(p_pages, p_canvas, p_s1, p_s2)
+                .map_err(|e| format!("SHOWCASE_FAILED: {}", e))
         }
         _ => {
             eprintln!("Usage: pgx2-cli <verify-cleanroom <dir> | roadmap | inspect <in.pages> | inspect-font <font.ttf|.otf|.ttc> [face_idx] | inspect-image <img_or_doc.pages> [--decode] | inspect-drawables <in.pages> [out.svg] | inspect-layout <in.pages> [--spread <out.svg>] | inspect-table <in.pages> [--eval] [--svg <out.svg>] | shape-text <font> <text> [pt] [out.svg] | encrypt <in.pages> <out.pages> <password> [hint] [iters] | decrypt <in.pages> <out.pages> <password> | migrate-09 <in_09.pages> <out_iwa.pages> | export-09 <in_iwa.pages> <out_09.pages> | render-png <in.pages> <out_dir_or_png> [--dpi 72|96|144|300] [--parallel] | export-pdf <in.pages> <out.pdf> [--title <str>] [--inspect] | bench | render-sample <in.pages> <out_dir> [dpi] | render-showcase <out.pages> <canvas.svg> <p1.svg> <p2.svg>>");
-            process::exit(2);
+            Err("EXIT:2".to_string())
         }
     }
 }

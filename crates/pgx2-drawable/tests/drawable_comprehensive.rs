@@ -1,0 +1,290 @@
+#![forbid(unsafe_code)]
+
+//! Comprehensive tests for `pgx2-drawable`: Bezier path ops, polygon geometry, clipping,
+//! convex hull, offset expansion, 24 parametric presets, connectors, styles, hit testing, and SVG.
+
+use pgx2_contracts::{Affine2DQ26, PointQ26, Q26Pt, SecurityBudget};
+use pgx2_drawable::*;
+use pgx2_wire::ObjectId;
+use std::collections::BTreeMap;
+
+#[test]
+fn bezier_path_svg_roundtrip_and_arc_length_sampling() {
+    let d = "M 0 0 L 100 0 C 100 50 50 100 0 100 Z";
+    let path = BezierPath::parse_svg_d(d).unwrap();
+    assert!(!path.is_empty());
+    let b = path.exact_bounds();
+    assert!((b.min_x - 0.0).abs() < 0.1);
+    assert!((b.max_x - 100.0).abs() < 0.1);
+    assert!((b.max_y - 100.0).abs() < 0.1);
+
+    let tbl = path.arc_length_table(16);
+    assert!(tbl.total_length_pt > 300.0);
+    let (mid, _tan) = tbl.point_and_tangent_at_fraction(0.5);
+    assert!(mid.x.is_finite() && mid.y.is_finite());
+}
+
+#[test]
+fn bezier_path_invalid_svg_d_fails_closed() {
+    assert!(
+        BezierPath::parse_svg_d("").is_err() || BezierPath::parse_svg_d("").unwrap().is_empty()
+    );
+    assert!(BezierPath::parse_svg_d("M 10").is_err());
+    assert!(BezierPath::parse_svg_d("X 1 2 3").is_err());
+}
+
+#[test]
+fn polygon_area_centroid_winding_hull_and_clipping_invariants() {
+    let sq = vec![
+        PointF32::new(0.0, 0.0),
+        PointF32::new(100.0, 0.0),
+        PointF32::new(100.0, 100.0),
+        PointF32::new(0.0, 100.0),
+    ];
+    assert!((polygon_area_abs_f32(&sq) - 10_000.0).abs() < 0.5);
+    let c = polygon_centroid_f32(&sq);
+    assert!((c.x - 50.0).abs() < 0.5 && (c.y - 50.0).abs() < 0.5);
+    assert!(polygon_contains_point(
+        &sq,
+        PointF32::new(50.0, 50.0),
+        FillRule::NonZero
+    ));
+    assert!(!polygon_contains_point(
+        &sq,
+        PointF32::new(150.0, 50.0),
+        FillRule::NonZero
+    ));
+    assert_ne!(winding_number_polygon(PointF32::new(25.0, 25.0), &sq), 0);
+
+    let mut cw = sq.clone();
+    ensure_clockwise_screen(&mut cw);
+    let mut ccw = sq.clone();
+    ensure_ccw_screen(&mut ccw);
+    assert!(polygon_signed_area_f32(&cw) * polygon_signed_area_f32(&ccw) <= 0.0);
+
+    let clip = RectF32::from_xywh(50.0, 50.0, 100.0, 100.0);
+    let clipped = clip_polygon_to_rect_sutherland_hodgman(&sq, clip);
+    assert!((polygon_area_abs_f32(&clipped) - 2500.0).abs() < 1.0);
+
+    let pts = vec![
+        PointF32::new(0.0, 0.0),
+        PointF32::new(50.0, 50.0),
+        PointF32::new(100.0, 0.0),
+        PointF32::new(100.0, 100.0),
+        PointF32::new(0.0, 100.0),
+        PointF32::new(30.0, 40.0),
+    ];
+    let hull = convex_hull_monotone_chain(&pts);
+    assert_eq!(hull.len(), 4);
+}
+
+#[test]
+fn polygon_offset_outward_expands_area_and_segment_geometry() {
+    let sq = vec![
+        PointF32::new(10.0, 10.0),
+        PointF32::new(50.0, 10.0),
+        PointF32::new(50.0, 50.0),
+        PointF32::new(10.0, 50.0),
+    ];
+    for join in [
+        OffsetJoinStyle::Miter { miter_limit: 4.0 },
+        OffsetJoinStyle::Bevel,
+        OffsetJoinStyle::Round,
+    ] {
+        let off = offset_closed_polygon_outward(&sq, 5.0, join);
+        assert!(polygon_area_abs_f32(&off) > polygon_area_abs_f32(&sq));
+    }
+
+    let (p, t) = closest_point_on_segment(
+        PointF32::new(50.0, 20.0),
+        PointF32::new(0.0, 0.0),
+        PointF32::new(100.0, 0.0),
+    );
+    assert!((p.x - 50.0).abs() < 0.01 && p.y.abs() < 0.01);
+    assert!((t - 0.5).abs() < 0.01);
+
+    let hit = segment_intersection(
+        PointF32::new(0.0, 0.0),
+        PointF32::new(10.0, 10.0),
+        PointF32::new(0.0, 10.0),
+        PointF32::new(10.0, 0.0),
+    );
+    let pt = hit.expect("diagonals intersect");
+    assert!((pt.x - 5.0).abs() < 0.01 && (pt.y - 5.0).abs() < 0.01);
+}
+
+#[test]
+fn stroke_hit_testing_and_scanline_chords() {
+    let mut line = BezierPath::new();
+    line.move_to(10.0, 20.0);
+    line.line_to(110.0, 20.0);
+    assert!(path_hits_stroke(
+        &line,
+        PointF32::new(60.0, 22.0),
+        6.0,
+        0.25
+    ));
+    assert!(!path_hits_stroke(
+        &line,
+        PointF32::new(60.0, 40.0),
+        6.0,
+        0.25
+    ));
+
+    let sq = vec![
+        PointF32::new(20.0, 10.0),
+        PointF32::new(80.0, 10.0),
+        PointF32::new(80.0, 70.0),
+        PointF32::new(20.0, 70.0),
+    ];
+    let chords = scanline_x_chords_for_polygons(&[sq], 40.0, FillRule::NonZero);
+    assert_eq!(chords.len(), 1);
+    assert!((chords[0].0 - 20.0).abs() < 0.1 && (chords[0].1 - 80.0).abs() < 0.1);
+}
+
+#[test]
+fn all_preset_shapes_and_star_and_polygon_builders_work() {
+    let frame = RectF32::from_xywh(10.0, 10.0, 120.0, 80.0);
+    for kind in PresetShapeKind::ALL_24 {
+        let spec = ParametricPresetSpec::for_kind(kind);
+        let p = spec.build_bezier_path(frame);
+        assert!(!p.is_empty());
+        let off = offset_path_outward_polygons(&p, 4.0, OffsetJoinStyle::Bevel, 0.5);
+        assert!(!off.is_empty());
+    }
+    let star7 = ParametricPresetSpec::with_star(7, 0.45).build_bezier_path(frame);
+    assert!(!star7.is_empty());
+}
+
+#[test]
+fn connector_router_supports_straight_elbow_and_curved_with_anchors() {
+    let src = RectF32::from_xywh(20.0, 40.0, 100.0, 60.0);
+    let dst = RectF32::from_xywh(260.0, 140.0, 100.0, 60.0);
+    let mut frames = BTreeMap::new();
+    frames.insert(ObjectId(1), src);
+    frames.insert(ObjectId(2), dst);
+    let mut stroke = DrawableStroke::solid(ColorRgba8::BLACK, 1.5);
+    stroke.end_arrow = ArrowheadKind::FilledTriangle;
+    for kind in [
+        ConnectorCurveKind::Straight,
+        ConnectorCurveKind::CurvedCubic { curvature: 0.45 },
+        ConnectorCurveKind::OrthogonalManhattan {
+            corner_radius_pt: 8.0,
+            mid_offset_pt: 0.0,
+        },
+    ] {
+        let routed = solve_connector_route(
+            ConnectorEndpoint::Attached {
+                target_id: ObjectId(1),
+                magnet: MagnetAnchor::East,
+            },
+            ConnectorEndpoint::Attached {
+                target_id: ObjectId(2),
+                magnet: MagnetAnchor::West,
+            },
+            kind,
+            Some(&stroke),
+            &frames,
+        );
+        assert!(!routed.full_path.is_empty());
+        assert!(routed.start_point.x < routed.end_point.x);
+    }
+}
+
+#[test]
+fn color_rgba8_hex_parsing_formatting_and_style_preview() {
+    let c = ColorRgba8::from_hex("#2563EB").unwrap();
+    assert_eq!((c.r, c.g, c.b, c.a), (0x25, 0x63, 0xEB, 0xFF));
+    assert!(ColorRgba8::from_hex("not-hex").is_none());
+
+    let style = DrawableGraphicStyle {
+        fill: DrawableFill::LinearGradient {
+            angle_deg: 45.0,
+            stops: vec![
+                GradientStop::new(0.0, ColorRgba8::PAGES_BLUE),
+                GradientStop::new(1.0, ColorRgba8::PAGES_SKY_LIGHT),
+            ],
+            opacity: 1.0,
+        },
+        stroke: Some(DrawableStroke {
+            color: ColorRgba8::BLACK,
+            width_pt: 1.5,
+            cap: LineCap::Round,
+            join: LineJoin::Round,
+            miter_limit: 4.0,
+            dash: DashPattern::Dashed,
+            start_arrow: ArrowheadKind::None,
+            end_arrow: ArrowheadKind::SimpleOpen,
+            arrow_scale: 1.0,
+        }),
+        shadow: Some(DropShadowSpec::default()),
+        ..DrawableGraphicStyle::default()
+    };
+    let summary = preview_style_summary(&style);
+    assert!(!summary.is_empty());
+}
+
+#[test]
+fn drawable_scene_layer_hit_test_and_standalone_svg_emission() {
+    let budget = SecurityBudget::strict_default();
+    let frame = RectF32::from_xywh(40.0, 40.0, 140.0, 90.0);
+    let node = DrawableNode {
+        id: ObjectId(42),
+        page_index: 0,
+        z_order: 1,
+        transform: DrawableTransformSpec::from_xywh(
+            frame.min_x,
+            frame.min_y,
+            frame.width(),
+            frame.height(),
+        ),
+        style: DrawableGraphicStyle::default(),
+        wrap: DrawableWrapSpec::default(),
+        accessibility_description: "Rounded box".to_string(),
+        locked: false,
+        content: DrawableContent::VectorShape {
+            path_source: VectorPathSource::Preset(ParametricPresetSpec::for_kind(
+                PresetShapeKind::RoundedRectangle,
+            )),
+            text_caption: "Label".to_string(),
+        },
+    };
+    let mut layer = DrawableSceneLayer::new();
+    layer.push_node(node);
+    let hit = layer.hit_test_page(0, PointF32::new(100.0, 80.0));
+    assert!(hit.is_some());
+    assert_eq!(hit.unwrap().drawable_id, ObjectId(42));
+    assert!(layer
+        .hit_test_page(0, PointF32::new(500.0, 500.0))
+        .is_none());
+
+    let svg = render_standalone_drawable_svg(&layer, 0, 300.0, 200.0, 96, &budget, &|_| None);
+    assert!(svg.contains("<svg"));
+    assert!(svg.contains("</svg>"));
+}
+
+#[test]
+fn contour_wrap_bitgrid_excludes_interior_of_rotated_box() {
+    let frame = RectF32::from_xywh(100.0, 100.0, 120.0, 120.0);
+    let rect_path =
+        ParametricPresetSpec::for_kind(PresetShapeKind::Rectangle).build_bezier_path(frame);
+    let xf = Affine2DQ26::rotation_deg_around(30.0, PointQ26::from_pt_f32(160.0, 160.0));
+    let obs = ContourObstacle::from_bezier_path(
+        ObjectId(99),
+        &rect_path,
+        xf,
+        6.0,
+        WrapFitMode::AroundContour,
+        WrapSidePolicy::LargestArea,
+        FillRule::NonZero,
+    );
+    let grid = ContourWrapBitGrid::build_from_obstacles(std::slice::from_ref(&obs));
+    let col_x = Q26Pt::from_pt_f32(40.0).0;
+    let col_w = Q26Pt::from_pt_f32(480.0).0;
+    let y0 = Q26Pt::from_pt_f32(150.0).0;
+    let line_h = Q26Pt::from_pt_f32(16.0).0;
+    let min_w = Q26Pt::from_pt_f32(24.0).0;
+    assert!(grid.intersects_vertical_span(y0, line_h));
+    let placement = grid.resolve_band(col_x, col_w, y0, line_h, min_w);
+    assert!(!matches!(placement, ContourBandPlacement::Unobstructed));
+}

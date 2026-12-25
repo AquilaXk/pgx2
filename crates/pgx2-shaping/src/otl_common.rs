@@ -2,6 +2,7 @@
 
 use pgx2_font::{be_i16_at, be_u16_at, be_u32_at, SfntTag};
 
+/// Represents `CoverageRange` (coverage range) in `otl_common`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CoverageRange {
     pub start_gid: u16,
@@ -15,6 +16,7 @@ enum CoverageData {
     Format2(Vec<CoverageRange>),
 }
 
+/// Represents `CoverageTable` (coverage table) in `otl_common`.
 #[derive(Debug, Clone)]
 pub struct CoverageTable {
     bloom64: u64,
@@ -22,6 +24,7 @@ pub struct CoverageTable {
 }
 
 impl CoverageTable {
+    /// Executes `parse` on `CoverageTable`.
     pub fn parse(raw: &[u8], off: usize) -> Option<Self> {
         let fmt = be_u16_at(raw, off)?;
         match fmt {
@@ -85,6 +88,7 @@ impl CoverageTable {
         }
     }
 
+    /// Executes `coverage_index` on `CoverageTable`.
     #[inline]
     pub fn coverage_index(&self, gid: u16) -> Option<u16> {
         if (self.bloom64 & (1u64 << (gid & 63))) == 0 {
@@ -114,6 +118,7 @@ impl CoverageTable {
     }
 }
 
+/// Computes or performs `coverage_index_inline` in `otl_common`.
 #[inline]
 pub fn coverage_index_inline(raw: &[u8], off: usize, gid: u16) -> Option<u16> {
     let fmt = be_u16_at(raw, off)?;
@@ -167,6 +172,7 @@ pub fn coverage_index_inline(raw: &[u8], off: usize, gid: u16) -> Option<u16> {
     }
 }
 
+/// Represents `ClassRange` (class range) in `otl_common`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClassRange {
     pub start_gid: u16,
@@ -174,6 +180,7 @@ pub struct ClassRange {
     pub class_id: u16,
 }
 
+/// Enumerates `ClassDefTable` variants for `otl_common`.
 #[derive(Debug, Clone)]
 pub enum ClassDefTable {
     Empty,
@@ -182,6 +189,7 @@ pub enum ClassDefTable {
 }
 
 impl ClassDefTable {
+    /// Executes `parse` on `ClassDefTable`.
     pub fn parse(raw: &[u8], off: usize) -> Option<Self> {
         let fmt = be_u16_at(raw, off)?;
         match fmt {
@@ -224,6 +232,7 @@ impl ClassDefTable {
         }
     }
 
+    /// Executes `class_of` on `ClassDefTable`.
     #[inline]
     pub fn class_of(&self, gid: u16) -> u16 {
         match self {
@@ -255,6 +264,7 @@ impl ClassDefTable {
     }
 }
 
+/// Computes or performs `class_of_inline` in `otl_common`.
 #[inline]
 pub fn class_of_inline(raw: &[u8], off: usize, gid: u16) -> u16 {
     let Some(fmt) = be_u16_at(raw, off) else {
@@ -306,6 +316,7 @@ pub fn class_of_inline(raw: &[u8], off: usize, gid: u16) -> u16 {
     }
 }
 
+/// Enumerates `GlyphClass` variants for `otl_common`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
 pub enum GlyphClass {
@@ -316,6 +327,7 @@ pub enum GlyphClass {
     Component = 4,
 }
 
+/// Represents `GdefTable` (gdef table) in `otl_common`.
 #[derive(Debug, Clone)]
 pub struct GdefTable {
     glyph_classes: ClassDefTable,
@@ -338,6 +350,7 @@ impl Default for GdefTable {
 }
 
 impl GdefTable {
+    /// Executes `parse` on `GdefTable`.
     pub fn parse(raw: &[u8]) -> Option<Self> {
         if raw.len() < 12 {
             return None;
@@ -395,6 +408,7 @@ impl GdefTable {
         })
     }
 
+    /// Executes `glyph_class` on `GdefTable`.
     #[inline]
     pub fn glyph_class(&self, gid: u16) -> GlyphClass {
         match self.glyph_classes.class_of(gid) {
@@ -406,11 +420,13 @@ impl GdefTable {
         }
     }
 
+    /// Executes `mark_attach_class` on `GdefTable`.
     #[inline]
     pub fn mark_attach_class(&self, gid: u16) -> u16 {
         self.mark_attach_classes.class_of(gid)
     }
 
+    /// Executes `mark_set_contains` on `GdefTable`.
     #[inline]
     pub fn mark_set_contains(&self, set_idx: u16, gid: u16) -> bool {
         self.mark_glyph_sets
@@ -419,6 +435,7 @@ impl GdefTable {
             .is_some()
     }
 
+    /// Executes `ligature_caret_coords` on `GdefTable`.
     pub fn ligature_caret_coords(&self, gid: u16) -> Vec<i16> {
         let Some(base) = self.lig_caret_off else {
             return Vec::new();
@@ -455,6 +472,7 @@ impl GdefTable {
     }
 }
 
+/// Represents `LookupFlags` (lookup flags) in `otl_common`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LookupFlags {
     pub raw: u16,
@@ -462,22 +480,30 @@ pub struct LookupFlags {
 }
 
 impl LookupFlags {
+    /// Constant `RIGHT_TO_LEFT` (RIGHT TO LEFT).
     pub const RIGHT_TO_LEFT: u16 = 0x0001;
+    /// Constant `IGNORE_BASE_GLYPHS` (IGNORE BASE GLYPHS).
     pub const IGNORE_BASE_GLYPHS: u16 = 0x0002;
+    /// Constant `IGNORE_LIGATURES` (IGNORE LIGATURES).
     pub const IGNORE_LIGATURES: u16 = 0x0004;
+    /// Constant `IGNORE_MARKS` (IGNORE MARKS).
     pub const IGNORE_MARKS: u16 = 0x0008;
+    /// Constant `USE_MARK_FILTERING_SET` (USE MARK FILTERING SET).
     pub const USE_MARK_FILTERING_SET: u16 = 0x0010;
 
+    /// Returns whether `LookupFlags` satisfies `is_rtl`.
     #[inline]
     pub const fn is_rtl(self) -> bool {
         (self.raw & Self::RIGHT_TO_LEFT) != 0
     }
 
+    /// Executes `ignore_marks` on `LookupFlags`.
     #[inline]
     pub const fn ignore_marks(self) -> bool {
         (self.raw & Self::IGNORE_MARKS) != 0
     }
 
+    /// Executes `should_skip_glyph` on `LookupFlags`.
     #[inline]
     pub fn should_skip_glyph(self, gdef: Option<&GdefTable>, gid: u16) -> bool {
         if (self.raw & 0xFF1E) == 0 {
@@ -513,6 +539,7 @@ impl LookupFlags {
     }
 }
 
+/// Represents `LookupRecordMeta` (lookup record meta) in `otl_common`.
 #[derive(Debug, Clone)]
 pub struct LookupRecordMeta {
     pub lookup_type: u16,
@@ -520,6 +547,7 @@ pub struct LookupRecordMeta {
     pub subtable_offsets: Vec<usize>,
 }
 
+/// Represents `OtlHeader` (otl header) in `otl_common`.
 #[derive(Debug, Clone)]
 pub struct OtlHeader {
     pub script_list_off: usize,
@@ -528,6 +556,7 @@ pub struct OtlHeader {
 }
 
 impl OtlHeader {
+    /// Executes `parse` on `OtlHeader`.
     pub fn parse(raw: &[u8]) -> Option<Self> {
         if raw.len() < 10 {
             return None;
@@ -552,6 +581,7 @@ impl OtlHeader {
         })
     }
 
+    /// Executes `collect_active_lookups` on `OtlHeader`.
     pub fn collect_active_lookups(
         &self,
         raw: &[u8],
@@ -598,6 +628,7 @@ impl OtlHeader {
         lookup_pairs
     }
 
+    /// Executes `list_feature_tags` on `OtlHeader`.
     pub fn list_feature_tags(&self, raw: &[u8]) -> Vec<SfntTag> {
         let feat_base = self.feature_list_off;
         let feat_cnt = be_u16_at(raw, feat_base).unwrap_or(0) as usize;
@@ -696,6 +727,7 @@ impl OtlHeader {
         out
     }
 
+    /// Executes `parse_lookup` on `OtlHeader`.
     pub fn parse_lookup(&self, raw: &[u8], lookup_index: u16) -> Option<LookupRecordMeta> {
         let lb = self.lookup_list_off;
         let cnt = be_u16_at(raw, lb)? as usize;

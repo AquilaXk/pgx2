@@ -4,6 +4,7 @@ use pgx2_calc::{col_letters_to_index, CalcValue, CellCoord};
 use pgx2_contracts::{fnv1a64_fingerprint, BudgetViolation, SecurityBudget};
 use pgx2_table::TableSheetModel;
 
+/// Enumerates `ChartKind` variants for `model`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChartKind {
     ColumnClustered = 0,
@@ -23,6 +24,7 @@ pub enum ChartKind {
 }
 
 impl ChartKind {
+    /// Constructs `ChartKind` via `from_code`.
     pub fn from_code(code: u32) -> Self {
         match code {
             1 => ChartKind::ColumnStacked,
@@ -42,6 +44,7 @@ impl ChartKind {
         }
     }
 
+    /// Executes `canonical_name` on `ChartKind`.
     pub const fn canonical_name(self) -> &'static str {
         match self {
             ChartKind::ColumnClustered => "column-clustered",
@@ -61,6 +64,7 @@ impl ChartKind {
         }
     }
 
+    /// Constructs `ChartKind` via `from_name`.
     pub fn from_name(name: &str) -> Self {
         match name.trim() {
             "column-stacked" => ChartKind::ColumnStacked,
@@ -80,19 +84,23 @@ impl ChartKind {
         }
     }
 
+    /// Returns whether `ChartKind` satisfies `is_circular`.
     pub const fn is_circular(self) -> bool {
         matches!(self, ChartKind::Pie | ChartKind::Donut)
     }
 
+    /// Returns whether `ChartKind` satisfies `is_polar_radar`.
     pub const fn is_polar_radar(self) -> bool {
         matches!(self, ChartKind::Radar)
     }
 
+    /// Returns whether `ChartKind` satisfies `is_xy_numeric`.
     pub const fn is_xy_numeric(self) -> bool {
         matches!(self, ChartKind::Scatter | ChartKind::Bubble)
     }
 }
 
+/// Enumerates `ChartAxisRole` variants for `model`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChartAxisRole {
     PrimaryY = 0,
@@ -100,6 +108,7 @@ pub enum ChartAxisRole {
 }
 
 impl ChartAxisRole {
+    /// Constructs `ChartAxisRole` via `from_code`.
     pub fn from_code(code: u32) -> Self {
         if code == 1 {
             ChartAxisRole::SecondaryY
@@ -109,6 +118,7 @@ impl ChartAxisRole {
     }
 }
 
+/// Enumerates `ComboSeriesGlyph` variants for `model`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComboSeriesGlyph {
     Bar = 0,
@@ -117,6 +127,7 @@ pub enum ComboSeriesGlyph {
 }
 
 impl ComboSeriesGlyph {
+    /// Constructs `ComboSeriesGlyph` via `from_code`.
     pub fn from_code(code: u32) -> Self {
         match code {
             1 => ComboSeriesGlyph::Line,
@@ -126,6 +137,7 @@ impl ComboSeriesGlyph {
     }
 }
 
+/// Enumerates `MarkerSymbol` variants for `model`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarkerSymbol {
     None = 0,
@@ -137,6 +149,7 @@ pub enum MarkerSymbol {
 }
 
 impl MarkerSymbol {
+    /// Constructs `MarkerSymbol` via `from_code`.
     pub fn from_code(code: u32) -> Self {
         match code {
             1 => MarkerSymbol::Circle,
@@ -149,6 +162,7 @@ impl MarkerSymbol {
     }
 }
 
+/// Enumerates `CurveInterpolation` variants for `model`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CurveInterpolation {
     Linear = 0,
@@ -157,6 +171,7 @@ pub enum CurveInterpolation {
 }
 
 impl CurveInterpolation {
+    /// Constructs `CurveInterpolation` via `from_code`.
     pub fn from_code(code: u32) -> Self {
         match code {
             1 => CurveInterpolation::MonotoneCubicHermite,
@@ -166,6 +181,7 @@ impl CurveInterpolation {
     }
 }
 
+/// Enumerates `TrendlineKind` variants for `model`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrendlineKind {
     None,
@@ -178,6 +194,7 @@ pub enum TrendlineKind {
 }
 
 impl TrendlineKind {
+    /// Converts `TrendlineKind` using `to_wire_pair`.
     pub fn to_wire_pair(self) -> (u32, u32) {
         match self {
             TrendlineKind::None => (0, 0),
@@ -190,6 +207,7 @@ impl TrendlineKind {
         }
     }
 
+    /// Constructs `TrendlineKind` via `from_wire_pair`.
     pub fn from_wire_pair(kind: u32, param: u32) -> Self {
         match kind {
             1 => TrendlineKind::LinearOls,
@@ -203,6 +221,7 @@ impl TrendlineKind {
     }
 }
 
+/// Enumerates `ErrorBarSpec` variants for `model`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ErrorBarSpec {
     None,
@@ -212,6 +231,7 @@ pub enum ErrorBarSpec {
 }
 
 impl ErrorBarSpec {
+    /// Converts `ErrorBarSpec` using `to_wire_pair`.
     pub fn to_wire_pair(self) -> (u32, f64) {
         match self {
             ErrorBarSpec::None => (0, 0.0),
@@ -221,6 +241,7 @@ impl ErrorBarSpec {
         }
     }
 
+    /// Constructs `ErrorBarSpec` via `from_wire_pair`.
     pub fn from_wire_pair(kind: u32, val: f64) -> Self {
         match kind {
             1 => ErrorBarSpec::FixedValue(val.abs()),
@@ -231,6 +252,7 @@ impl ErrorBarSpec {
     }
 }
 
+/// Enumerates `ChartPalette` variants for `model`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChartPalette {
     PagesClassic = 0,
@@ -244,6 +266,7 @@ pub enum ChartPalette {
 }
 
 impl ChartPalette {
+    /// Constructs `ChartPalette` via `from_code`.
     pub fn from_code(code: u32) -> Self {
         match code {
             1 => ChartPalette::Oceanic,
@@ -257,6 +280,7 @@ impl ChartPalette {
         }
     }
 
+    /// Executes `swatches_rgba` on `ChartPalette`.
     pub const fn swatches_rgba(self) -> [u32; 8] {
         match self {
             ChartPalette::PagesClassic => [
@@ -342,12 +366,14 @@ impl ChartPalette {
         }
     }
 
+    /// Executes `color_for_index` on `ChartPalette`.
     pub const fn color_for_index(self, idx: usize) -> u32 {
         let s = self.swatches_rgba();
         s[idx & 7]
     }
 }
 
+/// Enumerates `LegendPlacement` variants for `model`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LegendPlacement {
     Top = 0,
@@ -358,6 +384,7 @@ pub enum LegendPlacement {
 }
 
 impl LegendPlacement {
+    /// Constructs `LegendPlacement` via `from_code`.
     pub fn from_code(code: u32) -> Self {
         match code {
             0 => LegendPlacement::Top,
@@ -369,6 +396,7 @@ impl LegendPlacement {
     }
 }
 
+/// Represents `AxisConfig` (axis config) in `model`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AxisConfig {
     pub title: String,
@@ -399,6 +427,7 @@ impl Default for AxisConfig {
 }
 
 impl AxisConfig {
+    /// Executes `format_tick_value` on `AxisConfig`.
     pub fn format_tick_value(&self, v: f64) -> String {
         let clean = if v.abs() < 1e-11 { 0.0 } else { v };
         let num_str = if self.decimals == 0 && (clean - clean.round()).abs() < 1e-6 {
@@ -427,6 +456,7 @@ fn format_grouped_i64(val: i64) -> String {
     out
 }
 
+/// Represents `SheetCellSpan` (sheet cell span) in `model`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SheetCellSpan {
     pub table_name: String,
@@ -437,6 +467,7 @@ pub struct SheetCellSpan {
 }
 
 impl SheetCellSpan {
+    /// Creates a new `SheetCellSpan` instance.
     pub fn new(
         table_name: impl Into<String>,
         start_row: u32,
@@ -453,6 +484,7 @@ impl SheetCellSpan {
         }
     }
 
+    /// Executes `parse_qualified_a1` on `SheetCellSpan`.
     pub fn parse_qualified_a1(spec: &str) -> Option<Self> {
         let (tbl_part, range_part) = spec.split_once("::")?;
         let table_name = tbl_part.trim().trim_matches('\'').to_string();
@@ -465,6 +497,7 @@ impl SheetCellSpan {
         Some(Self::new(table_name, sr, sc, er, ec))
     }
 
+    /// Converts `SheetCellSpan` using `to_qualified_a1`.
     pub fn to_qualified_a1(&self) -> String {
         format!(
             "'{}'::{}:{}{}",
@@ -475,6 +508,7 @@ impl SheetCellSpan {
         )
     }
 
+    /// Executes `cell_coords` on `SheetCellSpan`.
     pub fn cell_coords(&self) -> Vec<CellCoord> {
         let mut out = Vec::new();
         for r in self.start_row..=self.end_row {
@@ -516,6 +550,7 @@ fn format_a1_coord(row: u32, col: u32) -> String {
     format!("{}{}", col_letters(col), row + 1)
 }
 
+/// Represents `ChartSeries` (chart series) in `model`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChartSeries {
     pub name: String,
@@ -537,6 +572,7 @@ pub struct ChartSeries {
 }
 
 impl ChartSeries {
+    /// Creates a new `ChartSeries` instance.
     pub fn new(name: impl Into<String>, values: Vec<f64>) -> Self {
         Self {
             name: name.into(),
@@ -558,6 +594,7 @@ impl ChartSeries {
         }
     }
 
+    /// Constructs `ChartSeries` via `from_table_range`.
     pub fn from_table_range(name: impl Into<String>, a1_range: &str) -> Option<Self> {
         let span = SheetCellSpan::parse_qualified_a1(a1_range)?;
         let mut s = Self::new(name, Vec::new());
@@ -565,36 +602,43 @@ impl ChartSeries {
         Some(s)
     }
 
+    /// Executes `on_secondary_axis` on `ChartSeries`.
     pub fn on_secondary_axis(mut self, glyph: ComboSeriesGlyph) -> Self {
         self.axis_role = ChartAxisRole::SecondaryY;
         self.combo_glyph = glyph;
         self
     }
 
+    /// Executes `with_trendline` on `ChartSeries`.
     pub fn with_trendline(mut self, kind: TrendlineKind) -> Self {
         self.trendline = kind;
         self
     }
 
+    /// Executes `with_error_bars` on `ChartSeries`.
     pub fn with_error_bars(mut self, spec: ErrorBarSpec) -> Self {
         self.error_bars = spec;
         self
     }
 
+    /// Executes `with_data_labels` on `ChartSeries`.
     pub fn with_data_labels(mut self, show: bool) -> Self {
         self.show_data_labels = show;
         self
     }
 
+    /// Executes `with_smooth_curve` on `ChartSeries`.
     pub fn with_smooth_curve(mut self) -> Self {
         self.curve = CurveInterpolation::MonotoneCubicHermite;
         self
     }
 }
 
+/// Represents `ChartDigest64` (chart digest 64) in `model`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ChartDigest64(pub u64);
 
+/// Represents `ChartSpec` (chart spec) in `model`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChartSpec {
     pub title: String,
@@ -645,6 +689,7 @@ impl Default for ChartSpec {
 }
 
 impl ChartSpec {
+    /// Creates a new `ChartSpec` instance.
     pub fn new(title: impl Into<String>, kind: ChartKind, width_pt: f32, height_pt: f32) -> Self {
         Self {
             title: title.into(),
@@ -655,6 +700,7 @@ impl ChartSpec {
         }
     }
 
+    /// Executes `total_data_points` on `ChartSpec`.
     pub fn total_data_points(&self) -> usize {
         self.series
             .iter()
@@ -662,10 +708,12 @@ impl ChartSpec {
             .sum()
     }
 
+    /// Executes `validate_budget` on `ChartSpec`.
     pub fn validate_budget(&self, budget: &SecurityBudget) -> Result<(), BudgetViolation> {
         budget.check_chart_data_points(self.total_data_points())
     }
 
+    /// Returns whether `ChartSpec` satisfies `has_table_bindings`.
     pub fn has_table_bindings(&self) -> bool {
         self.category_binding.is_some()
             || self.series.iter().any(|s| {
@@ -673,6 +721,7 @@ impl ChartSpec {
             })
     }
 
+    /// Executes `bind_from_table_sheets` on `ChartSpec`.
     pub fn bind_from_table_sheets(
         &mut self,
         sheets: &[TableSheetModel],
@@ -728,6 +777,7 @@ impl ChartSpec {
         Ok(bound_cells)
     }
 
+    /// Executes `compute_digest` on `ChartSpec`.
     pub fn compute_digest(&self) -> ChartDigest64 {
         let mut buf = Vec::with_capacity(512);
         buf.extend_from_slice(self.title.as_bytes());

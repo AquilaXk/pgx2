@@ -9,6 +9,7 @@ use pgx2_shaping::{
     ShapedLine, ShapingWordCache, TextShaper, VerticalLayoutParams, WritingMode,
 };
 
+/// Enumerates `GlyphRenderMode` variants for `shaping_bridge`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GlyphRenderMode {
     #[default]
@@ -16,6 +17,7 @@ pub enum GlyphRenderMode {
     VectorOutlinePaths,
 }
 
+/// Computes or performs `shape_and_wrap_paragraph_opentype` in `shaping_bridge`.
 #[allow(clippy::too_many_arguments)]
 pub fn shape_and_wrap_paragraph_opentype(
     display_text: &str,
@@ -259,6 +261,7 @@ fn greedy_break_from_opportunities(
     out
 }
 
+/// Computes or performs `emit_shaped_line_vector_svg` in `shaping_bridge`.
 #[allow(clippy::too_many_arguments)]
 pub fn emit_shaped_line_vector_svg(
     shaped: &ShapedLine,
@@ -317,6 +320,7 @@ pub fn emit_shaped_line_vector_svg(
     out
 }
 
+/// Computes or performs `render_vertical_body_page_svg_fragment` in `shaping_bridge`.
 #[allow(clippy::too_many_arguments)]
 pub fn render_vertical_body_page_svg_fragment(
     text: &str,

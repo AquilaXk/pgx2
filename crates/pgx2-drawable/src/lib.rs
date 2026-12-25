@@ -2,13 +2,21 @@
 
 //! Vector drawable scene graph, Bezier paths, arrowheads, gradients, shadows, and contour wrap.
 
+/// Submodule `bezier`.
 pub mod bezier;
+/// Submodule `connector`.
 pub mod connector;
+/// Submodule `contour_wrap`.
 pub mod contour_wrap;
+/// Submodule `node`.
 pub mod node;
+/// Submodule `path_ops`.
 pub mod path_ops;
+/// Submodule `presets`.
 pub mod presets;
+/// Submodule `style`.
 pub mod style;
+/// Submodule `svg_emit`.
 pub mod svg_emit;
 
 pub use bezier::{

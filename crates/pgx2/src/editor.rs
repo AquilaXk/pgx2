@@ -4,11 +4,13 @@
 
 use crate::*;
 
+/// Represents `BatchTx` (batch tx) in `editor`.
 pub struct BatchTx {
     staged: Vec<FusedReplaceInterval>,
 }
 
 impl BatchTx {
+    /// Executes `replace` on `BatchTx`.
     pub fn replace(&mut self, start_u16: u32, end_u16: u32, text: &str) -> &mut Self {
         self.staged.push(FusedReplaceInterval {
             start_utf16: start_u16,
@@ -18,31 +20,38 @@ impl BatchTx {
         self
     }
 
+    /// Executes `insert` on `BatchTx`.
     pub fn insert(&mut self, pos_u16: u32, text: &str) -> &mut Self {
         self.replace(pos_u16, pos_u16, text)
     }
 }
 
+/// Represents `Editor` (editor) in `editor`.
 pub struct Editor {
     pub session: EditorSession,
     pub optimizer: QueryOptimizer,
+    pub exec_memo: ExecutionMemoCache,
     pub layout_cfg: LayoutConfig,
 }
 
 impl Editor {
+    /// Constructs `Editor` via `from_session`.
     pub fn from_session(session: EditorSession, layout_cfg: LayoutConfig) -> Self {
         Self {
             session,
             optimizer: QueryOptimizer::new(),
+            exec_memo: ExecutionMemoCache::new(),
             layout_cfg,
         }
     }
 
+    /// Executes `inspect_font_path` on `Editor`.
     pub fn inspect_font_path(path: &Path, face_index: usize) -> Result<FontFace, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         Ok(FontFace::load_path(path, face_index, &budget)?)
     }
 
+    /// Executes `inspect_bytes` on `Editor`.
     pub fn inspect_bytes(
         bytes: &[u8],
     ) -> Result<(ContainerFormatKind, Option<EncryptedArchiveSummary>), Pgx2Diagnostic> {
@@ -56,6 +65,7 @@ impl Editor {
         Ok((kind, enc))
     }
 
+    /// Executes `inspect_path` on `Editor`.
     pub fn inspect_path(
         path: &Path,
     ) -> Result<(ContainerFormatKind, Option<EncryptedArchiveSummary>), Pgx2Diagnostic> {
@@ -67,6 +77,7 @@ impl Editor {
         Self::inspect_bytes(&bytes)
     }
 
+    /// Executes `open_bytes` on `Editor`.
     pub fn open_bytes(bytes: &[u8]) -> Result<Self, Pgx2Diagnostic> {
         let doc = match PagesDocument::open_zip_bytes(bytes) {
             Ok(d) => d,
@@ -83,6 +94,7 @@ impl Editor {
         ))
     }
 
+    /// Executes `open_path` on `Editor`.
     pub fn open_path(path: &Path) -> Result<Self, Pgx2Diagnostic> {
         let doc = match PagesDocument::open_path(path) {
             Ok(d) => d,
@@ -105,6 +117,7 @@ impl Editor {
         ))
     }
 
+    /// Executes `open_bytes_with_password` on `Editor`.
     pub fn open_bytes_with_password(bytes: &[u8], password: &str) -> Result<Self, Pgx2Diagnostic> {
         let entries = read_zip_entries(bytes)?;
         let budget = SecurityBudget::strict_default();
@@ -117,11 +130,13 @@ impl Editor {
         ))
     }
 
+    /// Executes `open_path_with_password` on `Editor`.
     pub fn open_path_with_password(path: &Path, password: &str) -> Result<Self, Pgx2Diagnostic> {
         let bytes = std::fs::read(path).map_err(|e| ContainerError::IoError(e.to_string()))?;
         Self::open_bytes_with_password(&bytes, password)
     }
 
+    /// Executes `open_encrypted_projected` on `Editor`.
     pub fn open_encrypted_projected(
         bytes: &[u8],
         password: &str,
@@ -130,16 +145,24 @@ impl Editor {
     ) -> Result<(Self, PhysicalPlan, DecryptionStats), Pgx2Diagnostic> {
         let mut opt = QueryOptimizer::new();
         let budget = SecurityBudget::strict_default();
-        let (doc, plan, stats) =
-            opt.open_encrypted_selective(bytes, password, &budget, include_tables, include_media)?;
+        let (doc, plan, stats) = open_encrypted_selective(
+            &mut opt,
+            bytes,
+            password,
+            &budget,
+            include_tables,
+            include_media,
+        )?;
         let ed = Self {
             session: EditorSession::new(doc),
             optimizer: opt,
+            exec_memo: ExecutionMemoCache::new(),
             layout_cfg: LayoutConfig::default(),
         };
         Ok((ed, plan, stats))
     }
 
+    /// Executes `with_korean_system_fonts` on `Editor`.
     pub fn with_korean_system_fonts(mut self, regular_ttc: &Path, bold_ttc: &Path) -> Self {
         if let Ok(r) = OpenTypeMetrics::load_path(regular_ttc, "KR") {
             self.layout_cfg.regular_font = Some(r);
@@ -157,17 +180,20 @@ impl Editor {
         self
     }
 
+    /// Executes `with_shaping_font` on `Editor`.
     pub fn with_shaping_font(mut self, face: FontFace) -> Self {
         self.layout_cfg.shaping_face = Some(face);
         self
     }
 
+    /// Executes `with_shaping_font_pair` on `Editor`.
     pub fn with_shaping_font_pair(mut self, regular: FontFace, bold: FontFace) -> Self {
         self.layout_cfg.shaping_face = Some(regular);
         self.layout_cfg.bold_shaping_face = Some(bold);
         self
     }
 
+    /// Executes `with_system_font_registry` on `Editor`.
     pub fn with_system_font_registry(mut self) -> Self {
         let reg = FontRegistry::shared_system_defaults();
         if let Some((rid, f0)) = reg.resolve_font_style("HelveticaNeue", false, false, false) {
@@ -189,6 +215,7 @@ impl Editor {
         self
     }
 
+    /// Executes `with_font_dir` on `Editor`.
     pub fn with_font_dir(mut self, dir: &Path) -> Self {
         let budget = SecurityBudget::strict_default();
         let mut reg = self
@@ -206,6 +233,7 @@ impl Editor {
         self
     }
 
+    /// Executes `with_font_bytes` on `Editor`.
     pub fn with_font_bytes(mut self, bytes: Vec<u8>) -> Result<Self, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         let mut reg = self
@@ -224,6 +252,7 @@ impl Editor {
         Ok(self)
     }
 
+    /// Executes `without_system_fonts` on `Editor`.
     pub fn without_system_fonts(mut self) -> Self {
         self.layout_cfg.shaping_face = None;
         self.layout_cfg.bold_shaping_face = None;
@@ -231,6 +260,7 @@ impl Editor {
         self
     }
 
+    /// Executes `with_vector_glyph_outlines` on `Editor`.
     pub fn with_vector_glyph_outlines(mut self, enabled: bool) -> Self {
         self.layout_cfg.glyph_render_mode = if enabled {
             GlyphRenderMode::VectorOutlinePaths
@@ -240,6 +270,7 @@ impl Editor {
         self
     }
 
+    /// Executes `with_writing_mode` on `Editor`.
     pub fn with_writing_mode(mut self, mode: WritingMode) -> Self {
         self.layout_cfg.writing_mode = mode;
         if mode.is_vertical() {
@@ -248,11 +279,13 @@ impl Editor {
         self
     }
 
+    /// Executes `with_knuth_plass` on `Editor`.
     pub fn with_knuth_plass(mut self, enabled: bool) -> Self {
         self.layout_cfg.use_knuth_plass = enabled;
         self
     }
 
+    /// Executes `shape_text` on `Editor`.
     pub fn shape_text(&mut self, text: &str, font_size_pt: f32) -> Option<ShapedLine> {
         let q_size = Q26Pt::from_pt_f32(font_size_pt);
         if let Some(reg) = &self.layout_cfg.font_registry {
@@ -279,6 +312,7 @@ impl Editor {
         ))
     }
 
+    /// Executes `explain_typography_shaping` on `Editor`.
     pub fn explain_typography_shaping(&mut self) -> PhysicalPlan {
         let snap = self.session.snapshot();
         let para_count = snap.text.split('\n').count().max(1);
@@ -307,6 +341,7 @@ impl Editor {
         )
     }
 
+    /// Executes `batch` on `Editor`.
     pub fn batch<F>(&mut self, label: &str, f: F) -> Result<PhysicalPlan, Pgx2Diagnostic>
     where
         F: FnOnce(&mut BatchTx),
@@ -325,6 +360,7 @@ impl Editor {
         Ok(plan)
     }
 
+    /// Executes `layout` on `Editor`.
     pub fn layout(&mut self, dpi: Dpi) -> Result<(SceneGraph, PhysicalPlan), Pgx2Diagnostic> {
         let res =
             self.optimizer
@@ -332,6 +368,7 @@ impl Editor {
         Ok(res)
     }
 
+    /// Executes `explain_analyze_layout` on `Editor`.
     pub fn explain_analyze_layout(
         &mut self,
         dpi: Dpi,
@@ -344,6 +381,7 @@ impl Editor {
         Ok(res)
     }
 
+    /// Executes `explain_viewport` on `Editor`.
     pub fn explain_viewport(&mut self, dpi: Dpi, y_min_px: i32, y_max_px: i32) -> String {
         let plan = self.optimizer.optimize(
             &self.session.doc,
@@ -358,6 +396,7 @@ impl Editor {
         plan.explain(&self.optimizer.stats)
     }
 
+    /// Executes `explain_spatial_region` on `Editor`.
     pub fn explain_spatial_region(
         &mut self,
         dpi: Dpi,
@@ -382,28 +421,34 @@ impl Editor {
         )
     }
 
+    /// Converts `Editor` using `to_markdown`.
     pub fn to_markdown(&mut self) -> Result<String, Pgx2Diagnostic> {
         self.session.flush_to_document()?;
         Ok(self.session.doc.to_markdown()?)
     }
 
+    /// Executes `undo` on `Editor`.
     pub fn undo(&mut self) -> Result<Option<String>, Pgx2Diagnostic> {
         Ok(self.session.undo()?)
     }
 
+    /// Executes `redo` on `Editor`.
     pub fn redo(&mut self) -> Result<Option<String>, Pgx2Diagnostic> {
         Ok(self.session.redo()?)
     }
 
+    /// Executes `save_pages_bytes` on `Editor`.
     pub fn save_pages_bytes(&self) -> Result<Vec<u8>, Pgx2Diagnostic> {
         Ok(self.session.serialize_pages_bytes()?)
     }
 
+    /// Executes `flush_and_save_pages_bytes` on `Editor`.
     pub fn flush_and_save_pages_bytes(&mut self) -> Result<Vec<u8>, Pgx2Diagnostic> {
         self.session.flush_to_document()?;
         Ok(self.session.doc.package.to_zip_bytes()?)
     }
 
+    /// Executes `save_encrypted_pages_bytes` on `Editor`.
     pub fn save_encrypted_pages_bytes(
         &mut self,
         password: &str,
@@ -422,6 +467,7 @@ impl Editor {
         Ok(write_stored_zip(&enc_entries)?)
     }
 
+    /// Executes `save_encrypted_pages_bytes_with_options` on `Editor`.
     pub fn save_encrypted_pages_bytes_with_options(
         &mut self,
         password: &str,
@@ -443,12 +489,14 @@ impl Editor {
         Ok(write_stored_zip(&enc_entries)?)
     }
 
+    /// Executes `export_pages09_xml` on `Editor`.
     pub fn export_pages09_xml(&mut self) -> Result<String, Pgx2Diagnostic> {
         self.session.flush_to_document()?;
         let doc09 = export_iwa_to_pages09(&mut self.session.doc)?;
         Ok(write_pages09_xml(&doc09))
     }
 
+    /// Executes `export_pages09_zip_bytes` on `Editor`.
     pub fn export_pages09_zip_bytes(
         &mut self,
         compress_xml_gz: bool,
@@ -458,16 +506,19 @@ impl Editor {
         Ok(write_pages09_zip_bytes(&doc09, compress_xml_gz)?)
     }
 
+    /// Executes `inspect_image_bytes` on `Editor`.
     pub fn inspect_image_bytes(bytes: &[u8]) -> Result<ImageHeader, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         Ok(probe_image_header(bytes, &budget)?)
     }
 
+    /// Executes `inspect_image_path` on `Editor`.
     pub fn inspect_image_path(path: &Path) -> Result<ImageHeader, Pgx2Diagnostic> {
         let bytes = std::fs::read(path).map_err(|e| ContainerError::IoError(e.to_string()))?;
         Self::inspect_image_bytes(&bytes)
     }
 
+    /// Executes `inspect_document_media` on `Editor`.
     pub fn inspect_document_media(
         &mut self,
         include_previews: bool,
@@ -480,6 +531,7 @@ impl Editor {
             .probe_all_media_headers(include_previews, &budget)?)
     }
 
+    /// Executes `inspect_drawables` on `Editor`.
     pub fn inspect_drawables(&mut self) -> Result<DrawableSceneLayer, Pgx2Diagnostic> {
         self.session.flush_to_document()?;
         let scene = self.session.doc.combined_drawable_scene()?;
@@ -488,6 +540,7 @@ impl Editor {
         Ok(scene)
     }
 
+    /// Executes `insert_drawable` on `Editor`.
     pub fn insert_drawable(&mut self, mut node: DrawableNode) -> Result<ObjectId, Pgx2Diagnostic> {
         if node.id.0 == 0 {
             node.id = self.session.doc.allocate_object_id()?;
@@ -497,6 +550,7 @@ impl Editor {
         Ok(id)
     }
 
+    /// Executes `explain_media_lazy_scan` on `Editor`.
     pub fn explain_media_lazy_scan(
         &mut self,
         include_previews: bool,
@@ -513,6 +567,7 @@ impl Editor {
         )
     }
 
+    /// Executes `explain_contour_wrap_plan` on `Editor`.
     pub fn explain_contour_wrap_plan(
         &mut self,
         page_index: usize,
@@ -533,6 +588,7 @@ impl Editor {
         ))
     }
 
+    /// Executes `new_page_layout_a4` on `Editor`.
     pub fn new_page_layout_a4(canvas_page_count: usize) -> Result<Self, Pgx2Diagnostic> {
         let doc = PagesDocument::new_page_layout_a4(canvas_page_count)?;
         Ok(Self::from_session(
@@ -541,24 +597,29 @@ impl Editor {
         ))
     }
 
+    /// Executes `document_mode` on `Editor`.
     pub fn document_mode(&mut self) -> Result<DocumentMode, Pgx2Diagnostic> {
         Ok(self.session.doc.document_mode()?)
     }
 
+    /// Updates `Editor` via `set_document_mode`.
     pub fn set_document_mode(&mut self, mode: DocumentMode) -> Result<(), Pgx2Diagnostic> {
         self.session.doc.set_document_mode(mode)?;
         Ok(())
     }
 
+    /// Executes `facing_pages` on `Editor`.
     pub fn facing_pages(&mut self) -> Result<FacingPagesSpec, Pgx2Diagnostic> {
         Ok(self.session.doc.facing_pages_spec()?)
     }
 
+    /// Updates `Editor` via `set_facing_pages`.
     pub fn set_facing_pages(&mut self, spec: FacingPagesSpec) -> Result<(), Pgx2Diagnostic> {
         self.session.doc.set_facing_pages_spec(&spec)?;
         Ok(())
     }
 
+    /// Executes `configure_section_master` on `Editor`.
     pub fn configure_section_master<F: FnOnce(&mut SectionMasterSet)>(
         &mut self,
         section_index: usize,
@@ -579,6 +640,7 @@ impl Editor {
         Ok(self.session.doc.upsert_section_master(&master)?)
     }
 
+    /// Updates `Editor` via `set_three_slot_header_footer`.
     pub fn set_three_slot_header_footer(
         &mut self,
         section_index: usize,
@@ -593,6 +655,7 @@ impl Editor {
         })
     }
 
+    /// Executes `create_linked_text_thread` on `Editor`.
     pub fn create_linked_text_thread(
         &mut self,
         color_tag: ThreadColorTag,
@@ -616,6 +679,7 @@ impl Editor {
         Ok(tid)
     }
 
+    /// Executes `append_linked_frame` on `Editor`.
     pub fn append_linked_frame(
         &mut self,
         thread_id: u32,
@@ -645,6 +709,7 @@ impl Editor {
         Ok(fid)
     }
 
+    /// Executes `insert_table_of_contents` on `Editor`.
     pub fn insert_table_of_contents(
         &mut self,
         title: &str,
@@ -662,6 +727,7 @@ impl Editor {
         Ok(self.session.doc.upsert_toc_definition(&toc)?)
     }
 
+    /// Updates `Editor` via `set_footnote_policy`.
     pub fn set_footnote_policy(
         &mut self,
         policy: FootnoteLayoutPolicy,
@@ -669,6 +735,7 @@ impl Editor {
         Ok(self.session.doc.set_footnote_layout_policy(&policy)?)
     }
 
+    /// Updates `Editor` via `set_paragraph_break_policy`.
     pub fn set_paragraph_break_policy(
         &mut self,
         style_id: ObjectId,
@@ -680,11 +747,13 @@ impl Editor {
             .set_paragraph_break_policy(style_id, policy)?)
     }
 
+    /// Executes `render_facing_spreads_svg` on `Editor`.
     pub fn render_facing_spreads_svg(&mut self, dpi: Dpi) -> Result<String, Pgx2Diagnostic> {
         let (scene, _) = self.layout(dpi)?;
         Ok(scene.render_facing_spreads_svg(dpi))
     }
 
+    /// Executes `incremental_page_svgs` on `Editor`.
     pub fn incremental_page_svgs(
         &mut self,
         prev_page_svgs: &[String],
@@ -703,6 +772,7 @@ impl Editor {
         Ok(res)
     }
 
+    /// Executes `inspect_layout` on `Editor`.
     pub fn inspect_layout(&mut self, dpi: Dpi) -> Result<LayoutInspectionReport, Pgx2Diagnostic> {
         let mode = self.session.doc.document_mode()?;
         let facing = self.session.doc.facing_pages_spec()?;
@@ -739,12 +809,14 @@ impl Editor {
         })
     }
 
+    /// Executes `evaluate_tables` on `Editor`.
     pub fn evaluate_tables(&mut self) -> Result<(Vec<PagesTable>, RecalcStats), Pgx2Diagnostic> {
         self.session.flush_to_document()?;
         let budget = SecurityBudget::strict_default();
         Ok(self.session.doc.evaluate_all_tables(&budget)?)
     }
 
+    /// Executes `inspect_tables` on `Editor`.
     pub fn inspect_tables(
         &mut self,
         evaluate: bool,
@@ -792,6 +864,7 @@ impl Editor {
         })
     }
 
+    /// Executes `render_rich_table_pages_svg` on `Editor`.
     pub fn render_rich_table_pages_svg(
         &mut self,
         dpi: Dpi,
@@ -813,12 +886,14 @@ impl Editor {
         Ok(out)
     }
 
+    /// Executes `evaluate_charts` on `Editor`.
     pub fn evaluate_charts(&mut self) -> Result<(Vec<PagesChart>, RecalcStats), Pgx2Diagnostic> {
         self.session.flush_to_document()?;
         let budget = SecurityBudget::strict_default();
         Ok(self.session.doc.evaluate_all_charts(&budget)?)
     }
 
+    /// Executes `inspect_charts` on `Editor`.
     pub fn inspect_charts(
         &mut self,
         evaluate: bool,
@@ -832,7 +907,9 @@ impl Editor {
         };
         let mut items = Vec::with_capacity(charts.len());
         for ch in &charts {
-            let (plan, _) = self.optimizer.execute_memoized_chart_layout(
+            let (plan, _) = execute_memoized_chart_layout(
+                &mut self.optimizer,
+                &mut self.exec_memo,
                 &self.session.doc,
                 &self.session.dirty_paragraphs,
                 &ch.spec,
@@ -860,6 +937,7 @@ impl Editor {
         })
     }
 
+    /// Executes `render_charts_svg` on `Editor`.
     pub fn render_charts_svg(
         &mut self,
         dpi: Dpi,
@@ -874,7 +952,9 @@ impl Editor {
         };
         let mut out = Vec::with_capacity(charts.len());
         for ch in &charts {
-            let (plan, _) = self.optimizer.execute_memoized_chart_layout(
+            let (plan, _) = execute_memoized_chart_layout(
+                &mut self.optimizer,
+                &mut self.exec_memo,
                 &self.session.doc,
                 &self.session.dirty_paragraphs,
                 &ch.spec,
@@ -886,6 +966,7 @@ impl Editor {
         Ok(out)
     }
 
+    /// Executes `inspect_equations` on `Editor`.
     pub fn inspect_equations(&mut self) -> Result<EquationInspectionReport, Pgx2Diagnostic> {
         self.session.flush_to_document()?;
         let eqs = self.session.doc.equations()?;
@@ -909,6 +990,7 @@ impl Editor {
         })
     }
 
+    /// Executes `render_equation_latex_svg` on `Editor`.
     pub fn render_equation_latex_svg(
         latex: &str,
         font_size_pt: f32,
@@ -926,6 +1008,7 @@ impl Editor {
         Ok((bundle, svg))
     }
 
+    /// Executes `render_page_rgba` on `Editor`.
     pub fn render_page_rgba(
         &mut self,
         page_index: usize,
@@ -947,6 +1030,7 @@ impl Editor {
         Ok(render_page_scene_rgba(page, &cfg, &budget)?)
     }
 
+    /// Executes `render_page_incremental_rgba` on `Editor`.
     pub fn render_page_incremental_rgba(
         &mut self,
         page_index: usize,
@@ -965,7 +1049,9 @@ impl Editor {
             ..RasterConfig::default()
         };
         let budget = SecurityBudget::strict_default();
-        Ok(self.optimizer.execute_incremental_page_raster(
+        Ok(execute_incremental_page_raster(
+            &mut self.optimizer,
+            &mut self.exec_memo,
             &self.session.doc,
             &self.session.dirty_paragraphs,
             page,
@@ -974,6 +1060,7 @@ impl Editor {
         )?)
     }
 
+    /// Executes `render_page_png_bytes` on `Editor`.
     pub fn render_page_png_bytes(
         &mut self,
         page_index: usize,
@@ -990,6 +1077,7 @@ impl Editor {
         Ok((png, stats))
     }
 
+    /// Executes `render_all_pages_png_parallel` on `Editor`.
     pub fn render_all_pages_png_parallel(
         &mut self,
         dpi: Dpi,
@@ -1003,6 +1091,7 @@ impl Editor {
         Ok(render_scene_pages_png_parallel(&scene, &cfg, &budget)?)
     }
 
+    /// Executes `render_pages_png` on `Editor`.
     pub fn render_pages_png(
         &mut self,
         opts: &RenderOptions,
@@ -1029,6 +1118,7 @@ impl Editor {
         Ok(rendered.into_iter().map(|(png, _)| png).collect())
     }
 
+    /// Executes `export_pdf_bytes` on `Editor`.
     pub fn export_pdf_bytes(
         &mut self,
         title_override: Option<&str>,
@@ -1042,7 +1132,8 @@ impl Editor {
             }
         }
         let budget = SecurityBudget::strict_default();
-        Ok(self.optimizer.execute_pdf_export_with_dedup(
+        Ok(execute_pdf_export_with_dedup(
+            &mut self.optimizer,
             &self.session.doc,
             &self.session.dirty_paragraphs,
             &scene,
@@ -1052,6 +1143,7 @@ impl Editor {
         )?)
     }
 
+    /// Executes `inspect_pdf_bytes` on `Editor`.
     pub fn inspect_pdf_bytes(pdf_bytes: &[u8]) -> Result<Pdf17InspectionReport, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         Ok(Pdf17Inspector::inspect(pdf_bytes, &budget)?)

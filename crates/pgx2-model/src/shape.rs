@@ -10,6 +10,7 @@ use pgx2_wire::{
 };
 use std::collections::BTreeMap;
 
+/// Enumerates `ShapeAnchor` variants for `shape`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShapeAnchor {
     PageFloating {
@@ -21,6 +22,7 @@ pub enum ShapeAnchor {
     },
 }
 
+/// Enumerates `TextWrapMode` variants for `shape`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TextWrapMode {
     NoneOverlay,
@@ -31,6 +33,7 @@ pub enum TextWrapMode {
 }
 
 impl TextWrapMode {
+    /// Executes `encode_exterior_wrap` on `TextWrapMode`.
     pub fn encode_exterior_wrap(&self) -> Vec<u8> {
         let mut msg = RawMessage::default();
         match self {
@@ -70,6 +73,7 @@ impl TextWrapMode {
         msg.encode()
     }
 
+    /// Executes `decode_exterior_wrap` on `TextWrapMode`.
     pub fn decode_exterior_wrap(bytes: &[u8]) -> Result<Self, WireError> {
         let msg = RawMessage::decode(bytes)?;
         let kind = msg.get_varint(1).unwrap_or(1);
@@ -97,6 +101,7 @@ impl TextWrapMode {
     }
 }
 
+/// Enumerates `VerticalTextAlign` variants for `shape`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerticalTextAlign {
     Top = 0,
@@ -105,6 +110,7 @@ pub enum VerticalTextAlign {
 }
 
 impl VerticalTextAlign {
+    /// Constructs `VerticalTextAlign` via `from_u64`.
     pub fn from_u64(v: u64) -> Self {
         match v {
             1 => VerticalTextAlign::Middle,
@@ -114,6 +120,7 @@ impl VerticalTextAlign {
     }
 }
 
+/// Represents `FloatingShape` (floating shape) in `shape`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FloatingShape {
     pub shape_id: ObjectId,
@@ -176,6 +183,7 @@ impl Default for DecodedShapeStyle {
     }
 }
 
+/// Computes or performs `build_shape_style_object` in `shape`.
 pub fn build_shape_style_object(
     style_id: ObjectId,
     stylesheet_id: ObjectId,
@@ -322,6 +330,7 @@ fn decode_shape_style(obj: &ArchiveObject) -> Result<Option<DecodedShapeStyle>, 
     Ok(Some(out))
 }
 
+/// Computes or performs `encode_floating_shape_objects` in `shape`.
 pub fn encode_floating_shape_objects(
     shape: &FloatingShape,
     stylesheet_id: ObjectId,
@@ -415,6 +424,7 @@ pub fn encode_floating_shape_objects(
     (doc_objs, style_obj_opt)
 }
 
+/// Computes or performs `build_floating_drawables_archive` in `shape`.
 pub fn build_floating_drawables_archive(
     archive_id: ObjectId,
     by_page: &BTreeMap<u32, Vec<ObjectId>>,
@@ -619,6 +629,7 @@ fn decode_single_shape_info(
     }))
 }
 
+/// Computes or performs `decode_all_floating_shapes` in `shape`.
 pub fn decode_all_floating_shapes(
     floating_drawables_id: Option<ObjectId>,
     attachment_runs: &[StyleRun],

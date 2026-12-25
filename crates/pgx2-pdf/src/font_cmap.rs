@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+/// Enumerates `Base14FontSlot` variants for `font_cmap`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Base14FontSlot {
     HelveticaRegular,
@@ -19,6 +20,7 @@ pub enum Base14FontSlot {
 }
 
 impl Base14FontSlot {
+    /// Executes `resource_name` on `Base14FontSlot`.
     #[inline]
     pub const fn resource_name(self) -> &'static str {
         match self {
@@ -29,6 +31,7 @@ impl Base14FontSlot {
         }
     }
 
+    /// Executes `postscript_name` on `Base14FontSlot`.
     #[inline]
     pub const fn postscript_name(self) -> &'static str {
         match self {
@@ -39,6 +42,7 @@ impl Base14FontSlot {
         }
     }
 
+    /// Executes `select` on `Base14FontSlot`.
     #[inline]
     pub const fn select(bold: bool, italic: bool) -> Self {
         match (bold, italic) {
@@ -50,6 +54,7 @@ impl Base14FontSlot {
     }
 }
 
+/// Enumerates `PdfEncodedSpan` variants for `font_cmap`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PdfEncodedSpan {
     Ascii {
@@ -64,6 +69,7 @@ pub enum PdfEncodedSpan {
     },
 }
 
+/// Represents `PdfFontTable` (pdf font table) in `font_cmap`.
 #[derive(Debug, Clone, Default)]
 pub struct PdfFontTable {
     char_to_cid: BTreeMap<char, u16>,
@@ -73,10 +79,12 @@ pub struct PdfFontTable {
 }
 
 impl PdfFontTable {
+    /// Creates a new `PdfFontTable` instance.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Executes `with_font_bytes` on `PdfFontTable`.
     pub fn with_font_bytes(font_bytes: &[u8], budget: &SecurityBudget) -> Self {
         let arc = Arc::new(font_bytes.to_vec());
         let face = FontFace::from_arc_matching(Arc::clone(&arc), "Regular", budget)
@@ -91,6 +99,7 @@ impl PdfFontTable {
         }
     }
 
+    /// Executes `with_system_or_injected_font` on `PdfFontTable`.
     pub fn with_system_or_injected_font(
         injected_ttf: Option<&[u8]>,
         budget: &SecurityBudget,
@@ -111,6 +120,7 @@ impl PdfFontTable {
         }
     }
 
+    /// Executes `unique_unicode_cid_count` on `PdfFontTable`.
     #[inline]
     pub fn unique_unicode_cid_count(&self) -> usize {
         self.cid_to_char.len()
@@ -129,6 +139,7 @@ impl PdfFontTable {
         unicode_char_width_1000(ch)
     }
 
+    /// Executes `intern_unicode_char` on `PdfFontTable`.
     pub fn intern_unicode_char(&mut self, ch: char) -> u16 {
         if let Some(&cid) = self.char_to_cid.get(&ch) {
             return cid;
@@ -141,6 +152,7 @@ impl PdfFontTable {
         next_cid
     }
 
+    /// Executes `segment_and_encode_text` on `PdfFontTable`.
     pub fn segment_and_encode_text(
         &mut self,
         text: &str,
@@ -212,6 +224,7 @@ impl PdfFontTable {
         out
     }
 
+    /// Executes `build_tounicode_cmap_bytes` on `PdfFontTable`.
     pub fn build_tounicode_cmap_bytes(&self) -> Vec<u8> {
         let mut s = String::with_capacity(512 + self.cid_to_char.len() * 24);
         s.push_str("/CIDInit /ProcSet findresource begin\n");
@@ -242,6 +255,7 @@ impl PdfFontTable {
         s.into_bytes()
     }
 
+    /// Executes `build_cid_to_gid_map_bytes` on `PdfFontTable`.
     pub fn build_cid_to_gid_map_bytes(&self) -> Vec<u8> {
         let max_cid = self
             .cid_to_char
@@ -260,6 +274,7 @@ impl PdfFontTable {
         map_bytes
     }
 
+    /// Executes `build_subset_truetype_sfnt` on `PdfFontTable`.
     pub fn build_subset_truetype_sfnt(
         &self,
         injected_ttf: Option<&[u8]>,
@@ -425,6 +440,7 @@ impl PdfFontTable {
         (sfnt, resolved_widths)
     }
 
+    /// Executes `register_pdf_font_resources` on `PdfFontTable`.
     pub fn register_pdf_font_resources(
         &self,
         doc: &mut PdfDocumentBuilder,
@@ -799,6 +815,7 @@ fn build_minimal_name_table(ps_family: &str) -> Vec<u8> {
     tbl
 }
 
+/// Computes or performs `ascii_char_width_1000` in `font_cmap`.
 #[inline]
 pub fn ascii_char_width_1000(ch: char, bold: bool) -> u32 {
     let base = match ch {
@@ -820,6 +837,7 @@ pub fn ascii_char_width_1000(ch: char, bold: bool) -> u32 {
     }
 }
 
+/// Computes or performs `unicode_char_width_1000` in `font_cmap`.
 #[inline]
 pub fn unicode_char_width_1000(ch: char) -> u16 {
     let u = ch as u32;

@@ -3,9 +3,11 @@
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use std::collections::HashMap;
 
+/// Represents `NodeId` (node id) in `xml_arena`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId(pub u32);
 
+/// Enumerates `XmlNodeKind` variants for `xml_arena`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum XmlNodeKind {
     Element {
@@ -17,6 +19,7 @@ pub enum XmlNodeKind {
     Text(String),
 }
 
+/// Represents `XmlNode` (xml node) in `xml_arena`.
 #[derive(Debug, Clone)]
 pub struct XmlNode {
     pub kind: XmlNodeKind,
@@ -26,6 +29,7 @@ pub struct XmlNode {
     pub next_sibling: Option<NodeId>,
 }
 
+/// Represents `XmlAttr` (xml attr) in `xml_arena`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XmlAttr {
     pub prefix: String,
@@ -33,6 +37,7 @@ pub struct XmlAttr {
     pub value: String,
 }
 
+/// Enumerates `XmlParseError` variants for `xml_arena`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum XmlParseError {
@@ -63,6 +68,7 @@ impl std::fmt::Display for XmlParseError {
 
 impl std::error::Error for XmlParseError {}
 
+/// Represents `XmlArena` (xml arena) in `xml_arena`.
 pub struct XmlArena {
     pub nodes: Vec<XmlNode>,
     pub attrs: Vec<XmlAttr>,
@@ -71,6 +77,7 @@ pub struct XmlArena {
 }
 
 impl XmlArena {
+    /// Executes `parse` on `XmlArena`.
     pub fn parse(src: &str, budget: &SecurityBudget) -> Result<Self, XmlParseError> {
         let bytes = src.as_bytes();
         let mut pos = 0usize;
@@ -251,11 +258,13 @@ impl XmlArena {
         })
     }
 
+    /// Executes `node` on `XmlArena`.
     #[inline]
     pub fn node(&self, id: NodeId) -> &XmlNode {
         &self.nodes[id.0 as usize]
     }
 
+    /// Executes `element_names` on `XmlArena`.
     #[inline]
     pub fn element_names(&self, id: NodeId) -> Option<(&str, &str)> {
         match &self.node(id).kind {
@@ -264,6 +273,7 @@ impl XmlArena {
         }
     }
 
+    /// Returns whether `XmlArena` satisfies `is_element`.
     #[inline]
     pub fn is_element(&self, id: NodeId, local_expected: &str) -> bool {
         match &self.node(id).kind {
@@ -272,6 +282,7 @@ impl XmlArena {
         }
     }
 
+    /// Executes `attrs_of` on `XmlArena`.
     pub fn attrs_of(&self, id: NodeId) -> &[XmlAttr] {
         match &self.node(id).kind {
             XmlNodeKind::Element {
@@ -283,6 +294,7 @@ impl XmlArena {
         }
     }
 
+    /// Executes `attr` on `XmlArena`.
     pub fn attr(&self, id: NodeId, local_name: &str) -> Option<&str> {
         self.attrs_of(id)
             .iter()
@@ -290,6 +302,7 @@ impl XmlArena {
             .map(|a| a.value.as_str())
     }
 
+    /// Executes `attr_ns` on `XmlArena`.
     pub fn attr_ns(&self, id: NodeId, prefix: &str, local_name: &str) -> Option<&str> {
         self.attrs_of(id)
             .iter()
@@ -297,16 +310,19 @@ impl XmlArena {
             .map(|a| a.value.as_str())
     }
 
+    /// Executes `attr_f32` on `XmlArena`.
     pub fn attr_f32(&self, id: NodeId, local_name: &str) -> Option<f32> {
         self.attr(id, local_name)
             .and_then(|s| s.trim().parse::<f32>().ok())
     }
 
+    /// Executes `attr_u32` on `XmlArena`.
     pub fn attr_u32(&self, id: NodeId, local_name: &str) -> Option<u32> {
         self.attr(id, local_name)
             .and_then(|s| s.trim().parse::<u32>().ok())
     }
 
+    /// Executes `attr_bool` on `XmlArena`.
     pub fn attr_bool(&self, id: NodeId, local_name: &str) -> Option<bool> {
         self.attr(id, local_name).and_then(|s| match s.trim() {
             "true" | "YES" | "yes" | "1" => Some(true),
@@ -315,6 +331,7 @@ impl XmlArena {
         })
     }
 
+    /// Executes `children` on `XmlArena`.
     pub fn children(&self, id: NodeId) -> ChildIter<'_> {
         ChildIter {
             arena: self,
@@ -322,11 +339,13 @@ impl XmlArena {
         }
     }
 
+    /// Executes `first_child_element` on `XmlArena`.
     pub fn first_child_element(&self, id: NodeId, local_name: &str) -> Option<NodeId> {
         self.children(id)
             .find(|&cid| self.is_element(cid, local_name))
     }
 
+    /// Executes `resolve_ref_node` on `XmlArena`.
     pub fn resolve_ref_node(
         &self,
         mut id: NodeId,
@@ -351,6 +370,7 @@ impl XmlArena {
         Ok(id)
     }
 
+    /// Executes `collect_text_deep` on `XmlArena`.
     pub fn collect_text_deep(&self, id: NodeId) -> String {
         let mut out = String::new();
         self.append_text_rec(id, &mut out);
@@ -374,6 +394,7 @@ impl XmlArena {
     }
 }
 
+/// Represents `ChildIter` (child iter) in `xml_arena`.
 pub struct ChildIter<'a> {
     arena: &'a XmlArena,
     cur: Option<NodeId>,
@@ -513,6 +534,7 @@ fn parse_attributes(
     Ok(())
 }
 
+/// Computes or performs `unescape_xml_entities` in `xml_arena`.
 pub fn unescape_xml_entities(input: &str) -> String {
     if !input.contains('&') {
         return input.to_string();
@@ -556,6 +578,7 @@ pub fn unescape_xml_entities(input: &str) -> String {
     out
 }
 
+/// Computes or performs `escape_xml_text` in `xml_arena`.
 pub fn escape_xml_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -570,6 +593,7 @@ pub fn escape_xml_text(s: &str) -> String {
     out
 }
 
+/// Computes or performs `escape_xml_attr` in `xml_arena`.
 pub fn escape_xml_attr(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {

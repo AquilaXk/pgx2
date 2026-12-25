@@ -7,6 +7,7 @@ use crate::unicode_props::{ArabicPositionalForm, Script, VerticalOrientation};
 use pgx2_contracts::{PointQ26, Q26Pt};
 use pgx2_font::{FontFace, SfntTag};
 
+/// Enumerates `WritingMode` variants for `vertical`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WritingMode {
     HorizontalTb,
@@ -15,12 +16,14 @@ pub enum WritingMode {
 }
 
 impl WritingMode {
+    /// Returns whether `WritingMode` satisfies `is_vertical`.
     #[inline]
     pub const fn is_vertical(self) -> bool {
         matches!(self, Self::VerticalRl | Self::VerticalLr)
     }
 }
 
+/// Enumerates `VerticalGlyphPlacement` variants for `vertical`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerticalGlyphPlacement {
     Upright,
@@ -28,6 +31,7 @@ pub enum VerticalGlyphPlacement {
     TateChuYoko { digits: u8 },
 }
 
+/// Represents `VerticalPositionedGlyph` (vertical positioned glyph) in `vertical`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerticalPositionedGlyph {
     pub glyph_id: u16,
@@ -41,6 +45,7 @@ pub struct VerticalPositionedGlyph {
     pub placement: VerticalGlyphPlacement,
 }
 
+/// Represents `VerticalColumn` (vertical column) in `vertical`.
 #[derive(Debug, Clone)]
 pub struct VerticalColumn {
     pub column_index: usize,
@@ -50,6 +55,7 @@ pub struct VerticalColumn {
     pub glyphs: Vec<VerticalPositionedGlyph>,
 }
 
+/// Represents `VerticalLayoutResult` (vertical layout result) in `vertical`.
 #[derive(Debug, Clone)]
 pub struct VerticalLayoutResult {
     pub mode: WritingMode,
@@ -59,6 +65,7 @@ pub struct VerticalLayoutResult {
     pub vert_substitutions_applied: usize,
 }
 
+/// Represents `VerticalLayoutParams` (vertical layout params) in `vertical`.
 pub struct VerticalLayoutParams {
     pub mode: WritingMode,
     pub font_size: Q26Pt,
@@ -70,6 +77,7 @@ pub struct VerticalLayoutParams {
     pub enable_tate_chu_yoko_2digit: bool,
 }
 
+/// Computes or performs `layout_vertical_paragraph` in `vertical`.
 pub fn layout_vertical_paragraph(
     text: &str,
     base_utf16: u32,
@@ -337,6 +345,7 @@ pub fn layout_vertical_paragraph(
     }
 }
 
+/// Computes or performs `render_vertical_layout_svg` in `vertical`.
 pub fn render_vertical_layout_svg(
     layout: &VerticalLayoutResult,
     face: &FontFace,

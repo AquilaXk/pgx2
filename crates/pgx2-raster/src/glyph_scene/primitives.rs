@@ -22,6 +22,7 @@ use super::text_render::{
 };
 use super::tiles::{parse_css_color, RasterConfig, SpatialPageTileBuckets};
 
+/// Computes or performs `render_page_into_canvas` in `primitives`.
 pub fn render_page_into_canvas(
     canvas: &mut RasterCanvas,
     page: &PageScene,

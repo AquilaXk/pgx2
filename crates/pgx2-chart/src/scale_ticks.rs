@@ -2,6 +2,7 @@
 
 use crate::model::{AxisConfig, ChartAxisRole, ChartKind, ChartSeries};
 
+/// Represents `ResolvedAxisScale` (resolved axis scale) in `scale_ticks`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedAxisScale {
     pub min_val: f64,
@@ -13,6 +14,7 @@ pub struct ResolvedAxisScale {
 }
 
 impl ResolvedAxisScale {
+    /// Executes `normalize` on `ResolvedAxisScale`.
     pub fn normalize(&self, v: f64) -> f64 {
         if !v.is_finite() {
             return 0.0;
@@ -29,6 +31,7 @@ impl ResolvedAxisScale {
         }
     }
 
+    /// Executes `baseline_norm` on `ResolvedAxisScale`.
     pub fn baseline_norm(&self) -> f64 {
         if self.log10_mode {
             0.0
@@ -71,6 +74,7 @@ fn nice_num(range: f64, round: bool) -> f64 {
     nice_fraction * base
 }
 
+/// Computes or performs `solve_nice_linear_axis` in `scale_ticks`.
 pub fn solve_nice_linear_axis(
     raw_min: f64,
     raw_max: f64,
@@ -148,6 +152,7 @@ pub fn solve_nice_linear_axis(
     }
 }
 
+/// Computes or performs `solve_log10_axis` in `scale_ticks`.
 pub fn solve_log10_axis(raw_min: f64, raw_max: f64, cfg: &AxisConfig) -> ResolvedAxisScale {
     let mut lo = if raw_min > 0.0 && raw_min.is_finite() {
         raw_min
@@ -196,6 +201,7 @@ pub fn solve_log10_axis(raw_min: f64, raw_max: f64, cfg: &AxisConfig) -> Resolve
     }
 }
 
+/// Computes or performs `solve_synchronized_dual_y_axes` in `scale_ticks`.
 pub fn solve_synchronized_dual_y_axes(
     primary_min: f64,
     primary_max: f64,
@@ -247,6 +253,7 @@ fn solve_fixed_interval_axis(
     }
 }
 
+/// Computes or performs `compute_axis_value_bounds` in `scale_ticks`.
 pub fn compute_axis_value_bounds(
     kind: ChartKind,
     series: &[ChartSeries],
@@ -304,6 +311,7 @@ pub fn compute_axis_value_bounds(
     }
 }
 
+/// Represents `ExtremaKeepBitset` (extrema keep bitset) in `scale_ticks`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtremaKeepBitset {
     len: usize,
@@ -311,6 +319,7 @@ pub struct ExtremaKeepBitset {
 }
 
 impl ExtremaKeepBitset {
+    /// Constructs `ExtremaKeepBitset` via `from_y_series`.
     pub fn from_y_series(points: &[(f64, f64)]) -> Self {
         let n = points.len();
         let mut words = vec![0u64; n.div_ceil(64)];
@@ -361,6 +370,7 @@ impl ExtremaKeepBitset {
         Self { len: n, words }
     }
 
+    /// Returns whether `ExtremaKeepBitset` satisfies `is_kept`.
     #[inline]
     pub fn is_kept(&self, idx: usize) -> bool {
         if idx >= self.len {
@@ -369,6 +379,7 @@ impl ExtremaKeepBitset {
         (self.words[idx >> 6] & (1u64 << (idx & 63))) != 0
     }
 
+    /// Executes `count_ones` on `ExtremaKeepBitset`.
     pub fn count_ones(&self) -> usize {
         self.words.iter().map(|w| w.count_ones() as usize).sum()
     }
@@ -379,6 +390,7 @@ fn set_bit(words: &mut [u64], idx: usize) {
     words[idx >> 6] |= 1u64 << (idx & 63);
 }
 
+/// Computes or performs `decimate_lttb_with_extrema_bitset` in `scale_ticks`.
 pub fn decimate_lttb_with_extrema_bitset(
     points: &[(f64, f64)],
     threshold: usize,

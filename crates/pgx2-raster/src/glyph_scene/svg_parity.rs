@@ -12,6 +12,7 @@ use pgx2_layout::PageScene;
 use super::text_render::{estimate_text_width_px, render_plain_text_run};
 use super::tiles::parse_css_color;
 
+/// Computes or performs `rasterize_svg_group_fragment` in `svg_parity`.
 #[allow(clippy::too_many_arguments)]
 pub fn rasterize_svg_group_fragment(
     canvas: &mut RasterCanvas,
@@ -323,6 +324,7 @@ fn strip_xml_tags_and_unescape(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
+/// Computes or performs `count_non_background_pixels` in `svg_parity`.
 pub fn count_non_background_pixels(img: &RasterImage, bg: ColorRgba8, tolerance: u8) -> usize {
     let tol = tolerance as i32;
     img.rgba
@@ -338,6 +340,7 @@ pub fn count_non_background_pixels(img: &RasterImage, bg: ColorRgba8, tolerance:
         .count()
 }
 
+/// Computes or performs `compute_ssim_luma_rgba` in `svg_parity`.
 pub fn compute_ssim_luma_rgba(a: &RasterImage, b: &RasterImage) -> f64 {
     if a.width != b.width || a.height != b.height || a.rgba.is_empty() {
         return 0.0;
@@ -394,6 +397,7 @@ pub fn compute_ssim_luma_rgba(a: &RasterImage, b: &RasterImage) -> f64 {
     }
 }
 
+/// Represents `VisualParityMetrics` (visual parity metrics) in `svg_parity`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VisualParityMetrics {
     pub width: u32,
@@ -412,6 +416,7 @@ pub struct VisualParityMetrics {
     pub fg_window_ssim_8x8: f64,
 }
 
+/// Computes or performs `resize_rgba_bilinear` in `svg_parity`.
 pub fn resize_rgba_bilinear(src: &RasterImage, dst_w: u32, dst_h: u32) -> RasterImage {
     if src.width == dst_w && src.height == dst_h {
         return src.clone();
@@ -448,6 +453,7 @@ pub fn resize_rgba_bilinear(src: &RasterImage, dst_w: u32, dst_h: u32) -> Raster
     RasterImage::new_rgba(dw, dh, out).unwrap_or_else(|_| src.clone())
 }
 
+/// Computes or performs `compute_visual_parity_metrics` in `svg_parity`.
 pub fn compute_visual_parity_metrics(
     generated: &RasterImage,
     reference: &RasterImage,

@@ -4,6 +4,7 @@
 
 use crate::*;
 
+/// Represents `Span` (span) in `builder`.
 #[derive(Debug, Clone)]
 pub struct Span {
     pub text: String,
@@ -14,6 +15,7 @@ pub struct Span {
 }
 
 impl Span {
+    /// Executes `plain` on `Span`.
     pub fn plain(text: &str) -> Self {
         Self {
             text: text.to_string(),
@@ -24,6 +26,7 @@ impl Span {
         }
     }
 
+    /// Executes `bold` on `Span`.
     pub fn bold(text: &str) -> Self {
         Self {
             bold: true,
@@ -31,6 +34,7 @@ impl Span {
         }
     }
 
+    /// Executes `link` on `Span`.
     pub fn link(text: &str, url: &str) -> Self {
         Self {
             underline: true,
@@ -40,6 +44,7 @@ impl Span {
     }
 }
 
+/// Represents `TableBuilder` (table builder) in `builder`.
 pub struct TableBuilder {
     pub(crate) name: String,
     pub(crate) cols: u32,
@@ -53,6 +58,7 @@ pub struct TableBuilder {
 }
 
 impl TableBuilder {
+    /// Creates a new `TableBuilder` instance.
     pub fn new(cols: u32) -> Self {
         Self {
             name: "표 1".to_string(),
@@ -67,26 +73,31 @@ impl TableBuilder {
         }
     }
 
+    /// Executes `repeat_header` on `TableBuilder`.
     pub fn repeat_header(&mut self, repeat: bool) -> &mut Self {
         self.repeat_header = repeat;
         self
     }
 
+    /// Executes `header_cols` on `TableBuilder`.
     pub fn header_cols(&mut self, cols: u32) -> &mut Self {
         self.ext.header_cols = cols;
         self
     }
 
+    /// Executes `footer_rows` on `TableBuilder`.
     pub fn footer_rows(&mut self, rows: u32) -> &mut Self {
         self.ext.footer_rows = rows;
         self
     }
 
+    /// Executes `freeze_header_cols` on `TableBuilder`.
     pub fn freeze_header_cols(&mut self, freeze: bool) -> &mut Self {
         self.ext.freeze_header_cols = freeze;
         self
     }
 
+    /// Executes `formula` on `TableBuilder`.
     pub fn formula(&mut self, row: u32, col: u32, formula: &str) -> &mut Self {
         let norm = if formula.trim_start().starts_with('=') {
             formula.trim().to_string()
@@ -97,11 +108,13 @@ impl TableBuilder {
         self
     }
 
+    /// Executes `format` on `TableBuilder`.
     pub fn format(&mut self, row: u32, col: u32, fmt: CellDataFormat) -> &mut Self {
         self.ext.formats.insert((row, col), fmt);
         self
     }
 
+    /// Executes `conditional` on `TableBuilder`.
     pub fn conditional(
         &mut self,
         row: u32,
@@ -112,32 +125,38 @@ impl TableBuilder {
         self
     }
 
+    /// Executes `borders` on `TableBuilder`.
     pub fn borders(&mut self, row: u32, col: u32, borders: CellBorderBox) -> &mut Self {
         self.ext.borders.insert((row, col), borders);
         self
     }
 
+    /// Executes `merge` on `TableBuilder`.
     pub fn merge(&mut self, row: u32, col: u32, row_span: u16, col_span: u16) -> &mut Self {
         self.merges
             .push((row, col, row_span.max(1), col_span.max(1)));
         self
     }
 
+    /// Executes `name` on `TableBuilder`.
     pub fn name(&mut self, name: &str) -> &mut Self {
         self.name = name.to_string();
         self
     }
 
+    /// Executes `column_widths_pt` on `TableBuilder`.
     pub fn column_widths_pt(&mut self, widths: &[f32]) -> &mut Self {
         self.col_widths_pt = widths.to_vec();
         self
     }
 
+    /// Executes `row_height_pt` on `TableBuilder`.
     pub fn row_height_pt(&mut self, h: f32) -> &mut Self {
         self.row_height_pt = h;
         self
     }
 
+    /// Executes `header_row` on `TableBuilder`.
     pub fn header_row(&mut self, headers: &[(&str, CellAlign)]) -> &mut Self {
         let cells: Vec<TableCell> = headers
             .iter()
@@ -148,11 +167,13 @@ impl TableBuilder {
         self
     }
 
+    /// Executes `row_cells` on `TableBuilder`.
     pub fn row_cells(&mut self, cells: Vec<TableCell>) -> &mut Self {
         self.rows.push(cells);
         self
     }
 
+    /// Executes `row_strings` on `TableBuilder`.
     pub fn row_strings(&mut self, vals: &[&str]) -> &mut Self {
         let cells = vals.iter().map(|s| TableCell::text(s)).collect();
         self.rows.push(cells);
@@ -170,6 +191,7 @@ pub(crate) enum BoxAnchorKind {
     TextAnchoredHere,
 }
 
+/// Represents `FloatingBoxBuilder` (floating box builder) in `builder`.
 pub struct FloatingBoxBuilder {
     pub(crate) anchor_kind: BoxAnchorKind,
     pub(crate) x_pt: f32,
@@ -196,6 +218,7 @@ impl Default for FloatingBoxBuilder {
 }
 
 impl FloatingBoxBuilder {
+    /// Creates a new `FloatingBoxBuilder` instance.
     pub fn new() -> Self {
         Self {
             anchor_kind: BoxAnchorKind::Page(0),
@@ -227,16 +250,19 @@ impl FloatingBoxBuilder {
         }
     }
 
+    /// Executes `page` on `FloatingBoxBuilder`.
     pub fn page(&mut self, page_index: u32) -> &mut Self {
         self.anchor_kind = BoxAnchorKind::Page(page_index);
         self
     }
 
+    /// Executes `text_anchored_here` on `FloatingBoxBuilder`.
     pub fn text_anchored_here(&mut self) -> &mut Self {
         self.anchor_kind = BoxAnchorKind::TextAnchoredHere;
         self
     }
 
+    /// Executes `rect_pt` on `FloatingBoxBuilder`.
     pub fn rect_pt(&mut self, x: f32, y: f32, width: f32, height: f32) -> &mut Self {
         self.x_pt = x;
         self.y_pt = y;
@@ -245,53 +271,63 @@ impl FloatingBoxBuilder {
         self
     }
 
+    /// Executes `corner_radius_pt` on `FloatingBoxBuilder`.
     pub fn corner_radius_pt(&mut self, r: f32) -> &mut Self {
         self.corner_radius_pt = r.max(0.0);
         self
     }
 
+    /// Executes `padding_pt` on `FloatingBoxBuilder`.
     pub fn padding_pt(&mut self, left: f32, top: f32, right: f32, bottom: f32) -> &mut Self {
         self.padding_pt = [left, top, right, bottom];
         self
     }
 
+    /// Executes `fill_rgba` on `FloatingBoxBuilder`.
     pub fn fill_rgba(&mut self, r: u8, g: u8, b: u8, a: u8) -> &mut Self {
         self.fill_color = Some(RgbaColor { r, g, b, a });
         self
     }
 
+    /// Executes `no_fill` on `FloatingBoxBuilder`.
     pub fn no_fill(&mut self) -> &mut Self {
         self.fill_color = None;
         self
     }
 
+    /// Executes `stroke_rgba` on `FloatingBoxBuilder`.
     pub fn stroke_rgba(&mut self, r: u8, g: u8, b: u8, a: u8, width_pt: f32) -> &mut Self {
         self.stroke_color = Some(RgbaColor { r, g, b, a });
         self.stroke_width_pt = width_pt.max(0.5);
         self
     }
 
+    /// Executes `no_stroke` on `FloatingBoxBuilder`.
     pub fn no_stroke(&mut self) -> &mut Self {
         self.stroke_color = None;
         self.stroke_width_pt = 0.0;
         self
     }
 
+    /// Executes `shadow` on `FloatingBoxBuilder`.
     pub fn shadow(&mut self, enabled: bool) -> &mut Self {
         self.has_shadow = enabled;
         self
     }
 
+    /// Executes `wrap_around` on `FloatingBoxBuilder`.
     pub fn wrap_around(&mut self, margin_pt: f32) -> &mut Self {
         self.wrap_mode = TextWrapMode::AroundBoundingBox { margin_pt };
         self
     }
 
+    /// Executes `wrap_contour` on `FloatingBoxBuilder`.
     pub fn wrap_contour(&mut self, margin_pt: f32) -> &mut Self {
         self.wrap_mode = TextWrapMode::AroundContour { margin_pt };
         self
     }
 
+    /// Executes `wrap_alpha` on `FloatingBoxBuilder`.
     pub fn wrap_alpha(&mut self, margin_pt: f32, alpha_threshold: u8) -> &mut Self {
         self.wrap_mode = TextWrapMode::AroundAlphaChannel {
             margin_pt,
@@ -300,37 +336,44 @@ impl FloatingBoxBuilder {
         self
     }
 
+    /// Executes `wrap_above_below` on `FloatingBoxBuilder`.
     pub fn wrap_above_below(&mut self, margin_pt: f32) -> &mut Self {
         self.wrap_mode = TextWrapMode::AboveAndBelow { margin_pt };
         self
     }
 
+    /// Executes `wrap_none_overlay` on `FloatingBoxBuilder`.
     pub fn wrap_none_overlay(&mut self) -> &mut Self {
         self.wrap_mode = TextWrapMode::NoneOverlay;
         self
     }
 
+    /// Executes `vertical_align` on `FloatingBoxBuilder`.
     pub fn vertical_align(&mut self, align: VerticalTextAlign) -> &mut Self {
         self.vertical_align = align;
         self
     }
 
+    /// Executes `internal_columns` on `FloatingBoxBuilder`.
     pub fn internal_columns(&mut self, count: u32, gap_pt: f32) -> &mut Self {
         self.internal_columns = ColumnLayoutSpec::equal(count, gap_pt);
         self
     }
 
+    /// Executes `z_order` on `FloatingBoxBuilder`.
     pub fn z_order(&mut self, z: u32) -> &mut Self {
         self.z_order = z;
         self
     }
 
+    /// Executes `heading` on `FloatingBoxBuilder`.
     pub fn heading(&mut self, text: &str) -> &mut Self {
         self.paragraphs
             .push(BoxParagraphSpec::Heading(text.to_string()));
         self
     }
 
+    /// Executes `paragraph` on `FloatingBoxBuilder`.
     pub fn paragraph(&mut self, text: &str) -> &mut Self {
         self.paragraphs
             .push(BoxParagraphSpec::Body(text.to_string()));
@@ -397,6 +440,7 @@ pub(crate) enum StagedBlock {
     },
 }
 
+/// Represents `ChartBuilder` (chart builder) in `builder`.
 pub struct ChartBuilder {
     pub spec: ChartSpec,
     pub(crate) floating_page: Option<(u32, f32, f32)>,
@@ -404,6 +448,7 @@ pub struct ChartBuilder {
 }
 
 impl ChartBuilder {
+    /// Creates a new `ChartBuilder` instance.
     pub fn new(title: &str, kind: ChartKind, width_pt: f32, height_pt: f32) -> Self {
         Self {
             spec: ChartSpec::new(title, kind, width_pt, height_pt),
@@ -412,31 +457,37 @@ impl ChartBuilder {
         }
     }
 
+    /// Executes `subtitle` on `ChartBuilder`.
     pub fn subtitle(&mut self, sub: &str) -> &mut Self {
         self.spec.subtitle = sub.to_string();
         self
     }
 
+    /// Executes `palette` on `ChartBuilder`.
     pub fn palette(&mut self, palette: ChartPalette) -> &mut Self {
         self.spec.palette = palette;
         self
     }
 
+    /// Executes `legend` on `ChartBuilder`.
     pub fn legend(&mut self, placement: LegendPlacement) -> &mut Self {
         self.spec.legend = placement;
         self
     }
 
+    /// Executes `categories` on `ChartBuilder`.
     pub fn categories(&mut self, cats: &[&str]) -> &mut Self {
         self.spec.categories = cats.iter().map(|s| (*s).to_string()).collect();
         self
     }
 
+    /// Executes `bind_categories` on `ChartBuilder`.
     pub fn bind_categories(&mut self, qualified_a1: &str) -> &mut Self {
         self.spec.category_binding = SheetCellSpan::parse_qualified_a1(qualified_a1);
         self
     }
 
+    /// Executes `primary_y_format` on `ChartBuilder`.
     pub fn primary_y_format(&mut self, prefix: &str, suffix: &str, decimals: u8) -> &mut Self {
         self.spec.primary_y_axis.value_prefix = prefix.to_string();
         self.spec.primary_y_axis.value_suffix = suffix.to_string();
@@ -444,6 +495,7 @@ impl ChartBuilder {
         self
     }
 
+    /// Executes `secondary_y_format` on `ChartBuilder`.
     pub fn secondary_y_format(&mut self, prefix: &str, suffix: &str, decimals: u8) -> &mut Self {
         self.spec.secondary_y_axis.value_prefix = prefix.to_string();
         self.spec.secondary_y_axis.value_suffix = suffix.to_string();
@@ -451,11 +503,13 @@ impl ChartBuilder {
         self
     }
 
+    /// Executes `add_series` on `ChartBuilder`.
     pub fn add_series(&mut self, series: ChartSeries) -> &mut Self {
         self.spec.series.push(series);
         self
     }
 
+    /// Executes `series_values` on `ChartBuilder`.
     pub fn series_values(&mut self, name: &str, values: &[f64]) -> &mut Self {
         self.spec
             .series
@@ -463,6 +517,7 @@ impl ChartBuilder {
         self
     }
 
+    /// Executes `z_order` on `ChartBuilder`.
     pub fn z_order(&mut self, z: u32) -> &mut Self {
         self.z_order = z;
         self

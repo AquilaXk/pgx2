@@ -4,6 +4,7 @@ use pgx2_calc::{CalcValue, CriteriaPredicate, SECONDS_PER_DAY};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
+/// Represents `RowVisibilityBitset` (row visibility bitset) in `sort_filter`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowVisibilityBitset {
     rows: u32,
@@ -11,6 +12,7 @@ pub struct RowVisibilityBitset {
 }
 
 impl RowVisibilityBitset {
+    /// Executes `new_all_visible` on `RowVisibilityBitset`.
     pub fn new_all_visible(rows: u32) -> Self {
         let word_count = (rows as usize).div_ceil(64);
         let mut words = vec![u64::MAX; word_count];
@@ -23,11 +25,13 @@ impl RowVisibilityBitset {
         Self { rows, words }
     }
 
+    /// Executes `rows` on `RowVisibilityBitset`.
     #[inline]
     pub fn rows(&self) -> u32 {
         self.rows
     }
 
+    /// Updates `RowVisibilityBitset` via `set_visible`.
     #[inline]
     pub fn set_visible(&mut self, row: u32, visible: bool) {
         if row >= self.rows {
@@ -42,6 +46,7 @@ impl RowVisibilityBitset {
         }
     }
 
+    /// Returns whether `RowVisibilityBitset` satisfies `is_visible`.
     #[inline]
     pub fn is_visible(&self, row: u32) -> bool {
         if row >= self.rows {
@@ -52,14 +57,17 @@ impl RowVisibilityBitset {
         (self.words[w] & (1u64 << b)) != 0
     }
 
+    /// Executes `visible_count` on `RowVisibilityBitset`.
     pub fn visible_count(&self) -> u32 {
         self.words.iter().map(|w| w.count_ones()).sum()
     }
 
+    /// Executes `hidden_count` on `RowVisibilityBitset`.
     pub fn hidden_count(&self) -> u32 {
         self.rows.saturating_sub(self.visible_count())
     }
 
+    /// Executes `collect_visible_in_range` on `RowVisibilityBitset`.
     pub fn collect_visible_in_range(&self, start_row: u32, end_row_excl: u32) -> Vec<u32> {
         let end = end_row_excl.min(self.rows);
         if start_row >= end {
@@ -90,11 +98,13 @@ impl RowVisibilityBitset {
         out
     }
 
+    /// Executes `words_slice` on `RowVisibilityBitset`.
     pub fn words_slice(&self) -> &[u64] {
         &self.words
     }
 }
 
+/// Enumerates `FilterCombineMode` variants for `sort_filter`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FilterCombineMode {
     #[default]
@@ -102,12 +112,14 @@ pub enum FilterCombineMode {
     AnyOr,
 }
 
+/// Represents `TableFilterClause` (table filter clause) in `sort_filter`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableFilterClause {
     pub col: u32,
     pub criteria: CalcValue,
 }
 
+/// Represents `TableFilterSpec` (table filter spec) in `sort_filter`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TableFilterSpec {
     pub mode: FilterCombineMode,
@@ -115,6 +127,7 @@ pub struct TableFilterSpec {
 }
 
 impl TableFilterSpec {
+    /// Executes `evaluate_visibility` on `TableFilterSpec`.
     pub fn evaluate_visibility<F>(
         &self,
         total_rows: u32,
@@ -155,6 +168,7 @@ impl TableFilterSpec {
     }
 }
 
+/// Represents `SortColumnKey` (sort column key) in `sort_filter`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SortColumnKey {
     pub col: u32,
@@ -162,6 +176,7 @@ pub struct SortColumnKey {
 }
 
 impl SortColumnKey {
+    /// Executes `asc` on `SortColumnKey`.
     pub const fn asc(col: u32) -> Self {
         Self {
             col,
@@ -169,6 +184,7 @@ impl SortColumnKey {
         }
     }
 
+    /// Executes `desc` on `SortColumnKey`.
     pub const fn desc(col: u32) -> Self {
         Self {
             col,
@@ -177,6 +193,7 @@ impl SortColumnKey {
     }
 }
 
+/// Computes or performs `compute_body_row_sort_permutation` in `sort_filter`.
 pub fn compute_body_row_sort_permutation<F>(
     total_rows: u32,
     header_rows: u32,
@@ -246,6 +263,7 @@ fn is_blank_for_sort(v: &CalcValue) -> bool {
     matches!(v, CalcValue::Empty) || matches!(v, CalcValue::Text(s) if s.is_empty())
 }
 
+/// Enumerates `CategorySummaryOp` variants for `sort_filter`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CategorySummaryOp {
     Sum,
@@ -255,6 +273,7 @@ pub enum CategorySummaryOp {
     Max,
 }
 
+/// Represents `CategoryBucketSummary` (category bucket summary) in `sort_filter`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CategoryBucketSummary {
     pub category_label: String,
@@ -262,6 +281,7 @@ pub struct CategoryBucketSummary {
     pub column_aggregates: BTreeMap<u32, CalcValue>,
 }
 
+/// Computes or performs `build_category_subtotals` in `sort_filter`.
 pub fn build_category_subtotals<F>(
     visible_body_rows: &[u32],
     category_col: u32,

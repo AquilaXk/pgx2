@@ -8,6 +8,7 @@ use pgx2_model::{
 };
 use std::collections::BTreeMap;
 
+/// Represents `Pages09Metadata` (pages 09 metadata) in `model09_types`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Pages09Metadata {
     pub title: String,
@@ -19,6 +20,7 @@ pub struct Pages09Metadata {
     pub modified_date: String,
 }
 
+/// Represents `Pages09PrintInfo` (pages 09 print info) in `model09_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pages09PrintInfo {
     pub page_width_pt: f32,
@@ -48,6 +50,7 @@ impl Default for Pages09PrintInfo {
     }
 }
 
+/// Represents `Pages09ParaStyle` (pages 09 para style) in `model09_types`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Pages09ParaStyle {
     pub id: String,
@@ -73,6 +76,7 @@ pub struct Pages09ParaStyle {
     pub line_spacing: Option<f32>,
 }
 
+/// Represents `Pages09CharStyle` (pages 09 char style) in `model09_types`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Pages09CharStyle {
     pub id: String,
@@ -87,6 +91,7 @@ pub struct Pages09CharStyle {
     pub color: Option<RgbaColor>,
 }
 
+/// Represents `Pages09LayoutStyle` (pages 09 layout style) in `model09_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pages09LayoutStyle {
     pub id: String,
@@ -112,6 +117,7 @@ impl Default for Pages09LayoutStyle {
     }
 }
 
+/// Represents `Pages09ListStyle` (pages 09 list style) in `model09_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pages09ListStyle {
     pub id: String,
@@ -119,6 +125,7 @@ pub struct Pages09ListStyle {
     pub kind: ListKind,
 }
 
+/// Represents `Pages09GraphicStyle` (pages 09 graphic style) in `model09_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pages09GraphicStyle {
     pub id: String,
@@ -150,6 +157,7 @@ impl Default for Pages09GraphicStyle {
     }
 }
 
+/// Represents `Pages09Cell` (pages 09 cell) in `model09_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pages09Cell {
     pub value: CellValue,
@@ -158,6 +166,7 @@ pub struct Pages09Cell {
     pub bold: bool,
 }
 
+/// Represents `Pages09Table` (pages 09 table) in `model09_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pages09Table {
     pub attachment_id: String,
@@ -171,6 +180,7 @@ pub struct Pages09Table {
     pub floating_pos_pt: Option<(u32, f32, f32)>,
 }
 
+/// Represents `Pages09InlineImage` (pages 09 inline image) in `model09_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pages09InlineImage {
     pub attachment_id: String,
@@ -181,6 +191,7 @@ pub struct Pages09InlineImage {
     pub floating_pos_pt: Option<(u32, f32, f32)>,
 }
 
+/// Represents `Pages09Chart` (pages 09 chart) in `model09_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pages09Chart {
     pub attachment_id: String,
@@ -191,6 +202,7 @@ pub struct Pages09Chart {
     pub spec: pgx2_chart::ChartSpec,
 }
 
+/// Represents `Pages09Equation` (pages 09 equation) in `model09_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pages09Equation {
     pub attachment_id: String,
@@ -204,6 +216,7 @@ pub struct Pages09Equation {
     pub color_rgba: u32,
 }
 
+/// Represents `Pages09FloatingShape` (pages 09 floating shape) in `model09_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pages09FloatingShape {
     pub id: String,
@@ -224,6 +237,7 @@ pub struct Pages09FloatingShape {
     pub linked_order_in_thread: Option<u32>,
 }
 
+/// Represents `Pages09Footnote` (pages 09 footnote) in `model09_types`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pages09Footnote {
     pub index: u32,
@@ -231,6 +245,7 @@ pub struct Pages09Footnote {
     pub text: String,
 }
 
+/// Enumerates `Pages09Inline` variants for `model09_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pages09Inline {
     Text(String),
@@ -271,6 +286,7 @@ pub enum Pages09Inline {
     },
 }
 
+/// Represents `Pages09Paragraph` (pages 09 paragraph) in `model09_types`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Pages09Paragraph {
     pub style_ref: String,
@@ -279,12 +295,14 @@ pub struct Pages09Paragraph {
     pub inlines: Vec<Pages09Inline>,
 }
 
+/// Represents `Pages09LayoutBlock` (pages 09 layout block) in `model09_types`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Pages09LayoutBlock {
     pub style_ref: String,
     pub paragraphs: Vec<Pages09Paragraph>,
 }
 
+/// Represents `Pages09Section` (pages 09 section) in `model09_types`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pages09Section {
     pub name: String,
@@ -293,6 +311,7 @@ pub struct Pages09Section {
     pub layouts: Vec<Pages09LayoutBlock>,
 }
 
+/// Represents `Pages09Document` (pages 09 document) in `model09_types`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Pages09Document {
     pub version: String,
@@ -325,6 +344,7 @@ pub struct Pages09Document {
 }
 
 impl Pages09Document {
+    /// Executes `resolve_para_style` on `Pages09Document`.
     pub fn resolve_para_style(&self, key: &str) -> Option<&Pages09ParaStyle> {
         self.para_styles.get(key).or_else(|| {
             self.para_styles
@@ -333,6 +353,7 @@ impl Pages09Document {
         })
     }
 
+    /// Executes `resolve_char_style` on `Pages09Document`.
     pub fn resolve_char_style(&self, key: &str) -> Option<&Pages09CharStyle> {
         self.char_styles.get(key).or_else(|| {
             self.char_styles
@@ -341,18 +362,21 @@ impl Pages09Document {
         })
     }
 
+    /// Executes `resolve_layout_style` on `Pages09Document`.
     pub fn resolve_layout_style(&self, key: &str) -> Option<&Pages09LayoutStyle> {
         self.layout_styles
             .get(key)
             .or_else(|| self.layout_styles.values().find(|s| s.ident == key))
     }
 
+    /// Executes `resolve_list_style` on `Pages09Document`.
     pub fn resolve_list_style(&self, key: &str) -> Option<&Pages09ListStyle> {
         self.list_styles
             .get(key)
             .or_else(|| self.list_styles.values().find(|s| s.ident == key))
     }
 
+    /// Executes `resolve_graphic_style` on `Pages09Document`.
     pub fn resolve_graphic_style(&self, key: &str) -> Option<&Pages09GraphicStyle> {
         self.graphic_styles
             .get(key)

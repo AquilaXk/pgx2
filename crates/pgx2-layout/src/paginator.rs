@@ -27,6 +27,7 @@ use pgx2_shaping::ShapingWordCache;
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
 
+/// Computes or performs `paginate_snapshot_cached` in `paginator`.
 pub fn paginate_snapshot_cached(
     doc: &mut PagesDocument,
     snap: &BodyStorageSnapshot,
@@ -42,13 +43,37 @@ pub fn paginate_snapshot_cached(
     let page_h = FpPt::from_f32(setup.page_height_pt);
     let left_m = FpPt::from_f32(setup.left_margin_pt);
     let right_m = FpPt::from_f32(setup.right_margin_pt);
-    let top_m = FpPt::from_f32(setup.top_margin_pt);
+    let mut top_m = FpPt::from_f32(setup.top_margin_pt);
     let bot_m = FpPt::from_f32(setup.bottom_margin_pt);
-    let header_y = FpPt::from_f32(setup.header_margin_pt);
+    let mut header_y = FpPt::from_f32(setup.header_margin_pt);
     let footer_y = FpPt(page_h.0 - FpPt::from_f32(setup.footer_margin_pt).0);
 
+    let has_header = !setup.header_text.is_empty()
+        || meta.section_masters.iter().any(|m| {
+            !m.odd_recto_header.is_empty()
+                || !m.first_page_header.is_empty()
+                || !m.even_verso_header.is_empty()
+        });
+    let has_footer = !setup.footer_text.is_empty()
+        || meta.section_masters.iter().any(|m| {
+            !m.odd_recto_footer.is_empty()
+                || !m.first_page_footer.is_empty()
+                || !m.even_verso_footer.is_empty()
+        });
+    if has_header && setup.top_margin_pt <= setup.header_margin_pt + 10.0 {
+        header_y = FpPt(header_y.0 + FpPt::from_f32(8.5).0);
+        top_m = FpPt(top_m.0.max(header_y.0 + FpPt::from_f32(10.0).0));
+    }
+
     let base_avail_w_init = (page_w.0 - left_m.0 - right_m.0).max(FpPt::SCALE * 40);
-    let base_max_y_init = (page_h.0 - bot_m.0).max(top_m.0 + FpPt::SCALE * 60);
+    let base_max_y_raw = (page_h.0 - bot_m.0).max(top_m.0 + FpPt::SCALE * 60);
+    let base_max_y_init = if has_footer {
+        base_max_y_raw
+            .min(footer_y.0 - FpPt::from_f32(20.0).0)
+            .max(top_m.0 + FpPt::SCALE * 60)
+    } else {
+        base_max_y_raw
+    };
     let page_spec = PageMetricsSpec {
         page_w,
         page_h,
@@ -111,8 +136,8 @@ pub fn paginate_snapshot_cached(
         }
     }
 
-    let base_avail_w = (page_w.0 - left_m.0 - right_m.0).max(FpPt::SCALE * 40);
-    let base_max_y = (page_h.0 - bot_m.0).max(top_m.0 + FpPt::SCALE * 60);
+    let base_avail_w = base_avail_w_init;
+    let base_max_y = base_max_y_init;
 
     let raw_paras: Vec<&str> = snap.text.split(['\n', '\r']).collect();
     let mut sec_est_heights: Vec<i32> = vec![0; sections.len()];

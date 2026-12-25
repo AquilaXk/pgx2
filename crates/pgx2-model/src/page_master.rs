@@ -9,9 +9,12 @@ use pgx2_wire::{
 };
 use std::collections::BTreeMap;
 
+/// Constant `MSG_PAGE_MASTER` (MSG PAGE MASTER).
 pub const MSG_PAGE_MASTER: u32 = 10_144;
+/// Constant `MSG_PAGE_MASTER_LEGACY` (MSG PAGE MASTER LEGACY).
 pub const MSG_PAGE_MASTER_LEGACY: u32 = 10_815;
 
+/// Enumerates `DocumentMode` variants for `page_master`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum DocumentMode {
     #[default]
@@ -20,11 +23,13 @@ pub enum DocumentMode {
 }
 
 impl DocumentMode {
+    /// Returns whether `DocumentMode` satisfies `has_body_flow`.
     #[inline]
     pub const fn has_body_flow(self) -> bool {
         matches!(self, DocumentMode::WordProcessing)
     }
 
+    /// Constructs `DocumentMode` via `from_has_body_flag`.
     #[inline]
     pub const fn from_has_body_flag(has_body: bool) -> Self {
         if has_body {
@@ -34,6 +39,7 @@ impl DocumentMode {
         }
     }
 
+    /// Executes `short_name` on `DocumentMode`.
     #[inline]
     pub const fn short_name(self) -> &'static str {
         match self {
@@ -43,6 +49,7 @@ impl DocumentMode {
     }
 }
 
+/// Enumerates `PageOrientation` variants for `page_master`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PageOrientation {
     Portrait = 0,
@@ -50,6 +57,7 @@ pub enum PageOrientation {
 }
 
 impl PageOrientation {
+    /// Constructs `PageOrientation` via `from_u64`.
     #[inline]
     pub const fn from_u64(v: u64) -> Self {
         match v {
@@ -59,6 +67,7 @@ impl PageOrientation {
     }
 }
 
+/// Enumerates `PaperPreset` variants for `page_master`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PaperPreset {
     IsoA3,
@@ -74,6 +83,7 @@ pub enum PaperPreset {
 }
 
 impl PaperPreset {
+    /// Constructs `PaperPreset` via `from_paper_id`.
     pub fn from_paper_id(id: &str) -> Self {
         let norm = id.trim().to_ascii_lowercase();
         match norm.as_str() {
@@ -90,6 +100,7 @@ impl PaperPreset {
         }
     }
 
+    /// Executes `canonical_id` on `PaperPreset`.
     pub const fn canonical_id(self) -> &'static str {
         match self {
             PaperPreset::IsoA3 => "iso-a3",
@@ -105,6 +116,7 @@ impl PaperPreset {
         }
     }
 
+    /// Executes `portrait_dimensions_pt` on `PaperPreset`.
     pub const fn portrait_dimensions_pt(self) -> (f32, f32) {
         match self {
             PaperPreset::IsoA3 => (841.89, 1190.55),
@@ -120,6 +132,7 @@ impl PaperPreset {
         }
     }
 
+    /// Executes `dimensions_for_orientation` on `PaperPreset`.
     pub const fn dimensions_for_orientation(self, orientation: PageOrientation) -> (f32, f32) {
         let (w, h) = self.portrait_dimensions_pt();
         match orientation {
@@ -129,6 +142,7 @@ impl PaperPreset {
     }
 }
 
+/// Enumerates `PageParity` variants for `page_master`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PageParity {
     RectoOdd = 0,
@@ -136,6 +150,7 @@ pub enum PageParity {
 }
 
 impl PageParity {
+    /// Constructs `PageParity` via `from_zero_based_page`.
     #[inline]
     pub const fn from_zero_based_page(page_index: usize, start_on_recto: bool) -> Self {
         let is_even_idx = (page_index & 1) == 0;
@@ -152,17 +167,20 @@ impl PageParity {
         }
     }
 
+    /// Returns whether `PageParity` satisfies `is_recto`.
     #[inline]
     pub const fn is_recto(self) -> bool {
         matches!(self, PageParity::RectoOdd)
     }
 
+    /// Returns whether `PageParity` satisfies `is_verso`.
     #[inline]
     pub const fn is_verso(self) -> bool {
         matches!(self, PageParity::VersoEven)
     }
 }
 
+/// Represents `FacingPagesSpec` (facing pages spec) in `page_master`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FacingPagesSpec {
     pub enabled: bool,
@@ -188,6 +206,7 @@ impl Default for FacingPagesSpec {
     }
 }
 
+/// Represents `ResolvedHorizontalMarginsQ26` (resolved horizontal margins 26) in `page_master`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResolvedHorizontalMarginsQ26 {
     pub parity: PageParity,
@@ -198,6 +217,7 @@ pub struct ResolvedHorizontalMarginsQ26 {
 }
 
 impl FacingPagesSpec {
+    /// Executes `mirrored` on `FacingPagesSpec`.
     pub fn mirrored(inner_margin_pt: f32, outer_margin_pt: f32, binding_gutter_pt: f32) -> Self {
         Self {
             enabled: true,
@@ -210,6 +230,7 @@ impl FacingPagesSpec {
         }
     }
 
+    /// Executes `resolve_horizontal_margins_q26` on `FacingPagesSpec`.
     pub fn resolve_horizontal_margins_q26(
         &self,
         page_index: usize,
@@ -256,6 +277,7 @@ impl FacingPagesSpec {
         }
     }
 
+    /// Executes `requires_parity_blank_before` on `FacingPagesSpec`.
     pub fn requires_parity_blank_before(
         &self,
         next_page_index: usize,
@@ -270,6 +292,7 @@ impl FacingPagesSpec {
     }
 }
 
+/// Enumerates `PageNumberFormat` variants for `page_master`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PageNumberFormat {
     Arabic = 0,
@@ -285,6 +308,7 @@ pub enum PageNumberFormat {
 }
 
 impl PageNumberFormat {
+    /// Constructs `PageNumberFormat` via `from_u64`.
     pub const fn from_u64(v: u64) -> Self {
         match v {
             1 => PageNumberFormat::RomanLower,
@@ -300,6 +324,7 @@ impl PageNumberFormat {
         }
     }
 
+    /// Executes `format_number` on `PageNumberFormat`.
     pub fn format_number(self, number: u32) -> String {
         let n = number.max(1);
         match self {
@@ -453,12 +478,14 @@ fn format_cjk_ideograph(n: u32) -> String {
     s
 }
 
+/// Enumerates `PageNumberStartMode` variants for `page_master`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageNumberStartMode {
     ContinueFromPrevious,
     RestartAt(u32),
 }
 
+/// Represents `SectionPageNumbering` (section page numbering) in `page_master`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionPageNumbering {
     pub start_mode: PageNumberStartMode,
@@ -481,6 +508,7 @@ impl Default for SectionPageNumbering {
 }
 
 impl SectionPageNumbering {
+    /// Executes `restart_roman_lower` on `SectionPageNumbering`.
     pub fn restart_roman_lower(start: u32) -> Self {
         Self {
             start_mode: PageNumberStartMode::RestartAt(start.max(1)),
@@ -491,6 +519,7 @@ impl SectionPageNumbering {
         }
     }
 
+    /// Executes `restart_arabic` on `SectionPageNumbering`.
     pub fn restart_arabic(start: u32) -> Self {
         Self {
             start_mode: PageNumberStartMode::RestartAt(start.max(1)),
@@ -501,6 +530,7 @@ impl SectionPageNumbering {
         }
     }
 
+    /// Executes `format_display_label` on `SectionPageNumbering`.
     pub fn format_display_label(&self, logical_number: u32) -> String {
         let core = self.format.format_number(logical_number);
         if self.include_section_prefix && !self.section_prefix.is_empty() {
@@ -511,6 +541,7 @@ impl SectionPageNumbering {
     }
 }
 
+/// Enumerates `SmartFieldToken` variants for `page_master`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SmartFieldToken {
     Literal(String),
@@ -527,6 +558,7 @@ pub enum SmartFieldToken {
     CustomProperty(String),
 }
 
+/// Represents `SmartFieldContext` (smart field context) in `page_master`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SmartFieldContext {
     pub display_page_label: String,
@@ -562,6 +594,7 @@ impl Default for SmartFieldContext {
     }
 }
 
+/// Computes or performs `parse_smart_field_template` in `page_master`.
 pub fn parse_smart_field_template(template: &str) -> Vec<SmartFieldToken> {
     let mut tokens = Vec::new();
     let mut literal = String::new();
@@ -626,6 +659,7 @@ pub fn parse_smart_field_template(template: &str) -> Vec<SmartFieldToken> {
     tokens
 }
 
+/// Computes or performs `expand_smart_field_tokens` in `page_master`.
 pub fn expand_smart_field_tokens(tokens: &[SmartFieldToken], ctx: &SmartFieldContext) -> String {
     let mut out = String::with_capacity(64);
     for tok in tokens {
@@ -653,6 +687,7 @@ pub fn expand_smart_field_tokens(tokens: &[SmartFieldToken], ctx: &SmartFieldCon
     out
 }
 
+/// Computes or performs `expand_smart_field_template` in `page_master`.
 pub fn expand_smart_field_template(template: &str, ctx: &SmartFieldContext) -> String {
     if !template.contains('{') {
         return template.to_string();
@@ -661,6 +696,7 @@ pub fn expand_smart_field_template(template: &str, ctx: &SmartFieldContext) -> S
     expand_smart_field_tokens(&tokens, ctx)
 }
 
+/// Represents `HeaderFooterSlotSpec` (header footer slot spec) in `page_master`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeaderFooterSlotSpec {
     pub template: String,
@@ -690,6 +726,7 @@ impl Default for HeaderFooterSlotSpec {
 }
 
 impl HeaderFooterSlotSpec {
+    /// Executes `plain` on `HeaderFooterSlotSpec`.
     pub fn plain(template: &str) -> Self {
         Self {
             template: template.to_string(),
@@ -697,11 +734,13 @@ impl HeaderFooterSlotSpec {
         }
     }
 
+    /// Returns whether `HeaderFooterSlotSpec` satisfies `is_empty`.
     pub fn is_empty(&self) -> bool {
         self.template.trim().is_empty()
     }
 }
 
+/// Represents `HeaderFooterTriad` (header footer triad) in `page_master`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeaderFooterTriad {
     pub left: HeaderFooterSlotSpec,
@@ -731,6 +770,7 @@ impl Default for HeaderFooterTriad {
 }
 
 impl HeaderFooterTriad {
+    /// Constructs `HeaderFooterTriad` via `from_three_strings`.
     pub fn from_three_strings(left: &str, center: &str, right: &str) -> Self {
         Self {
             left: HeaderFooterSlotSpec::plain(left),
@@ -740,6 +780,7 @@ impl HeaderFooterTriad {
         }
     }
 
+    /// Constructs `HeaderFooterTriad` via `from_tab_delimited`.
     pub fn from_tab_delimited(legacy_str: &str) -> Self {
         if legacy_str.is_empty() {
             return Self::default();
@@ -754,6 +795,7 @@ impl HeaderFooterTriad {
         }
     }
 
+    /// Converts `HeaderFooterTriad` using `to_tab_delimited`.
     pub fn to_tab_delimited(&self) -> String {
         if self.is_empty() {
             return String::new();
@@ -767,6 +809,7 @@ impl HeaderFooterTriad {
         )
     }
 
+    /// Returns whether `HeaderFooterTriad` satisfies `is_empty`.
     pub fn is_empty(&self) -> bool {
         self.left.is_empty()
             && self.center.is_empty()
@@ -774,6 +817,7 @@ impl HeaderFooterTriad {
             && self.rule_thickness_pt <= 0.0
     }
 
+    /// Executes `slot_for_alignment` on `HeaderFooterTriad`.
     pub fn slot_for_alignment(&self, align: TextAlignment) -> &HeaderFooterSlotSpec {
         match align {
             TextAlignment::Center => &self.center,
@@ -783,6 +827,7 @@ impl HeaderFooterTriad {
     }
 }
 
+/// Enumerates `MasterBorderOrnament` variants for `page_master`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MasterBorderOrnament {
     None = 0,
@@ -793,6 +838,7 @@ pub enum MasterBorderOrnament {
 }
 
 impl MasterBorderOrnament {
+    /// Constructs `MasterBorderOrnament` via `from_u64`.
     pub const fn from_u64(v: u64) -> Self {
         match v {
             1 => MasterBorderOrnament::SingleHairline,
@@ -804,6 +850,7 @@ impl MasterBorderOrnament {
     }
 }
 
+/// Represents `MasterBackgroundWatermark` (master background watermark) in `page_master`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MasterBackgroundWatermark {
     pub fill_top_rgba: Option<RgbaColor>,
@@ -846,6 +893,7 @@ impl Default for MasterBackgroundWatermark {
 }
 
 impl MasterBackgroundWatermark {
+    /// Executes `confidential_watermark` on `MasterBackgroundWatermark`.
     pub fn confidential_watermark(label: &str) -> Self {
         Self {
             watermark_text: label.to_string(),
@@ -853,6 +901,7 @@ impl MasterBackgroundWatermark {
         }
     }
 
+    /// Returns whether `MasterBackgroundWatermark` satisfies `has_visual_elements`.
     pub fn has_visual_elements(&self) -> bool {
         self.fill_top_rgba.is_some()
             || self.fill_bottom_rgba.is_some()
@@ -860,6 +909,7 @@ impl MasterBackgroundWatermark {
             || self.border_ornament != MasterBorderOrnament::None
     }
 
+    /// Executes `border_rect_q26` on `MasterBackgroundWatermark`.
     pub fn border_rect_q26(&self, page_w_q26: Q26Pt, page_h_q26: Q26Pt) -> RectQ26 {
         let inset = Q26Pt::from_pt_f32(self.border_inset_pt.max(0.0));
         let x1 = (page_w_q26 - inset).max(inset);
@@ -873,37 +923,56 @@ impl MasterBackgroundWatermark {
     }
 }
 
+/// Represents `MasterCapabilityMask64` (master capability mask 64) in `page_master`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MasterCapabilityMask64(pub u64);
 
 impl MasterCapabilityMask64 {
+    /// Constant `BIT_ODD_HEADER` (BIT ODD HEADER).
     pub const BIT_ODD_HEADER: u64 = 1 << 0;
+    /// Constant `BIT_ODD_FOOTER` (BIT ODD FOOTER).
     pub const BIT_ODD_FOOTER: u64 = 1 << 1;
+    /// Constant `BIT_EVEN_HEADER` (BIT EVEN HEADER).
     pub const BIT_EVEN_HEADER: u64 = 1 << 2;
+    /// Constant `BIT_EVEN_FOOTER` (BIT EVEN FOOTER).
     pub const BIT_EVEN_FOOTER: u64 = 1 << 3;
+    /// Constant `BIT_FIRST_HEADER` (BIT FIRST HEADER).
     pub const BIT_FIRST_HEADER: u64 = 1 << 4;
+    /// Constant `BIT_FIRST_FOOTER` (BIT FIRST FOOTER).
     pub const BIT_FIRST_FOOTER: u64 = 1 << 5;
+    /// Constant `BIT_HIDE_FIRST` (BIT HIDE FIRST).
     pub const BIT_HIDE_FIRST: u64 = 1 << 6;
+    /// Constant `BIT_DIFF_LEFT_RIGHT` (BIT DIFF LEFT RIGHT).
     pub const BIT_DIFF_LEFT_RIGHT: u64 = 1 << 7;
+    /// Constant `BIT_MATCH_PREVIOUS` (BIT MATCH PREVIOUS).
     pub const BIT_MATCH_PREVIOUS: u64 = 1 << 8;
+    /// Constant `BIT_RESTART_NUMBERING` (BIT RESTART NUMBERING).
     pub const BIT_RESTART_NUMBERING: u64 = 1 << 9;
+    /// Constant `BIT_WATERMARK` (BIT WATERMARK).
     pub const BIT_WATERMARK: u64 = 1 << 10;
+    /// Constant `BIT_BACKGROUND_FILL` (BIT BACKGROUND FILL).
     pub const BIT_BACKGROUND_FILL: u64 = 1 << 11;
+    /// Constant `BIT_BORDER_ORNAMENT` (BIT BORDER ORNAMENT).
     pub const BIT_BORDER_ORNAMENT: u64 = 1 << 12;
+    /// Constant `BIT_NEEDS_TOTAL_PAGES_TOKEN` (BIT NEEDS TOTAL PAGES TOKEN).
     pub const BIT_NEEDS_TOTAL_PAGES_TOKEN: u64 = 1 << 13;
+    /// Constant `BIT_NEEDS_CHAPTER_TOKEN` (BIT NEEDS CHAPTER TOKEN).
     pub const BIT_NEEDS_CHAPTER_TOKEN: u64 = 1 << 14;
 
+    /// Executes `contains` on `MasterCapabilityMask64`.
     #[inline]
     pub const fn contains(self, flag: u64) -> bool {
         (self.0 & flag) == flag
     }
 
+    /// Executes `active_feature_count` on `MasterCapabilityMask64`.
     #[inline]
     pub const fn active_feature_count(self) -> u32 {
         self.0.count_ones()
     }
 }
 
+/// Represents `SectionMasterSet` (section master set) in `page_master`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SectionMasterSet {
     pub master_id: ObjectId,
@@ -944,6 +1013,7 @@ impl Default for SectionMasterSet {
 }
 
 impl SectionMasterSet {
+    /// Executes `capability_mask` on `SectionMasterSet`.
     pub fn capability_mask(&self) -> MasterCapabilityMask64 {
         let mut bits = 0u64;
         if !self.odd_recto_header.is_empty() {
@@ -1011,6 +1081,7 @@ impl SectionMasterSet {
         MasterCapabilityMask64(bits)
     }
 
+    /// Executes `select_header_footer_for_page` on `SectionMasterSet`.
     pub fn select_header_footer_for_page(
         &self,
         is_first_page_of_section: bool,
@@ -1194,6 +1265,7 @@ fn decode_background_msg(bytes: &[u8]) -> Result<MasterBackgroundWatermark, Wire
     })
 }
 
+/// Computes or performs `encode_section_master_object` in `page_master`.
 pub fn encode_section_master_object(master: &SectionMasterSet) -> ArchiveObject {
     let mut m = RawMessage::default();
     m.set_bytes(1, encode_reference(master.section_id));
@@ -1247,6 +1319,7 @@ pub fn encode_section_master_object(master: &SectionMasterSet) -> ArchiveObject 
     obj
 }
 
+/// Computes or performs `decode_section_master_object` in `page_master`.
 pub fn decode_section_master_object(
     obj: &ArchiveObject,
 ) -> Result<Option<SectionMasterSet>, WireError> {
@@ -1312,6 +1385,7 @@ pub fn decode_section_master_object(
     }))
 }
 
+/// Computes or performs `encode_facing_pages_fields` in `page_master`.
 pub fn encode_facing_pages_fields(settings_msg: &mut RawMessage, spec: &FacingPagesSpec) {
     settings_msg.set_bool(9, spec.enabled);
     if spec.enabled {
@@ -1328,6 +1402,7 @@ pub fn encode_facing_pages_fields(settings_msg: &mut RawMessage, spec: &FacingPa
     }
 }
 
+/// Computes or performs `decode_facing_pages_fields` in `page_master`.
 pub fn decode_facing_pages_fields(
     root_msg: &RawMessage,
     default_left_pt: f32,
@@ -1360,6 +1435,7 @@ pub fn decode_facing_pages_fields(
     })
 }
 
+/// Computes or performs `resolve_section_master_chain` in `page_master`.
 pub fn resolve_section_master_chain(
     section_ids: &[ObjectId],
     explicit_masters: &BTreeMap<ObjectId, SectionMasterSet>,

@@ -6,6 +6,7 @@ use pgx2_model::{PageSetup, PagesTable};
 use pgx2_table::{snap_pt_to_ppi, TablePageSlice, TableSheetModel};
 use std::fmt::Write as _;
 
+/// Represents `RichTablePaginatedPlan` (rich table paginated plan) in `table_paginator`.
 #[derive(Debug, Clone)]
 pub struct RichTablePaginatedPlan {
     pub table_name: String,
@@ -18,6 +19,7 @@ pub struct RichTablePaginatedPlan {
 }
 
 impl RichTablePaginatedPlan {
+    /// Executes `build` on `RichTablePaginatedPlan`.
     pub fn build(
         table: &PagesTable,
         setup: &PageSetup,
@@ -43,6 +45,7 @@ impl RichTablePaginatedPlan {
         })
     }
 
+    /// Executes `render_page_slice_svg` on `RichTablePaginatedPlan`.
     pub fn render_page_slice_svg(&self, slice_index: usize, dpi: Dpi) -> Option<String> {
         let slice = self.slices.get(slice_index)?;
         let ppi = dpi.ppi() as u32;
@@ -88,6 +91,7 @@ impl RichTablePaginatedPlan {
         Some(svg)
     }
 
+    /// Executes `render_all_pages_svg` on `RichTablePaginatedPlan`.
     pub fn render_all_pages_svg(&self, dpi: Dpi) -> Vec<String> {
         (0..self.slices.len())
             .filter_map(|i| self.render_page_slice_svg(i, dpi))
