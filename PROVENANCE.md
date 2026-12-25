@@ -4,8 +4,8 @@
 
 `pgx2` is an independent pure-Rust IWA (`.pages`) archive document engine written from first principles (`#![forbid(unsafe_code)]`, zero `.proto` schema files, zero external crate dependencies).
 
-- Permitted engineering study: high-level wire framing flow, record tag semantics, behavioral edge cases, and black-box test-suite scenarios.
-- Strictly prohibited: copying, translating, or mechanically porting third-party source code or binary-dumped `.proto` schemas.
+- Permitted engineering study: reference source code, logic, algorithms, wire framing flow, record tag semantics, behavioral edge cases, and black-box test-suite scenarios for independent from-scratch re-implementation.
+- Strictly prohibited: copying, direct translation, or mechanical porting of third-party source code or binary-dumped `.proto` schemas.
 - Automated verification: `cargo run --release -p pgx2-cli -- verify-hygiene .` audits every file in the workspace for zero `.proto` files, `#![forbid(unsafe_code)]` on every `.rs` module, zero external codegen dependencies, and SHA-256 verification of all attributed black-box `.pages` fixtures.
 
 ## 2. Public Format Specifications Referenced (Zero Code Copied)
