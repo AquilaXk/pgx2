@@ -35,7 +35,7 @@
 - **Headless layout, typography, and export.** TrueType/TTC/OpenType font loading (including `fvar`/`avar`/`gvar`/`hvar` variable fonts, `GSUB`/`GPOS`/BiDi shaping, `COLR`/`CPAL`/`sbix` color emoji, and bundled SIL OFL `Carlito` reference fonts), dual-mode word-processing and page-layout pagination, `64x64` tile 4x4 POPCNT subpixel rasterizer, deterministic PDF 1.7 with `/FontFile2` subsetting, plus OOXML `.docx`, HTML5/MathML, and EPUB 3.3 interop.
 - **WebAssembly studio and host embed contract.** `web/` ships a `wasm32-unknown-unknown` `cdylib` (`34` function exports including `pgx2_create_sample`, `0` imports, `64 MiB` cap) with zero-copy Canvas2D, `WebGpuPageRenderer` (WGSL with Canvas2D fallback), `PGXW` binary command stream, React/Vue 3/Web Component adapters, `19/19` host shell `MessagePort` RPCs, and `host-fonts-v1`.
 - **Fails closed on untrusted input.** `SecurityBudget` enforces strict caps on ZIP entry count, compression inflation ratio, Snappy decompressed size, wire nesting depth, image dimensions, and transfer payloads. `.iwpv2` decryption uses PBKDF2-HMAC-SHA1, AES-128-CBC, and constant-time HMAC-SHA1 verification.
-- **Verified pixel parity and hot-path speed.** `100.000%` `0-LSB` pixel parity between native CLI PNG and browser WASM RGBA8, `0.7805` mean whole-page SSIM8 across the 20-fixture reference preview corpus, and bit-level speedups up to `10,402x` on lazy JPEG header probing and `2,639x` on 4x4 POPCNT subpixel rasterization.
+- **Verified pixel parity and hot-path speed.** `100.000%` `0-LSB` pixel parity between native CLI PNG and browser WASM RGBA8, `0.7981` mean multi-page SSIM8 (`89.98%` within-16, `0.3876` Ink IoU) across `20` reference fixtures / `26` pages with per-document and per-page minimum floors (`min doc SSIM >= 0.560`, aspect delta `<= 2.5%`), and bit-level speedups up to `10,402x` on lazy JPEG header probing and `2,639x` on 4x4 POPCNT subpixel rasterization.
 
 ## Supported Formats & Outputs
 
@@ -45,7 +45,7 @@
 | **Encrypted `.pages`** (`.iwpv2`) | Yes | Yes | Yes | PBKDF2-HMAC-SHA1, AES-128-CBC, constant-time HMAC-SHA1 verification, selective decryption |
 | **Legacy '09** (`.pages` XML/gzip) | Yes | Yes | Yes | `index.xml.gz` SWAR LZ77 gzip & `XmlArena` parser/writer + bidirectional IWA migration (`migrate-09` / `export-09`) |
 | **PDF 1.7** (`.pdf`) | — | Yes | Yes | Byte-reproducible ISO 32000-1 export with `/FontFile2` TrueType subsetting, `/ToUnicode` CMap, links, outlines & `Pdf17Inspector` |
-| **PNG / RGBA8 / SVG / `PGXW`** | PNG/JPEG/TIFF/GIF/BMP | Yes | Yes | `64x64` dirty-tile 4x4 POPCNT subpixel rasterizer, `render-diff` pixel/SSIM gate, `0-LSB` Native==WASM RGBA8, `PGXW` GPU/Canvas2D stream |
+| **PNG / RGBA8 / SVG / `PGXW`** | PNG/JPEG/TIFF/GIF/BMP + HEIC preview / PDF raster+vector | Yes | Yes | `64x64` dirty-tile 4x4 POPCNT subpixel rasterizer, `render-diff` pixel/SSIM gate, `0-LSB` Native==WASM RGBA8, `PGXW` stream; HEVC/AV1 streams without OS codecs emit structured `MediaContainerDiagnostic` & `PagesWriteLoss` |
 | **OOXML `.docx` & OMML** | Yes | Yes | — | Bidirectional WordprocessingML + OMML equations, tables (`gridSpan`/`vMerge`), styles, hyperlinks, footnotes |
 | **HTML5 / MathML 3 & EPUB 3.3** | Yes | Yes | — | Standalone HTML5 + MathML 3 / SVG charts; W3C EPUB 3.3 OCF archive with uncompressed `mimetype` verification |
 | **Markdown / JSON / Corpus Search** | — | Yes | — | Structured Markdown, metadata JSON, `Bloom256` + Block-Max WAND BM25 cost-based corpus search (`explain-query`) |
@@ -90,6 +90,15 @@ let mut editor = PagesBuilder::a4_korean()
 
 let png_pages = editor.render_pages_png(&RenderOptions::default().with_dpi(96))?;
 let (pdf_bytes, _, _) = editor.export_pdf_bytes(Some("Quarterly Report"))?;
+```
+
+Runnable examples under `crates/pgx2/examples/`:
+
+```bash
+cargo run --locked -p pgx2 --example quickstart_build_render
+cargo run --locked -p pgx2 --example inspect_and_audit
+cargo run --locked -p pgx2 --example table_formulas_and_pdf
+cargo run --locked -p pgx2 --example interop_roundtrip
 ```
 
 ### Local browser studio
@@ -155,8 +164,10 @@ Local ESM entrypoints cover `web/src/index.js`, `web/src/renderer.js`, `web/embe
 Full per-fixture parity tables, self-roundtrip visual gates, and hot-path benchmark details live in [docs/PIXEL_PARITY_REPORT.md](docs/PIXEL_PARITY_REPORT.md).
 
 - **Native CLI PNG == Browser WASM RGBA8 (`0-LSB`)**: `100.000%` (`0` differing bytes) verified in `npm test` using bundled SIL OFL `assets/fonts/Carlito-Regular.ttf`.
-- **Self-Roundtrip Visual Gate (`ci.yml`)**: `init-sample` → `roundtrip` → `render-png` → `render-diff --threshold 2.0` (`0.0000%` mismatch, `SSIM = 1.0000`) + `export-pdf` × 2 `cmp -s` byte reproducibility.
-- **Reference Viewer Corpus (`regression.yml`)**: `0.7805` mean whole-page SSIM8, `0.2677` mean foreground SSIM8, `87.23%` within-16, and `0.3854` Ink IoU across the 20-fixture reference preview corpus (`sample-content.pages`: `0.9975` SSIM8).
+- **Self-Roundtrip Visual Gate (`ci.yml`)**: `init-sample` → `roundtrip` → `render-png` → `render-diff --threshold 2.0` (`0.0000%` mismatch, `SSIM = 1.0000`) + `export-pdf` × 2 `cmp -s` byte reproducibility + benchmark regression check against `bench/baseline.json`.
+- **Multi-Page Reference Viewer Corpus (`regression.yml`)**: `0.7981` mean whole-page SSIM8, `0.2640` mean foreground SSIM8, `89.98%` within-16, `12.06` MAE, and `0.3876` Ink IoU across `20` fixtures / `26` rendered pages (`sample-content.pages`: `0.9975` SSIM8; `testPagesComments.pages`: `0.6661` across 2 pages; all 6 header/footer/footnote/comment variants render distinctly), enforced with per-document and per-page minimum floors and `<= 2.5%` aspect-ratio guard.
+- **Corpus, Conformance & Verification Boundaries**: `fixtures/samples/MANIFEST.sha256.tsv` pins `76` files covering `23` real documents (`21` single-file `.pages`, `1` `.template`, `1` directory bundle with `44` members; `21` unencrypted + `2` encrypted fail-closed) plus `10` synthetic `.pages` fixtures. Portable CI enforces `>= 90%` semantic token preservation across DOCX/HTML5/EPUB3/Legacy '09 and strict write→reopen IWA/Snappy/wire structural roundtrip validation (`verify_iwa_structural_roundtrip`) across all `21` unencrypted real documents (`76.25%` handled IWA object coverage across `8,106` real-corpus objects with lossless unknown-object preservation). Interactive desktop reference-viewer reopen verification is provided via `scripts/verify_pages_reopen_macos.sh` (requires an interactive macOS GUI session; skipped in headless CI).
+- **Curated 1.0 Public API & Security Gates**: `2,610` public items across `22` publishable crates (`98` facade root exports on `pgx2`, down from `8,119` / `577`), `6` coverage-guided `cargo-fuzz` libFuzzer targets under excluded `fuzz/`, unconditional `coverage-floor` CI gate (`>= 60%` lines without external tokens), and `docs/FEATURE_SAMPLE_MATRIX.md` CI drift checks.
 
 <details>
 <summary>Hot-path benchmark highlights (<code>cargo bench -p pgx2 --bench pgx2_hotpaths --locked</code>)</summary>
@@ -216,8 +227,10 @@ pgx2/
 │   ├── pgx2/                # High-level facade crate & hot-path benchmark suite
 │   ├── pgx2-cli/            # init-sample, validate, render-diff, inspect, render, pdf, verify-hygiene, bench CLI
 │   └── pgx2-conformance/    # Differential conformance verifier & structured mutation fuzzer
-├── docs/                    # Architecture spec, pixel parity report, and policy decisions
-├── fixtures/samples/        # 76 SHA-256 verified manifest entries (33 .pages docs + 43 bundle members)
+├── bench/                   # Committed release benchmark baseline (`bench/baseline.json`)
+├── docs/                    # Architecture spec, pixel parity report, feature matrix, API snapshot, and policy decisions
+├── fixtures/samples/        # 76 SHA-256 verified manifest entries (23 real docs [21 .pages + 1 .template + 1 dir bundle/44 members] + 10 synthetic .pages)
+├── fuzz/                    # Excluded `cargo-fuzz` crate with 6 libFuzzer targets (root Cargo.lock remains 0 external crates)
 ├── specs/                   # Pure-Rust wire & architecture specifications (01..14)
 ├── scripts/                 # build_all.sh, visual_diff_corpus.sh, visual_parity_apple_pages.py
 ├── web/                     # Local WASM studio, embed RPC, adapters, and PROVENANCE.json
@@ -260,7 +273,8 @@ node web/dev-server.mjs --check
 ## Documentation
 
 - [docs/ARCHITECTURE_SPEC.md](docs/ARCHITECTURE_SPEC.md): engineering invariants and index of all 14 subsystem specifications in `specs/`.
-- [docs/PIXEL_PARITY_REPORT.md](docs/PIXEL_PARITY_REPORT.md): visual parity metrics, `0-LSB` Native==WASM verification, bundled Carlito font baseline, and hot-path benchmarks.
+- [docs/FEATURE_SAMPLE_MATRIX.md](docs/FEATURE_SAMPLE_MATRIX.md): per-document feature coverage and IWA object coverage telemetry across all 23 real corpus documents.
+- [docs/PIXEL_PARITY_REPORT.md](docs/PIXEL_PARITY_REPORT.md): multi-page visual parity metrics, `0-LSB` Native==WASM verification, bundled Carlito font baseline, and hot-path benchmarks.
 - [docs/policy-decisions.md](docs/policy-decisions.md): Zero-3P, memory-safety, bundled OFL font, and SHA-pinned supply-chain policies.
 - [web/README.md](web/README.md): local WebAssembly studio, host shell `MessagePort` RPC, `host-fonts-v1`, and provenance verification.
 - [PROVENANCE.md](PROVENANCE.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) · [SECURITY.md](SECURITY.md) · [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

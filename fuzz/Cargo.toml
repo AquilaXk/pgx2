@@ -1,0 +1,60 @@
+[package]
+name = "pgx2-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+pgx2 = { path = "../crates/pgx2" }
+pgx2-contracts = { path = "../crates/pgx2-contracts" }
+pgx2-image = { path = "../crates/pgx2-image" }
+pgx2-interop = { path = "../crates/pgx2-interop" }
+pgx2-legacy09 = { path = "../crates/pgx2-legacy09" }
+pgx2-snappy = { path = "../crates/pgx2-snappy" }
+pgx2-wire = { path = "../crates/pgx2-wire" }
+
+[[bin]]
+name = "fuzz_open_pages"
+path = "fuzz_targets/fuzz_open_pages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_snappy_iwa"
+path = "fuzz_targets/fuzz_snappy_iwa.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_wire_tlv"
+path = "fuzz_targets/fuzz_wire_tlv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_legacy09_xml"
+path = "fuzz_targets/fuzz_legacy09_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_image_media"
+path = "fuzz_targets/fuzz_image_media.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_interop_import"
+path = "fuzz_targets/fuzz_interop_import.rs"
+test = false
+doc = false
+bench = false

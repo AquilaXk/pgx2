@@ -397,6 +397,10 @@ pub(crate) fn verify_hygiene(root: &Path) -> Result<HygieneAuditReport, String> 
             }
         }
         if f.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml") {
+            let path_norm = f.to_string_lossy().replace('\\', "/");
+            let is_fuzz_manifest = path_norm.ends_with("/fuzz/Cargo.toml")
+                || path_norm == "fuzz/Cargo.toml"
+                || path_norm == "./fuzz/Cargo.toml";
             let content = fs::read_to_string(f).map_err(|e| e.to_string())?;
             let mut in_deps = false;
             for (li, line) in content.lines().enumerate() {
@@ -407,9 +411,11 @@ pub(crate) fn verify_hygiene(root: &Path) -> Result<HygieneAuditReport, String> 
                         || trimmed == "[build-dependencies]";
                     continue;
                 }
+                let allowed_fuzz_dep = is_fuzz_manifest && trimmed.starts_with("libfuzzer-sys");
                 if in_deps
                     && !trimmed.is_empty()
                     && !trimmed.starts_with('#')
+                    && !allowed_fuzz_dep
                     && !trimmed.contains("path =")
                     && !trimmed.contains("path=")
                     && !trimmed.contains("workspace = true")

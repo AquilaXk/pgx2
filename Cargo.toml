@@ -28,6 +28,7 @@ members = [
     "crates/pgx2-cli",
     "crates/pgx2-conformance",
 ]
+exclude = ["fuzz"]
 resolver = "2"
 
 [workspace.package]

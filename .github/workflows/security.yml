@@ -83,3 +83,29 @@ jobs:
           name: semgrep-sarif
           path: semgrep-results.sarif
           retention-days: 14
+
+  cargo-fuzz-smoke:
+    name: Coverage-Guided Fuzzing Build & Smoke (cargo-fuzz)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install Nightly Rust Toolchain for libFuzzer
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: nightly
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        with:
+          tool: cargo-fuzz
+
+      - name: Build & Smoke-Run All 6 libFuzzer Targets
+        run: |
+          for target in fuzz_open_pages fuzz_snappy_iwa fuzz_wire_tlv fuzz_legacy09_xml fuzz_image_media fuzz_interop_import; do
+            echo "=== Fuzz smoke: ${target} ==="
+            cargo +nightly fuzz run "${target}" -- -max_total_time=5 -max_len=65536
+          done

@@ -25,24 +25,30 @@ Run locally across the entire corpus with:
 ./scripts/visual_diff_corpus.sh
 ```
 
-## 3. Reference Viewer Visual Parity Corpus (`regression.yml`)
+## 3. Multi-Page Reference Viewer Visual Parity Corpus (`regression.yml`)
 
-Every comparison triptych (`[Reference Viewer | pgx2-raster Live | 4x Diff]`) is rendered live by `pgx2-raster` and evaluated against embedded `preview.jpg`, `QuickLook/Preview.pdf`, or `qlmanage` previews in `.github/workflows/regression.yml` (enforced thresholds: `--min-ssim 0.775 --min-fg-ssim 0.260 --min-ink-iou 0.375 --min-w16 86.8 --min-fg-w16 12.8`):
+Every comparison triptych (`[Reference Viewer | pgx2-raster Live | 4x Diff]`) is rendered live across **all pages** by `pgx2-raster` (`render-png --parallel`) and evaluated against exact-geometry native rasterizations of `QuickLook/Preview.pdf` (`pdftoppm -scale-to-x/-scale-to-y`), embedded `preview.jpg`, or `qlmanage` previews in `.github/workflows/regression.yml` without distorting bilinear upscaling. Enforced gates:
 
-| Corpus Fixture Category | Reference Oracle | SSIM8 (Whole) | fgSSIM8 (Ink) | within16 | fg within16 | MAE (RGB) | Ink IoU |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `sample-content.pages` | `preview.jpg` | `0.9975` | `0.5304` | `99.78%` | `23.68%` | `0.27` | `0.6160` |
-| Permissive Upstream Sample A | `preview.jpg` | `0.9922` | `0.4468` | `99.37%` | `8.54%` | `0.62` | `0.4593` |
-| `emoji.pages` | `preview.jpg` | `0.9865` | `0.1493` | `99.20%` | `8.54%` | `1.01` | `0.2733` |
-| `native_pages/native_korean_typography.pages` | `preview.jpg` | `0.9789` | `0.6585` | `97.84%` | `18.74%` | `1.69` | `0.6145` |
-| `native_pages/native_page_layout.pages` | `preview.jpg` | `0.9749` | `0.4469` | `98.21%` | `13.47%` | `2.29` | `0.5411` |
-| Permissive Upstream Layout Fixture | `QuickLook/Preview.pdf` | `0.9442` | `0.5380` | `93.89%` | `23.55%` | `3.30` | `0.7986` |
-| `native_pages/native_wp_korean_table_image.pages` | `preview.jpg` | `0.9032` | `0.5444` | `90.71%` | `30.29%` | `6.38` | `0.7038` |
-| `native_pages/native_dir_bundle.pages/` | `preview.jpg` | `0.9032` | `0.5444` | `90.71%` | `30.29%` | `6.38` | `0.7038` |
-| `native_pages/native_wp_legacy09.pages` | `qlmanage` | `0.9028` | `0.5199` | `94.08%` | `54.85%` | `5.91` | `0.7188` |
-| `formatting.pages` | `preview.jpg` | `0.8204` | `0.0997` | `90.41%` | `5.60%` | `11.54` | `0.2109` |
-| `kitchen-sink.pages` | `preview.jpg` | `0.7508` | `0.1220` | `86.70%` | `5.57%` | `15.67` | `0.2339` |
-| **Full 20-fixture parity mean** | mixed | **`0.7805`** | **`0.2677`** | **`87.23%`** | **`13.25%`** | **`13.38`** | **`0.3854`** |
+- Aggregate multi-page means: `--min-ssim 0.785 --min-fg-ssim 0.255 --min-ink-iou 0.375 --min-w16 88.5 --min-fg-w16 12.8`
+- Per-document and per-page minimum floors: `--min-doc-ssim 0.560 --min-doc-fg-ssim 0.048 --min-doc-ink-iou 0.115 --min-page-ssim 0.560`
+- Aspect-ratio divergence guard: `--max-aspect-delta-pct 2.5` (measured max `0.32%`)
+- Distinct variant guard: `--require-distinct-tika-variants` (all 6 header/footer/footnote/comment fixtures produce distinct pixel hashes and ink counts)
+
+| Corpus Fixture Category | Pages Compared | Reference Oracle | SSIM8 (Whole) | fgSSIM8 (Ink) | within16 | fg within16 | MAE (RGB) | Ink IoU |
+| :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `sample-content.pages` | `1/1` | `preview.jpg` | `0.9975` | `0.5304` | `99.78%` | `23.68%` | `0.27` | `0.6160` |
+| Permissive Upstream Sample A | `1/1` | `preview.jpg` | `0.9922` | `0.4468` | `99.37%` | `8.54%` | `0.62` | `0.4593` |
+| `emoji.pages` | `1/1` | `preview.jpg` | `0.9865` | `0.1493` | `99.20%` | `8.54%` | `1.01` | `0.2733` |
+| `native_pages/native_korean_typography.pages` | `1/1` | `preview.jpg` | `0.9789` | `0.6585` | `97.84%` | `18.74%` | `1.69` | `0.6145` |
+| `native_pages/native_page_layout.pages` | `1/1` | `preview.jpg` | `0.9749` | `0.4469` | `98.21%` | `13.47%` | `2.29` | `0.5411` |
+| Permissive Upstream Layout Fixture | `1/1` | `QuickLook/Preview.pdf` | `0.9442` | `0.5380` | `93.89%` | `23.55%` | `3.30` | `0.7986` |
+| `native_pages/native_wp_korean_table_image.pages` | `1/1` | `preview.jpg` | `0.9032` | `0.5444` | `90.71%` | `30.29%` | `6.38` | `0.7038` |
+| `native_pages/native_dir_bundle.pages/` | `1/1` | `preview.jpg` | `0.9032` | `0.5444` | `90.71%` | `30.29%` | `6.38` | `0.7038` |
+| `native_pages/native_wp_legacy09.pages` | `1/1` | `qlmanage` | `0.9028` | `0.5199` | `94.08%` | `54.85%` | `5.91` | `0.7188` |
+| `formatting.pages` | `1/1` | `preview.jpg` | `0.8204` | `0.0997` | `90.41%` | `5.60%` | `11.54` | `0.2109` |
+| `kitchen-sink.pages` | `1/1` | `preview.jpg` | `0.7508` | `0.1220` | `86.70%` | `5.57%` | `15.67` | `0.2339` |
+| `apache_tika/testPagesComments.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.6661` | `0.0680` | `83.93%` | `5.94%` | `21.14` | `0.1456` |
+| **Full 20-fixture / 26-page parity mean** | **`26`** | mixed | **`0.7981`** | **`0.2640`** | **`89.98%`** | **`13.09%`** | **`12.06`** | **`0.3876`** |
 
 ## 4. Hot-Path Benchmarks (`pgx2_hotpaths` & `pgx2-cli bench`)
 

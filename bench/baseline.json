@@ -1,0 +1,48 @@
+{
+  "fileBytes": 5342,
+  "pages": 2,
+  "iterations": 5,
+  "parse": {
+    "avgUs": 27451.6,
+    "avgMs": 27.452
+  },
+  "layout": {
+    "avgUs": 3707.8,
+    "avgMs": 3.708
+  },
+  "query": {
+    "avgUs": 8.4,
+    "hits": 1
+  },
+  "export": {
+    "png96dpi": {
+      "avgUs": 20075.2,
+      "avgMs": 20.075,
+      "bytes": 105243
+    },
+    "pdf": {
+      "avgUs": 8063.6,
+      "avgMs": 8.064,
+      "bytes": 12178
+    },
+    "docx": {
+      "avgUs": 944.6,
+      "avgMs": 0.945,
+      "bytes": 5897
+    },
+    "html5": {
+      "avgUs": 408.6,
+      "avgMs": 0.409,
+      "bytes": 11964
+    }
+  },
+  "ciMaxMs": {
+    "parse": 250.0,
+    "layout": 100.0,
+    "query": 20.0,
+    "export.png96dpi": 400.0,
+    "export.pdf": 150.0,
+    "export.docx": 50.0,
+    "export.html5": 30.0
+  }
+}

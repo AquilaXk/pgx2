@@ -35,7 +35,7 @@
 - **헤드리스 조판·래스터라이저·내보내기.** TrueType/TTC/OpenType 폰트(`fvar`/`avar`/`gvar`/`hvar` 가변 폰트, `GSUB`/`GPOS`/BiDi 셰이핑, `COLR`/`CPAL`/`sbix` 컬러 이모지, SIL OFL 번들 `Carlito` 기준 폰트), 워드프로세서·페이지 레이아웃 이중 모드 페이지네이션, `64x64` 타일 4x4 POPCNT 서브픽셀 래스터라이저, `/FontFile2` 서브셋 기반 결정적 PDF 1.7, OOXML `.docx`·HTML5/MathML·EPUB 3.3 상호운용성을 지원합니다.
 - **WebAssembly 스튜디오와 호스트 임베드 계약.** `web/`은 `wasm32-unknown-unknown` `cdylib`(`pgx2_create_sample` 포함 `34`개 함수 export, `0`개 import, `64 MiB` 상한), 제로카피 Canvas2D, `WebGpuPageRenderer`(WGSL + Canvas2D 폴백), `PGXW` 바이너리 커맨드 스트림, React/Vue 3/Web Component 어댑터, `19/19` 호스트 셸 `MessagePort` RPC, `host-fonts-v1`을 제공합니다.
 - **비신뢰 입력 Fail-Closed 차단.** `SecurityBudget`이 ZIP 엔트리 수, 압축 팽창 비율, Snappy 해제 크기, 와이어 중첩 깊이, 이미지 크기, 전송 페이로드를 엄격하게 제한합니다. `.iwpv2` 암호화·복호화는 PBKDF2-HMAC-SHA1, AES-128-CBC, 상수 시간 HMAC-SHA1 검증을 사용합니다.
-- **검증된 픽셀 정합성과 핫 패스 성능.** 네이티브 CLI PNG와 브라우저 WASM RGBA8 간 `100.000%` `0-LSB` 픽셀 일치를 달성하며, 20종 참조 미리보기 코퍼스 평균 SSIM8 `0.7805`, JPEG 지연 헤더 프로브 `10,402x`, 4x4 POPCNT 서브픽셀 래스터라이저 `2,639x` 가속을 제공합니다.
+- **검증된 픽셀 정합성과 핫 패스 성능.** 네이티브 CLI PNG와 브라우저 WASM RGBA8 간 `100.000%` `0-LSB` 픽셀 일치를 달성하며, 20종 참조 미리보기 코퍼스 26페이지 멀티페이지 평균 SSIM8 `0.7981`(within-16 `89.98%`, Ink IoU `0.3876`, 문서·페이지별 최소 하한 게이트 및 종횡비 오차 `<= 2.5%`), JPEG 지연 헤더 프로브 `10,402x`, 4x4 POPCNT 서브픽셀 래스터라이저 `2,639x` 가속을 제공합니다.
 
 ## 지원 포맷 및 출력
 
@@ -45,7 +45,7 @@
 | **암호화 `.pages`** (`.iwpv2`) | 지원 | 지원 | 지원 | PBKDF2-HMAC-SHA1, AES-128-CBC, 상수 시간 HMAC-SHA1 검증, 선택적 복호화 |
 | **구형 '09** (`.pages` XML/gzip) | 지원 | 지원 | 지원 | `index.xml.gz` SWAR LZ77 gzip·`XmlArena` 파서/라이터 및 IWA 양방향 변환 (`migrate-09` / `export-09`) |
 | **PDF 1.7** (`.pdf`) | — | 지원 | 지원 | 바이트 재현 ISO 32000-1 출력, `/FontFile2` TrueType 서브셋, `/ToUnicode` CMap, 링크·목차·`Pdf17Inspector` |
-| **PNG / RGBA8 / SVG / `PGXW`** | PNG/JPEG/TIFF/GIF/BMP | 지원 | 지원 | `64x64` 더티 타일 4x4 POPCNT 래스터라이저, `render-diff` 픽셀/SSIM 게이트, `0-LSB` Native==WASM, `PGXW` 스트림 |
+| **PNG / RGBA8 / SVG / `PGXW`** | PNG/JPEG/TIFF/GIF/BMP + HEIC 프리뷰 / PDF 래스터·벡터 | 지원 | 지원 | `64x64` 더티 타일 4x4 POPCNT 래스터라이저, `render-diff` 픽셀/SSIM 게이트, `0-LSB` Native==WASM, `PGXW` 스트림; OS 코덱이 필요한 HEVC/AV1은 구조화 `MediaContainerDiagnostic`·`PagesWriteLoss`로 보고 |
 | **OOXML `.docx` & OMML** | 지원 | 지원 | — | WordprocessingML + OMML 수식, 표(`gridSpan`/`vMerge`), 스타일, 하이퍼링크, 각주 양방향 변환 |
 | **HTML5 / MathML 3 & EPUB 3.3** | 지원 | 지원 | — | 독립 HTML5 + MathML 3 / SVG 차트, W3C EPUB 3.3 OCF(비압축 `mimetype` 검증) |
 | **Markdown / JSON / 코퍼스 검색** | — | 지원 | — | 구조화 Markdown, 메타데이터 JSON, `Bloom256` + Block-Max WAND 비용 기반 검색 (`explain-query`) |
@@ -90,6 +90,15 @@ let mut editor = PagesBuilder::a4_korean()
 
 let png_pages = editor.render_pages_png(&RenderOptions::default().with_dpi(96))?;
 let (pdf_bytes, _, _) = editor.export_pdf_bytes(Some("분기별 보고서"))?;
+```
+
+`crates/pgx2/examples/` 실행 예제:
+
+```bash
+cargo run --locked -p pgx2 --example quickstart_build_render
+cargo run --locked -p pgx2 --example inspect_and_audit
+cargo run --locked -p pgx2 --example table_formulas_and_pdf
+cargo run --locked -p pgx2 --example interop_roundtrip
 ```
 
 ### 로컬 브라우저 스튜디오
@@ -155,8 +164,10 @@ try {
 전체 픽스처별 정합성 표, 셀프 라운드트립 게이트, 핫 패스 벤치마크 상세는 [docs/PIXEL_PARITY_REPORT.md](docs/PIXEL_PARITY_REPORT.md)에서 확인할 수 있습니다.
 
 - **네이티브 CLI PNG == 브라우저 WASM RGBA8 (`0-LSB`)**: SIL OFL 번들 폰트(`assets/fonts/Carlito-Regular.ttf`) 기준으로 `npm test`에서 `100.000%`(`0` 바이트 차이) 일치를 검증합니다.
-- **셀프 라운드트립 시각 게이트 (`ci.yml`)**: `init-sample` → `roundtrip` → `render-png` → `render-diff --threshold 2.0`(`0.0000%` 불일치, `SSIM = 1.0000`) 및 `export-pdf` 2회 `cmp -s` 바이트 재현성을 검사합니다.
-- **참조 뷰어 코퍼스 (`regression.yml`)**: 20종 참조 미리보기 코퍼스 평균 SSIM8 `0.7805`, 전경 SSIM8 `0.2677`, within-16 `87.23%`, Ink IoU `0.3854` (`sample-content.pages`: SSIM8 `0.9975`).
+- **셀프 라운드트립 시각 게이트 (`ci.yml`)**: `init-sample` → `roundtrip` → `render-png` → `render-diff --threshold 2.0`(`0.0000%` 불일치, `SSIM = 1.0000`), `export-pdf` 2회 `cmp -s` 바이트 재현성, `bench/baseline.json` 대비 성능 회귀 게이트를 검사합니다.
+- **멀티페이지 참조 뷰어 코퍼스 (`regression.yml`)**: 20종 픽스처 / 26페이지 평균 SSIM8 `0.7981`, 전경 SSIM8 `0.2640`, within-16 `89.98%`, MAE `12.06`, Ink IoU `0.3876` (`sample-content.pages`: SSIM8 `0.9975`, `testPagesComments.pages`: 2페이지 평균 `0.6661`, 헤더/푸터/각주/주석 6종 변형 전원 구별 렌더링), 문서·페이지별 최소 하한선과 종횡비 오차 `<= 2.5%`를 강제합니다.
+- **코퍼스·적합성·검증 경계**: `fixtures/samples/MANIFEST.sha256.tsv`는 실제 문서 `23`종(단일 `.pages` `21`종 + `.template` `1`종 + 디렉터리 번들 `1`종/`44`개 멤버; 비암호화 `21`종 + 암호화 Fail-Closed `2`종)과 합성 `.pages` `10`종 총 `76`개 파일을 SHA-256으로 고정합니다. 이식 가능한 CI는 비암호화 실제 문서 `21`종 전체에 대해 DOCX/HTML5/EPUB3/구형 '09 차분 토큰 보존율 `>= 90%`와 저장→재오픈 IWA/Snappy/와이어 구조 무결성(`verify_iwa_structural_roundtrip`)을 검증합니다(실제 코퍼스 `8,106`개 IWA 객체 중 `76.25%` 해석, 미지 객체 무손실 보존). 데스크톱 참조 뷰어 재오픈 확인 스크립트(`scripts/verify_pages_reopen_macos.sh`)는 대화형 macOS GUI 세션에서 실행할 수 있으며 헤드리스 CI에서는 생략됩니다.
+- **정제된 1.0 공개 API 및 보안 게이트**: `22`개 배포 크레이트 공개 심볼을 `8,119`개에서 `2,610`개로(`pgx2` 퍼사드 루트 `577`→`98`개) 축소했으며, 워크스페이스 제외 `fuzz/`의 `cargo-fuzz` 타깃 `6`종, 외부 시크릿 없이 동작하는 `coverage-floor`(`>= 60%`) 게이트, `docs/FEATURE_SAMPLE_MATRIX.md` 드리프트 검사를 포함합니다.
 
 <details>
 <summary>핫 패스 벤치마크 요약 (<code>cargo bench -p pgx2 --bench pgx2_hotpaths --locked</code>)</summary>
@@ -216,8 +227,10 @@ pgx2/
 │   ├── pgx2/                # 고수준 퍼사드 크레이트·핫 패스 벤치마크 스위트
 │   ├── pgx2-cli/            # init-sample, validate, render-diff, inspect, render, pdf, verify-hygiene, bench CLI
 │   └── pgx2-conformance/    # 차분 적합성 검증기·구조화 변이 퍼저
-├── docs/                    # 아키텍처 명세, 픽셀 정합성 보고서, 정책 결정 기록
-├── fixtures/samples/        # SHA-256 검증 매니페스트 76항목 (33종 .pages + 43개 번들 파일)
+├── bench/                   # 커밋된 릴리즈 벤치마크 기준선 (`bench/baseline.json`)
+├── docs/                    # 아키텍처 명세, 픽셀 정합성 보고서, 기능 매트릭스, API 스냅샷, 정책 결정 기록
+├── fixtures/samples/        # SHA-256 검증 매니페스트 76항목 (실제 문서 23종 [단일 21 + 템플릿 1 + 번들 1/44파일] + 합성 10종)
+├── fuzz/                    # 워크스페이스 제외 `cargo-fuzz` 크레이트 (libFuzzer 타깃 6종, 루트 Cargo.lock 외부 크레이트 0개 유지)
 ├── specs/                   # 순수 Rust 와이어·아키텍처 명세 (01..14)
 ├── scripts/                 # build_all.sh, visual_diff_corpus.sh, visual_parity_apple_pages.py
 ├── web/                     # 로컬 WASM 스튜디오, 임베드 RPC, 어댑터, PROVENANCE.json
@@ -260,7 +273,8 @@ node web/dev-server.mjs --check
 ## 문서
 
 - [docs/ARCHITECTURE_SPEC.md](docs/ARCHITECTURE_SPEC.md): 핵심 아키텍처 불변량과 `specs/` 14개 명세 색인
-- [docs/PIXEL_PARITY_REPORT.md](docs/PIXEL_PARITY_REPORT.md): 시각 정합성 지표, `0-LSB` Native==WASM 검증, 번들 Carlito 기준 폰트, 핫 패스 벤치마크
+- [docs/FEATURE_SAMPLE_MATRIX.md](docs/FEATURE_SAMPLE_MATRIX.md): 실제 코퍼스 23종 문서별 기능 커버리지 및 IWA 객체 커버리지 텔레메트리
+- [docs/PIXEL_PARITY_REPORT.md](docs/PIXEL_PARITY_REPORT.md): 멀티페이지 시각 정합성 지표, `0-LSB` Native==WASM 검증, 번들 Carlito 기준 폰트, 핫 패스 벤치마크
 - [docs/policy-decisions.md](docs/policy-decisions.md): Zero-3P, 메모리 안전성, 번들 OFL 폰트, SHA 고정 공급망 정책
 - [web/README.md](web/README.md): 로컬 WebAssembly 스튜디오, 호스트 셸 `MessagePort` RPC, `host-fonts-v1`, 프로비넌스 검증
 - [PROVENANCE.md](PROVENANCE.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) · [SECURITY.md](SECURITY.md) · [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
