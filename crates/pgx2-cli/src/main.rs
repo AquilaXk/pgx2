@@ -59,7 +59,7 @@ fn run_cli(args: &[String]) -> Result<(), String> {
             }
         }
         Some("--help" | "-h" | "help") => {
-            println!("pgx2-cli v1.0.0 — Clean-Room Pure-Rust Apple Pages Engine");
+            println!("pgx2-cli v1.0.0 — Clean-Room Pure-Rust IWA (.pages) Engine");
             println!("Commands:");
             println!("  inspect <in.pages>                         Inspect archive format & encryption metadata");
             println!("  render|render-png <in.pages> <out> [opts]  Rasterize page(s) to PNG (--dpi N --font-dir DIR --font FILE --parallel)");
@@ -69,7 +69,7 @@ fn run_cli(args: &[String]) -> Result<(), String> {
             println!("  verify-cleanroom [dir]                     Strict Cargo.lock, #![forbid(unsafe_code)], LOC, and SHA-256 manifest audit");
             println!("  bench                                      Run interleaved micro-benchmarks across all subsystems");
             println!("  fuzz-corpus <seed.pages> [iters]           Run deterministic fail-closed mutation fuzzer");
-            println!("  audit-easyoffice                           Run selective integration readiness audit");
+            println!("  audit-host-readiness                       Run selective host-integration readiness audit");
             Ok(())
         }
         Some("diff") => {
@@ -319,14 +319,14 @@ fn run_cli(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        Some("audit-easyoffice") => {
-            let rep = pgx2_corpus::run_easyoffice_readiness_audit();
+        Some("audit-host-readiness") => {
+            let rep = pgx2_corpus::run_host_integration_audit();
             println!(
-                "EASYOFFICE_AUDIT_OK version={} abi=0x{:08X} go={} real_iwa_schema={} bid128={} iwpv2_hmac_csprng={} fail_closed={}",
+                "HOST_INTEGRATION_AUDIT_OK version={} abi=0x{:08X} go={} real_iwa_schema={} bid128={} iwpv2_hmac_csprng={} fail_closed={}",
                 rep.engine_version,
                 rep.abi_version_hex,
                 rep.is_go_for_selective_integration(),
-                rep.real_apple_iwa_schema_verified,
+                rep.real_iwa_schema_verified,
                 rep.ieee754_bid128_verified,
                 rep.iwpv2_hmac_and_csprng_verified,
                 rep.fail_closed_budget_verified

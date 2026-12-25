@@ -68,7 +68,6 @@ fn format_markdown_table(tbl: &PagesTable) -> String {
     lines.join("\n")
 }
 
-/// Computes or performs `render_document_markdown` in `markdown`.
 pub fn render_document_markdown(doc: &mut PagesDocument) -> Result<String, ModelError> {
     let snap = doc.read_body_snapshot()?;
     let para_styles = doc.paragraph_styles()?;

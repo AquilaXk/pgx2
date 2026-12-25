@@ -4,7 +4,6 @@ use pgx2_calc::CellCoord;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-/// Represents `MergeRegion` (merge region) in `merge_border`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MergeRegion {
     pub start_row: u32,
@@ -14,7 +13,6 @@ pub struct MergeRegion {
 }
 
 impl MergeRegion {
-    /// Creates a new `MergeRegion` instance.
     pub const fn new(start_row: u32, start_col: u32, row_span: u16, col_span: u16) -> Self {
         Self {
             start_row,
@@ -24,31 +22,26 @@ impl MergeRegion {
         }
     }
 
-    /// Executes `origin` on `MergeRegion`.
     #[inline]
     pub const fn origin(&self) -> CellCoord {
         CellCoord::new(self.start_row, self.start_col)
     }
 
-    /// Executes `end_row_inclusive` on `MergeRegion`.
     #[inline]
     pub const fn end_row_inclusive(&self) -> u32 {
         self.start_row + (self.row_span as u32) - 1
     }
 
-    /// Executes `end_col_inclusive` on `MergeRegion`.
     #[inline]
     pub const fn end_col_inclusive(&self) -> u32 {
         self.start_col + (self.col_span as u32) - 1
     }
 
-    /// Returns whether `MergeRegion` satisfies `is_trivial`.
     #[inline]
     pub const fn is_trivial(&self) -> bool {
         self.row_span <= 1 && self.col_span <= 1
     }
 
-    /// Executes `contains` on `MergeRegion`.
     #[inline]
     pub const fn contains(&self, coord: CellCoord) -> bool {
         coord.row >= self.start_row
@@ -58,7 +51,6 @@ impl MergeRegion {
     }
 }
 
-/// Enumerates `MergeCellRole` variants for `merge_border`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeCellRole {
     Unmerged,
@@ -66,7 +58,6 @@ pub enum MergeCellRole {
     CoveredBy { origin: CellCoord },
 }
 
-/// Enumerates `MergeConflictError` variants for `merge_border`.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeConflictError {
@@ -107,7 +98,6 @@ impl std::fmt::Display for MergeConflictError {
 
 impl std::error::Error for MergeConflictError {}
 
-/// Represents `MergeOccupancyMap` (merge occupancy map) in `merge_border`.
 #[derive(Debug, Clone)]
 pub struct MergeOccupancyMap {
     rows: u32,
@@ -118,7 +108,6 @@ pub struct MergeOccupancyMap {
 }
 
 impl MergeOccupancyMap {
-    /// Creates a new `MergeOccupancyMap` instance.
     pub fn new(rows: u32, cols: u32) -> Self {
         let total = (rows as usize).saturating_mul(cols as usize);
         Self {
@@ -145,7 +134,6 @@ impl MergeOccupancyMap {
             .is_some_and(|(w, m)| (self.occupied_words[w] & m) != 0)
     }
 
-    /// Executes `add_merge` on `MergeOccupancyMap`.
     pub fn add_merge(&mut self, region: MergeRegion) -> Result<(), MergeConflictError> {
         if region.is_trivial() {
             return Ok(());
@@ -186,7 +174,6 @@ impl MergeOccupancyMap {
         Ok(())
     }
 
-    /// Executes `remove_merge_at` on `MergeOccupancyMap`.
     pub fn remove_merge_at(&mut self, coord: CellCoord) -> Option<MergeRegion> {
         let origin = if self.regions_by_origin.contains_key(&coord) {
             coord
@@ -206,7 +193,6 @@ impl MergeOccupancyMap {
         Some(region)
     }
 
-    /// Executes `role_of` on `MergeOccupancyMap`.
     pub fn role_of(&self, coord: CellCoord) -> MergeCellRole {
         if let Some(reg) = self.regions_by_origin.get(&coord) {
             return MergeCellRole::Origin {
@@ -220,7 +206,6 @@ impl MergeOccupancyMap {
         MergeCellRole::Unmerged
     }
 
-    /// Executes `region_for_cell` on `MergeOccupancyMap`.
     pub fn region_for_cell(&self, coord: CellCoord) -> Option<MergeRegion> {
         match self.role_of(coord) {
             MergeCellRole::Unmerged => None,
@@ -229,12 +214,10 @@ impl MergeOccupancyMap {
         }
     }
 
-    /// Executes `regions` on `MergeOccupancyMap`.
     pub fn regions(&self) -> Vec<MergeRegion> {
         self.regions_by_origin.values().copied().collect()
     }
 
-    /// Executes `earliest_origin_straddling_row_cut` on `MergeOccupancyMap`.
     pub fn earliest_origin_straddling_row_cut(&self, cut_before_row: u32) -> Option<u32> {
         let mut earliest: Option<u32> = None;
         for reg in self.regions_by_origin.values() {
@@ -248,7 +231,6 @@ impl MergeOccupancyMap {
         earliest
     }
 
-    /// Returns whether `MergeOccupancyMap` satisfies `has_interior_horizontal_edge`.
     pub fn has_interior_horizontal_edge(&self, top_row: u32, col: u32) -> bool {
         let top_cell = CellCoord::new(top_row, col);
         let bot_cell = CellCoord::new(top_row + 1, col);
@@ -261,7 +243,6 @@ impl MergeOccupancyMap {
         }
     }
 
-    /// Returns whether `MergeOccupancyMap` satisfies `has_interior_vertical_edge`.
     pub fn has_interior_vertical_edge(&self, row: u32, left_col: u32) -> bool {
         let left_cell = CellCoord::new(row, left_col);
         let right_cell = CellCoord::new(row, left_col + 1);
@@ -275,7 +256,6 @@ impl MergeOccupancyMap {
     }
 }
 
-/// Enumerates `BorderLineStyle` variants for `merge_border`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum BorderLineStyle {
     #[default]
@@ -288,7 +268,6 @@ pub enum BorderLineStyle {
 }
 
 impl BorderLineStyle {
-    /// Executes `code_char` on `BorderLineStyle`.
     pub const fn code_char(self) -> char {
         match self {
             BorderLineStyle::None => 'N',
@@ -300,7 +279,6 @@ impl BorderLineStyle {
         }
     }
 
-    /// Constructs `BorderLineStyle` via `from_code_char`.
     pub const fn from_code_char(c: char) -> Self {
         match c {
             'N' => BorderLineStyle::None,
@@ -314,7 +292,6 @@ impl BorderLineStyle {
     }
 }
 
-/// Represents `BorderStroke` (border stroke) in `merge_border`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BorderStroke {
     pub style: BorderLineStyle,
@@ -323,7 +300,6 @@ pub struct BorderStroke {
 }
 
 impl BorderStroke {
-    /// Executes `solid` on `BorderStroke`.
     pub const fn solid(width_pt: f32, rgba: u32) -> Self {
         Self {
             style: BorderLineStyle::Solid,
@@ -332,7 +308,6 @@ impl BorderStroke {
         }
     }
 
-    /// Executes `double` on `BorderStroke`.
     pub const fn double(width_pt: f32, rgba: u32) -> Self {
         Self {
             style: BorderLineStyle::Double,
@@ -341,7 +316,6 @@ impl BorderStroke {
         }
     }
 
-    /// Executes `dashed` on `BorderStroke`.
     pub const fn dashed(width_pt: f32, rgba: u32) -> Self {
         Self {
             style: BorderLineStyle::Dashed,
@@ -350,7 +324,6 @@ impl BorderStroke {
         }
     }
 
-    /// Executes `none` on `BorderStroke`.
     pub const fn none() -> Self {
         Self {
             style: BorderLineStyle::None,
@@ -359,7 +332,6 @@ impl BorderStroke {
         }
     }
 
-    /// Executes `default_gridline` on `BorderStroke`.
     pub fn default_gridline() -> Self {
         Self {
             style: BorderLineStyle::Solid,
@@ -368,7 +340,6 @@ impl BorderStroke {
         }
     }
 
-    /// Executes `header_bottom_rule` on `BorderStroke`.
     pub fn header_bottom_rule() -> Self {
         Self {
             style: BorderLineStyle::Solid,
@@ -405,7 +376,6 @@ impl BorderStroke {
     }
 }
 
-/// Represents `CellBorderBox` (cell border box) in `merge_border`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CellBorderBox {
     pub top: Option<BorderStroke>,
@@ -415,7 +385,6 @@ pub struct CellBorderBox {
 }
 
 impl CellBorderBox {
-    /// Executes `all` on `CellBorderBox`.
     pub const fn all(stroke: BorderStroke) -> Self {
         Self {
             top: Some(stroke),
@@ -425,7 +394,6 @@ impl CellBorderBox {
         }
     }
 
-    /// Executes `encode_spec_string` on `CellBorderBox`.
     pub fn encode_spec_string(&self) -> String {
         let fmt_opt = |o: Option<BorderStroke>| -> String {
             o.map(|s| s.encode_token())
@@ -440,7 +408,6 @@ impl CellBorderBox {
         )
     }
 
-    /// Executes `decode_spec_string` on `CellBorderBox`.
     pub fn decode_spec_string(spec: &str) -> Self {
         let parts: Vec<&str> = spec.split('|').collect();
         if parts.len() < 4 {
@@ -455,7 +422,6 @@ impl CellBorderBox {
     }
 }
 
-/// Computes or performs `collapse_priority_winner` in `merge_border`.
 pub fn collapse_priority_winner(a: BorderStroke, b: BorderStroke) -> BorderStroke {
     if a.style == BorderLineStyle::None {
         return b;
@@ -485,7 +451,6 @@ pub fn collapse_priority_winner(a: BorderStroke, b: BorderStroke) -> BorderStrok
     }
 }
 
-/// Represents `ResolvedLineSegment` (resolved line segment) in `merge_border`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolvedLineSegment {
     pub x1_pt: f32,
@@ -495,7 +460,6 @@ pub struct ResolvedLineSegment {
     pub stroke: BorderStroke,
 }
 
-/// Computes or performs `resolve_grid_border_segments` in `merge_border`.
 pub fn resolve_grid_border_segments(
     visible_rows: &[u32],
     visible_cols: &[u32],

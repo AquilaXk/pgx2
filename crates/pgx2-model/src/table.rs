@@ -18,23 +18,15 @@ use pgx2_wire::{
 };
 use std::collections::BTreeMap;
 
-/// Constant `MSG_TABLE_CELL_STYLE` (MSG TABLE CELL STYLE).
 pub const MSG_TABLE_CELL_STYLE: u32 = 6004;
-/// Constant `MSG_TABLE_HEADER_BUCKET` (MSG TABLE HEADER BUCKET).
 pub const MSG_TABLE_HEADER_BUCKET: u32 = 6006;
-/// Constant `MSG_TABLE_STROKE_LAYER` (MSG TABLE STROKE LAYER).
 pub const MSG_TABLE_STROKE_LAYER: u32 = 6305;
-/// Constant `MSG_TABLE_STROKE_PRESET` (MSG TABLE STROKE PRESET).
 pub const MSG_TABLE_STROKE_PRESET: u32 = 6306;
 
-/// Constant `TST_TILE_OFFSET_SLOTS` (TST TILE OFFSET SLOTS).
 pub const TST_TILE_OFFSET_SLOTS: usize = BNC_TILE_OFFSET_SLOTS;
-/// Constant `TST_TILE_OFFSET_BYTES` (TST TILE OFFSET BYTES).
 pub const TST_TILE_OFFSET_BYTES: usize = BNC_TILE_OFFSET_BYTES;
-/// Constant `TST_EMPTY_CELL_SENTINEL` (TST EMPTY CELL SENTINEL).
 pub const TST_EMPTY_CELL_SENTINEL: u16 = BNC_EMPTY_SLOT_SENTINEL;
 
-/// Enumerates `CellAlign` variants for `table`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CellAlign {
     Auto = 0,
@@ -43,7 +35,6 @@ pub enum CellAlign {
 }
 
 impl CellAlign {
-    /// Constructs `CellAlign` via `from_bits`.
     pub fn from_bits(bits: u8) -> Self {
         match bits & 0x03 {
             1 => CellAlign::Center,
@@ -52,7 +43,6 @@ impl CellAlign {
         }
     }
 
-    /// Converts `CellAlign` using `to_bnc_horiz`.
     pub fn to_bnc_horiz(self) -> BncHorizAlign {
         match self {
             CellAlign::Auto => BncHorizAlign::Auto,
@@ -61,7 +51,6 @@ impl CellAlign {
         }
     }
 
-    /// Constructs `CellAlign` via `from_bnc_horiz`.
     pub fn from_bnc_horiz(h: BncHorizAlign) -> Self {
         match h {
             BncHorizAlign::Center => CellAlign::Center,
@@ -71,7 +60,6 @@ impl CellAlign {
     }
 }
 
-/// Enumerates `CellValue` variants for `table`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CellValue {
     Empty,
@@ -81,7 +69,6 @@ pub enum CellValue {
 }
 
 impl CellValue {
-    /// Executes `display_text` on `CellValue`.
     pub fn display_text(&self) -> String {
         match self {
             CellValue::Empty => String::new(),
@@ -103,7 +90,6 @@ impl CellValue {
         }
     }
 
-    /// Converts `CellValue` using `to_calc_value`.
     pub fn to_calc_value(&self) -> CalcValue {
         match self {
             CellValue::Empty => CalcValue::Empty,
@@ -113,7 +99,6 @@ impl CellValue {
         }
     }
 
-    /// Constructs `CellValue` via `from_calc_value`.
     pub fn from_calc_value(cv: &CalcValue) -> Self {
         match cv.scalar() {
             CalcValue::Empty => CellValue::Empty,
@@ -125,7 +110,6 @@ impl CellValue {
     }
 }
 
-/// Represents `TableCell` (table cell) in `table`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableCell {
     pub value: CellValue,
@@ -150,7 +134,6 @@ impl Default for TableCell {
 }
 
 impl TableCell {
-    /// Executes `text` on `TableCell`.
     pub fn text(s: &str) -> Self {
         Self {
             value: CellValue::Text(s.to_string()),
@@ -158,7 +141,6 @@ impl TableCell {
         }
     }
 
-    /// Executes `header` on `TableCell`.
     pub fn header(s: &str, align: CellAlign) -> Self {
         Self {
             value: CellValue::Text(s.to_string()),
@@ -169,7 +151,6 @@ impl TableCell {
         }
     }
 
-    /// Executes `number` on `TableCell`.
     pub fn number(n: f64) -> Self {
         Self {
             value: CellValue::Number(n),
@@ -179,7 +160,6 @@ impl TableCell {
     }
 }
 
-/// Represents `TableRichCellStyle` (table rich cell style) in `table`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TableRichCellStyle {
     pub vert_align: BncVertAlign,
@@ -188,7 +168,6 @@ pub struct TableRichCellStyle {
     pub fg_rgba: Option<u32>,
 }
 
-/// Represents `TableRichMetadata` (table rich metadata) in `table`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TableRichMetadata {
     pub header_cols: u32,
@@ -207,7 +186,6 @@ pub struct TableRichMetadata {
     pub legacy_style: bool,
 }
 
-/// Represents `PagesTable` (pages table) in `table`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PagesTable {
     pub attachment_id: ObjectId,
@@ -228,12 +206,10 @@ pub struct PagesTable {
 }
 
 impl PagesTable {
-    /// Reads `PagesTable` via `get_cell`.
     pub fn get_cell(&self, row: u32, col: u32) -> TableCell {
         self.cells.get(&(row, col)).cloned().unwrap_or_default()
     }
 
-    /// Updates `PagesTable` via `set_cell`.
     pub fn set_cell(&mut self, row: u32, col: u32, cell: TableCell) {
         if row < self.rows && col < self.cols {
             let cv = cell.value.to_calc_value();
@@ -246,7 +222,6 @@ impl PagesTable {
         }
     }
 
-    /// Updates `PagesTable` via `set_formula`.
     pub fn set_formula(&mut self, row: u32, col: u32, formula: &str) {
         if row < self.rows && col < self.cols {
             let norm = if formula.trim_start().starts_with('=') {
@@ -259,33 +234,28 @@ impl PagesTable {
         }
     }
 
-    /// Reads `PagesTable` via `get_formula`.
     pub fn get_formula(&self, row: u32, col: u32) -> Option<&str> {
         self.ext.formulas.get(&(row, col)).map(|s| s.as_str())
     }
 
-    /// Updates `PagesTable` via `set_data_format`.
     pub fn set_data_format(&mut self, row: u32, col: u32, fmt: CellDataFormat) {
         if row < self.rows && col < self.cols {
             self.ext.formats.insert((row, col), fmt);
         }
     }
 
-    /// Updates `PagesTable` via `set_conditional_rules`.
     pub fn set_conditional_rules(&mut self, row: u32, col: u32, rules: ConditionalFormatRuleSet) {
         if row < self.rows && col < self.cols {
             self.ext.cond_rules.insert((row, col), rules);
         }
     }
 
-    /// Updates `PagesTable` via `set_cell_borders`.
     pub fn set_cell_borders(&mut self, row: u32, col: u32, borders: CellBorderBox) {
         if row < self.rows && col < self.cols {
             self.ext.borders.insert((row, col), borders);
         }
     }
 
-    /// Updates `PagesTable` via `set_merge_span`.
     pub fn set_merge_span(&mut self, row: u32, col: u32, row_span: u16, col_span: u16) {
         if row < self.rows && col < self.cols {
             let entry = self.cells.entry((row, col)).or_default();
@@ -294,7 +264,6 @@ impl PagesTable {
         }
     }
 
-    /// Converts `PagesTable` using `to_sheet_model`.
     pub fn to_sheet_model(
         &self,
         budget: &SecurityBudget,
@@ -398,7 +367,6 @@ impl PagesTable {
         Ok(sheet)
     }
 
-    /// Executes `sync_from_sheet_model` on `PagesTable`.
     pub fn sync_from_sheet_model(&mut self, sheet: &TableSheetModel) {
         self.name = sheet.name.clone();
         self.rows = sheet.rows;
@@ -566,7 +534,6 @@ fn decode_header_buckets_6006(
     Ok((size_map, hidden))
 }
 
-/// Computes or performs `encode_table_archive_objects` in `table`.
 pub fn encode_table_archive_objects(table: &PagesTable) -> Vec<ArchiveObject> {
     let budget = SecurityBudget::batch_corpus();
     let packed = match table.to_sheet_model(&budget) {
@@ -1235,7 +1202,6 @@ fn decode_referenced_or_inline_datalist(
     Ok(BTreeMap::new())
 }
 
-/// Computes or performs `decode_table_from_objects` in `table`.
 pub fn decode_table_from_objects(
     attachment_id: ObjectId,
     anchor_utf16: u32,
@@ -1252,7 +1218,6 @@ pub fn decode_table_from_objects(
     decode_table_from_info_object(attachment_id, drawable_id, anchor_utf16, None, all_objs)
 }
 
-/// Computes or performs `decode_table_from_info_object` in `table`.
 pub fn decode_table_from_info_object(
     attachment_id: ObjectId,
     drawable_id: ObjectId,

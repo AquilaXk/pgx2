@@ -6,29 +6,19 @@ use pgx2_model::{
     ParagraphBreakPolicy, ParagraphStyleSummary, TextAlignment,
 };
 
-/// Represents `ParagraphBreakFlags64` (paragraph break flags 64) in `keep_widow_solver`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ParagraphBreakFlags64(pub u64);
 
 impl ParagraphBreakFlags64 {
-    /// Constant `BIT_KEEP_WITH_NEXT` (BIT KEEP WITH NEXT).
     pub const BIT_KEEP_WITH_NEXT: u64 = 1 << 0;
-    /// Constant `BIT_KEEP_LINES_TOGETHER` (BIT KEEP LINES TOGETHER).
     pub const BIT_KEEP_LINES_TOGETHER: u64 = 1 << 1;
-    /// Constant `BIT_PAGE_BREAK_BEFORE` (BIT PAGE BREAK BEFORE).
     pub const BIT_PAGE_BREAK_BEFORE: u64 = 1 << 2;
-    /// Constant `BIT_COLUMN_BREAK_BEFORE` (BIT COLUMN BREAK BEFORE).
     pub const BIT_COLUMN_BREAK_BEFORE: u64 = 1 << 3;
-    /// Constant `BIT_WIDOW_ORPHAN_CONTROL` (BIT WIDOW ORPHAN CONTROL).
     pub const BIT_WIDOW_ORPHAN_CONTROL: u64 = 1 << 4;
-    /// Constant `BIT_IS_HEADING` (BIT IS HEADING).
     pub const BIT_IS_HEADING: u64 = 1 << 5;
-    /// Constant `BIT_IS_CALLOUT` (BIT IS CALLOUT).
     pub const BIT_IS_CALLOUT: u64 = 1 << 6;
-    /// Constant `BIT_IS_ATOMIC_ATTACHMENT` (BIT IS ATOMIC ATTACHMENT).
     pub const BIT_IS_ATOMIC_ATTACHMENT: u64 = 1 << 7;
 
-    /// Executes `pack` on `ParagraphBreakFlags64`.
     #[allow(clippy::too_many_arguments)]
     pub fn pack(
         keep_with_next: bool,
@@ -88,7 +78,6 @@ impl ParagraphBreakFlags64 {
         Self(w)
     }
 
-    /// Constructs `ParagraphBreakFlags64` via `from_style_and_policy`.
     pub fn from_style_and_policy(
         style: &ParagraphStyleSummary,
         policy: ParagraphBreakPolicy,
@@ -115,55 +104,46 @@ impl ParagraphBreakFlags64 {
         )
     }
 
-    /// Executes `keep_with_next` on `ParagraphBreakFlags64`.
     #[inline]
     pub const fn keep_with_next(self) -> bool {
         (self.0 & Self::BIT_KEEP_WITH_NEXT) != 0
     }
 
-    /// Executes `keep_lines_together` on `ParagraphBreakFlags64`.
     #[inline]
     pub const fn keep_lines_together(self) -> bool {
         (self.0 & Self::BIT_KEEP_LINES_TOGETHER) != 0
     }
 
-    /// Executes `page_break_before` on `ParagraphBreakFlags64`.
     #[inline]
     pub const fn page_break_before(self) -> bool {
         (self.0 & Self::BIT_PAGE_BREAK_BEFORE) != 0
     }
 
-    /// Executes `column_break_before` on `ParagraphBreakFlags64`.
     #[inline]
     pub const fn column_break_before(self) -> bool {
         (self.0 & Self::BIT_COLUMN_BREAK_BEFORE) != 0
     }
 
-    /// Executes `widow_orphan_control` on `ParagraphBreakFlags64`.
     #[inline]
     pub const fn widow_orphan_control(self) -> bool {
         (self.0 & Self::BIT_WIDOW_ORPHAN_CONTROL) != 0
     }
 
-    /// Returns whether `ParagraphBreakFlags64` satisfies `is_heading`.
     #[inline]
     pub const fn is_heading(self) -> bool {
         (self.0 & Self::BIT_IS_HEADING) != 0
     }
 
-    /// Returns whether `ParagraphBreakFlags64` satisfies `is_callout`.
     #[inline]
     pub const fn is_callout(self) -> bool {
         (self.0 & Self::BIT_IS_CALLOUT) != 0
     }
 
-    /// Returns whether `ParagraphBreakFlags64` satisfies `is_atomic_attachment`.
     #[inline]
     pub const fn is_atomic_attachment(self) -> bool {
         (self.0 & Self::BIT_IS_ATOMIC_ATTACHMENT) != 0
     }
 
-    /// Executes `widow_min_lines` on `ParagraphBreakFlags64`.
     #[inline]
     pub const fn widow_min_lines(self) -> usize {
         if !self.widow_orphan_control() {
@@ -177,7 +157,6 @@ impl ParagraphBreakFlags64 {
         }
     }
 
-    /// Executes `orphan_min_lines` on `ParagraphBreakFlags64`.
     #[inline]
     pub const fn orphan_min_lines(self) -> usize {
         if !self.widow_orphan_control() {
@@ -191,32 +170,27 @@ impl ParagraphBreakFlags64 {
         }
     }
 
-    /// Executes `heading_level` on `ParagraphBreakFlags64`.
     #[inline]
     pub const fn heading_level(self) -> u8 {
         ((self.0 >> 16) & 0xF) as u8
     }
 
-    /// Executes `footnote_count` on `ParagraphBreakFlags64`.
     #[inline]
     pub const fn footnote_count(self) -> usize {
         ((self.0 >> 20) & 0xFF) as usize
     }
 
-    /// Executes `line_count` on `ParagraphBreakFlags64`.
     #[inline]
     pub const fn line_count(self) -> usize {
         ((self.0 >> 28) & 0xFFF) as usize
     }
 
-    /// Executes `approx_height_q26` on `ParagraphBreakFlags64`.
     #[inline]
     pub const fn approx_height_q26(self) -> i32 {
         (((self.0 >> 40) & 0xFF_FFFF) as i32) << 4
     }
 }
 
-/// Represents `ParagraphMetricDescriptor` (paragraph metric descriptor) in `keep_widow_solver`.
 #[derive(Debug, Clone)]
 pub struct ParagraphMetricDescriptor {
     pub flags: ParagraphBreakFlags64,
@@ -228,7 +202,6 @@ pub struct ParagraphMetricDescriptor {
 }
 
 impl ParagraphMetricDescriptor {
-    /// Executes `body_lines_height_q26` on `ParagraphMetricDescriptor`.
     #[inline]
     pub fn body_lines_height_q26(&self) -> i32 {
         (self.line_count.max(1) as i32)
@@ -236,7 +209,6 @@ impl ParagraphMetricDescriptor {
             .saturating_add(self.extra_box_padding_q26)
     }
 
-    /// Executes `full_outer_height_q26` on `ParagraphMetricDescriptor`.
     #[inline]
     pub fn full_outer_height_q26(&self, include_space_before: bool) -> i32 {
         let mut h = self
@@ -248,7 +220,6 @@ impl ParagraphMetricDescriptor {
         h
     }
 
-    /// Executes `minimum_entry_height_q26` on `ParagraphMetricDescriptor`.
     #[inline]
     pub fn minimum_entry_height_q26(&self, include_space_before: bool) -> i32 {
         let prefix = if include_space_before {
@@ -266,7 +237,6 @@ impl ParagraphMetricDescriptor {
     }
 }
 
-/// Represents `BreakChainBitset` (break chain bitset) in `keep_widow_solver`.
 #[derive(Debug, Clone, Default)]
 pub struct BreakChainBitset {
     pub count: usize,
@@ -278,7 +248,6 @@ pub struct BreakChainBitset {
 }
 
 impl BreakChainBitset {
-    /// Constructs `BreakChainBitset` via `from_descriptors`.
     pub fn from_descriptors(descs: &[ParagraphMetricDescriptor]) -> Self {
         let n = descs.len();
         let words = n.div_ceil(64);
@@ -312,7 +281,6 @@ impl BreakChainBitset {
         out
     }
 
-    /// Executes `keep_with_next_run_len` on `BreakChainBitset`.
     #[inline]
     pub fn keep_with_next_run_len(&self, start_idx: usize) -> usize {
         if start_idx >= self.count {
@@ -334,7 +302,6 @@ impl BreakChainBitset {
         run
     }
 
-    /// Executes `mandatory_lookahead_height_q26` on `BreakChainBitset`.
     pub fn mandatory_lookahead_height_q26(
         &self,
         descs: &[ParagraphMetricDescriptor],
@@ -372,13 +339,11 @@ impl BreakChainBitset {
         total
     }
 
-    /// Executes `count_headings` on `BreakChainBitset`.
     #[inline]
     pub fn count_headings(&self) -> u32 {
         self.heading_words.iter().map(|w| w.count_ones()).sum()
     }
 
-    /// Executes `count_keep_chains` on `BreakChainBitset`.
     #[inline]
     pub fn count_keep_chains(&self) -> u32 {
         let mut transitions = 0u32;
@@ -392,7 +357,6 @@ impl BreakChainBitset {
     }
 }
 
-/// Enumerates `ParagraphSplitDecision` variants for `keep_widow_solver`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParagraphSplitDecision {
     FitEntireParagraph,
@@ -400,7 +364,6 @@ pub enum ParagraphSplitDecision {
     AdvanceSlotBeforeParagraph,
 }
 
-/// Computes or performs `solve_paragraph_line_split` in `keep_widow_solver`.
 pub fn solve_paragraph_line_split(
     desc: &ParagraphMetricDescriptor,
     avail_in_slot_q26: i32,
@@ -502,7 +465,6 @@ pub fn solve_paragraph_line_split(
     }
 }
 
-/// Represents `BalancedColumnAssignment` (balanced column assignment) in `keep_widow_solver`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BalancedColumnAssignment {
     pub target_column_height_q26: i32,
@@ -511,11 +473,9 @@ pub struct BalancedColumnAssignment {
     pub paragraph_start_columns: Vec<usize>,
 }
 
-/// Represents `BalancedColumnSolver` (balanced column solver) in `keep_widow_solver`.
 pub struct BalancedColumnSolver;
 
 impl BalancedColumnSolver {
-    /// Executes `solve` on `BalancedColumnSolver`.
     pub fn solve(
         descs: &[ParagraphMetricDescriptor],
         chains: &BreakChainBitset,
@@ -694,7 +654,6 @@ impl BalancedColumnSolver {
     }
 }
 
-/// Represents `PreShapedFootnoteInput` (pre shaped footnote input) in `keep_widow_solver`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreShapedFootnoteInput {
     pub entry: FootnoteEntry,
@@ -706,7 +665,6 @@ pub struct PreShapedFootnoteInput {
     pub baseline_offset_q26: i32,
 }
 
-/// Represents `FootnotePageSlice` (footnote page slice) in `keep_widow_solver`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FootnotePageSlice {
     pub page_index: usize,
@@ -718,7 +676,6 @@ pub struct FootnotePageSlice {
     pub hit_rects: Vec<HitRect>,
 }
 
-/// Represents `EndnoteSectionBundle` (endnote section bundle) in `keep_widow_solver`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndnoteSectionBundle {
     pub section_index: usize,
@@ -726,11 +683,9 @@ pub struct EndnoteSectionBundle {
     pub lines: Vec<(u32, String, bool)>,
 }
 
-/// Represents `FootnoteEndnotePaginator` (footnote endnote paginator) in `keep_widow_solver`.
 pub struct FootnoteEndnotePaginator;
 
 impl FootnoteEndnotePaginator {
-    /// Executes `assign_formatted_marks` on `FootnoteEndnotePaginator`.
     pub fn assign_formatted_marks(
         entries: &[(FootnoteEntry, usize, usize)],
         policy: &FootnoteLayoutPolicy,
@@ -762,7 +717,6 @@ impl FootnoteEndnotePaginator {
         out
     }
 
-    /// Executes `paginate_page_bottom_footnotes` on `FootnoteEndnotePaginator`.
     pub fn paginate_page_bottom_footnotes(
         inputs: &[PreShapedFootnoteInput],
         policy: &FootnoteLayoutPolicy,
@@ -930,7 +884,6 @@ impl FootnoteEndnotePaginator {
         slices
     }
 
-    /// Executes `collect_endnote_bundles` on `FootnoteEndnotePaginator`.
     pub fn collect_endnote_bundles(
         entries: &[(FootnoteEntry, usize, usize)],
         policy: &FootnoteLayoutPolicy,

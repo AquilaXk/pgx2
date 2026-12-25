@@ -1,5 +1,5 @@
 /**
- * Vue 3 adapter for @consorsoffice/pgx2-wasm.
+ * Vue 3 adapter for pgx2-wasm.
  */
 import { loadPgx2Wasm } from "../pgx2-wasm.js";
 import { blitRgbaToCanvas2D } from "../renderer.js";

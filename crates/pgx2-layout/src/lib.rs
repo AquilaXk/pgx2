@@ -1,28 +1,17 @@
 #![forbid(unsafe_code)]
 
-//! Apple Pages layout engine: shaping, column pagination, text wrap, TOC, and SVG scene graphs.
+//! IWA (`.pages`) layout engine: shaping, column pagination, text wrap, TOC, and SVG scene graphs.
 
-/// Submodule `frame_threader`.
 pub mod frame_threader;
-/// Submodule `keep_widow_solver`.
 pub mod keep_widow_solver;
-/// Submodule `master_header_footer`.
 pub mod master_header_footer;
-/// Submodule `opentype`.
 pub mod opentype;
-/// Submodule `pixel_grid`.
 pub mod pixel_grid;
-/// Submodule `shaping_bridge`.
 pub mod shaping_bridge;
-/// Submodule `svg_canvas`.
 pub mod svg_canvas;
-/// Submodule `table_paginator`.
 pub mod table_paginator;
-/// Submodule `toc_paginator`.
 pub mod toc_paginator;
-/// Submodule `wave4_orchestrator`.
 pub mod wave4_orchestrator;
-/// Submodule `wrap_bitgrid`.
 pub mod wrap_bitgrid;
 
 pub use table_paginator::RichTablePaginatedPlan;

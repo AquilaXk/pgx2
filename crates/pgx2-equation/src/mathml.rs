@@ -8,7 +8,6 @@ use crate::symbols::{
 use pgx2_contracts::SecurityBudget;
 use std::fmt::Write as _;
 
-/// Computes or performs `escape_mathml_text` in `mathml`.
 pub fn escape_mathml_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     for ch in s.chars() {
@@ -35,7 +34,6 @@ fn unescape_mathml_entities(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// Computes or performs `math_node_to_mathml` in `mathml`.
 pub fn math_node_to_mathml(root: &MathNode, raw_latex: Option<&str>, display_mode: bool) -> String {
     let disp_attr = if display_mode { "block" } else { "inline" };
     let mut out = String::with_capacity(1024);
@@ -278,7 +276,6 @@ impl SimpleXmlElem {
     }
 }
 
-/// Computes or performs `parse_mathml_equation` in `mathml`.
 pub fn parse_mathml_equation(
     xml: &str,
     budget: &SecurityBudget,

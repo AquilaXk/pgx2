@@ -3,7 +3,6 @@
 use crate::header::ImageError;
 use crate::RasterImage;
 
-/// Enumerates `ResampleFilter` variants for `resample`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResampleFilter {
     Nearest,
@@ -12,7 +11,6 @@ pub enum ResampleFilter {
     Lanczos2,
 }
 
-/// Enumerates `ImageScaleFit` variants for `resample`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ImageScaleFit {
     StretchToFill,
@@ -21,7 +19,6 @@ pub enum ImageScaleFit {
     OriginalSizeCentered,
 }
 
-/// Computes or performs `solve_fitted_rect_pt` in `resample`.
 pub fn solve_fitted_rect_pt(
     src_w_px: u32,
     src_h_px: u32,
@@ -69,7 +66,6 @@ pub fn solve_fitted_rect_pt(
     }
 }
 
-/// Computes or performs `crop_rgba_image` in `resample`.
 pub fn crop_rgba_image(
     img: &RasterImage,
     x: u32,
@@ -119,7 +115,6 @@ fn lanczos2_weight(x: f32) -> f32 {
     }
 }
 
-/// Computes or performs `resample_rgba_image` in `resample`.
 pub fn resample_rgba_image(
     img: &RasterImage,
     dst_w: u32,

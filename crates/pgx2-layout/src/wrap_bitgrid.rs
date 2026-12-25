@@ -10,7 +10,6 @@ use pgx2_model::{FloatingShape, ShapeAnchor, TextWrapMode};
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
 
-/// Enumerates `BandPlacement` variants for `wrap_bitgrid`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BandPlacement {
     Unobstructed,
@@ -18,7 +17,6 @@ pub enum BandPlacement {
     BlockedJump { next_y_q26: i32 },
 }
 
-/// Represents `WrapObstacle` (wrap obstacle) in `wrap_bitgrid`.
 #[derive(Debug, Clone, Copy)]
 pub struct WrapObstacle {
     pub shape_id: ObjectId,
@@ -29,7 +27,6 @@ pub struct WrapObstacle {
     pub full_width_barrier: bool,
 }
 
-/// Represents `FloatingWrapBitGrid` (floating wrap bit grid) in `wrap_bitgrid`.
 #[derive(Debug, Clone)]
 pub struct FloatingWrapBitGrid {
     words: [u64; 4],
@@ -45,12 +42,9 @@ impl Default for FloatingWrapBitGrid {
 }
 
 impl FloatingWrapBitGrid {
-    /// Constant `BAND_SHIFT_Q26` (BAND SHIFT Q26).
     pub const BAND_SHIFT_Q26: i32 = 8;
-    /// Constant `MAX_BANDS` (MAX BANDS).
     pub const MAX_BANDS: usize = 256;
 
-    /// Creates a new `FloatingWrapBitGrid` instance.
     #[inline]
     pub fn new() -> Self {
         Self {
@@ -61,7 +55,6 @@ impl FloatingWrapBitGrid {
         }
     }
 
-    /// Constructs `FloatingWrapBitGrid` via `from_page_shapes`.
     pub fn from_page_shapes(page_index: usize, shapes: &[FloatingShape], scale_q26: i32) -> Self {
         let mut grid = Self::new();
         let mut contour_obs = Vec::new();
@@ -100,7 +93,6 @@ impl FloatingWrapBitGrid {
         grid
     }
 
-    /// Constructs `FloatingWrapBitGrid` via `from_page_shapes_and_drawables`.
     pub fn from_page_shapes_and_drawables(
         page_index: usize,
         shapes: &[FloatingShape],
@@ -163,7 +155,6 @@ impl FloatingWrapBitGrid {
         grid
     }
 
-    /// Executes `attach_contour_grid` on `FloatingWrapBitGrid`.
     pub fn attach_contour_grid(&mut self, cg: ContourWrapBitGrid) {
         if cg.is_empty() {
             return;
@@ -176,19 +167,16 @@ impl FloatingWrapBitGrid {
         self.contour_grid = Some(cg);
     }
 
-    /// Returns whether `FloatingWrapBitGrid` satisfies `is_empty`.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.or_summary == 0
     }
 
-    /// Executes `obstacle_count` on `FloatingWrapBitGrid`.
     #[inline]
     pub fn obstacle_count(&self) -> usize {
         self.obstacles.len() + self.contour_grid.as_ref().map_or(0, |c| c.obstacle_count())
     }
 
-    /// Executes `occupied_band_count` on `FloatingWrapBitGrid`.
     #[inline]
     pub fn occupied_band_count(&self) -> u32 {
         self.words[0].count_ones()
@@ -197,7 +185,6 @@ impl FloatingWrapBitGrid {
             + self.words[3].count_ones()
     }
 
-    /// Executes `insert_shape` on `FloatingWrapBitGrid`.
     pub fn insert_shape(&mut self, shape: &FloatingShape, scale_q26: i32) {
         let (margin_pt, full_barrier) = match shape.wrap_mode {
             TextWrapMode::NoneOverlay => return,
@@ -221,7 +208,6 @@ impl FloatingWrapBitGrid {
         });
     }
 
-    /// Executes `insert_obstacle` on `FloatingWrapBitGrid`.
     pub fn insert_obstacle(&mut self, obs: WrapObstacle) {
         if obs.y_bottom_q26 <= obs.y_top_q26 || obs.x_right_q26 <= obs.x_left_q26 {
             return;
@@ -243,7 +229,6 @@ impl FloatingWrapBitGrid {
         (shifted as usize).min(Self::MAX_BANDS - 1)
     }
 
-    /// Executes `intersects_vertical_span` on `FloatingWrapBitGrid`.
     #[inline]
     pub fn intersects_vertical_span(&self, y_top_q26: i32, height_q26: i32) -> bool {
         if self.or_summary == 0 || height_q26 <= 0 {
@@ -318,7 +303,6 @@ impl FloatingWrapBitGrid {
         y_top_q26
     }
 
-    /// Executes `resolve_band` on `FloatingWrapBitGrid`.
     pub fn resolve_band(
         &self,
         col_x_q26: i32,
@@ -460,7 +444,6 @@ impl FloatingWrapBitGrid {
     }
 }
 
-/// Computes or performs `naive_resolve_band_scan` in `wrap_bitgrid`.
 pub fn naive_resolve_band_scan(
     obstacles: &[WrapObstacle],
     col_x_q26: i32,

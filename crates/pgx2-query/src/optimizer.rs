@@ -113,7 +113,6 @@ impl QueryOptimizer {
         self.stats.linked_thread_frames = scene.thread_layout.frames.len();
     }
 
-    /// Executes `optimize` on `QueryOptimizer`.
     pub fn optimize(
         &mut self,
         doc: &PagesDocument,
@@ -925,7 +924,6 @@ impl QueryOptimizer {
         }
     }
 
-    /// Executes `execute_corpus_wand_query` on `QueryOptimizer`.
     pub fn execute_corpus_wand_query(
         &mut self,
         anchor_doc: &PagesDocument,
@@ -952,7 +950,6 @@ impl QueryOptimizer {
         (hits, metrics, plan)
     }
 
-    /// Executes `execute_incremental_page_svgs` on `QueryOptimizer`.
     pub fn execute_incremental_page_svgs(
         &mut self,
         doc: &PagesDocument,
@@ -981,7 +978,6 @@ impl QueryOptimizer {
         (out, mask, plan)
     }
 
-    /// Executes `execute_incremental_layout` on `QueryOptimizer`.
     pub fn execute_incremental_layout(
         &mut self,
         session: &mut EditorSession,
@@ -992,7 +988,6 @@ impl QueryOptimizer {
         Ok((scene, report.plan))
     }
 
-    /// Executes `explain_analyze_incremental_layout` on `QueryOptimizer`.
     pub fn explain_analyze_incremental_layout(
         &mut self,
         session: &mut EditorSession,

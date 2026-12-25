@@ -8,7 +8,6 @@ use pgx2_wire::{decode_reference, encode_reference, ArchiveObject, ObjectId, Raw
 use std::collections::BTreeMap;
 
 impl PagesDocument {
-    /// Executes `character_styles` on `PagesDocument`.
     pub fn character_styles(
         &mut self,
     ) -> Result<BTreeMap<ObjectId, CharacterStyleSummary>, ModelError> {
@@ -25,7 +24,6 @@ impl PagesDocument {
         Ok(out)
     }
 
-    /// Executes `list_styles` on `PagesDocument`.
     pub fn list_styles(&mut self) -> Result<BTreeMap<ObjectId, ListKind>, ModelError> {
         let mut raw_kind: BTreeMap<ObjectId, Option<ListKind>> = BTreeMap::new();
         let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
@@ -92,7 +90,6 @@ impl PagesDocument {
         Ok(out)
     }
 
-    /// Executes `paragraph_styles` on `PagesDocument`.
     pub fn paragraph_styles(&mut self) -> Result<Vec<ParagraphStyleSummary>, ModelError> {
         let mut styles = Vec::new();
         let mut raw_font_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
@@ -394,7 +391,6 @@ impl PagesDocument {
         Ok(styles)
     }
 
-    /// Executes `column_styles` on `PagesDocument`.
     pub fn column_styles(&mut self) -> Result<BTreeMap<ObjectId, ColumnStyleSummary>, ModelError> {
         for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
             if let Some(slot) = self.package.iwa_components.get_mut(comp) {
@@ -406,7 +402,6 @@ impl PagesDocument {
         Ok(decode_column_styles_resolved(&vec_objs)?)
     }
 
-    /// Executes `sections` on `PagesDocument`.
     pub fn sections(&mut self) -> Result<Vec<PagesSection>, ModelError> {
         let snap = self.read_body_snapshot()?;
         let col_styles = self.column_styles()?;
@@ -520,7 +515,6 @@ impl PagesDocument {
         Ok(out)
     }
 
-    /// Executes `annotation_authors` on `PagesDocument`.
     pub fn annotation_authors(&mut self) -> Result<Vec<AnnotationAuthorInfo>, ModelError> {
         let keys: Vec<String> = self
             .package
@@ -568,7 +562,6 @@ impl PagesDocument {
         Ok(out)
     }
 
-    /// Updates `PagesDocument` via `set_section_background_color`.
     pub fn set_section_background_color(
         &mut self,
         section_id: ObjectId,
@@ -591,7 +584,6 @@ impl PagesDocument {
         Ok(found)
     }
 
-    /// Executes `serialize_with_body_snapshot_zip_bytes` on `PagesDocument`.
     pub fn serialize_with_body_snapshot_zip_bytes(
         &self,
         snap: &BodyStorageSnapshot,
@@ -673,7 +665,6 @@ impl PagesDocument {
             .to_zip_bytes_with_override(Some(("Index/Document.iwa", &doc_iwa_bytes)))?)
     }
 
-    /// Executes `clone_with_body_snapshot` on `PagesDocument`.
     pub fn clone_with_body_snapshot(
         &self,
         snapshot: &BodyStorageSnapshot,
@@ -691,7 +682,6 @@ impl PagesDocument {
         Ok(cloned_pkg)
     }
 
-    /// Executes `create_column_style` on `PagesDocument`.
     pub fn create_column_style(
         &mut self,
         name: &str,
@@ -713,7 +703,6 @@ impl PagesDocument {
         Ok(id)
     }
 
-    /// Executes `create_section` on `PagesDocument`.
     pub fn create_section(
         &mut self,
         name: &str,
@@ -725,7 +714,6 @@ impl PagesDocument {
         Ok(id)
     }
 
-    /// Executes `floating_shapes` on `PagesDocument`.
     pub fn floating_shapes(&mut self) -> Result<Vec<FloatingShape>, ModelError> {
         let snap = self.read_body_snapshot()?;
         for comp in ["Index/Document.iwa", "Index/DocumentStylesheet.iwa"] {
@@ -743,7 +731,6 @@ impl PagesDocument {
         decode_all_floating_shapes(fd_id, &snap.attachment_runs, &all_map)
     }
 
-    /// Executes `register_floating_shape` on `PagesDocument`.
     pub fn register_floating_shape(&mut self, shape: &FloatingShape) -> Result<(), ModelError> {
         let (doc_objs, style_opt) = encode_floating_shape_objects(shape, self.stylesheet_id);
         if let Some(st_obj) = style_opt {
@@ -819,7 +806,6 @@ impl PagesDocument {
         Ok(())
     }
 
-    /// Executes `update_floating_shape_text` on `PagesDocument`.
     pub fn update_floating_shape_text(
         &mut self,
         shape_id: ObjectId,
@@ -848,7 +834,6 @@ impl PagesDocument {
         Ok(())
     }
 
-    /// Executes `synthesize_alignment_variation` on `PagesDocument`.
     pub fn synthesize_alignment_variation(
         &mut self,
         parent_style_id: ObjectId,
@@ -904,7 +889,6 @@ impl PagesDocument {
     }
 }
 
-/// Computes or performs `build_paragraph_style_full` in `doc_styles`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_paragraph_style_full(
     id: ObjectId,
@@ -948,7 +932,6 @@ pub fn build_paragraph_style_full(
     )
 }
 
-/// Computes or performs `build_paragraph_style_rich` in `doc_styles`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_paragraph_style_rich(
     id: ObjectId,

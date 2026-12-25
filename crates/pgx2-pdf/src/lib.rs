@@ -2,13 +2,9 @@
 
 //! Pure-Rust PDF 1.7 document writer, ToUnicode CMap/CID font embedding, and xref inspector.
 
-/// Submodule `content_stream`.
 pub mod content_stream;
-/// Submodule `font_cmap`.
 pub mod font_cmap;
-/// Submodule `objects`.
 pub mod objects;
-/// Submodule `writer`.
 pub mod writer;
 
 pub use content_stream::{estimate_pdf_text_width_pt, PdfContentStream};
@@ -31,7 +27,8 @@ mod tests {
 
     #[test]
     fn exports_searchable_korean_and_english_pdf17_and_passes_xref_inspector() {
-        let body = "클린룸 PDF 1.7 네이티브 내보내기 검증\nApple Pages Vector Engine 2026 수식 ± √ ∑ 테스트";
+        let body =
+            "클린룸 PDF 1.7 네이티브 내보내기 검증\nIWA Vector Engine 2026 수식 ± √ ∑ 테스트";
         let mut doc = PagesDocument::new_blank_korean_a4(body).unwrap();
         let scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
         let links = vec![HyperlinkSpan {
@@ -60,7 +57,7 @@ mod tests {
         assert!(report.has_tounicode_cmap);
         assert!(report.extracted_unicode_text.contains("클린룸"));
         assert!(report.extracted_unicode_text.contains("내보내기"));
-        assert!(report.extracted_unicode_text.contains("Apple Pages"));
+        assert!(report.extracted_unicode_text.contains("IWA Vector Engine"));
     }
 
     #[test]

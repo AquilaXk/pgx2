@@ -4,7 +4,6 @@ use crate::exif::{parse_exif_tiff_block, ExifMetadata};
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use std::fmt;
 
-/// Enumerates `ImageFormat` variants for `header`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ImageFormat {
     Png,
@@ -17,7 +16,6 @@ pub enum ImageFormat {
 }
 
 impl ImageFormat {
-    /// Executes `mime_type` on `ImageFormat`.
     pub const fn mime_type(self) -> &'static str {
         match self {
             ImageFormat::Png => "image/png",
@@ -30,7 +28,6 @@ impl ImageFormat {
         }
     }
 
-    /// Executes `short_name` on `ImageFormat`.
     pub const fn short_name(self) -> &'static str {
         match self {
             ImageFormat::Png => "png",
@@ -43,7 +40,6 @@ impl ImageFormat {
         }
     }
 
-    /// Returns whether `ImageFormat` satisfies `is_svg_native_embed`.
     pub const fn is_svg_native_embed(self) -> bool {
         matches!(
             self,
@@ -51,13 +47,11 @@ impl ImageFormat {
         )
     }
 
-    /// Returns whether `ImageFormat` satisfies `is_passthrough_container`.
     pub const fn is_passthrough_container(self) -> bool {
         matches!(self, ImageFormat::Heic | ImageFormat::PdfVector)
     }
 }
 
-/// Enumerates `ColorModel` variants for `header`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ColorModel {
     Grayscale,
@@ -71,12 +65,10 @@ pub enum ColorModel {
 }
 
 impl ColorModel {
-    /// Returns whether `ColorModel` satisfies `has_alpha`.
     pub const fn has_alpha(self) -> bool {
         matches!(self, ColorModel::GrayAlpha | ColorModel::Rgba)
     }
 
-    /// Executes `channel_count` on `ColorModel`.
     pub const fn channel_count(self) -> u8 {
         match self {
             ColorModel::Grayscale | ColorModel::IndexedPalette => 1,
@@ -87,7 +79,6 @@ impl ColorModel {
     }
 }
 
-/// Enumerates `ExifOrientation` variants for `header`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ExifOrientation {
     #[default]
@@ -102,7 +93,6 @@ pub enum ExifOrientation {
 }
 
 impl ExifOrientation {
-    /// Constructs `ExifOrientation` via `from_u16`.
     pub const fn from_u16(v: u16) -> Self {
         match v {
             2 => ExifOrientation::FlipHorizontal,
@@ -116,7 +106,6 @@ impl ExifOrientation {
         }
     }
 
-    /// Executes `swaps_axes` on `ExifOrientation`.
     pub const fn swaps_axes(self) -> bool {
         matches!(
             self,
@@ -127,7 +116,6 @@ impl ExifOrientation {
         )
     }
 
-    /// Executes `oriented_dimensions` on `ExifOrientation`.
     pub const fn oriented_dimensions(self, width: u32, height: u32) -> (u32, u32) {
         if self.swaps_axes() {
             (height, width)
@@ -137,7 +125,6 @@ impl ExifOrientation {
     }
 }
 
-/// Enumerates `ChromaSubsampling` variants for `header`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChromaSubsampling {
     None444,
@@ -147,7 +134,6 @@ pub enum ChromaSubsampling {
     Custom(u8, u8),
 }
 
-/// Represents `PhysicalDpi` (physical dpi) in `header`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PhysicalDpi {
     pub x_dpi: f32,
@@ -164,7 +150,6 @@ impl Default for PhysicalDpi {
 }
 
 impl PhysicalDpi {
-    /// Executes `sanitized` on `PhysicalDpi`.
     pub fn sanitized(x_dpi: f32, y_dpi: f32) -> Self {
         let sx = if x_dpi.is_finite() && (1.0..=9600.0).contains(&x_dpi) {
             x_dpi
@@ -183,7 +168,6 @@ impl PhysicalDpi {
     }
 }
 
-/// Represents `ImageHeader` (image header) in `header`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageHeader {
     pub format: ImageFormat,
@@ -204,7 +188,6 @@ pub struct ImageHeader {
 }
 
 impl ImageHeader {
-    /// Executes `natural_size_pt` on `ImageHeader`.
     pub fn natural_size_pt(&self) -> (f32, f32) {
         let dx = self.dpi.x_dpi.max(1.0);
         let dy = self.dpi.y_dpi.max(1.0);
@@ -213,13 +196,11 @@ impl ImageHeader {
         (w_pt, h_pt)
     }
 
-    /// Executes `pixel_count` on `ImageHeader`.
     pub fn pixel_count(&self) -> u64 {
         (self.width as u64).saturating_mul(self.height as u64)
     }
 }
 
-/// Enumerates `ImageError` variants for `header`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageError {
@@ -247,7 +228,6 @@ impl From<BudgetViolation> for ImageError {
 }
 
 impl ImageError {
-    /// Executes `code` on `ImageError`.
     pub const fn code(&self) -> &'static str {
         match self {
             ImageError::UnrecognizedSignature => "PGX2-E701",
@@ -306,10 +286,8 @@ impl fmt::Display for ImageError {
 
 impl std::error::Error for ImageError {}
 
-/// Constant `PNG_SIGNATURE` (PNG SIGNATURE).
 pub const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
-/// Computes or performs `sniff_image_format` in `header`.
 pub fn sniff_image_format(bytes: &[u8]) -> Option<ImageFormat> {
     if bytes.len() >= 8 && bytes[..8] == PNG_SIGNATURE {
         return Some(ImageFormat::Png);
@@ -359,7 +337,6 @@ fn is_heif_brand_box(bytes: &[u8]) -> bool {
     false
 }
 
-/// Computes or performs `probe_image_header` in `header`.
 pub fn probe_image_header(
     bytes: &[u8],
     budget: &SecurityBudget,

@@ -2,7 +2,7 @@
 
 ## 1. Scope & Clean-Room Invariants
 - **Wave 4 Target**: `pgx2 v0.8.0` (`abi_version_hex = 0x0008_0000`, `active_wave = 4`), advancing cumulative pure-Rust workspace volume from `59,756` LOC (`Wave 3`) toward `~80,000+` LOC with zero external crates (`Zero-3P`), `#![forbid(unsafe_code)]`, zero `.proto` files, and zero comments in `.rs` files.
-- **Architectural Problem**: Real Apple Pages 5-15 (`TP.DocumentArchive` `10000`) operates in two distinct layout regimes controlled by field `#38` (`has_body: bool`):
+- **Architectural Problem**: Modern IWA archives (`TP.DocumentArchive` `10000`) operate in two distinct layout regimes controlled by field `#38` (`has_body: bool`):
   1. **Word-Processing Mode (`has_body = true`)**: Primary `TSWP.StorageArchive` (`2001`) flows continuously across multi-column `TP.SectionArchive` (`10011`) pages while anchoring inline/floating `TSD` drawables, linked `TSWP.ShapeInfoArchive` (`2011`) text threads, automatic `TSWP.TOCInfoArchive` tables of contents, and page-bottom footnotes / section-end or document-end endnotes.
   2. **Page-Layout DTP Mode (`has_body = false`)**: Body text flow is absent; every page is an explicit canvas (`CanvasPageSpec`) inheriting background drawables and 3-slot `[Left | Center | Right]` headers/footers from a `SectionMasterSet` (`TP.PageMasterArchive` `10015`) while arbitrary multi-page stories stream across ordered chains of `LinkedTextFrame` boxes (`thread_id`, `order_in_thread`).
 
@@ -14,7 +14,7 @@
    - `MasterHeaderFooterTriad`: 3 horizontal flex-tab cells (`left`, `center`, `right`) for `FirstPage`, `EvenVersoPage`, and `OddRectoPage` variants, controlled by `hide_on_first_page`, `match_previous_section`, and `different_left_right`, with inline `SmartFieldToken` (`PageNumber`, `TotalPages`, `SectionNumber`, `SectionPages`, `DocumentTitle`, `SectionTitle`, `IsoDate`).
    - `MasterBackgroundSpec`: solid/linear-gradient fill + watermark text/drawable stamps rendered underneath body and floating layers on every page governed by that section master.
 2. **`linked_thread.rs` (`LinkedTextThreadGraph`, `LinkedTextFrame`, `ThreadStoryStorage`, `CanvasPageSpec`)**:
-   - Models Apple Pages linked text boxes (`thread_id: u32`, `order_in_thread: u32`, color-coded thread tag `0..8`): multiple `LinkedTextFrame` boxes placed across arbitrary `(page_index, rect_pt)` coordinates share one `ThreadStoryStorage` (`UTF-8` text + paragraph styles + character styles + inline links).
+   - Models IWA linked text boxes (`thread_id: u32`, `order_in_thread: u32`, color-coded thread tag `0..8`): multiple `LinkedTextFrame` boxes placed across arbitrary `(page_index, rect_pt)` coordinates share one `ThreadStoryStorage` (`UTF-8` text + paragraph styles + character styles + inline links).
    - Enforces `SecurityBudget` `PGX2-B012` (`max_linked_frame_hops = 512`) and cycle-free topological ordering (`order_in_thread` renormalization on frame insert, delete, split, or reorder).
    - Provides `CanvasPageSpec` list for `DocumentMode::PageLayout` so blank or master-backed DTP pages exist independently of body paragraphs.
 3. **`toc_endnote.rs` (`TocSpec`, `TocEntryRecord`, `EndnoteSpec`, `FootnotePlacementKind`)**:

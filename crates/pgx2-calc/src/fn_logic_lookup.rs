@@ -4,7 +4,6 @@ use crate::address::{col_index_to_letters, CellCoord, CellRef, MAX_CALC_COLS, MA
 use crate::value::{CalcError, CalcMatrix, CalcValue, CriteriaPredicate};
 use std::cmp::Ordering;
 
-/// Constant `LOGIC_LOOKUP_FUNCTION_NAMES` (LOGIC LOOKUP FUNCTION NAMES).
 pub const LOGIC_LOOKUP_FUNCTION_NAMES: &[&str] = &[
     "IF",
     "IFS",
@@ -369,7 +368,6 @@ fn mat_or_single_result(m: CalcMatrix) -> CalcValue {
     }
 }
 
-/// Computes or performs `eval_logic_lookup_function` in `fn_logic_lookup`.
 pub fn eval_logic_lookup_function(
     name: &str,
     args: &[CalcValue],

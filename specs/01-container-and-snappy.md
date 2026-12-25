@@ -2,8 +2,8 @@
 
 ## 1. Container Signatures & Topologies
 - **macOS Alias Placeholder**: Starts with `62 6F 6F 6B 00 00 00 00 6D 61 72 6B 00 00 00 00` (`book\\0\\0\\0\\0mark\\0\\0\\0\\0`). Reject immediately with download-required error.
-- **Encrypted iWork (`.iwpv2`)**: ZIP archive containing `.iwpv2` (104-byte verifier: `u16` version `2`, `u16` format `1`, `u32` PBKDF2 iterations, 16B salt, 16B AES-CBC IV, 64B check block). Reject cleanly before IWA parsing.
-- **Legacy iWork '09**: Contains `index.xml` or `index.xml.gz` with no `Index/Document.iwa` and no `Index.zip`.
+- **Encrypted IWA (`.iwpv2`)**: ZIP archive containing `.iwpv2` (104-byte verifier: `u16` version `2`, `u16` format `1`, `u32` PBKDF2 iterations, 16B salt, 16B AES-CBC IV, 64B check block). Reject cleanly before IWA parsing.
+- **Legacy `'09` XML**: Contains `index.xml` or `index.xml.gz` with no `Index/Document.iwa` and no `Index.zip`.
 - **Modern Topologies**:
   1. Single-file flat ZIP (`Index/*.iwa`, `Metadata/Properties.plist`, `Data/*`).
   2. Nested `Index.zip` container (`Index.zip` stored uncompressed without Zip64).

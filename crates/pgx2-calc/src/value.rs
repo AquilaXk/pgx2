@@ -3,12 +3,9 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-/// Constant `SECONDS_PER_DAY` (SECONDS PER DAY).
 pub const SECONDS_PER_DAY: f64 = 86_400.0;
-/// Constant `APPLE_2001_TO_EXCEL_1900_DAYS` (APPLE 2001 TO EXCEL 1900 DAYS).
 pub const APPLE_2001_TO_EXCEL_1900_DAYS: f64 = 36_892.0;
 
-/// Enumerates `CalcError` variants for `value`.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CalcError {
@@ -24,7 +21,6 @@ pub enum CalcError {
 }
 
 impl CalcError {
-    /// Executes `code_str` on `CalcError`.
     pub const fn code_str(self) -> &'static str {
         match self {
             CalcError::Null => "#NULL!",
@@ -39,7 +35,6 @@ impl CalcError {
         }
     }
 
-    /// Executes `excel_error_type` on `CalcError`.
     pub const fn excel_error_type(self) -> u8 {
         match self {
             CalcError::Null => 1,
@@ -54,7 +49,6 @@ impl CalcError {
         }
     }
 
-    /// Executes `parse_literal` on `CalcError`.
     pub fn parse_literal(s: &str) -> Option<Self> {
         match s.trim().to_ascii_uppercase().as_str() {
             "#NULL!" => Some(CalcError::Null),
@@ -79,7 +73,6 @@ impl fmt::Display for CalcError {
 
 impl std::error::Error for CalcError {}
 
-/// Represents `CalcMatrix` (calc matrix) in `value`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CalcMatrix {
     pub rows: usize,
@@ -88,7 +81,6 @@ pub struct CalcMatrix {
 }
 
 impl CalcMatrix {
-    /// Creates a new `CalcMatrix` instance.
     pub fn new(rows: usize, cols: usize, values: Vec<CalcValue>) -> Self {
         let r = rows.max(1);
         let c = cols.max(1);
@@ -102,7 +94,6 @@ impl CalcMatrix {
         }
     }
 
-    /// Executes `single` on `CalcMatrix`.
     pub fn single(v: CalcValue) -> Self {
         Self {
             rows: 1,
@@ -111,7 +102,6 @@ impl CalcMatrix {
         }
     }
 
-    /// Executes `get` on `CalcMatrix`.
     #[inline]
     pub fn get(&self, r: usize, c: usize) -> &CalcValue {
         if r < self.rows && c < self.cols {
@@ -121,12 +111,10 @@ impl CalcMatrix {
         }
     }
 
-    /// Executes `top_left` on `CalcMatrix`.
     pub fn top_left(&self) -> CalcValue {
         self.values.first().cloned().unwrap_or(CalcValue::Empty)
     }
 
-    /// Executes `flatten_scalars` on `CalcMatrix`.
     pub fn flatten_scalars(&self, out: &mut Vec<CalcValue>) {
         for v in &self.values {
             match v {
@@ -137,7 +125,6 @@ impl CalcMatrix {
     }
 }
 
-/// Enumerates `CalcValue` variants for `value`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum CalcValue {
     #[default]
@@ -152,7 +139,6 @@ pub enum CalcValue {
 }
 
 impl CalcValue {
-    /// Executes `number` on `CalcValue`.
     pub fn number(n: f64) -> Self {
         if n.is_nan() || n.is_infinite() {
             CalcValue::Error(CalcError::Num)
@@ -163,7 +149,6 @@ impl CalcValue {
         }
     }
 
-    /// Executes `scalar` on `CalcValue`.
     pub fn scalar(&self) -> CalcValue {
         match self {
             CalcValue::Array(m) => m.top_left().scalar(),
@@ -171,7 +156,6 @@ impl CalcValue {
         }
     }
 
-    /// Executes `check_error` on `CalcValue`.
     pub fn check_error(&self) -> Result<(), CalcError> {
         match self {
             CalcValue::Error(e) => Err(*e),
@@ -185,7 +169,6 @@ impl CalcValue {
         }
     }
 
-    /// Executes `coerce_f64` on `CalcValue`.
     pub fn coerce_f64(&self) -> Result<f64, CalcError> {
         match self.scalar() {
             CalcValue::Empty => Ok(0.0),
@@ -205,7 +188,6 @@ impl CalcValue {
         }
     }
 
-    /// Executes `coerce_bool` on `CalcValue`.
     pub fn coerce_bool(&self) -> Result<bool, CalcError> {
         match self.scalar() {
             CalcValue::Empty => Ok(false),
@@ -234,7 +216,6 @@ impl CalcValue {
         }
     }
 
-    /// Executes `coerce_string` on `CalcValue`.
     pub fn coerce_string(&self) -> Result<String, CalcError> {
         match self.scalar() {
             CalcValue::Empty => Ok(String::new()),
@@ -258,7 +239,6 @@ impl CalcValue {
         }
     }
 
-    /// Executes `display_text` on `CalcValue`.
     pub fn display_text(&self) -> String {
         match self {
             CalcValue::Error(e) => e.code_str().to_string(),
@@ -269,7 +249,6 @@ impl CalcValue {
         }
     }
 
-    /// Executes `spreadsheet_cmp` on `CalcValue`.
     pub fn spreadsheet_cmp(&self, other: &Self) -> Result<Ordering, CalcError> {
         let a = self.scalar();
         let b = other.scalar();
@@ -325,7 +304,6 @@ impl CalcValue {
     }
 }
 
-/// Computes or performs `format_clean_f64` in `value`.
 pub fn format_clean_f64(n: f64) -> String {
     if n == 0.0 {
         return "0".to_string();
@@ -338,7 +316,6 @@ pub fn format_clean_f64(n: f64) -> String {
     trimmed.to_string()
 }
 
-/// Computes or performs `parse_numeric_string` in `value`.
 pub fn parse_numeric_string(s: &str) -> Option<f64> {
     let t = s.trim();
     if t.is_empty() {
@@ -381,7 +358,6 @@ pub fn parse_numeric_string(s: &str) -> Option<f64> {
     Some(val)
 }
 
-/// Computes or performs `ymd_to_serial_days` in `value`.
 pub fn ymd_to_serial_days(year: i32, month: i32, day: i32) -> f64 {
     let mut y = year;
     let mut m = month;
@@ -398,7 +374,6 @@ pub fn ymd_to_serial_days(year: i32, month: i32, day: i32) -> f64 {
     (days_1970 + 25_569) as f64
 }
 
-/// Computes or performs `ymdhms_to_serial_days` in `value`.
 pub fn ymdhms_to_serial_days(
     year: i32,
     month: i32,
@@ -413,7 +388,6 @@ pub fn ymdhms_to_serial_days(
     base + frac
 }
 
-/// Computes or performs `serial_days_to_ymdhms` in `value`.
 pub fn serial_days_to_ymdhms(serial: f64) -> (i32, u32, u32, u32, u32, u32) {
     let whole_days = serial.floor() as i64;
     let mut rem_sec = ((serial - (whole_days as f64)) * SECONDS_PER_DAY).round() as i64;
@@ -433,17 +407,14 @@ pub fn serial_days_to_ymdhms(serial: f64) -> (i32, u32, u32, u32, u32, u32) {
     (y, m, d, hh, mm, ss)
 }
 
-/// Computes or performs `apple_2001_seconds_to_serial_days` in `value`.
 pub fn apple_2001_seconds_to_serial_days(sec_since_2001: f64) -> f64 {
     APPLE_2001_TO_EXCEL_1900_DAYS + (sec_since_2001 / SECONDS_PER_DAY)
 }
 
-/// Computes or performs `serial_days_to_apple_2001_seconds` in `value`.
 pub fn serial_days_to_apple_2001_seconds(serial_days: f64) -> f64 {
     (serial_days - APPLE_2001_TO_EXCEL_1900_DAYS) * SECONDS_PER_DAY
 }
 
-/// Computes or performs `civil_days_from_1970` in `value`.
 pub fn civil_days_from_1970(y: i32, m: u32, d: u32) -> i64 {
     let yr = (y as i64) - if m <= 2 { 1 } else { 0 };
     let era = if yr >= 0 { yr } else { yr - 399 } / 400;
@@ -458,7 +429,6 @@ pub fn civil_days_from_1970(y: i32, m: u32, d: u32) -> i64 {
     era * 146_097 + (doe as i64) - 719_468
 }
 
-/// Computes or performs `civil_from_days_1970` in `value`.
 pub fn civil_from_days_1970(z_1970: i64) -> (i32, u32, u32) {
     let z = z_1970 + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -477,12 +447,10 @@ pub fn civil_from_days_1970(z_1970: i64) -> (i32, u32, u32) {
     (final_y, m, d)
 }
 
-/// Computes or performs `is_leap_year` in `value`.
 pub fn is_leap_year(y: i32) -> bool {
     (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)
 }
 
-/// Computes or performs `days_in_month` in `value`.
 pub fn days_in_month(y: i32, m: u32) -> u32 {
     match m {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -498,7 +466,6 @@ pub fn days_in_month(y: i32, m: u32) -> u32 {
     }
 }
 
-/// Computes or performs `format_duration_human` in `value`.
 pub fn format_duration_human(sec: f64) -> String {
     let neg = sec < 0.0;
     let total = sec.abs().round() as u64;
@@ -524,7 +491,6 @@ pub fn format_duration_human(sec: f64) -> String {
     }
 }
 
-/// Enumerates `CriteriaPredicate` variants for `value`.
 #[derive(Debug, Clone)]
 pub enum CriteriaPredicate {
     CompareNumber(CmpOp, f64),
@@ -534,7 +500,6 @@ pub enum CriteriaPredicate {
     MatchEmpty(bool),
 }
 
-/// Enumerates `CmpOp` variants for `value`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CmpOp {
     Eq,
@@ -546,7 +511,6 @@ pub enum CmpOp {
 }
 
 impl CriteriaPredicate {
-    /// Executes `compile` on `CriteriaPredicate`.
     pub fn compile(criteria: &CalcValue) -> Self {
         match criteria.scalar() {
             CalcValue::Empty => CriteriaPredicate::MatchEmpty(true),
@@ -614,7 +578,6 @@ impl CriteriaPredicate {
         }
     }
 
-    /// Executes `matches` on `CriteriaPredicate`.
     pub fn matches(&self, candidate: &CalcValue) -> bool {
         let c = candidate.scalar();
         if matches!(c, CalcValue::Error(_)) {

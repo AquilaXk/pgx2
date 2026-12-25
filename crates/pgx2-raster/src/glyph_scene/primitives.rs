@@ -22,7 +22,6 @@ use super::text_render::{
 };
 use super::tiles::{parse_css_color, RasterConfig, SpatialPageTileBuckets};
 
-/// Computes or performs `render_page_into_canvas` in `primitives`.
 pub fn render_page_into_canvas(
     canvas: &mut RasterCanvas,
     page: &PageScene,
@@ -1215,7 +1214,7 @@ pub(super) fn draw_line_px(
 
 type ParsedBezierPath = (RasterPath2D, bool, Option<(f32, f32, f32, f32)>);
 
-/// Parses an Apple Pages / SVG-style Bezier path (`M`, `L`, `C`, `Z`) in local
+/// Parses an IWA / SVG-style Bezier path (`M`, `L`, `C`, `Z`) in local
 /// shape point coordinates into a `RasterPath2D`, returning `(path, is_open, last_segment)`.
 fn parse_pages_bezier_to_raster_path(
     d: &str,

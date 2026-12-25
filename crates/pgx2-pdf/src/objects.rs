@@ -6,7 +6,6 @@ use pgx2_image::{zlib_compress, zlib_decompress, ImageError};
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
-/// Enumerates `PdfError` variants for `objects`.
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum PdfError {
@@ -49,11 +48,9 @@ impl From<DrawableError> for PdfError {
     }
 }
 
-/// Represents `PdfObjId` (pdf obj id) in `objects`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PdfObjId(pub u32);
 
-/// Enumerates `PdfValue` variants for `objects`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PdfValue {
     Null,
@@ -70,12 +67,10 @@ pub enum PdfValue {
 }
 
 impl PdfValue {
-    /// Executes `name` on `PdfValue`.
     pub fn name(n: impl Into<String>) -> Self {
         Self::Name(n.into())
     }
 
-    /// Executes `rect` on `PdfValue`.
     pub fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Self {
         Self::Array(vec![
             Self::Real(x0),
@@ -85,7 +80,6 @@ impl PdfValue {
         ])
     }
 
-    /// Executes `write_into` on `PdfValue`.
     pub fn write_into(&self, out: &mut Vec<u8>) {
         match self {
             Self::Null => out.extend_from_slice(b"null"),
@@ -210,7 +204,6 @@ impl PdfValue {
     }
 }
 
-/// Enumerates `PdfObjectBody` variants for `objects`.
 #[derive(Debug, Clone)]
 pub enum PdfObjectBody {
     Value(PdfValue),
@@ -221,7 +214,6 @@ pub enum PdfObjectBody {
     },
 }
 
-/// Represents `PdfDocumentBuilder` (pdf document builder) in `objects`.
 #[derive(Debug, Clone)]
 pub struct PdfDocumentBuilder {
     objects: Vec<Option<PdfObjectBody>>,
@@ -231,7 +223,6 @@ pub struct PdfDocumentBuilder {
 }
 
 impl PdfDocumentBuilder {
-    /// Creates a new `PdfDocumentBuilder` instance.
     pub fn new(compress_streams: bool) -> Self {
         Self {
             objects: Vec::with_capacity(128),
@@ -241,7 +232,6 @@ impl PdfDocumentBuilder {
         }
     }
 
-    /// Executes `reserve_id` on `PdfDocumentBuilder`.
     pub fn reserve_id(&mut self, budget: &SecurityBudget) -> Result<PdfObjId, PdfError> {
         let next_num = (self.objects.len() as u32) + 1;
         budget.check_pdf_objects(next_num as usize)?;
@@ -249,7 +239,6 @@ impl PdfDocumentBuilder {
         Ok(PdfObjId(next_num))
     }
 
-    /// Updates `PdfDocumentBuilder` via `set_object`.
     pub fn set_object(&mut self, id: PdfObjId, body: PdfObjectBody) {
         let idx = (id.0.saturating_sub(1)) as usize;
         if idx < self.objects.len() {
@@ -257,7 +246,6 @@ impl PdfDocumentBuilder {
         }
     }
 
-    /// Executes `add_value` on `PdfDocumentBuilder`.
     pub fn add_value(
         &mut self,
         val: PdfValue,
@@ -268,7 +256,6 @@ impl PdfDocumentBuilder {
         Ok(id)
     }
 
-    /// Executes `add_stream` on `PdfDocumentBuilder`.
     pub fn add_stream(
         &mut self,
         dict: Vec<(String, PdfValue)>,
@@ -288,7 +275,6 @@ impl PdfDocumentBuilder {
         Ok(id)
     }
 
-    /// Executes `add_deduped_stream` on `PdfDocumentBuilder`.
     pub fn add_deduped_stream(
         &mut self,
         tag_salt: u64,
@@ -308,13 +294,11 @@ impl PdfDocumentBuilder {
         Ok(id)
     }
 
-    /// Executes `object_count` on `PdfDocumentBuilder`.
     #[inline]
     pub fn object_count(&self) -> usize {
         self.objects.len()
     }
 
-    /// Executes `serialize_pdf17` on `PdfDocumentBuilder`.
     pub fn serialize_pdf17(
         &self,
         catalog_id: PdfObjId,
@@ -418,7 +402,6 @@ impl PdfDocumentBuilder {
     }
 }
 
-/// Represents `Pdf17InspectionReport` (pdf 17 inspection report) in `objects`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pdf17InspectionReport {
     pub version_header: String,
@@ -434,11 +417,9 @@ pub struct Pdf17InspectionReport {
     pub extracted_unicode_text: String,
 }
 
-/// Represents `Pdf17Inspector` (pdf 17 inspector) in `objects`.
 pub struct Pdf17Inspector;
 
 impl Pdf17Inspector {
-    /// Executes `inspect` on `Pdf17Inspector`.
     pub fn inspect(
         pdf_bytes: &[u8],
         budget: &SecurityBudget,

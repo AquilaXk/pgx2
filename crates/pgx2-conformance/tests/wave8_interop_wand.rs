@@ -433,7 +433,7 @@ fn suite_143_p1_1_and_p1_4_in_memory_font_registry_and_heic_pdf_passthrough() {
 }
 
 #[test]
-fn suite_144_p1_2_and_p1_3_easyoffice_boundary_cancel_atomic_footnote_undo_and_p2_features() {
+fn suite_144_p1_2_and_p1_3_host_boundary_cancel_atomic_footnote_undo_and_p2_features() {
     let budget = SecurityBudget::strict_default();
     let sample = fs::read(sample_pages_path("kitchen-sink.pages")).unwrap();
 

@@ -2,15 +2,10 @@
 
 //! 14-kind vector chart layout engine, LTTB downsampling, trendlines, and SVG emitter.
 
-/// Submodule `geometry`.
 pub mod geometry;
-/// Submodule `model`.
 pub mod model;
-/// Submodule `scale_ticks`.
 pub mod scale_ticks;
-/// Submodule `stats_trend`.
 pub mod stats_trend;
-/// Submodule `svg_emitter`.
 pub mod svg_emitter;
 
 pub use geometry::{
@@ -35,7 +30,6 @@ pub use svg_emitter::{render_chart_group_svg, render_chart_standalone_svg, rgba_
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_table::TableSheetModel;
 
-/// Computes or performs `bind_and_render_chart_svg` in `pgx2-chart`.
 pub fn bind_and_render_chart_svg(
     spec: &mut ChartSpec,
     sheets: &[TableSheetModel],

@@ -77,9 +77,9 @@ async function boot() {
         renderCurrentPage();
       },
     });
-    installWindowEmbedHandshake(embedBridge, { allowOpaqueOrigin: true });
+    installWindowEmbedHandshake(embedBridge);
 
-    // Expose HostFontsBridge sync hook for embedded ConsorsOffice shells.
+    // Expose HostFontsBridge sync hook for embedded host office shells.
     globalThis.__pgx2Studio = {
       session,
       bridge: embedBridge,

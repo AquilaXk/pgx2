@@ -2,7 +2,6 @@
 
 use crate::sfnt::{be_i16_at, be_u16_at, be_u24_at, be_u32_at, FontError, SfntTag};
 
-/// Represents `CmapSegment4` (cmap segment 4) in `cmap`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CmapSegment4 {
     pub start_code: u16,
@@ -12,7 +11,6 @@ pub struct CmapSegment4 {
     pub range_word_pos: usize,
 }
 
-/// Represents `CmapGroup12` (cmap group 12) in `cmap`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CmapGroup12 {
     pub start_code: u32,
@@ -20,21 +18,18 @@ pub struct CmapGroup12 {
     pub start_glyph: u32,
 }
 
-/// Represents `UvsDefaultRange` (uvs default range) in `cmap`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UvsDefaultRange {
     pub start_unicode: u32,
     pub additional_count: u8,
 }
 
-/// Represents `UvsNonDefaultMap` (uvs non default map) in `cmap`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UvsNonDefaultMap {
     pub unicode_value: u32,
     pub glyph_id: u16,
 }
 
-/// Represents `UvsSelectorRecord` (uvs selector record) in `cmap`.
 #[derive(Debug, Clone)]
 pub struct UvsSelectorRecord {
     pub var_selector: u32,
@@ -42,7 +37,6 @@ pub struct UvsSelectorRecord {
     pub non_default_maps: Vec<UvsNonDefaultMap>,
 }
 
-/// Enumerates `UvsLookup` variants for `cmap`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UvsLookup {
     DefaultBaseGlyph,
@@ -50,7 +44,6 @@ pub enum UvsLookup {
     Unmapped,
 }
 
-/// Represents `GlyphMap` (glyph map) in `cmap`.
 #[derive(Debug, Clone)]
 pub struct GlyphMap {
     ascii_lut: [u16; 256],
@@ -83,7 +76,6 @@ impl Default for GlyphMap {
 }
 
 impl GlyphMap {
-    /// Executes `parse` on `GlyphMap`.
     pub fn parse(cmap: &[u8]) -> Result<Self, FontError> {
         if cmap.len() < 4 {
             return Err(FontError::CorruptTable {
@@ -213,19 +205,16 @@ impl GlyphMap {
         }
     }
 
-    /// Executes `lookup` on `GlyphMap`.
     #[inline]
     pub fn lookup(&self, ch: char) -> u16 {
         self.lookup_codepoint(ch as u32)
     }
 
-    /// Executes `lookup_unindexed_slow` on `GlyphMap`.
     #[inline]
     pub fn lookup_unindexed_slow(&self, ch: char) -> u16 {
         self.lookup_slow(ch as u32)
     }
 
-    /// Executes `lookup_codepoint` on `GlyphMap`.
     #[inline]
     pub fn lookup_codepoint(&self, cp: u32) -> u16 {
         if cp < 256 {
@@ -324,7 +313,6 @@ impl GlyphMap {
         0
     }
 
-    /// Executes `lookup_variation` on `GlyphMap`.
     pub fn lookup_variation(&self, base: char, variation_selector: char) -> UvsLookup {
         let vs = variation_selector as u32;
         let base_cp = base as u32;
@@ -361,7 +349,6 @@ impl GlyphMap {
         UvsLookup::Unmapped
     }
 
-    /// Executes `resolve_with_optional_vs` on `GlyphMap`.
     #[inline]
     pub fn resolve_with_optional_vs(&self, base: char, vs: Option<char>) -> u16 {
         if let Some(sel) = vs {
@@ -374,22 +361,18 @@ impl GlyphMap {
         self.lookup(base)
     }
 
-    /// Returns whether `GlyphMap` satisfies `has_format12`.
     pub fn has_format12(&self) -> bool {
         !self.fmt12_groups.is_empty()
     }
 
-    /// Returns whether `GlyphMap` satisfies `has_format4`.
     pub fn has_format4(&self) -> bool {
         !self.fmt4_segments.is_empty()
     }
 
-    /// Returns whether `GlyphMap` satisfies `has_uvs`.
     pub fn has_uvs(&self) -> bool {
         !self.uvs_selectors.is_empty()
     }
 
-    /// Executes `mapped_bmp_page_count` on `GlyphMap`.
     pub fn mapped_bmp_page_count(&self) -> u32 {
         self.bmp_page_mask.iter().map(|w| w.count_ones()).sum()
     }

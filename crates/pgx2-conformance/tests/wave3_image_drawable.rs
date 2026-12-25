@@ -131,7 +131,7 @@ fn suite_53_all_18_real_apple_jpegs_across_6_pages_samples_probe_and_idct_decode
 #[test]
 fn suite_54_png_rgba_paeth_phys_dpi_zlib_adler32_and_crc_corruption_rejection() {
     let budget = SecurityBudget::strict_default();
-    let payload = b"Apple Pages clean-room PNG zlib stream integrity check payload 1234567890!";
+    let payload = b"IWA (.pages) clean-room PNG zlib stream integrity check payload 1234567890!";
     let z = zlib_compress(payload);
     let unz = zlib_decompress(&z, payload.len(), 4096).unwrap();
     assert_eq!(unz, payload);

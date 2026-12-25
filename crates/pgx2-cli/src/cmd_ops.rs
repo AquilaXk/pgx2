@@ -864,7 +864,7 @@ pub(crate) fn run_render_showcase(
     let editor = DocumentBuilder::a4_korean()
         .margins_pt(54.0, 54.0, 56.0, 56.0)
         .header_footer(
-            "PGX2 v0.7 Clean-Room Apple Pages Engine (Wave 3: Pure-Rust Image Codecs & TSDrawables)",
+            "PGX2 v0.7 Clean-Room IWA (.pages) Engine (Wave 3: Pure-Rust Image Codecs & TSDrawables)",
             "Page {page} of {pages}",
         )
         .system_korean_fonts(&reg_ttc, &bld_ttc)
@@ -911,7 +911,7 @@ pub(crate) fn run_render_showcase(
         .rich_paragraph(vec![
             Span::bold("전 세대 포맷 및 미디어 호환성: "),
             Span::plain("구형 Pages '09 번들과 암호화 .iwpv2 아카이브, Base64 Data-URI 래스터 및 벡터 클리핑 SVG 렌더링을 "),
-            Span::link("클린룸 적합성 스위트 68종", "https://github.com/Cocoanetics/SwiftText"),
+            Span::link("클린룸 적합성 스위트 68종", "https://github.com/AquilaXk/pgx2"),
             Span::plain("에서 전수 검증합니다."),
         ])
         .section_break_columns(

@@ -1,5 +1,5 @@
 /**
- * @consorsoffice/pgx2-wasm — Real WebAssembly C-ABI Loader & Multi-Session Runtime.
+ * pgx2-wasm — Real WebAssembly C-ABI Loader & Multi-Session Runtime.
  * Supports Node.js ESM and Browser (including opaque-origin sandboxed iframes).
  */
 
@@ -337,7 +337,7 @@ export class Pgx2Session {
   }
 
   /**
-   * Read a range of body paragraphs `[start, start + count)` for ConsorsOffice Copilot RPCs.
+   * Read a range of body paragraphs `[start, start + count)` for host office shell Copilot RPCs.
    * @param {number} [start]
    * @param {number} [count]
    */

@@ -26,35 +26,29 @@ use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Represents `FpPt` (fp pt) in `scene_types`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FpPt(pub i32);
 
 impl FpPt {
-    /// Constant `SCALE` (SCALE).
     pub const SCALE: i32 = 64;
 
-    /// Constructs `FpPt` via `from_f32`.
     #[inline]
     pub fn from_f32(pt: f32) -> Self {
         Self((pt * (Self::SCALE as f32)).round() as i32)
     }
 
-    /// Converts `FpPt` using `to_f32`.
     #[inline]
     pub fn to_f32(self) -> f32 {
         (self.0 as f32) / (Self::SCALE as f32)
     }
 }
 
-/// Enumerates `KoreanWrapMode` variants for `scene_types`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KoreanWrapMode {
     KeepAllWordBoundary,
     CjkCharacterBoundary,
 }
 
-/// Represents `LayoutConfig` (layout config) in `scene_types`.
 #[derive(Debug, Clone)]
 pub struct LayoutConfig {
     pub wrap_mode: KoreanWrapMode,
@@ -91,7 +85,6 @@ impl Default for LayoutConfig {
 }
 
 impl LayoutConfig {
-    /// Executes `with_system_fonts` on `LayoutConfig`.
     pub fn with_system_fonts() -> Self {
         let mut cfg = Self::default();
         let reg = FontRegistry::shared_system_defaults();
@@ -112,7 +105,6 @@ impl LayoutConfig {
         cfg
     }
 
-    /// Executes `active_shaping_face` on `LayoutConfig`.
     pub fn active_shaping_face(&self, bold: bool) -> Option<&FontFace> {
         if bold {
             if let Some(bf) = &self.bold_shaping_face {
@@ -127,7 +119,6 @@ impl LayoutConfig {
             .and_then(|r| r.face(self.primary_registry_face_id))
     }
 
-    /// Executes `resolve_face_for_style` on `LayoutConfig`.
     pub fn resolve_face_for_style(
         &self,
         family: &str,
@@ -145,7 +136,6 @@ impl LayoutConfig {
     }
 }
 
-/// Represents `HitRect` (hit rect) in `scene_types`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HitRect {
     pub utf16_start: u32,
@@ -156,7 +146,6 @@ pub struct HitRect {
     pub height: FpPt,
 }
 
-/// Represents `FloatingHitRect` (floating hit rect) in `scene_types`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FloatingHitRect {
     pub shape_id: ObjectId,
@@ -168,7 +157,6 @@ pub struct FloatingHitRect {
     pub line_hits: Vec<HitRect>,
 }
 
-/// Enumerates `HitTarget` variants for `scene_types`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HitTarget {
     Body {
@@ -190,7 +178,6 @@ pub enum HitTarget {
     },
 }
 
-/// Represents `InlineSegment` (inline segment) in `scene_types`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InlineSegment {
     pub text: String,
@@ -208,7 +195,6 @@ pub struct InlineSegment {
 }
 
 impl InlineSegment {
-    /// Executes `plain` on `InlineSegment`.
     pub fn plain(
         text: String,
         bold: bool,
@@ -233,7 +219,6 @@ impl InlineSegment {
     }
 }
 
-/// Represents `PositionedLine` (positioned line) in `scene_types`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PositionedLine {
     pub text: String,
@@ -258,7 +243,6 @@ pub struct PositionedLine {
     pub shaped: Option<ShapedLine>,
 }
 
-/// Represents `RenderedTableCell` (rendered table cell) in `scene_types`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedTableCell {
     pub display: String,
@@ -269,14 +253,12 @@ pub struct RenderedTableCell {
     pub legacy_style: bool,
 }
 
-/// Represents `RenderedTableRow` (rendered table row) in `scene_types`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedTableRow {
     pub height: FpPt,
     pub cells: Vec<RenderedTableCell>,
 }
 
-/// Enumerates `PagePrimitive` variants for `scene_types`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PagePrimitive {
     CalloutBox {
@@ -362,7 +344,6 @@ pub enum PagePrimitive {
     },
 }
 
-/// Represents `PageScene` (page scene) in `scene_types`.
 #[derive(Debug, Clone)]
 pub struct PageScene {
     pub page_number: usize,
@@ -388,7 +369,6 @@ pub struct PageScene {
     pub canvas_background_hex: Option<String>,
 }
 
-/// Represents `CachedDocMetadata` (cached doc metadata) in `scene_types`.
 #[derive(Debug, Clone)]
 pub struct CachedDocMetadata {
     pub key: (ObjectId, u64),
@@ -420,7 +400,6 @@ pub struct CachedDocMetadata {
     pub tracked_change_color_hex: String,
 }
 
-/// Represents `LayoutMemoCache` (layout memo cache) in `scene_types`.
 #[derive(Debug, Clone, Default)]
 pub struct LayoutMemoCache {
     pub(crate) entries: BTreeMap<u64, CachedShapedParagraph>,
@@ -431,7 +410,6 @@ pub struct LayoutMemoCache {
     pub fast_patch_hits: usize,
 }
 
-/// Represents `CachedShapedParagraph` (cached shaped paragraph) in `scene_types`.
 #[derive(Debug, Clone)]
 pub struct CachedShapedParagraph {
     pub lines: Vec<(String, u32, u32, i32)>,
@@ -440,7 +418,6 @@ pub struct CachedShapedParagraph {
     pub baseline_off: i32,
 }
 
-/// Represents `BlockLayoutMetric` (block layout metric) in `scene_types`.
 #[derive(Debug, Clone)]
 pub struct BlockLayoutMetric {
     pub block_index: usize,
@@ -458,7 +435,6 @@ pub struct BlockLayoutMetric {
     pub fingerprint: u64,
 }
 
-/// Represents `FloatingLayoutMetric` (floating layout metric) in `scene_types`.
 #[derive(Debug, Clone)]
 pub struct FloatingLayoutMetric {
     pub shape_id: ObjectId,
@@ -471,7 +447,6 @@ pub struct FloatingLayoutMetric {
     pub wrap_active: bool,
 }
 
-/// Represents `SceneGraph` (scene graph) in `scene_types`.
 #[derive(Debug, Clone)]
 pub struct SceneGraph {
     pub pages: Vec<PageScene>,
@@ -486,7 +461,6 @@ pub struct SceneGraph {
 }
 
 impl SceneGraph {
-    /// Executes `hit_test_target` on `SceneGraph`.
     pub fn hit_test_target(&self, page_index: usize, x: FpPt, y: FpPt) -> Option<HitTarget> {
         let page = self.pages.get(page_index)?;
         for fh in page.floating_hit_rects.iter().rev() {
@@ -574,7 +548,6 @@ impl SceneGraph {
         None
     }
 
-    /// Executes `hit_test_utf16` on `SceneGraph`.
     pub fn hit_test_utf16(&self, page_index: usize, x: FpPt, y: FpPt) -> Option<u32> {
         match self.hit_test_target(page_index, x, y)? {
             HitTarget::Body { utf16_offset } => Some(utf16_offset),
@@ -584,7 +557,6 @@ impl SceneGraph {
         }
     }
 
-    /// Executes `hit_test_glyph_utf16` on `SceneGraph`.
     pub fn hit_test_glyph_utf16(&self, page_index: usize, x: FpPt, y: FpPt) -> Option<u32> {
         let page = self.pages.get(page_index)?;
         for (idx, hr) in page.hit_rects.iter().enumerate() {
@@ -602,7 +574,6 @@ impl SceneGraph {
         self.hit_test_utf16(page_index, x, y)
     }
 
-    /// Executes `hit_test_drawable` on `SceneGraph`.
     pub fn hit_test_drawable(
         &self,
         page_index: usize,
@@ -614,7 +585,6 @@ impl SceneGraph {
             .hit_test_page_q26(page_index as u32, PointQ26::new(Q26Pt(x.0), Q26Pt(y.0)))
     }
 
-    /// Executes `hit_test_linked_thread` on `SceneGraph`.
     pub fn hit_test_linked_thread(
         &self,
         graph: &LinkedTextThreadGraph,
@@ -625,7 +595,6 @@ impl SceneGraph {
         self.thread_layout.hit_test_point(graph, page_index, x, y)
     }
 
-    /// Executes `locate_thread_caret` on `SceneGraph`.
     pub fn locate_thread_caret(
         &self,
         thread_id: u32,
@@ -634,7 +603,6 @@ impl SceneGraph {
         self.thread_layout.caret_for_utf16(thread_id, utf16_offset)
     }
 
-    /// Executes `hit_test_toc_entry` on `SceneGraph`.
     pub fn hit_test_toc_entry(
         &self,
         page_index: usize,
@@ -665,23 +633,19 @@ impl SceneGraph {
         None
     }
 
-    /// Executes `render_page_svg` on `SceneGraph`.
     pub fn render_page_svg(&self, page_index: usize) -> Option<String> {
         self.render_page_svg_dpi(page_index, Dpi::Css96)
     }
 
-    /// Executes `render_page_svg_dpi` on `SceneGraph`.
     pub fn render_page_svg_dpi(&self, page_index: usize, dpi: Dpi) -> Option<String> {
         let page = self.pages.get(page_index)?;
         Some(render_single_page_svg(page, dpi))
     }
 
-    /// Executes `render_workspace_svg` on `SceneGraph`.
     pub fn render_workspace_svg(&self, dpi: Dpi) -> String {
         render_workspace_canvas_svg(self, dpi)
     }
 
-    /// Executes `render_facing_spreads_svg` on `SceneGraph`.
     pub fn render_facing_spreads_svg(&self, dpi: Dpi) -> String {
         render_facing_spreads_svg(self, &self.facing_pages, dpi)
     }

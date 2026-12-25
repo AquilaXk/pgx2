@@ -1,5 +1,5 @@
 /**
- * ConsorsOffice Sandbox Embed Protocol (pgx2-connect / MessagePort RPC) — ESM Runtime.
+ * Host Office Shell Sandbox Embed Protocol (pgx2-connect / MessagePort RPC) — ESM Runtime.
  */
 
 import { HostFontsBridge } from "./host-fonts.js";
@@ -22,7 +22,7 @@ export const PGX2_DEFAULT_CAPABILITIES = Object.freeze([
 ]);
 
 /**
- * Validates whether a postMessage parent origin is usable for ConsorsOffice embedding.
+ * Validates whether a postMessage parent origin is usable for host office shell embedding.
  * @param {string} origin
  */
 export function isUsableParentOrigin(origin) {

@@ -23,10 +23,9 @@ pub const MSG_TSD_MASK: u32 = 3006;
 pub const MSG_TSD_GROUP: u32 = 3008;
 /// Apple `TSD.ConnectionLineArchive` IWA message identifier (`3009`).
 pub const MSG_TSD_CONNECTION_LINE: u32 = 3009;
-/// Constant `MSG_TSD_CONNECTION_LINE_LEGACY` (MSG TSD CONNECTION LINE LEGACY).
 pub const MSG_TSD_CONNECTION_LINE_LEGACY: u32 = 3014;
 
-/// Seven standard Apple Pages shape-mask presets for `TSD.MaskArchive`.
+/// Seven standard IWA shape-mask presets for `TSD.MaskArchive`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PagesMaskPreset7 {
     Rectangle,
@@ -39,7 +38,6 @@ pub enum PagesMaskPreset7 {
 }
 
 impl PagesMaskPreset7 {
-    /// Constant `ALL_7` (ALL 7).
     pub const ALL_7: [Self; 7] = [
         Self::Rectangle,
         Self::RoundedRectangle,
@@ -51,7 +49,6 @@ impl PagesMaskPreset7 {
     ];
 }
 
-/// Enumerates `VectorPathSource` variants for `node`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum VectorPathSource {
     Preset(ParametricPresetSpec),
@@ -68,7 +65,6 @@ impl Default for VectorPathSource {
 }
 
 impl VectorPathSource {
-    /// Executes `resolve_local_path` on `VectorPathSource`.
     pub fn resolve_local_path(&self, frame: RectF32) -> (BezierPath, FillRule) {
         match self {
             Self::Preset(spec) => (spec.build_bezier_path(frame), spec.kind.default_fill_rule()),
@@ -76,7 +72,6 @@ impl VectorPathSource {
         }
     }
 
-    /// Executes `interior_text_box` on `VectorPathSource`.
     pub fn interior_text_box(&self, frame: RectF32, padding_ltrb: [f32; 4]) -> RectF32 {
         match self {
             Self::Preset(spec) => spec.interior_text_box(frame, padding_ltrb),
@@ -89,7 +84,6 @@ impl VectorPathSource {
         }
     }
 
-    /// Executes `encode_bytes` on `VectorPathSource`.
     pub fn encode_bytes(&self) -> Vec<u8> {
         let mut msg = RawMessage::default();
         match self {
@@ -112,7 +106,6 @@ impl VectorPathSource {
         msg.encode()
     }
 
-    /// Executes `decode_bytes` on `VectorPathSource`.
     pub fn decode_bytes(bytes: &[u8]) -> Result<Self, DrawableError> {
         let msg = RawMessage::decode(bytes).map_err(|_| DrawableError::WireDecode("path_src"))?;
         if msg.get_varint(1).unwrap_or(0) == 1 {
@@ -133,7 +126,6 @@ impl VectorPathSource {
     }
 }
 
-/// Represents `ImageMaskSpec` (image mask spec) in `node`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageMaskSpec {
     pub crop_norm_rect: RectF32,
@@ -150,7 +142,6 @@ impl Default for ImageMaskSpec {
 }
 
 impl ImageMaskSpec {
-    /// Constructs `ImageMaskSpec` via `from_pages_preset7`.
     pub fn from_pages_preset7(preset: PagesMaskPreset7) -> Self {
         use crate::presets::PresetShapeKind;
         let kind = match preset {
@@ -168,7 +159,6 @@ impl ImageMaskSpec {
         }
     }
 
-    /// Executes `encode_bytes` on `ImageMaskSpec`.
     pub fn encode_bytes(&self) -> Vec<u8> {
         let mut msg = RawMessage::default();
         msg.set_f32(1, self.crop_norm_rect.min_x);
@@ -179,7 +169,6 @@ impl ImageMaskSpec {
         msg.encode()
     }
 
-    /// Executes `decode_bytes` on `ImageMaskSpec`.
     pub fn decode_bytes(bytes: &[u8]) -> Result<Self, DrawableError> {
         let msg = RawMessage::decode(bytes).map_err(|_| DrawableError::WireDecode("mask"))?;
         let x = msg.get_f32(1).unwrap_or(0.0).clamp(0.0, 1.0);
@@ -197,7 +186,6 @@ impl ImageMaskSpec {
     }
 }
 
-/// Represents `RasterMediaSpec` (raster media spec) in `node`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RasterMediaSpec {
     pub asset_name: String,
@@ -209,7 +197,6 @@ pub struct RasterMediaSpec {
 }
 
 impl RasterMediaSpec {
-    /// Creates a new `RasterMediaSpec` instance.
     pub fn new(asset_name: impl Into<String>, data_id: u64) -> Self {
         Self {
             asset_name: asset_name.into(),
@@ -222,7 +209,6 @@ impl RasterMediaSpec {
     }
 }
 
-/// Represents `DrawableWrapSpec` (drawable wrap spec) in `node`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DrawableWrapSpec {
     pub fit_mode: WrapFitMode,
@@ -241,7 +227,6 @@ impl Default for DrawableWrapSpec {
 }
 
 impl DrawableWrapSpec {
-    /// Executes `none_overlay` on `DrawableWrapSpec`.
     pub fn none_overlay() -> Self {
         Self {
             fit_mode: WrapFitMode::NoneOverlay,
@@ -250,7 +235,6 @@ impl DrawableWrapSpec {
         }
     }
 
-    /// Executes `contour` on `DrawableWrapSpec`.
     pub fn contour(margin_pt: f32) -> Self {
         Self {
             fit_mode: WrapFitMode::AroundContour,
@@ -259,7 +243,6 @@ impl DrawableWrapSpec {
         }
     }
 
-    /// Executes `alpha_channel` on `DrawableWrapSpec`.
     pub fn alpha_channel(margin_pt: f32, alpha_threshold: u8) -> Self {
         Self {
             fit_mode: WrapFitMode::AroundAlphaChannel { alpha_threshold },
@@ -268,7 +251,6 @@ impl DrawableWrapSpec {
         }
     }
 
-    /// Executes `encode_exterior_wrap_bytes` on `DrawableWrapSpec`.
     pub fn encode_exterior_wrap_bytes(&self) -> Vec<u8> {
         let mut msg = RawMessage::default();
         match self.fit_mode {
@@ -305,7 +287,6 @@ impl DrawableWrapSpec {
         msg.encode()
     }
 
-    /// Executes `decode_exterior_wrap_bytes` on `DrawableWrapSpec`.
     pub fn decode_exterior_wrap_bytes(bytes: &[u8]) -> Result<Self, WireError> {
         let msg = RawMessage::decode(bytes)?;
         let kind = msg.get_varint(1).unwrap_or(1);
@@ -334,7 +315,6 @@ impl DrawableWrapSpec {
     }
 }
 
-/// Represents `DrawableTransformSpec` (drawable transform spec) in `node`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DrawableTransformSpec {
     pub frame: RectF32,
@@ -355,7 +335,6 @@ impl Default for DrawableTransformSpec {
 }
 
 impl DrawableTransformSpec {
-    /// Constructs `DrawableTransformSpec` via `from_xywh`.
     pub fn from_xywh(x: f32, y: f32, w: f32, h: f32) -> Self {
         Self {
             frame: RectF32::from_xywh(x, y, w, h),
@@ -365,13 +344,11 @@ impl DrawableTransformSpec {
         }
     }
 
-    /// Executes `with_rotation` on `DrawableTransformSpec`.
     pub fn with_rotation(mut self, deg: f32) -> Self {
         self.rotation_deg = deg;
         self
     }
 
-    /// Converts `DrawableTransformSpec` using `to_world_affine_q26`.
     pub fn to_world_affine_q26(&self) -> Affine2DQ26 {
         let center_q26 = self.frame.center().to_q26();
         let mut xf = Affine2DQ26::IDENTITY;
@@ -390,13 +367,11 @@ impl DrawableTransformSpec {
         xf
     }
 
-    /// Executes `world_aabb_q26` on `DrawableTransformSpec`.
     pub fn world_aabb_q26(&self) -> RectQ26 {
         self.to_world_affine_q26()
             .transformed_aabb(self.frame.to_q26())
     }
 
-    /// Executes `encode_geometry_bytes` on `DrawableTransformSpec`.
     pub fn encode_geometry_bytes(&self) -> Vec<u8> {
         let mut pt = RawMessage::default();
         pt.set_f32(1, self.frame.min_x);
@@ -424,7 +399,6 @@ impl DrawableTransformSpec {
         gm.encode()
     }
 
-    /// Executes `decode_geometry_bytes` on `DrawableTransformSpec`.
     pub fn decode_geometry_bytes(bytes: &[u8]) -> Result<Self, WireError> {
         let gm = RawMessage::decode(bytes)?;
         let (mut x, mut y) = (72.0f32, 72.0f32);
@@ -450,7 +424,6 @@ impl DrawableTransformSpec {
     }
 }
 
-/// Enumerates `DrawableContent` variants for `node`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DrawableContent {
     VectorShape {
@@ -468,7 +441,6 @@ pub enum DrawableContent {
     },
 }
 
-/// Represents `DrawableNode` (drawable node) in `node`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DrawableNode {
     pub id: ObjectId,
@@ -483,7 +455,6 @@ pub struct DrawableNode {
 }
 
 impl DrawableNode {
-    /// Executes `max_group_depth` on `DrawableNode`.
     pub fn max_group_depth(&self) -> u32 {
         match &self.content {
             DrawableContent::Group { children } => {
@@ -497,7 +468,6 @@ impl DrawableNode {
         }
     }
 
-    /// Executes `collect_frame_lookup` on `DrawableNode`.
     pub fn collect_frame_lookup(
         &self,
         parent_xf: Affine2DQ26,
@@ -515,7 +485,6 @@ impl DrawableNode {
         }
     }
 
-    /// Executes `append_wrap_obstacles` on `DrawableNode`.
     pub fn append_wrap_obstacles(
         &self,
         parent_xf: Affine2DQ26,
@@ -613,7 +582,6 @@ impl DrawableNode {
     }
 }
 
-/// Enumerates `DrawableHitZone` variants for `node`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DrawableHitZone {
     FillInterior,
@@ -621,7 +589,6 @@ pub enum DrawableHitZone {
     ConnectorLine,
 }
 
-/// Represents `DrawableHitResult` (drawable hit result) in `node`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DrawableHitResult {
     pub drawable_id: ObjectId,
@@ -629,24 +596,20 @@ pub struct DrawableHitResult {
     pub z_order: u32,
 }
 
-/// Represents `DrawableSceneLayer` (drawable scene layer) in `node`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DrawableSceneLayer {
     pub nodes: Vec<DrawableNode>,
 }
 
 impl DrawableSceneLayer {
-    /// Creates a new `DrawableSceneLayer` instance.
     pub fn new() -> Self {
         Self { nodes: Vec::new() }
     }
 
-    /// Executes `push_node` on `DrawableSceneLayer`.
     pub fn push_node(&mut self, node: DrawableNode) {
         self.nodes.push(node);
     }
 
-    /// Executes `validate_budget` on `DrawableSceneLayer`.
     pub fn validate_budget(&self, budget: &SecurityBudget) -> Result<(), DrawableError> {
         for n in &self.nodes {
             let depth = n.max_group_depth();
@@ -661,7 +624,6 @@ impl DrawableSceneLayer {
         Ok(())
     }
 
-    /// Executes `page_nodes_sorted` on `DrawableSceneLayer`.
     pub fn page_nodes_sorted(&self, page_index: u32) -> Vec<&DrawableNode> {
         let mut list: Vec<&DrawableNode> = self
             .nodes
@@ -672,7 +634,6 @@ impl DrawableSceneLayer {
         list
     }
 
-    /// Executes `page_frame_lookup` on `DrawableSceneLayer`.
     pub fn page_frame_lookup(&self, page_index: u32) -> BTreeMap<ObjectId, RectF32> {
         let mut map = BTreeMap::new();
         for n in self.page_nodes_sorted(page_index) {
@@ -681,7 +642,6 @@ impl DrawableSceneLayer {
         map
     }
 
-    /// Executes `build_page_contour_wrap_grid` on `DrawableSceneLayer`.
     pub fn build_page_contour_wrap_grid(
         &self,
         page_index: u32,
@@ -706,7 +666,6 @@ impl DrawableSceneLayer {
         ContourWrapBitGrid::build_from_obstacles(&obstacles)
     }
 
-    /// Executes `hit_test_page` on `DrawableSceneLayer`.
     pub fn hit_test_page(&self, page_index: u32, pt: PointF32) -> Option<DrawableHitResult> {
         let frames = self.page_frame_lookup(page_index);
         let sorted = self.page_nodes_sorted(page_index);
@@ -718,12 +677,10 @@ impl DrawableSceneLayer {
         None
     }
 
-    /// Executes `hit_test_page_q26` on `DrawableSceneLayer`.
     pub fn hit_test_page_q26(&self, page_index: u32, pt: PointQ26) -> Option<DrawableHitResult> {
         self.hit_test_page(page_index, PointF32::from_q26(pt))
     }
 
-    /// Executes `encode_to_iwa_objects` on `DrawableSceneLayer`.
     pub fn encode_to_iwa_objects(&self) -> Vec<ArchiveObject> {
         let mut out = Vec::new();
         for node in &self.nodes {
@@ -732,7 +689,6 @@ impl DrawableSceneLayer {
         out
     }
 
-    /// Executes `decode_from_iwa_objects` on `DrawableSceneLayer`.
     pub fn decode_from_iwa_objects(objects: &[ArchiveObject]) -> Result<Self, DrawableError> {
         let mut by_id: BTreeMap<ObjectId, &ArchiveObject> = BTreeMap::new();
         let mut child_ids = std::collections::BTreeSet::new();

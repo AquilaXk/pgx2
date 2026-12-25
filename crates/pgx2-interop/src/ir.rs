@@ -16,7 +16,6 @@ use pgx2_model::{
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
 
-/// Represents `InteropSpan` (interop span) in `ir`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InteropSpan {
     pub text: String,
@@ -34,7 +33,6 @@ pub struct InteropSpan {
 }
 
 impl InteropSpan {
-    /// Executes `plain` on `InteropSpan`.
     pub fn plain(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
@@ -43,7 +41,6 @@ impl InteropSpan {
     }
 }
 
-/// Represents `InteropTableCell` (interop table cell) in `ir`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteropTableCell {
     pub text: String,
@@ -71,7 +68,6 @@ impl Default for InteropTableCell {
     }
 }
 
-/// Represents `InteropTable` (interop table) in `ir`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteropTable {
     pub name: String,
@@ -82,7 +78,6 @@ pub struct InteropTable {
     pub cells: Vec<Vec<InteropTableCell>>,
 }
 
-/// Represents `InteropChart` (interop chart) in `ir`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteropChart {
     pub title: String,
@@ -92,7 +87,6 @@ pub struct InteropChart {
     pub svg_markup: String,
 }
 
-/// Represents `InteropEquation` (interop equation) in `ir`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteropEquation {
     pub latex_source: String,
@@ -101,7 +95,6 @@ pub struct InteropEquation {
     pub font_size_pt: f32,
 }
 
-/// Represents `InteropImage` (interop image) in `ir`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteropImage {
     pub file_name: String,
@@ -111,14 +104,12 @@ pub struct InteropImage {
     pub height_pt: f32,
 }
 
-/// Represents `InteropFootnote` (interop footnote) in `ir`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteropFootnote {
     pub number: u32,
     pub text: String,
 }
 
-/// Enumerates `InteropBlock` variants for `ir`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InteropBlock {
     Heading {
@@ -140,7 +131,6 @@ pub enum InteropBlock {
     Image(InteropImage),
 }
 
-/// Represents `InteropDocumentIr` (interop document ir) in `ir`.
 #[derive(Debug, Clone)]
 pub struct InteropDocumentIr {
     pub title: String,
@@ -217,7 +207,6 @@ fn infer_mime_from_filename(name: &str) -> &'static str {
 }
 
 impl InteropDocumentIr {
-    /// Executes `extract_from_pages` on `InteropDocumentIr`.
     pub fn extract_from_pages(
         doc: &mut PagesDocument,
         title_override: Option<&str>,
@@ -556,7 +545,6 @@ impl InteropDocumentIr {
         })
     }
 
-    /// Executes `materialize_into_pages` on `InteropDocumentIr`.
     pub fn materialize_into_pages(
         &self,
         budget: &SecurityBudget,
@@ -914,7 +902,6 @@ impl InteropDocumentIr {
         Ok(doc)
     }
 
-    /// Executes `parse_equation_ast` on `InteropDocumentIr`.
     pub fn parse_equation_ast(
         &self,
         latex: &str,

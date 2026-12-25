@@ -20,7 +20,6 @@ use pgx2_model::{
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
 
-/// Computes or performs `migrate_pages09_to_iwa` in `bridge`.
 pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, Legacy09Error> {
     let pi = &doc09.print_info;
     let setup = PageSetup {
@@ -975,7 +974,6 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
     Ok(doc)
 }
 
-/// Computes or performs `export_iwa_to_pages09` in `bridge`.
 pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document, Legacy09Error> {
     let setup = doc.page_setup().map_err(Legacy09Error::Model)?;
     let doc_mode = doc.document_mode().map_err(Legacy09Error::Model)?;

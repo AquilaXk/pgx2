@@ -159,7 +159,6 @@ fn extend_match_swar(src: &[u8], a: usize, b: usize, max_len: usize) -> usize {
     matched
 }
 
-/// Computes or performs `deflate_compress_fast` in `gzip`.
 pub fn deflate_compress_fast(input: &[u8]) -> Vec<u8> {
     let mut bw = BitWriter::with_capacity((input.len() / 2).max(32));
     bw.write_bits_lsb(1, 1);
@@ -233,7 +232,6 @@ pub fn deflate_compress_fast(input: &[u8]) -> Vec<u8> {
     bw.finish()
 }
 
-/// Enumerates `GzipError` variants for `gzip`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GzipError {
@@ -280,7 +278,6 @@ impl std::fmt::Display for GzipError {
 
 impl std::error::Error for GzipError {}
 
-/// Computes or performs `gzip_compress_bytes` in `gzip`.
 pub fn gzip_compress_bytes(input: &[u8]) -> Vec<u8> {
     let deflated = deflate_compress_fast(input);
     let crc = crc32_ieee(input);
@@ -294,7 +291,6 @@ pub fn gzip_compress_bytes(input: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Computes or performs `gunzip_bytes` in `gzip`.
 pub fn gunzip_bytes(gz: &[u8], budget: &SecurityBudget) -> Result<Vec<u8>, GzipError> {
     if gz.len() < 18 {
         return Err(GzipError::TooShort);

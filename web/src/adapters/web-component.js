@@ -1,5 +1,5 @@
 /**
- * Framework-agnostic Web Component (`<pgx2-viewer>`) for @consorsoffice/pgx2-wasm.
+ * Framework-agnostic Web Component (`<pgx2-viewer>`) for pgx2-wasm.
  */
 import { loadPgx2Wasm } from "../pgx2-wasm.js";
 import { blitRgbaToCanvas2D } from "../renderer.js";

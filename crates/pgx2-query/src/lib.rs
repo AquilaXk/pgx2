@@ -2,9 +2,7 @@
 
 //! Cost-based incremental layout planner, Bloom256, and Block-Max WAND search engine.
 
-/// Submodule `bloom_wand`.
 pub mod bloom_wand;
-/// Submodule `cost_model`.
 pub mod cost_model;
 mod optimizer;
 mod plan_types;

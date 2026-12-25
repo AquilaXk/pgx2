@@ -7,10 +7,8 @@ use pgx2_wire::{
 };
 use std::collections::BTreeMap;
 
-/// Constant `SECTION_BREAK_CHAR` (SECTION BREAK CHAR).
 pub const SECTION_BREAK_CHAR: char = '\u{0004}';
 
-/// Enumerates `SectionStartKind` variants for `section`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SectionStartKind {
     ContinuousSamePage = 0,
@@ -20,7 +18,6 @@ pub enum SectionStartKind {
 }
 
 impl SectionStartKind {
-    /// Constructs `SectionStartKind` via `from_u64`.
     pub fn from_u64(v: u64) -> Self {
         match v {
             0 => SectionStartKind::ContinuousSamePage,
@@ -31,7 +28,6 @@ impl SectionStartKind {
     }
 }
 
-/// Enumerates `ColumnLayoutSpec` variants for `section`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ColumnLayoutSpec {
     Equal {
@@ -54,12 +50,10 @@ impl Default for ColumnLayoutSpec {
 }
 
 impl ColumnLayoutSpec {
-    /// Executes `single` on `ColumnLayoutSpec`.
     pub fn single() -> Self {
         Self::default()
     }
 
-    /// Executes `equal` on `ColumnLayoutSpec`.
     pub fn equal(count: u32, gap_pt: f32) -> Self {
         let c = count.clamp(1, 8);
         let g = if c > 1 { gap_pt.max(0.0) } else { 0.0 };
@@ -69,7 +63,6 @@ impl ColumnLayoutSpec {
         }
     }
 
-    /// Executes `column_count` on `ColumnLayoutSpec`.
     pub fn column_count(&self) -> usize {
         match self {
             ColumnLayoutSpec::Equal { count, .. } => (*count as usize).max(1),
@@ -77,7 +70,6 @@ impl ColumnLayoutSpec {
         }
     }
 
-    /// Executes `resolve_columns_q26` on `ColumnLayoutSpec`.
     pub fn resolve_columns_q26(&self, total_avail_q26: i32, scale_q26: i32) -> Vec<(i32, i32)> {
         match self {
             ColumnLayoutSpec::Equal { count, gap_pt } => {
@@ -135,7 +127,6 @@ impl ColumnLayoutSpec {
         }
     }
 
-    /// Executes `encode_columns_archive` on `ColumnLayoutSpec`.
     pub fn encode_columns_archive(&self) -> Vec<u8> {
         let mut msg = RawMessage::default();
         match self {
@@ -168,7 +159,6 @@ impl ColumnLayoutSpec {
         msg.encode()
     }
 
-    /// Executes `decode_columns_archive` on `ColumnLayoutSpec`.
     pub fn decode_columns_archive(bytes: &[u8]) -> Result<Self, WireError> {
         let msg = RawMessage::decode(bytes)?;
         if let Some(neq_b) = msg.get_bytes(2) {
@@ -198,7 +188,6 @@ impl ColumnLayoutSpec {
     }
 }
 
-/// Represents `ColumnStyleSummary` (column style summary) in `section`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColumnStyleSummary {
     pub id: ObjectId,
@@ -210,7 +199,6 @@ pub struct ColumnStyleSummary {
     pub show_column_rule: bool,
 }
 
-/// Computes or performs `build_column_style_object` in `section`.
 pub fn build_column_style_object(
     id: ObjectId,
     stylesheet_id: ObjectId,
@@ -243,7 +231,6 @@ pub fn build_column_style_object(
     ArchiveObject::new_single(id, MSG_COLUMN_STYLE, vec![1, 0, 5], msg)
 }
 
-/// Computes or performs `decode_column_styles_resolved` in `section`.
 pub fn decode_column_styles_resolved(
     objs: &[&ArchiveObject],
 ) -> Result<BTreeMap<ObjectId, ColumnStyleSummary>, WireError> {
@@ -329,7 +316,6 @@ pub fn decode_column_styles_resolved(
     Ok(map)
 }
 
-/// Represents `PagesSection` (pages section) in `section`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PagesSection {
     pub section_id: ObjectId,
@@ -344,7 +330,6 @@ pub struct PagesSection {
     pub background_color: Option<RgbaColor>,
 }
 
-/// Computes or performs `build_section_object` in `section`.
 pub fn build_section_object(
     id: ObjectId,
     name: &str,
@@ -358,7 +343,6 @@ pub fn build_section_object(
     ArchiveObject::new_single(id, MSG_SECTION, vec![1, 0, 5], msg)
 }
 
-/// Computes or performs `decode_section_object` in `section`.
 pub fn decode_section_object(
     obj: &ArchiveObject,
 ) -> Result<Option<(String, SectionStartKind, bool)>, WireError> {
@@ -375,7 +359,6 @@ pub fn decode_section_object(
     Ok(Some((name, start_kind, inherit_hf)))
 }
 
-/// Computes or performs `decode_section_background_color` in `section`.
 pub fn decode_section_background_color(obj: &ArchiveObject) -> Option<RgbaColor> {
     if obj.primary_type() != Some(MSG_SECTION) {
         return None;
@@ -391,7 +374,6 @@ pub fn decode_section_background_color(obj: &ArchiveObject) -> Option<RgbaColor>
     RgbaColor::from_tsp_color_bytes(fill_bytes).ok()
 }
 
-/// Computes or performs `set_section_object_background_color` in `section`.
 pub fn set_section_object_background_color(obj: &mut ArchiveObject, color: Option<RgbaColor>) {
     if let Some(msg) = obj.primary_message_mut() {
         match color {

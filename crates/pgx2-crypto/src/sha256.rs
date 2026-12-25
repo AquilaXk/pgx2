@@ -78,7 +78,6 @@ const SHA256_K: [u32; 64] = [
     0xC671_78F2,
 ];
 
-/// Computes or performs `ct_eq_bytes` in `sha256`.
 #[inline(always)]
 pub fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
@@ -93,7 +92,6 @@ pub fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// Computes or performs `compress_sha256_words` in `sha256`.
 #[inline(always)]
 pub fn compress_sha256_words(state: &mut [u32; 8], w_in: &[u32; 16]) {
     let mut w = [0u32; 64];
@@ -175,7 +173,6 @@ fn state_to_digest(state: &[u32; 8]) -> [u8; 32] {
     out
 }
 
-/// Represents `Sha256` (sha 256) in `sha256`.
 #[derive(Clone)]
 pub struct Sha256 {
     state: [u32; 8],
@@ -191,7 +188,6 @@ impl Default for Sha256 {
 }
 
 impl Sha256 {
-    /// Creates a new `Sha256` instance.
     pub const fn new() -> Self {
         Self {
             state: SHA256_INIT,
@@ -201,7 +197,6 @@ impl Sha256 {
         }
     }
 
-    /// Constructs `Sha256` via `from_midstate`.
     pub const fn from_midstate(state: [u32; 8], prehashed_bytes: u64) -> Self {
         Self {
             state,
@@ -211,7 +206,6 @@ impl Sha256 {
         }
     }
 
-    /// Executes `update` on `Sha256`.
     pub fn update(&mut self, mut data: &[u8]) {
         self.total_bytes = self.total_bytes.wrapping_add(data.len() as u64);
         if self.buf_len > 0 {
@@ -240,7 +234,6 @@ impl Sha256 {
         }
     }
 
-    /// Executes `finalize_words` on `Sha256`.
     pub fn finalize_words(mut self) -> [u32; 8] {
         let bit_len = self.total_bytes.wrapping_mul(8);
         self.buf[self.buf_len] = 0x80;
@@ -266,21 +259,18 @@ impl Sha256 {
         self.state
     }
 
-    /// Executes `finalize` on `Sha256`.
     pub fn finalize(self) -> [u8; 32] {
         let st = self.finalize_words();
         state_to_digest(&st)
     }
 }
 
-/// Computes or performs `sha256_digest` in `sha256`.
 pub fn sha256_digest(data: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(data);
     h.finalize()
 }
 
-/// Represents `Sha256MidstateHmac` (sha 256 midstate hmac) in `sha256`.
 #[derive(Clone, Copy)]
 pub struct Sha256MidstateHmac {
     inner_midstate: [u32; 8],
@@ -288,7 +278,6 @@ pub struct Sha256MidstateHmac {
 }
 
 impl Sha256MidstateHmac {
-    /// Creates a new `Sha256MidstateHmac` instance.
     pub fn new(key: &[u8]) -> Self {
         let mut key_block = [0u8; 64];
         if key.len() > 64 {
@@ -321,14 +310,12 @@ impl Sha256MidstateHmac {
         }
     }
 
-    /// Executes `mac_bytes` on `Sha256MidstateHmac`.
     #[inline]
     pub fn mac_bytes(&self, message: &[u8]) -> [u8; 32] {
         let words = self.mac_bytes_to_words(message);
         state_to_digest(&words)
     }
 
-    /// Executes `mac_bytes_to_words` on `Sha256MidstateHmac`.
     #[inline]
     pub fn mac_bytes_to_words(&self, message: &[u8]) -> [u32; 8] {
         let mut inner = Sha256::from_midstate(self.inner_midstate, 64);
@@ -337,7 +324,6 @@ impl Sha256MidstateHmac {
         self.finish_outer_from_words(&dw)
     }
 
-    /// Executes `mac_32byte_words` on `Sha256MidstateHmac`.
     #[inline(always)]
     pub fn mac_32byte_words(&self, msg_words: &[u32; 8]) -> [u32; 8] {
         let mut block = [0u32; 16];
@@ -361,12 +347,10 @@ impl Sha256MidstateHmac {
     }
 }
 
-/// Computes or performs `hmac_sha256` in `sha256`.
 pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     Sha256MidstateHmac::new(key).mac_bytes(message)
 }
 
-/// Computes or performs `pbkdf2_hmac_sha256_midstate` in `sha256`.
 pub fn pbkdf2_hmac_sha256_midstate(password: &[u8], salt: &[u8], iterations: u32, out: &mut [u8]) {
     let rounds = iterations.max(1);
     let prf = Sha256MidstateHmac::new(password);

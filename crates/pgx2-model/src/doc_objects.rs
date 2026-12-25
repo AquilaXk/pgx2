@@ -10,7 +10,6 @@ use pgx2_wire::{
 use std::collections::BTreeMap;
 
 impl PagesDocument {
-    /// Executes `read_body_snapshot` on `PagesDocument`.
     pub fn read_body_snapshot(&self) -> Result<BodyStorageSnapshot, ModelError> {
         let doc_slot = self
             .package
@@ -106,7 +105,6 @@ impl PagesDocument {
         })
     }
 
-    /// Executes `write_body_snapshot` on `PagesDocument`.
     pub fn write_body_snapshot(&mut self, snap: &BodyStorageSnapshot) -> Result<(), ModelError> {
         let utf16_len = snap.text.encode_utf16().count() as u32;
         for r in snap
@@ -183,13 +181,11 @@ impl PagesDocument {
         Ok(())
     }
 
-    /// Executes `body_text_and_runs` on `PagesDocument`.
     pub fn body_text_and_runs(&self) -> Result<(String, Vec<StyleRun>, Vec<StyleRun>), ModelError> {
         let snap = self.read_body_snapshot()?;
         Ok((snap.text, snap.para_runs, snap.char_runs))
     }
 
-    /// Executes `write_body_text_and_runs` on `PagesDocument`.
     pub fn write_body_text_and_runs(
         &mut self,
         new_text: &str,
@@ -203,7 +199,6 @@ impl PagesDocument {
         self.write_body_snapshot(&snap)
     }
 
-    /// Executes `allocate_object_id` on `PagesDocument`.
     pub fn allocate_object_id(&mut self) -> Result<ObjectId, ModelError> {
         let meta_objs = self
             .package
@@ -223,7 +218,6 @@ impl PagesDocument {
         Ok(ObjectId(next))
     }
 
-    /// Executes `register_media_asset` on `PagesDocument`.
     pub fn register_media_asset(
         &mut self,
         file_name: &str,
@@ -268,7 +262,6 @@ impl PagesDocument {
         Ok(data_id)
     }
 
-    /// Executes `media_data_names` on `PagesDocument`.
     pub fn media_data_names(&mut self) -> Result<BTreeMap<u64, String>, ModelError> {
         let mut map = BTreeMap::new();
         let meta_slot = match self.package.iwa_components.get_mut("Index/Metadata.iwa") {
@@ -296,7 +289,6 @@ impl PagesDocument {
         Ok(map)
     }
 
-    /// Executes `upsert_document_objects` on `PagesDocument`.
     pub fn upsert_document_objects(
         &mut self,
         new_objs: Vec<ArchiveObject>,
@@ -318,7 +310,6 @@ impl PagesDocument {
         Ok(())
     }
 
-    /// Executes `upsert_stylesheet_style` on `PagesDocument`.
     pub fn upsert_stylesheet_style(&mut self, style_obj: ArchiveObject) -> Result<(), ModelError> {
         self.meta_generation = self.meta_generation.wrapping_add(1);
         let sid = style_obj.id;
@@ -351,7 +342,6 @@ impl PagesDocument {
         Ok(())
     }
 
-    /// Executes `tables` on `PagesDocument`.
     pub fn tables(&mut self) -> Result<Vec<PagesTable>, ModelError> {
         let snap = self.read_body_snapshot()?;
         let _ = self
@@ -530,7 +520,6 @@ impl PagesDocument {
         Ok(out)
     }
 
-    /// Executes `register_floating_table` on `PagesDocument`.
     pub fn register_floating_table(
         &mut self,
         table: &PagesTable,
@@ -615,7 +604,6 @@ impl PagesDocument {
         self.upsert_document_objects(vec![fd_obj])
     }
 
-    /// Executes `table_sheet_models` on `PagesDocument`.
     pub fn table_sheet_models(
         &mut self,
         budget: &pgx2_contracts::SecurityBudget,
@@ -628,7 +616,6 @@ impl PagesDocument {
         Ok(out)
     }
 
-    /// Executes `upsert_table` on `PagesDocument`.
     pub fn upsert_table(&mut self, table: &PagesTable) -> Result<(), ModelError> {
         let mut copy = table.clone();
         let required_tiles = (copy.rows as usize).div_ceil(pgx2_table::BNC_TILE_MAX_ROWS);
@@ -658,7 +645,6 @@ impl PagesDocument {
         Ok(())
     }
 
-    /// Executes `evaluate_all_tables` on `PagesDocument`.
     pub fn evaluate_all_tables(
         &mut self,
         budget: &pgx2_contracts::SecurityBudget,
@@ -679,7 +665,6 @@ impl PagesDocument {
         Ok((tables, stats))
     }
 
-    /// Executes `charts` on `PagesDocument`.
     pub fn charts(&mut self) -> Result<Vec<PagesChart>, ModelError> {
         let snap = self.read_body_snapshot()?;
         let _ = self
@@ -698,13 +683,11 @@ impl PagesDocument {
         decode_all_charts(&att_anchors, &map)
     }
 
-    /// Executes `upsert_chart` on `PagesDocument`.
     pub fn upsert_chart(&mut self, chart: &PagesChart) -> Result<(), ModelError> {
         let objs = encode_chart_archive_objects(chart);
         self.upsert_document_objects(objs)
     }
 
-    /// Executes `evaluate_all_charts` on `PagesDocument`.
     pub fn evaluate_all_charts(
         &mut self,
         budget: &pgx2_contracts::SecurityBudget,
@@ -727,7 +710,6 @@ impl PagesDocument {
         Ok((charts, stats))
     }
 
-    /// Executes `equations` on `PagesDocument`.
     pub fn equations(&mut self) -> Result<Vec<PagesEquation>, ModelError> {
         let snap = self.read_body_snapshot()?;
         let _ = self
@@ -746,13 +728,11 @@ impl PagesDocument {
         decode_all_equations(&att_anchors, &map)
     }
 
-    /// Executes `upsert_equation` on `PagesDocument`.
     pub fn upsert_equation(&mut self, eq: &PagesEquation) -> Result<(), ModelError> {
         let objs = encode_equation_archive_objects(eq);
         self.upsert_document_objects(objs)
     }
 
-    /// Executes `inline_images` on `PagesDocument`.
     pub fn inline_images(&mut self) -> Result<Vec<InlineImage>, ModelError> {
         let snap = self.read_body_snapshot()?;
         let data_names = self.media_data_names()?;
@@ -775,7 +755,6 @@ impl PagesDocument {
         Ok(out)
     }
 
-    /// Executes `footnotes` on `PagesDocument`.
     pub fn footnotes(&mut self) -> Result<Vec<FootnoteEntry>, ModelError> {
         let snap = self.read_body_snapshot()?;
         let _ = self
@@ -827,7 +806,6 @@ impl PagesDocument {
         Ok(out)
     }
 
-    /// Executes `update_footnote_text` on `PagesDocument`.
     pub fn update_footnote_text(
         &mut self,
         footnote_number: u32,
@@ -864,7 +842,6 @@ impl PagesDocument {
         Ok(())
     }
 
-    /// Executes `hyperlinks` on `PagesDocument`.
     pub fn hyperlinks(&mut self) -> Result<Vec<HyperlinkSpan>, ModelError> {
         let snap = self.read_body_snapshot()?;
         let total_u16 = snap.text.encode_utf16().count() as u32;
@@ -910,7 +887,6 @@ impl PagesDocument {
         Ok(out)
     }
 
-    /// Executes `comments` on `PagesDocument`.
     pub fn comments(&mut self) -> Result<Vec<CommentSpan>, ModelError> {
         let snap = self.read_body_snapshot()?;
         let fns = self.footnotes()?;
@@ -1005,7 +981,6 @@ impl PagesDocument {
         Ok(out)
     }
 
-    /// Executes `tracked_changes` on `PagesDocument`.
     pub fn tracked_changes(&mut self) -> Result<Vec<TrackedChangeSpan>, ModelError> {
         let snap = self.read_body_snapshot()?;
         let _ = self

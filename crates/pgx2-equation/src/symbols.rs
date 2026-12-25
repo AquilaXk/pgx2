@@ -2,7 +2,6 @@
 
 use std::fmt::Write as _;
 
-/// Enumerates `AtomClass` variants for `symbols`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AtomClass {
     Ord = 0,
@@ -15,7 +14,6 @@ pub enum AtomClass {
     Inner = 7,
 }
 
-/// Enumerates `MathFontVariant` variants for `symbols`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MathFontVariant {
     Italic,
@@ -29,7 +27,6 @@ pub enum MathFontVariant {
 }
 
 impl MathFontVariant {
-    /// Executes `mathml_attr` on `MathFontVariant`.
     pub const fn mathml_attr(self) -> &'static str {
         match self {
             MathFontVariant::Italic => "italic",
@@ -44,7 +41,6 @@ impl MathFontVariant {
     }
 }
 
-/// Enumerates `DelimiterKind` variants for `symbols`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DelimiterKind {
     DotNone,
@@ -67,7 +63,6 @@ pub enum DelimiterKind {
 }
 
 impl DelimiterKind {
-    /// Executes `unicode_glyph` on `DelimiterKind`.
     pub const fn unicode_glyph(self) -> &'static str {
         match self {
             DelimiterKind::DotNone => "",
@@ -90,7 +85,6 @@ impl DelimiterKind {
         }
     }
 
-    /// Constructs `DelimiterKind` via `from_latex_token`.
     pub fn from_latex_token(tok: &str) -> Option<Self> {
         match tok {
             "." => Some(DelimiterKind::DotNone),
@@ -115,7 +109,6 @@ impl DelimiterKind {
     }
 }
 
-/// Enumerates `AccentKind` variants for `symbols`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccentKind {
     Hat,
@@ -137,12 +130,10 @@ pub enum AccentKind {
 }
 
 impl AccentKind {
-    /// Returns whether `AccentKind` satisfies `is_under`.
     pub const fn is_under(self) -> bool {
         matches!(self, AccentKind::Underline | AccentKind::Underbrace)
     }
 
-    /// Executes `mathml_glyph` on `AccentKind`.
     pub const fn mathml_glyph(self) -> &'static str {
         match self {
             AccentKind::Hat | AccentKind::WideHat => "^",
@@ -162,7 +153,6 @@ impl AccentKind {
     }
 }
 
-/// Represents `ResolvedTexSymbol` (resolved tex symbol) in `symbols`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResolvedTexSymbol {
     pub latex: &'static str,
@@ -172,7 +162,6 @@ pub struct ResolvedTexSymbol {
     pub upright: bool,
 }
 
-/// Constant `TEX_SYMBOL_TABLE` (TEX SYMBOL TABLE).
 pub const TEX_SYMBOL_TABLE: &[ResolvedTexSymbol] = &[
     ResolvedTexSymbol {
         latex: "alpha",
@@ -1450,7 +1439,6 @@ pub const TEX_SYMBOL_TABLE: &[ResolvedTexSymbol] = &[
     },
 ];
 
-/// Computes or performs `lookup_latex_symbol` in `symbols`.
 pub fn lookup_latex_symbol(cmd_no_slash: &str) -> Option<ResolvedTexSymbol> {
     TEX_SYMBOL_TABLE
         .iter()
@@ -1458,7 +1446,6 @@ pub fn lookup_latex_symbol(cmd_no_slash: &str) -> Option<ResolvedTexSymbol> {
         .find(|s| s.latex == cmd_no_slash)
 }
 
-/// Computes or performs `classify_ascii_math_char` in `symbols`.
 pub fn classify_ascii_math_char(ch: char) -> (AtomClass, bool) {
     match ch {
         '+' | '-' | '*' => (AtomClass::Bin, true),
@@ -1471,7 +1458,6 @@ pub fn classify_ascii_math_char(ch: char) -> (AtomClass, bool) {
     }
 }
 
-/// Computes or performs `map_styled_unicode_string` in `symbols`.
 pub fn map_styled_unicode_string(s: &str, variant: MathFontVariant) -> String {
     if matches!(
         variant,
@@ -1517,7 +1503,6 @@ pub fn map_styled_unicode_string(s: &str, variant: MathFontVariant) -> String {
     out
 }
 
-/// Computes or performs `build_stretchy_delimiter_svg_path` in `symbols`.
 pub fn build_stretchy_delimiter_svg_path(
     kind: DelimiterKind,
     x: f32,
@@ -1695,7 +1680,6 @@ pub fn build_stretchy_delimiter_svg_path(
     Some(d)
 }
 
-/// Computes or performs `build_radical_sign_svg_path` in `symbols`.
 pub fn build_radical_sign_svg_path(
     x_hook: f32,
     y_top: f32,

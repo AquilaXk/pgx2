@@ -6,7 +6,6 @@ use crate::value::{
     CalcValue, SECONDS_PER_DAY,
 };
 
-/// Constant `TEXT_DATE_FUNCTION_NAMES` (TEXT DATE FUNCTION NAMES).
 pub const TEXT_DATE_FUNCTION_NAMES: &[&str] = &[
     "CONCAT",
     "CONCATENATE",
@@ -549,7 +548,6 @@ fn coerce_duration_seconds(v: &CalcValue) -> Result<f64, CalcError> {
     }
 }
 
-/// Computes or performs `eval_text_date_function` in `fn_text_date`.
 pub fn eval_text_date_function(
     name: &str,
     args: &[CalcValue],

@@ -14,7 +14,6 @@ use crate::stats_trend::{
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use std::f64::consts::PI;
 
-/// Represents `ChartBoxF32` (chart box 32) in `geometry`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChartBoxF32 {
     pub x: f32,
@@ -24,12 +23,10 @@ pub struct ChartBoxF32 {
 }
 
 impl ChartBoxF32 {
-    /// Creates a new `ChartBoxF32` instance.
     pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
         Self { x, y, w, h }
     }
 
-    /// Executes `intersects` on `ChartBoxF32`.
     pub fn intersects(&self, other: &Self) -> bool {
         self.x < other.x + other.w
             && self.x + self.w > other.x
@@ -38,7 +35,6 @@ impl ChartBoxF32 {
     }
 }
 
-/// Represents `LabelOccupancyBitGrid` (label occupancy bit grid) in `geometry`.
 #[derive(Debug, Clone)]
 pub struct LabelOccupancyBitGrid {
     cell_size_pt: f32,
@@ -49,7 +45,6 @@ pub struct LabelOccupancyBitGrid {
 }
 
 impl LabelOccupancyBitGrid {
-    /// Creates a new `LabelOccupancyBitGrid` instance.
     pub fn new(width_pt: f32, height_pt: f32, cell_size_pt: f32) -> Self {
         let cell = cell_size_pt.max(1.0);
         let cols = ((width_pt.max(cell) / cell).ceil() as usize).clamp(1, 2048);
@@ -82,7 +77,6 @@ impl LabelOccupancyBitGrid {
         Some((c0, c1, r0, r1))
     }
 
-    /// Returns whether `LabelOccupancyBitGrid` satisfies `is_rect_free`.
     pub fn is_rect_free(&self, rect: ChartBoxF32) -> bool {
         let Some((c0, c1, r0, r1)) = self.span_to_grid(rect) else {
             return false;
@@ -101,7 +95,6 @@ impl LabelOccupancyBitGrid {
         true
     }
 
-    /// Executes `mark_rect` on `LabelOccupancyBitGrid`.
     pub fn mark_rect(&mut self, rect: ChartBoxF32) {
         let Some((c0, c1, r0, r1)) = self.span_to_grid(rect) else {
             return;
@@ -117,7 +110,6 @@ impl LabelOccupancyBitGrid {
         }
     }
 
-    /// Executes `try_place_nudged` on `LabelOccupancyBitGrid`.
     pub fn try_place_nudged(
         &mut self,
         anchor_x: f32,
@@ -142,7 +134,6 @@ impl LabelOccupancyBitGrid {
         None
     }
 
-    /// Executes `occupied_cell_count` on `LabelOccupancyBitGrid`.
     pub fn occupied_cell_count(&self) -> usize {
         self.words.iter().map(|w| w.count_ones() as usize).sum()
     }
@@ -164,7 +155,6 @@ fn word_bit_span_mask(word_idx: usize, c0: usize, c1: usize) -> u64 {
     }
 }
 
-/// Computes or performs `naive_pairwise_place_labels` in `geometry`.
 pub fn naive_pairwise_place_labels(
     width_pt: f32,
     height_pt: f32,
@@ -195,7 +185,6 @@ pub fn naive_pairwise_place_labels(
     placed
 }
 
-/// Represents `BarPrimitive` (bar primitive) in `geometry`.
 #[derive(Debug, Clone)]
 pub struct BarPrimitive {
     pub series_idx: usize,
@@ -205,7 +194,6 @@ pub struct BarPrimitive {
     pub value: f64,
 }
 
-/// Represents `PointMarkerPrimitive` (point marker primitive) in `geometry`.
 #[derive(Debug, Clone)]
 pub struct PointMarkerPrimitive {
     pub x: f32,
@@ -216,7 +204,6 @@ pub struct PointMarkerPrimitive {
     pub fill_alpha: f32,
 }
 
-/// Represents `LineAreaPrimitive` (line area primitive) in `geometry`.
 #[derive(Debug, Clone)]
 pub struct LineAreaPrimitive {
     pub series_idx: usize,
@@ -228,7 +215,6 @@ pub struct LineAreaPrimitive {
     pub markers: Vec<PointMarkerPrimitive>,
 }
 
-/// Represents `PieWedgePrimitive` (pie wedge primitive) in `geometry`.
 #[derive(Debug, Clone)]
 pub struct PieWedgePrimitive {
     pub slice_idx: usize,
@@ -241,7 +227,6 @@ pub struct PieWedgePrimitive {
     pub leader_elbow: (f32, f32),
 }
 
-/// Represents `RadarWebPrimitive` (radar web primitive) in `geometry`.
 #[derive(Debug, Clone)]
 pub struct RadarWebPrimitive {
     pub center: (f32, f32),
@@ -250,7 +235,6 @@ pub struct RadarWebPrimitive {
     pub spokes: Vec<((f32, f32), String)>,
 }
 
-/// Represents `ErrorWhiskerPrimitive` (error whisker primitive) in `geometry`.
 #[derive(Debug, Clone)]
 pub struct ErrorWhiskerPrimitive {
     pub x1: f32,
@@ -261,7 +245,6 @@ pub struct ErrorWhiskerPrimitive {
     pub color_rgba: u32,
 }
 
-/// Represents `PlacedTextLabel` (placed text label) in `geometry`.
 #[derive(Debug, Clone)]
 pub struct PlacedTextLabel {
     pub box_rect: ChartBoxF32,
@@ -271,7 +254,6 @@ pub struct PlacedTextLabel {
     pub bold: bool,
 }
 
-/// Represents `LegendItemPrimitive` (legend item primitive) in `geometry`.
 #[derive(Debug, Clone)]
 pub struct LegendItemPrimitive {
     pub swatch_rect: ChartBoxF32,
@@ -280,7 +262,6 @@ pub struct LegendItemPrimitive {
     pub color_rgba: u32,
 }
 
-/// Represents `GridTickLine` (grid tick line) in `geometry`.
 #[derive(Debug, Clone)]
 pub struct GridTickLine {
     pub pos_pt: f32,
@@ -288,7 +269,6 @@ pub struct GridTickLine {
     pub is_zero_axis: bool,
 }
 
-/// Represents `ChartLayoutPlan` (chart layout plan) in `geometry`.
 #[derive(Debug, Clone)]
 pub struct ChartLayoutPlan {
     pub digest: ChartDigest64,
@@ -316,7 +296,6 @@ pub struct ChartLayoutPlan {
     pub culls_avoided_by_nudge: usize,
 }
 
-/// Computes or performs `solve_chart_layout` in `geometry`.
 pub fn solve_chart_layout(
     spec: &ChartSpec,
     budget: &SecurityBudget,

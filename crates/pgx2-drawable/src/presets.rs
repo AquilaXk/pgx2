@@ -5,7 +5,6 @@ use crate::path_ops::FillRule;
 use pgx2_wire::{RawMessage, WireError};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-/// Enumerates `PresetShapeKind` variants for `presets`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PresetShapeKind {
     #[default]
@@ -36,7 +35,6 @@ pub enum PresetShapeKind {
 }
 
 impl PresetShapeKind {
-    /// Constant `ALL_24` (ALL 24).
     pub const ALL_24: [Self; 24] = [
         Self::Rectangle,
         Self::RoundedRectangle,
@@ -64,7 +62,6 @@ impl PresetShapeKind {
         Self::Octagon,
     ];
 
-    /// Constructs `PresetShapeKind` via `from_u64`.
     pub fn from_u64(v: u64) -> Self {
         match v {
             1 => Self::RoundedRectangle,
@@ -94,7 +91,6 @@ impl PresetShapeKind {
         }
     }
 
-    /// Executes `canonical_name` on `PresetShapeKind`.
     pub const fn canonical_name(self) -> &'static str {
         match self {
             Self::Rectangle => "rectangle",
@@ -124,7 +120,6 @@ impl PresetShapeKind {
         }
     }
 
-    /// Constructs `PresetShapeKind` via `from_name`.
     pub fn from_name(name: &str) -> Option<Self> {
         let lower = name.trim().to_ascii_lowercase();
         Self::ALL_24
@@ -132,7 +127,6 @@ impl PresetShapeKind {
             .find(|k| k.canonical_name() == lower)
     }
 
-    /// Executes `default_fill_rule` on `PresetShapeKind`.
     pub const fn default_fill_rule(self) -> FillRule {
         match self {
             Self::DonutRing => FillRule::EvenOdd,
@@ -141,7 +135,6 @@ impl PresetShapeKind {
     }
 }
 
-/// Represents `ParametricPresetSpec` (parametric preset spec) in `presets`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ParametricPresetSpec {
     pub kind: PresetShapeKind,
@@ -159,7 +152,6 @@ impl Default for ParametricPresetSpec {
 }
 
 impl ParametricPresetSpec {
-    /// Executes `for_kind` on `ParametricPresetSpec`.
     pub fn for_kind(kind: PresetShapeKind) -> Self {
         match kind {
             PresetShapeKind::Rectangle => Self {
@@ -293,7 +285,6 @@ impl ParametricPresetSpec {
         }
     }
 
-    /// Executes `with_corner_radius` on `ParametricPresetSpec`.
     pub fn with_corner_radius(radius_pt: f32) -> Self {
         if radius_pt <= 1.0e-4 {
             Self::for_kind(PresetShapeKind::Rectangle)
@@ -304,7 +295,6 @@ impl ParametricPresetSpec {
         }
     }
 
-    /// Executes `with_star` on `ParametricPresetSpec`.
     pub fn with_star(points: u16, inner_ratio: f32) -> Self {
         Self {
             kind: PresetShapeKind::Star,
@@ -316,7 +306,6 @@ impl ParametricPresetSpec {
         }
     }
 
-    /// Executes `with_polygon` on `ParametricPresetSpec`.
     pub fn with_polygon(sides: u16) -> Self {
         Self {
             kind: PresetShapeKind::RegularPolygon,
@@ -328,7 +317,6 @@ impl ParametricPresetSpec {
         }
     }
 
-    /// Executes `with_callout` on `ParametricPresetSpec`.
     pub fn with_callout(
         oval: bool,
         corner_radius_pt: f32,
@@ -349,7 +337,6 @@ impl ParametricPresetSpec {
         }
     }
 
-    /// Executes `build_bezier_path` on `ParametricPresetSpec`.
     pub fn build_bezier_path(&self, frame: RectF32) -> BezierPath {
         if !frame.is_valid() || frame.width() <= 0.0 || frame.height() <= 0.0 {
             return BezierPath::new();
@@ -649,7 +636,6 @@ impl ParametricPresetSpec {
         }
     }
 
-    /// Executes `interior_text_box` on `ParametricPresetSpec`.
     pub fn interior_text_box(&self, frame: RectF32, padding_ltrb: [f32; 4]) -> RectF32 {
         let w = frame.width();
         let h = frame.height();
@@ -677,7 +663,6 @@ impl ParametricPresetSpec {
         )
     }
 
-    /// Executes `encode_path_source_bytes` on `ParametricPresetSpec`.
     pub fn encode_path_source_bytes(&self) -> Vec<u8> {
         let mut msg = RawMessage::default();
         if self.kind == PresetShapeKind::RoundedRectangle {
@@ -697,7 +682,6 @@ impl ParametricPresetSpec {
         msg.encode()
     }
 
-    /// Executes `decode_path_source_bytes` on `ParametricPresetSpec`.
     pub fn decode_path_source_bytes(bytes: &[u8]) -> Result<Self, WireError> {
         let msg = RawMessage::decode(bytes)?;
         if let Some(kind_u) = msg.get_varint(20) {

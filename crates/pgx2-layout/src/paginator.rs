@@ -27,7 +27,6 @@ use pgx2_shaping::ShapingWordCache;
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
 
-/// Computes or performs `paginate_snapshot_cached` in `paginator`.
 pub fn paginate_snapshot_cached(
     doc: &mut PagesDocument,
     snap: &BodyStorageSnapshot,

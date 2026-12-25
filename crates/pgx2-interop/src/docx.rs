@@ -22,7 +22,6 @@ const NS_PIC: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const NS_PKG_RELS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const NS_CT: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 
-/// Represents `DocxExportStats` (docx export stats) in `docx`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DocxExportStats {
     pub docx_bytes: usize,
@@ -35,7 +34,6 @@ pub struct DocxExportStats {
     pub media_count: usize,
 }
 
-/// Represents `DocxInspectionReport` (docx inspection report) in `docx`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocxInspectionReport {
     pub archive_entries: usize,
@@ -50,11 +48,9 @@ pub struct DocxInspectionReport {
     pub extracted_text: String,
 }
 
-/// Represents `DocxInspector` (docx inspector) in `docx`.
 pub struct DocxInspector;
 
 impl DocxInspector {
-    /// Executes `inspect` on `DocxInspector`.
     pub fn inspect(
         docx_bytes: &[u8],
         budget: &SecurityBudget,
@@ -105,7 +101,6 @@ impl DocxInspector {
     }
 }
 
-/// Computes or performs `export_pages_to_docx` in `docx`.
 pub fn export_pages_to_docx(
     doc: &mut PagesDocument,
     title_override: Option<&str>,
@@ -115,7 +110,6 @@ pub fn export_pages_to_docx(
     export_ir_to_docx(&ir, budget)
 }
 
-/// Computes or performs `export_ir_to_docx` in `docx`.
 pub fn export_ir_to_docx(
     ir: &InteropDocumentIr,
     budget: &SecurityBudget,
@@ -651,7 +645,6 @@ fn write_omml_run(w: &mut XmlWriter, text: &str) {
     w.close_tag("m:r");
 }
 
-/// Computes or performs `write_omml_math_node` in `docx`.
 pub fn write_omml_math_node(w: &mut XmlWriter, node: &MathNode) {
     match node {
         MathNode::Row(items) => {
@@ -799,7 +792,6 @@ fn delimiter_to_str(d: DelimiterKind) -> &'static str {
     }
 }
 
-/// Computes or performs `import_docx_to_pages` in `docx`.
 pub fn import_docx_to_pages(
     docx_bytes: &[u8],
     budget: &SecurityBudget,
@@ -1363,7 +1355,6 @@ fn parse_docx_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable>
     })
 }
 
-/// Computes or performs `omml_node_to_latex` in `docx`.
 pub fn omml_node_to_latex(arena: &XmlArena, id: XmlNodeId) -> String {
     let n = arena.node(id);
     match &n.kind {

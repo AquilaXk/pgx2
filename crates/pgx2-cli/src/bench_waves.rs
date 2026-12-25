@@ -558,22 +558,21 @@ pub(crate) fn run_interleaved_benchmarks() -> Result<(), String> {
 pub(crate) fn run_wave3_image_and_drawable_benchmarks(
     budget: &SecurityBudget,
 ) -> Result<(), String> {
-    let sample_names = [
-        "swifttext_Sample.pages",
-        "emoji.pages",
-        "formatting.pages",
-        "kitchen-sink.pages",
-        "sample-content.pages",
-        "iwaread_go-magnetar.pages",
-    ];
     let mut real_jpegs: Vec<Vec<u8>> = Vec::new();
-    for sname in &sample_names {
-        let sp = Path::new("fixtures/samples").join(sname);
-        if let Ok(zbytes) = fs::read(&sp) {
-            if let Ok(entries) = read_zip_entries(&zbytes) {
-                for (ename, ebytes) in entries {
-                    if ename.ends_with(".jpg") || ename.ends_with(".jpeg") {
-                        real_jpegs.push(ebytes);
+    if let Ok(entries) = fs::read_dir("fixtures/samples") {
+        let mut paths: Vec<std::path::PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("pages") && p.is_file())
+            .collect();
+        paths.sort();
+        for sp in paths {
+            if let Ok(zbytes) = fs::read(&sp) {
+                if let Ok(zentries) = read_zip_entries(&zbytes) {
+                    for (ename, ebytes) in zentries {
+                        if ename.ends_with(".jpg") || ename.ends_with(".jpeg") {
+                            real_jpegs.push(ebytes);
+                        }
                     }
                 }
             }

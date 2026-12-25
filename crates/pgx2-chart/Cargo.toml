@@ -1,6 +1,6 @@
 [package]
 name = "pgx2-chart"
-description = "Vector chart layout solver and SVG/scene compiler for Apple Pages charts"
+description = "Vector chart layout solver and SVG/scene compiler for IWA (.pages) charts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -4,7 +4,6 @@ use crate::bezier::{BezierPath, PointF32};
 use pgx2_wire::{RawMessage, WireError};
 use std::fmt::Write as _;
 
-/// Represents `ColorRgba8` (color rgba 8) in `style`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ColorRgba8 {
     pub r: u8,
@@ -20,40 +19,29 @@ impl Default for ColorRgba8 {
 }
 
 impl ColorRgba8 {
-    /// Constant `TRANSPARENT` (TRANSPARENT).
     pub const TRANSPARENT: Self = Self::rgba(0, 0, 0, 0);
-    /// Constant `BLACK` (BLACK).
     pub const BLACK: Self = Self::rgb(0, 0, 0);
-    /// Constant `WHITE` (WHITE).
     pub const WHITE: Self = Self::rgb(255, 255, 255);
-    /// Constant `SLATE_900` (SLATE 900).
     pub const SLATE_900: Self = Self::rgb(15, 23, 42);
-    /// Constant `SLATE_600` (SLATE 600).
     pub const SLATE_600: Self = Self::rgb(71, 85, 105);
-    /// Constant `PAGES_BLUE` (PAGES BLUE).
     pub const PAGES_BLUE: Self = Self::rgb(37, 99, 235);
-    /// Constant `PAGES_SKY_LIGHT` (PAGES SKY LIGHT).
     pub const PAGES_SKY_LIGHT: Self = Self::rgb(224, 242, 254);
 
-    /// Executes `rgb` on `ColorRgba8`.
     #[inline]
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 255 }
     }
 
-    /// Executes `rgba` on `ColorRgba8`.
     #[inline]
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
 
-    /// Executes `with_alpha` on `ColorRgba8`.
     #[inline]
     pub const fn with_alpha(self, a: u8) -> Self {
         Self { a, ..self }
     }
 
-    /// Constructs `ColorRgba8` via `from_hex`.
     pub fn from_hex(hex: &str) -> Option<Self> {
         let clean = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
         match clean.len() {
@@ -74,19 +62,16 @@ impl ColorRgba8 {
         }
     }
 
-    /// Converts `ColorRgba8` using `to_hex_rgb`.
     #[inline]
     pub fn to_hex_rgb(self) -> String {
         format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
     }
 
-    /// Executes `alpha_f32` on `ColorRgba8`.
     #[inline]
     pub fn alpha_f32(self) -> f32 {
         (self.a as f32) / 255.0
     }
 
-    /// Executes `lerp` on `ColorRgba8`.
     #[inline]
     pub fn lerp(self, other: Self, t: f32) -> Self {
         let u = t.clamp(0.0, 1.0);
@@ -103,7 +88,6 @@ impl ColorRgba8 {
         }
     }
 
-    /// Converts `ColorRgba8` using `to_tsp_color_bytes`.
     pub fn to_tsp_color_bytes(self) -> Vec<u8> {
         let mut msg = RawMessage::default();
         msg.set_varint(1, 1);
@@ -114,7 +98,6 @@ impl ColorRgba8 {
         msg.encode()
     }
 
-    /// Constructs `ColorRgba8` via `from_tsp_color_bytes`.
     pub fn from_tsp_color_bytes(bytes: &[u8]) -> Result<Self, WireError> {
         let msg = RawMessage::decode(bytes)?;
         let model = msg.get_varint(1).unwrap_or(1);
@@ -133,7 +116,6 @@ impl ColorRgba8 {
     }
 }
 
-/// Represents `GradientStop` (gradient stop) in `style`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GradientStop {
     pub fraction: f32,
@@ -142,7 +124,6 @@ pub struct GradientStop {
 }
 
 impl GradientStop {
-    /// Creates a new `GradientStop` instance.
     #[inline]
     pub fn new(fraction: f32, color: ColorRgba8) -> Self {
         Self {
@@ -152,7 +133,6 @@ impl GradientStop {
         }
     }
 
-    /// Executes `with_inflection` on `GradientStop`.
     #[inline]
     pub fn with_inflection(mut self, inflection: f32) -> Self {
         self.inflection = inflection.clamp(0.05, 0.95);
@@ -160,7 +140,6 @@ impl GradientStop {
     }
 }
 
-/// Enumerates `ImageFillTechnique` variants for `style`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ImageFillTechnique {
     OriginalSize = 0,
@@ -172,7 +151,6 @@ pub enum ImageFillTechnique {
 }
 
 impl ImageFillTechnique {
-    /// Constructs `ImageFillTechnique` via `from_u64`.
     pub fn from_u64(v: u64) -> Self {
         match v {
             0 => Self::OriginalSize,
@@ -183,7 +161,6 @@ impl ImageFillTechnique {
         }
     }
 
-    /// Executes `svg_preserve_aspect_ratio` on `ImageFillTechnique`.
     pub const fn svg_preserve_aspect_ratio(self) -> &'static str {
         match self {
             Self::Stretch => "none",
@@ -193,7 +170,6 @@ impl ImageFillTechnique {
     }
 }
 
-/// Enumerates `DrawableFill` variants for `style`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DrawableFill {
     None,
@@ -225,7 +201,6 @@ impl Default for DrawableFill {
 }
 
 impl DrawableFill {
-    /// Executes `two_stop_linear` on `DrawableFill`.
     pub fn two_stop_linear(angle_deg: f32, c0: ColorRgba8, c1: ColorRgba8) -> Self {
         Self::LinearGradient {
             angle_deg,
@@ -234,7 +209,6 @@ impl DrawableFill {
         }
     }
 
-    /// Executes `two_stop_radial` on `DrawableFill`.
     pub fn two_stop_radial(c_inner: ColorRgba8, c_outer: ColorRgba8) -> Self {
         Self::RadialGradient {
             center_norm: PointF32::new(0.5, 0.5),
@@ -248,7 +222,6 @@ impl DrawableFill {
         }
     }
 
-    /// Executes `primary_solid_fallback` on `DrawableFill`.
     pub fn primary_solid_fallback(&self) -> Option<ColorRgba8> {
         match self {
             Self::None => None,
@@ -266,7 +239,6 @@ impl DrawableFill {
         }
     }
 
-    /// Executes `encode_tsd_fill_bytes` on `DrawableFill`.
     pub fn encode_tsd_fill_bytes(&self) -> Vec<u8> {
         let mut msg = RawMessage::default();
         match self {
@@ -339,7 +311,6 @@ impl DrawableFill {
         msg.encode()
     }
 
-    /// Executes `decode_tsd_fill_bytes` on `DrawableFill`.
     pub fn decode_tsd_fill_bytes(bytes: &[u8]) -> Result<Self, WireError> {
         if bytes.is_empty() {
             return Ok(Self::None);
@@ -410,7 +381,6 @@ impl DrawableFill {
     }
 }
 
-/// Enumerates `LineCap` variants for `style`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LineCap {
     #[default]
@@ -420,7 +390,6 @@ pub enum LineCap {
 }
 
 impl LineCap {
-    /// Constructs `LineCap` via `from_u64`.
     pub fn from_u64(v: u64) -> Self {
         match v {
             1 => Self::Round,
@@ -429,7 +398,6 @@ impl LineCap {
         }
     }
 
-    /// Executes `svg_attr` on `LineCap`.
     pub const fn svg_attr(self) -> &'static str {
         match self {
             Self::Butt => "butt",
@@ -439,7 +407,6 @@ impl LineCap {
     }
 }
 
-/// Enumerates `LineJoin` variants for `style`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LineJoin {
     #[default]
@@ -449,7 +416,6 @@ pub enum LineJoin {
 }
 
 impl LineJoin {
-    /// Constructs `LineJoin` via `from_u64`.
     pub fn from_u64(v: u64) -> Self {
         match v {
             1 => Self::Round,
@@ -458,7 +424,6 @@ impl LineJoin {
         }
     }
 
-    /// Executes `svg_attr` on `LineJoin`.
     pub const fn svg_attr(self) -> &'static str {
         match self {
             Self::Miter => "miter",
@@ -468,7 +433,6 @@ impl LineJoin {
     }
 }
 
-/// Enumerates `DashPattern` variants for `style`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum DashPattern {
     #[default]
@@ -481,7 +445,6 @@ pub enum DashPattern {
 }
 
 impl DashPattern {
-    /// Executes `resolve_segments_pt` on `DashPattern`.
     pub fn resolve_segments_pt(&self, stroke_width_pt: f32) -> Vec<f32> {
         let w = stroke_width_pt.max(0.75);
         match self {
@@ -494,7 +457,6 @@ impl DashPattern {
         }
     }
 
-    /// Converts `DashPattern` using `to_svg_dasharray`.
     pub fn to_svg_dasharray(&self, stroke_width_pt: f32) -> Option<String> {
         let segs = self.resolve_segments_pt(stroke_width_pt);
         if segs.is_empty() {
@@ -511,7 +473,6 @@ impl DashPattern {
     }
 }
 
-/// Enumerates `ArrowheadKind` variants for `style`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ArrowheadKind {
     #[default]
@@ -526,7 +487,6 @@ pub enum ArrowheadKind {
 }
 
 impl ArrowheadKind {
-    /// Constructs `ArrowheadKind` via `from_u64`.
     pub fn from_u64(v: u64) -> Self {
         match v {
             1 => Self::SimpleOpen,
@@ -540,7 +500,6 @@ impl ArrowheadKind {
         }
     }
 
-    /// Executes `build_oriented_geometry` on `ArrowheadKind`.
     pub fn build_oriented_geometry(
         self,
         tip: PointF32,
@@ -635,7 +594,6 @@ impl ArrowheadKind {
     }
 }
 
-/// Represents `DrawableStroke` (drawable stroke) in `style`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DrawableStroke {
     pub color: ColorRgba8,
@@ -666,7 +624,6 @@ impl Default for DrawableStroke {
 }
 
 impl DrawableStroke {
-    /// Executes `solid` on `DrawableStroke`.
     pub fn solid(color: ColorRgba8, width_pt: f32) -> Self {
         Self {
             color,
@@ -675,7 +632,6 @@ impl DrawableStroke {
         }
     }
 
-    /// Executes `encode_tsd_stroke_bytes` on `DrawableStroke`.
     pub fn encode_tsd_stroke_bytes(&self) -> Vec<u8> {
         let mut msg = RawMessage::default();
         msg.set_bytes(1, self.color.to_tsp_color_bytes());
@@ -703,7 +659,6 @@ impl DrawableStroke {
         msg.encode()
     }
 
-    /// Executes `decode_tsd_stroke_bytes` on `DrawableStroke`.
     pub fn decode_tsd_stroke_bytes(bytes: &[u8]) -> Result<Option<Self>, WireError> {
         if bytes.is_empty() {
             return Ok(None);
@@ -757,7 +712,6 @@ impl DrawableStroke {
     }
 }
 
-/// Represents `DropShadowSpec` (drop shadow spec) in `style`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DropShadowSpec {
     pub color: ColorRgba8,
@@ -780,7 +734,6 @@ impl Default for DropShadowSpec {
 }
 
 impl DropShadowSpec {
-    /// Executes `dx_dy_pt` on `DropShadowSpec`.
     #[inline]
     pub fn dx_dy_pt(&self) -> (f32, f32) {
         let rad = self.angle_deg.to_radians();
@@ -788,7 +741,6 @@ impl DropShadowSpec {
         (c * self.offset_pt, -s * self.offset_pt)
     }
 
-    /// Executes `encode_tsd_shadow_bytes` on `DropShadowSpec`.
     pub fn encode_tsd_shadow_bytes(&self) -> Vec<u8> {
         let mut msg = RawMessage::default();
         msg.set_bytes(1, self.color.to_tsp_color_bytes());
@@ -800,7 +752,6 @@ impl DropShadowSpec {
         msg.encode()
     }
 
-    /// Executes `decode_tsd_shadow_bytes` on `DropShadowSpec`.
     pub fn decode_tsd_shadow_bytes(bytes: &[u8]) -> Result<Option<Self>, WireError> {
         if bytes.is_empty() {
             return Ok(None);
@@ -824,7 +775,6 @@ impl DropShadowSpec {
     }
 }
 
-/// Represents `ReflectionSpec` (reflection spec) in `style`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ReflectionSpec {
     pub opacity: f32,
@@ -842,7 +792,6 @@ impl Default for ReflectionSpec {
     }
 }
 
-/// Represents `DrawableGraphicStyle` (drawable graphic style) in `style`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DrawableGraphicStyle {
     pub fill: DrawableFill,
@@ -860,7 +809,6 @@ impl Default for DrawableGraphicStyle {
 }
 
 impl DrawableGraphicStyle {
-    /// Executes `pages_default_shape` on `DrawableGraphicStyle`.
     pub fn pages_default_shape() -> Self {
         Self {
             fill: DrawableFill::Solid(ColorRgba8::rgb(248, 250, 252)),
@@ -872,7 +820,6 @@ impl DrawableGraphicStyle {
         }
     }
 
-    /// Executes `pages_accent_blue_gradient` on `DrawableGraphicStyle`.
     pub fn pages_accent_blue_gradient() -> Self {
         Self {
             fill: DrawableFill::two_stop_linear(
@@ -888,7 +835,6 @@ impl DrawableGraphicStyle {
         }
     }
 
-    /// Executes `pages_callout_amber` on `DrawableGraphicStyle`.
     pub fn pages_callout_amber() -> Self {
         Self {
             fill: DrawableFill::two_stop_linear(
@@ -904,7 +850,6 @@ impl DrawableGraphicStyle {
         }
     }
 
-    /// Executes `pages_connector_slate` on `DrawableGraphicStyle`.
     pub fn pages_connector_slate(end_arrow: ArrowheadKind) -> Self {
         let mut st = DrawableStroke::solid(ColorRgba8::SLATE_600, 1.5);
         st.cap = LineCap::Round;
@@ -920,7 +865,6 @@ impl DrawableGraphicStyle {
         }
     }
 
-    /// Executes `pages_image_frame` on `DrawableGraphicStyle`.
     pub fn pages_image_frame() -> Self {
         Self {
             fill: DrawableFill::None,

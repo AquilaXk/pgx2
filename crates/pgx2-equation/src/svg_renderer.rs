@@ -25,7 +25,6 @@ fn rgba_hex(rgba: u32) -> String {
     )
 }
 
-/// Computes or performs `render_equation_standalone_svg` in `svg_renderer`.
 pub fn render_equation_standalone_svg(
     eq: &TypesetEquation,
     raw_latex: Option<&str>,
@@ -55,7 +54,6 @@ pub fn render_equation_standalone_svg(
     svg
 }
 
-/// Computes or performs `render_equation_at_baseline_svg` in `svg_renderer`.
 pub fn render_equation_at_baseline_svg(
     eq: &TypesetEquation,
     x_pt: f32,
@@ -66,7 +64,6 @@ pub fn render_equation_at_baseline_svg(
     render_equation_group_svg(eq, x_pt, top_y, ppi)
 }
 
-/// Computes or performs `render_equation_group_svg` in `svg_renderer`.
 pub fn render_equation_group_svg(
     eq: &TypesetEquation,
     origin_x_pt: f32,

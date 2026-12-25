@@ -2,7 +2,6 @@
 
 use pgx2_contracts::{PointQ26, Q26Pt, RectQ26};
 
-/// Represents `DesignPoint` (design point) in `outline`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DesignPoint {
     pub x: i32,
@@ -10,13 +9,11 @@ pub struct DesignPoint {
 }
 
 impl DesignPoint {
-    /// Creates a new `DesignPoint` instance.
     #[inline]
     pub const fn new(x: i32, y: i32) -> Self {
         Self { x, y }
     }
 
-    /// Executes `midpoint` on `DesignPoint`.
     #[inline]
     pub const fn midpoint(self, other: Self) -> Self {
         Self {
@@ -26,7 +23,6 @@ impl DesignPoint {
     }
 }
 
-/// Enumerates `DesignOutlineCmd` variants for `outline`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesignOutlineCmd {
     MoveTo(DesignPoint),
@@ -36,7 +32,6 @@ pub enum DesignOutlineCmd {
     Close,
 }
 
-/// Represents `DesignGlyphOutline` (design glyph outline) in `outline`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DesignGlyphOutline {
     pub glyph_id: u16,
@@ -50,7 +45,6 @@ pub struct DesignGlyphOutline {
 }
 
 impl DesignGlyphOutline {
-    /// Executes `empty` on `DesignGlyphOutline`.
     pub fn empty(glyph_id: u16) -> Self {
         Self {
             glyph_id,
@@ -58,13 +52,11 @@ impl DesignGlyphOutline {
         }
     }
 
-    /// Returns whether `DesignGlyphOutline` satisfies `is_empty`.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.commands.is_empty()
     }
 
-    /// Executes `recompute_control_bounds` on `DesignGlyphOutline`.
     pub fn recompute_control_bounds(&mut self) {
         let mut has_pt = false;
         let mut x0 = i32::MAX;
@@ -109,7 +101,6 @@ impl DesignGlyphOutline {
         }
     }
 
-    /// Executes `scale_to_page_q26` on `DesignGlyphOutline`.
     pub fn scale_to_page_q26(
         &self,
         units_per_em: u16,
@@ -197,7 +188,6 @@ impl DesignGlyphOutline {
     }
 }
 
-/// Enumerates `OutlineCommand` variants for `outline`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutlineCommand {
     MoveTo(PointQ26),
@@ -207,7 +197,6 @@ pub enum OutlineCommand {
     Close,
 }
 
-/// Represents `GlyphOutline` (glyph outline) in `outline`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlyphOutline {
     pub glyph_id: u16,
@@ -218,7 +207,6 @@ pub struct GlyphOutline {
 }
 
 impl GlyphOutline {
-    /// Converts `GlyphOutline` using `to_svg_path_d`.
     pub fn to_svg_path_d(&self, dpi: u32) -> String {
         if self.commands.is_empty() {
             return String::new();
@@ -270,7 +258,6 @@ impl GlyphOutline {
         d
     }
 
-    /// Executes `flatten_polyline` on `GlyphOutline`.
     pub fn flatten_polyline(&self, tolerance_q26: i32) -> Vec<Vec<PointQ26>> {
         let tol = tolerance_q26.max(4) as i64;
         let mut contours: Vec<Vec<PointQ26>> = Vec::new();
@@ -321,7 +308,6 @@ impl GlyphOutline {
         contours
     }
 
-    /// Executes `tight_ink_bounds` on `GlyphOutline`.
     pub fn tight_ink_bounds(&self, tolerance_q26: i32) -> RectQ26 {
         let polys = self.flatten_polyline(tolerance_q26);
         let mut has = false;

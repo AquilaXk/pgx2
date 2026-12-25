@@ -2,7 +2,6 @@
 
 use crate::budget::SecurityBudget;
 
-/// Enumerates `ContainerFormatKind` variants for `manifest`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ContainerFormatKind {
     ModernIwaFlatZip,
@@ -19,7 +18,6 @@ pub enum ContainerFormatKind {
 }
 
 impl ContainerFormatKind {
-    /// Returns whether `ContainerFormatKind` satisfies `is_encrypted`.
     pub const fn is_encrypted(self) -> bool {
         matches!(
             self,
@@ -29,7 +27,6 @@ impl ContainerFormatKind {
         )
     }
 
-    /// Returns whether `ContainerFormatKind` satisfies `is_legacy_09`.
     pub const fn is_legacy_09(self) -> bool {
         matches!(
             self,
@@ -40,7 +37,6 @@ impl ContainerFormatKind {
         )
     }
 
-    /// Returns whether `ContainerFormatKind` satisfies `is_modern_iwa`.
     pub const fn is_modern_iwa(self) -> bool {
         matches!(
             self,
@@ -52,7 +48,6 @@ impl ContainerFormatKind {
         )
     }
 
-    /// Executes `short_code` on `ContainerFormatKind`.
     pub const fn short_code(self) -> &'static str {
         match self {
             ContainerFormatKind::ModernIwaFlatZip => "iwa13-flat-zip",
@@ -70,7 +65,6 @@ impl ContainerFormatKind {
     }
 }
 
-/// Enumerates `WaveStatus` variants for `manifest`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaveStatus {
     Completed,
@@ -78,7 +72,6 @@ pub enum WaveStatus {
     Planned,
 }
 
-/// Represents `WaveDescriptor` (wave descriptor) in `manifest`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WaveDescriptor {
     pub wave: u8,
@@ -88,7 +81,6 @@ pub struct WaveDescriptor {
     pub status: WaveStatus,
 }
 
-/// Represents `CliCommandSpec` (cli command spec) in `manifest`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CliCommandSpec {
     pub name: &'static str,
@@ -96,7 +88,6 @@ pub struct CliCommandSpec {
     pub summary: &'static str,
 }
 
-/// Represents `EngineCapabilityManifest` (engine capability manifest) in `manifest`.
 #[derive(Debug, Clone)]
 pub struct EngineCapabilityManifest {
     pub engine_version: &'static str,
@@ -110,7 +101,6 @@ pub struct EngineCapabilityManifest {
 }
 
 impl EngineCapabilityManifest {
-    /// Executes `current` on `EngineCapabilityManifest`.
     pub fn current() -> Self {
         Self {
             engine_version: "1.0.0",
@@ -361,16 +351,15 @@ impl EngineCapabilityManifest {
                     summary: "Run deterministic 12-operator structure-aware adversarial mutation fuzzer verifying zero panics and fail-closed bounds",
                 },
                 CliCommandSpec {
-                    name: "audit-easyoffice",
+                    name: "audit-host-readiness",
                     wave_introduced: 10,
-                    summary: "Execute EasyOffice selective-layer integration readiness audit across real Apple IWA schema, BID128, .iwpv2 HMAC, and safety budgets",
+                    summary: "Execute host office shell selective-layer integration readiness audit across IWA schema, BID128, .iwpv2 HMAC, and safety budgets",
                 },
             ],
         }
     }
 }
 
-/// Represents `WorkCapsule` (work capsule) in `manifest`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkCapsule {
     pub format_kind: ContainerFormatKind,
@@ -385,7 +374,6 @@ pub struct WorkCapsule {
 }
 
 impl WorkCapsule {
-    /// Creates a new `WorkCapsule` instance.
     pub fn new(format_kind: ContainerFormatKind, raw: &[u8], budget: SecurityBudget) -> Self {
         Self {
             format_kind,
@@ -401,7 +389,6 @@ impl WorkCapsule {
     }
 }
 
-/// Computes or performs `fnv1a64_fingerprint` in `manifest`.
 #[inline]
 pub fn fnv1a64_fingerprint(data: &[u8]) -> u64 {
     let mut h: u64 = 0xCBF2_9CE4_8422_2325;

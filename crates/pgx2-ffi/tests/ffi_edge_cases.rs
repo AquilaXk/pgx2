@@ -115,4 +115,88 @@ fn ffi_arena_enforces_capacity_and_corpus_and_header_contracts() {
     let header = emit_c11_header();
     assert!(header.contains("PGX2_ABI_VERSION"));
     assert!(header.contains("pgx2_handle_t"));
+    assert!(header.contains("pgx2_doc_open_buffer"));
+}
+
+#[test]
+fn extern_c_handle_table_roundtrip_without_unsafe() {
+    assert_eq!(pgx2_abi_version(), PGX2_ABI_VERSION_HEX);
+    let arena_id = pgx2_arena_create(16);
+    assert_ne!(arena_id, PGX2_NULL_HANDLE);
+
+    let doc = PagesDocument::new_blank_korean_a4("Extern-C zero-unsafe handle test").unwrap();
+    let raw = doc.package.to_zip_bytes().unwrap();
+
+    let in_buf = pgx2_buf_create(arena_id);
+    assert_ne!(in_buf, PGX2_NULL_HANDLE);
+    for chunk in raw.chunks(8) {
+        let mut word_bytes = [0u8; 8];
+        word_bytes[..chunk.len()].copy_from_slice(chunk);
+        assert_eq!(
+            pgx2_buf_push_u64(
+                arena_id,
+                in_buf,
+                u64::from_le_bytes(word_bytes),
+                chunk.len() as u32
+            ),
+            Pgx2StatusCode::Ok
+        );
+    }
+    assert_eq!(pgx2_buf_len(arena_id, in_buf), raw.len());
+
+    let doc_h = pgx2_doc_open_buffer(arena_id, in_buf);
+    assert_ne!(doc_h, PGX2_NULL_HANDLE);
+    assert_eq!(pgx2_arena_last_status(arena_id), Pgx2StatusCode::Ok);
+
+    let edit_buf = pgx2_buf_create(arena_id);
+    let prefix = b"[C-ABI] ";
+    assert_eq!(
+        pgx2_buf_push_u64(arena_id, edit_buf, u64::from_le_bytes(*prefix), 8),
+        Pgx2StatusCode::Ok
+    );
+    assert_eq!(
+        pgx2_doc_replace_utf16_buffer(arena_id, doc_h, 0, 0, edit_buf),
+        Pgx2StatusCode::Ok
+    );
+
+    let snap_h = pgx2_doc_snapshot_text(arena_id, doc_h);
+    let snap_len = pgx2_buf_len(arena_id, snap_h);
+    let mut recovered = Vec::with_capacity(snap_len);
+    let mut off = 0usize;
+    while off < snap_len {
+        let w = pgx2_buf_read_u64(arena_id, snap_h, off).to_le_bytes();
+        let take = (snap_len - off).min(8);
+        recovered.extend_from_slice(&w[..take]);
+        off += take;
+    }
+    assert!(String::from_utf8(recovered)
+        .unwrap()
+        .starts_with("[C-ABI] "));
+
+    assert_eq!(pgx2_doc_undo(arena_id, doc_h), Pgx2StatusCode::Ok);
+    assert_eq!(pgx2_doc_redo(arena_id, doc_h), Pgx2StatusCode::Ok);
+
+    let pdf_h = pgx2_doc_export_pdf(arena_id, doc_h);
+    assert_ne!(pdf_h, PGX2_NULL_HANDLE);
+    assert_eq!(
+        &pgx2_buf_read_u64(arena_id, pdf_h, 0).to_le_bytes()[..5],
+        b"%PDF-"
+    );
+
+    let png_h = pgx2_doc_render_png(arena_id, doc_h, 0, 72);
+    assert_ne!(png_h, PGX2_NULL_HANDLE);
+    assert_eq!(
+        &pgx2_buf_read_u64(arena_id, png_h, 0).to_le_bytes()[..4],
+        b"\x89PNG"
+    );
+
+    for h in [in_buf, edit_buf, snap_h, pdf_h, png_h, doc_h] {
+        assert_eq!(pgx2_handle_release(arena_id, h), Pgx2StatusCode::Ok);
+    }
+    assert_eq!(pgx2_arena_live_count(arena_id), 0);
+    assert_eq!(pgx2_arena_destroy(arena_id), Pgx2StatusCode::Ok);
+    assert_eq!(
+        pgx2_arena_destroy(arena_id),
+        Pgx2StatusCode::NullOrInvalidHandle
+    );
 }

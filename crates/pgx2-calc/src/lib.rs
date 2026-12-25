@@ -2,25 +2,15 @@
 
 //! Spreadsheet formula parser, AST evaluator, dependency DAG, and 250+ built-in functions.
 
-/// Submodule `address`.
 pub mod address;
-/// Submodule `bytecode`.
 pub mod bytecode;
-/// Submodule `dag_engine`.
 pub mod dag_engine;
-/// Submodule `fn_finance_eng`.
 pub mod fn_finance_eng;
-/// Submodule `fn_logic_lookup`.
 pub mod fn_logic_lookup;
-/// Submodule `fn_math`.
 pub mod fn_math;
-/// Submodule `fn_stats`.
 pub mod fn_stats;
-/// Submodule `fn_text_date`.
 pub mod fn_text_date;
-/// Submodule `lexer_parser`.
 pub mod lexer_parser;
-/// Submodule `value`.
 pub mod value;
 
 pub use address::{
@@ -49,7 +39,6 @@ pub use value::{
     CriteriaPredicate, APPLE_2001_TO_EXCEL_1900_DAYS, SECONDS_PER_DAY,
 };
 
-/// Computes or performs `all_builtin_function_names` in `pgx2-calc`.
 pub fn all_builtin_function_names() -> Vec<&'static str> {
     let total = MATH_FUNCTION_NAMES.len()
         + STATS_FUNCTION_NAMES.len()
@@ -65,12 +54,10 @@ pub fn all_builtin_function_names() -> Vec<&'static str> {
     out
 }
 
-/// Computes or performs `builtin_function_count` in `pgx2-calc`.
 pub fn builtin_function_count() -> usize {
     all_builtin_function_names().len()
 }
 
-/// Computes or performs `is_supported_builtin_function` in `pgx2-calc`.
 pub fn is_supported_builtin_function(name: &str) -> bool {
     let upper = name.trim().to_ascii_uppercase();
     MATH_FUNCTION_NAMES.contains(&upper.as_str())

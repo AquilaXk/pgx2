@@ -13,7 +13,6 @@ use pgx2_image::{
 };
 use std::collections::BTreeMap;
 
-/// Represents `EmbeddedMediaAsset` (embedded media asset) in `media_drawable`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmbeddedMediaAsset {
     pub archive_key: String,
@@ -25,7 +24,6 @@ pub struct EmbeddedMediaAsset {
 }
 
 impl PagesDocument {
-    /// Executes `raw_media_bytes` on `PagesDocument`.
     pub fn raw_media_bytes(&self, key_or_name: &str) -> Option<&[u8]> {
         if let Some(b) = self.package.raw_assets.get(key_or_name) {
             return Some(b.as_slice());
@@ -43,7 +41,6 @@ impl PagesDocument {
         None
     }
 
-    /// Executes `probe_all_media_headers` on `PagesDocument`.
     pub fn probe_all_media_headers(
         &mut self,
         include_previews: bool,
@@ -86,7 +83,6 @@ impl PagesDocument {
         Ok(out)
     }
 
-    /// Executes `decode_media_raster` on `PagesDocument`.
     pub fn decode_media_raster(
         &self,
         key_or_name: &str,
@@ -98,7 +94,6 @@ impl PagesDocument {
         Ok(decode_image(bytes, budget)?)
     }
 
-    /// Executes `drawable_scene` on `PagesDocument`.
     pub fn drawable_scene(&mut self) -> Result<DrawableSceneLayer, ModelError> {
         let inline_img_ids: std::collections::BTreeSet<_> = self
             .inline_images()?
@@ -137,7 +132,6 @@ impl PagesDocument {
         Ok(scene)
     }
 
-    /// Executes `combined_drawable_scene` on `PagesDocument`.
     pub fn combined_drawable_scene(&mut self) -> Result<DrawableSceneLayer, ModelError> {
         let mut scene = self.drawable_scene()?;
         let existing_ids: std::collections::BTreeSet<_> =
@@ -152,7 +146,6 @@ impl PagesDocument {
         Ok(scene)
     }
 
-    /// Executes `upsert_drawable_node` on `PagesDocument`.
     pub fn upsert_drawable_node(&mut self, node: DrawableNode) -> Result<(), ModelError> {
         let mut tmp = DrawableSceneLayer::new();
         tmp.push_node(node);
@@ -160,13 +153,11 @@ impl PagesDocument {
         self.upsert_document_objects(objs)
     }
 
-    /// Executes `upsert_drawable_scene` on `PagesDocument`.
     pub fn upsert_drawable_scene(&mut self, scene: &DrawableSceneLayer) -> Result<(), ModelError> {
         let objs = scene.encode_to_iwa_objects();
         self.upsert_document_objects(objs)
     }
 
-    /// Executes `register_floating_image` on `PagesDocument`.
     #[allow(clippy::too_many_arguments)]
     pub fn register_floating_image(
         &mut self,
@@ -208,7 +199,6 @@ impl PagesDocument {
         Ok(img_id)
     }
 
-    /// Returns whether `PagesDocument` satisfies `has_decoded_drawables_fast`.
     pub fn has_decoded_drawables_fast(&self) -> bool {
         if let Some(ComponentSlot::Decoded { objects, .. }) =
             self.package.iwa_components.get("Index/Document.iwa")
@@ -229,7 +219,6 @@ impl PagesDocument {
     }
 }
 
-/// Computes or performs `floating_shape_to_drawable_node` in `media_drawable`.
 pub fn floating_shape_to_drawable_node(sh: &FloatingShape) -> DrawableNode {
     let page_index = match sh.anchor {
         ShapeAnchor::PageFloating { page_index } => page_index,

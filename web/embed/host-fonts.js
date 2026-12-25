@@ -1,8 +1,11 @@
 /**
- * ConsorsOffice Host Fonts Bridge (host-fonts-v1, PD-128) — ESM Runtime.
+ * Host Office Shell Fonts Bridge (host-fonts-v1) — ESM Runtime.
+ * Canonical wire schema: `{ schemaVersion: 1, reason: 'shell_fonts', requestId, op: 'list' | 'read', list, data }`
+ * with backward compatibility for legacy `faces` / `bytes` payloads.
  */
 
 export const HOST_FONTS_PROTOCOL = "host-fonts-v1";
+export const HOST_FONTS_SCHEMA_VERSION = 1;
 
 export class HostFontsBridge {
   /** @param {MessagePort} port */
@@ -21,7 +24,21 @@ export class HostFontsBridge {
     const entry = this.pending.get(msg.requestId);
     if (!entry) return false;
     this.pending.delete(msg.requestId);
-    if (msg.ok) {
+    if (msg.schemaVersion !== undefined && msg.schemaVersion !== HOST_FONTS_SCHEMA_VERSION) {
+      entry.reject(
+        new Error(
+          `host-fonts-v1 unsupported schemaVersion '${String(msg.schemaVersion)}' (expected ${HOST_FONTS_SCHEMA_VERSION})`
+        )
+      );
+      return true;
+    }
+    const hasPayload =
+      Array.isArray(msg.list) ||
+      Array.isArray(msg.faces) ||
+      msg.data instanceof ArrayBuffer ||
+      msg.bytes instanceof ArrayBuffer;
+    const succeeded = msg.ok === true || (msg.ok === undefined && !msg.error && hasPayload);
+    if (succeeded) {
       entry.resolve(msg);
     } else {
       entry.reject(new Error(String(msg.error || "host-fonts-v1 request failed")));
@@ -34,13 +51,20 @@ export class HostFontsBridge {
     const requestId = `hf-${this.nextId++}`;
     return new Promise((resolve, reject) => {
       this.pending.set(requestId, { resolve, reject });
-      this.port.postMessage({ reason: "shell_fonts", requestId, ...req });
+      this.port.postMessage({
+        schemaVersion: HOST_FONTS_SCHEMA_VERSION,
+        reason: "shell_fonts",
+        requestId,
+        ...req,
+      });
     });
   }
 
   async listFonts() {
     const res = await this.sendRequest({ op: "list" });
-    return Array.isArray(res.faces) ? res.faces : [];
+    if (Array.isArray(res.list)) return res.list;
+    if (Array.isArray(res.faces)) return res.faces;
+    return [];
   }
 
   /**
@@ -49,14 +73,20 @@ export class HostFontsBridge {
    * @param {number} [revision]
    */
   async readFontBytes(face, faceIndex = 0, revision = 1) {
-    const res = await this.sendRequest({ op: "read", face, faceIndex, revision });
-    if (!(res.bytes instanceof ArrayBuffer) || res.bytes.byteLength === 0) {
+    const res = await this.sendRequest({ op: "read", face, family: face, faceIndex, revision });
+    const rawBuf =
+      res.data instanceof ArrayBuffer
+        ? res.data
+        : res.bytes instanceof ArrayBuffer
+          ? res.bytes
+          : null;
+    if (!rawBuf || rawBuf.byteLength === 0) {
       throw new Error(`host-fonts-v1 returned empty font payload for '${face}'`);
     }
     return {
       family: typeof res.family === "string" ? res.family : face,
       faceIndex: typeof res.faceIndex === "number" ? res.faceIndex : faceIndex,
-      bytes: new Uint8Array(res.bytes),
+      bytes: new Uint8Array(rawBuf),
     };
   }
 

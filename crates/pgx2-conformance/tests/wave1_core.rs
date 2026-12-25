@@ -69,7 +69,7 @@ fn corpus_02_every_iwa_component_in_all_six_real_samples_roundtrips_cleanly() {
 }
 
 #[test]
-fn corpus_03_swifttext_sample_pages_paragraphs_styles_and_markdown() {
+fn corpus_03_upstream_sample_a_paragraphs_styles_and_markdown() {
     let mut ed = Editor::open_path(&sample_pages_path("swifttext_Sample.pages")).unwrap();
     let snap = ed.session.snapshot();
     assert_eq!(
@@ -1198,7 +1198,7 @@ fn suite_27_nist_sha_aes_rfc3394_and_midstate_pbkdf2_equivalence() {
         .try_into()
         .unwrap();
     let iv: [u8; 16] = [0x11; 16];
-    let msg = b"Apple Pages clean-room AES-128-CBC and AES-256-CBC PKCS7 payload check!";
+    let msg = b"IWA (.pages) clean-room AES-128-CBC and AES-256-CBC PKCS7 payload check!";
     let ct128 = aes128_cbc_encrypt_pkcs7(&k128, &iv, msg);
     assert_eq!(aes128_cbc_decrypt_pkcs7(&k128, &iv, &ct128).unwrap(), msg);
 

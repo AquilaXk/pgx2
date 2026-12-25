@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """External visual parity verifier: compares live pgx2-raster PNG output directly
-against authentic Apple Pages renders (embedded preview.jpg, QuickLook/Preview.pdf,
+against reference viewer renders (embedded preview.jpg, QuickLook/Preview.pdf,
 or macOS qlmanage output). Zero third-party Python dependencies (stdlib only).
 """
 
@@ -299,7 +299,7 @@ def compute_metrics(
 def make_triptych_png(
     w: int, h: int, ref: bytearray, gen: bytearray
 ) -> bytes:
-    """Build [Apple Pages Ref | pgx2-raster Live | 4x Amplified Diff] PNG."""
+    """Build [Reference Viewer | pgx2-raster Live | 4x Amplified Diff] PNG."""
     gap = 8
     out_w = w * 3 + gap * 2
     out = bytearray([220, 224, 230] * (out_w * h))
@@ -323,7 +323,7 @@ def make_triptych_png(
 
 
 def extract_reference_png(pages_path: pathlib.Path, tmpdir: pathlib.Path, dpi: int) -> Optional[Tuple[str, pathlib.Path]]:
-    """Extract authentic Apple Pages reference image from QuickLook/Preview.pdf, preview.jpg, or qlmanage."""
+    """Extract reference viewer image from QuickLook/Preview.pdf, preview.jpg, or qlmanage."""
     pdf_path: Optional[pathlib.Path] = None
     jpg_path: Optional[pathlib.Path] = None
     if pages_path.is_dir():
@@ -391,7 +391,7 @@ def extract_reference_png(pages_path: pathlib.Path, tmpdir: pathlib.Path, dpi: i
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="External Apple Pages visual parity verifier")
+    parser = argparse.ArgumentParser(description="External reference viewer visual parity verifier")
     parser.add_argument("--cli", required=True, help="Path to pgx2-cli binary")
     parser.add_argument("--fixtures", required=True, help="Directory of .pages fixtures")
     parser.add_argument("--out-dir", required=True, help="Output directory for renders, triptychs, and JSON report")
@@ -401,6 +401,11 @@ def main() -> int:
     parser.add_argument("--min-ink-iou", type=float, default=0.0, help="Optional minimum mean InkIoU gate")
     parser.add_argument("--min-w16", type=float, default=0.0, help="Optional minimum mean within16_pct gate")
     parser.add_argument("--min-fg-w16", type=float, default=0.0, help="Optional minimum mean fg_within16_pct gate")
+    parser.add_argument(
+        "--allow-missing-oracle",
+        action="store_true",
+        help="Allow fixtures lacking a reference image instead of failing closed",
+    )
     args = parser.parse_args()
 
     cli = pathlib.Path(args.cli)
@@ -465,9 +470,12 @@ def main() -> int:
 
     ok_items = [r for r in results if r.get("status") == "OK"]
     render_errors = [r for r in results if r.get("status") == "RENDER_ERROR"]
+    no_reference_oracles = [r for r in results if r.get("status") == "NO_REFERENCE_ORACLE"]
     summary = {
+        "fixtures_discovered": len(pages_files),
         "fixtures_checked": len(ok_items),
         "render_errors": len(render_errors),
+        "no_reference_oracles": len(no_reference_oracles),
         "dpi": args.dpi,
         "mean_window_ssim_8x8": round(sum(r["window_ssim_8x8"] for r in ok_items) / max(1, len(ok_items)), 4),
         "mean_fg_window_ssim_8x8": round(sum(r["fg_window_ssim_8x8"] for r in ok_items) / max(1, len(ok_items)), 4),
@@ -480,7 +488,8 @@ def main() -> int:
     report_path = out_dir / "visual_parity_report.json"
     report_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(
-        f"\nSUMMARY fixtures={summary['fixtures_checked']} render_errors={summary['render_errors']} "
+        f"\nSUMMARY discovered={summary['fixtures_discovered']} fixtures={summary['fixtures_checked']} "
+        f"render_errors={summary['render_errors']} no_reference_oracles={summary['no_reference_oracles']} "
         f"mean_SSIM8={summary['mean_window_ssim_8x8']:.4f} "
         f"mean_fgSSIM8={summary['mean_fg_window_ssim_8x8']:.4f} "
         f"mean_w16={summary['mean_within16_pct']:.2f}% "
@@ -493,6 +502,13 @@ def main() -> int:
         for err in render_errors:
             print(
                 f"FAIL: RENDER_ERROR on {err['fixture']}: {err.get('stderr', '')}",
+                file=sys.stderr,
+            )
+        failed = True
+    if no_reference_oracles and not args.allow_missing_oracle:
+        for miss in no_reference_oracles:
+            print(
+                f"FAIL: NO_REFERENCE_ORACLE on {miss['fixture']} (no embedded preview or QuickLook oracle)",
                 file=sys.stderr,
             )
         failed = True

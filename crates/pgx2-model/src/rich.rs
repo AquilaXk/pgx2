@@ -10,7 +10,6 @@ use pgx2_wire::{
 };
 use std::collections::BTreeMap;
 
-/// Computes or performs `slice_utf16_range` in `rich`.
 pub fn slice_utf16_range(text: &str, start_u16: u32, end_u16: u32) -> String {
     if start_u16 >= end_u16 {
         return String::new();
@@ -30,7 +29,6 @@ pub fn slice_utf16_range(text: &str, start_u16: u32, end_u16: u32) -> String {
     out
 }
 
-/// Computes or performs `paired_object_spans` in `rich`.
 pub fn paired_object_spans(runs: &[StyleRun], total_utf16: u32) -> Vec<(u32, u32, ObjectId)> {
     let mut out = Vec::new();
     for (i, r) in runs.iter().enumerate() {
@@ -47,7 +45,6 @@ pub fn paired_object_spans(runs: &[StyleRun], total_utf16: u32) -> Vec<(u32, u32
     out
 }
 
-/// Represents `RgbaColor` (rgba color) in `rich`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RgbaColor {
     pub r: u8,
@@ -57,28 +54,24 @@ pub struct RgbaColor {
 }
 
 impl RgbaColor {
-    /// Constant `BLACK` (BLACK).
     pub const BLACK: Self = Self {
         r: 31,
         g: 35,
         b: 40,
         a: 255,
     };
-    /// Constant `MUTED` (MUTED).
     pub const MUTED: Self = Self {
         r: 87,
         g: 96,
         b: 106,
         a: 255,
     };
-    /// Constant `ACCENT_BLUE` (ACCENT BLUE).
     pub const ACCENT_BLUE: Self = Self {
         r: 9,
         g: 105,
         b: 218,
         a: 255,
     };
-    /// Constant `CALLOUT_BG` (CALLOUT BG).
     pub const CALLOUT_BG: Self = Self {
         r: 244,
         g: 247,
@@ -86,7 +79,6 @@ impl RgbaColor {
         a: 255,
     };
 
-    /// Converts `RgbaColor` using `to_tsp_color_bytes`.
     pub fn to_tsp_color_bytes(self) -> Vec<u8> {
         let mut msg = RawMessage::default();
         msg.set_varint(1, 1);
@@ -97,7 +89,6 @@ impl RgbaColor {
         msg.encode()
     }
 
-    /// Constructs `RgbaColor` via `from_tsp_color_bytes`.
     pub fn from_tsp_color_bytes(bytes: &[u8]) -> Result<Self, WireError> {
         let msg = RawMessage::decode(bytes)?;
         let conv = |f: f32| (f.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -109,13 +100,11 @@ impl RgbaColor {
         })
     }
 
-    /// Converts `RgbaColor` using `to_css_hex`.
     pub fn to_css_hex(self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
     }
 }
 
-/// Represents `CharacterStyleSummary` (character style summary) in `rich`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CharacterStyleSummary {
     pub id: ObjectId,
@@ -155,7 +144,6 @@ impl Default for CharacterStyleSummary {
     }
 }
 
-/// Computes or performs `build_character_style_object` in `rich`.
 pub fn build_character_style_object(
     id: ObjectId,
     stylesheet_id: ObjectId,
@@ -211,7 +199,6 @@ pub fn build_character_style_object(
     ArchiveObject::new_single(id, MSG_CHAR_STYLE, vec![1, 0, 5], msg)
 }
 
-/// Computes or performs `decode_character_style` in `rich`.
 pub fn decode_character_style(
     obj: &ArchiveObject,
 ) -> Result<Option<CharacterStyleSummary>, WireError> {
@@ -265,7 +252,6 @@ pub fn decode_character_style(
     }))
 }
 
-/// Enumerates `ListKind` variants for `rich`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListKind {
     None = 0,
@@ -273,7 +259,6 @@ pub enum ListKind {
     Numbered = 2,
 }
 
-/// Represents `ParaDataEntry` (para data entry) in `rich`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParaDataEntry {
     pub utf16_index: u32,
@@ -281,7 +266,6 @@ pub struct ParaDataEntry {
     pub second: u32,
 }
 
-/// Computes or performs `encode_para_data_table` in `rich`.
 pub fn encode_para_data_table(entries: &[ParaDataEntry]) -> Vec<u8> {
     let mut items = Vec::with_capacity(entries.len());
     for e in entries {
@@ -296,7 +280,6 @@ pub fn encode_para_data_table(entries: &[ParaDataEntry]) -> Vec<u8> {
     tbl.encode()
 }
 
-/// Computes or performs `decode_para_data_table` in `rich`.
 pub fn decode_para_data_table(bytes: &[u8]) -> Result<Vec<ParaDataEntry>, WireError> {
     let tbl = RawMessage::decode(bytes)?;
     let mut out = Vec::new();
@@ -311,7 +294,6 @@ pub fn decode_para_data_table(bytes: &[u8]) -> Result<Vec<ParaDataEntry>, WireEr
     Ok(out)
 }
 
-/// Computes or performs `build_list_style_object` in `rich`.
 pub fn build_list_style_object(
     id: ObjectId,
     stylesheet_id: ObjectId,
@@ -335,7 +317,6 @@ pub fn build_list_style_object(
     ArchiveObject::new_single(id, MSG_LIST_STYLE, vec![1, 0, 5], msg)
 }
 
-/// Computes or performs `decode_list_style_kind` in `rich`.
 pub fn decode_list_style_kind(obj: &ArchiveObject) -> Result<Option<ListKind>, WireError> {
     if obj.primary_type() != Some(MSG_LIST_STYLE) {
         return Ok(None);
@@ -385,7 +366,6 @@ pub fn decode_list_style_kind(obj: &ArchiveObject) -> Result<Option<ListKind>, W
     Ok(Some(ListKind::None))
 }
 
-/// Represents `HyperlinkSpan` (hyperlink span) in `rich`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HyperlinkSpan {
     pub attachment_id: ObjectId,
@@ -394,7 +374,6 @@ pub struct HyperlinkSpan {
     pub url: String,
 }
 
-/// Computes or performs `build_hyperlink_object` in `rich`.
 pub fn build_hyperlink_object(id: ObjectId, url: &str, utf16_len: u32) -> ArchiveObject {
     let mut msg = RawMessage::default();
     msg.set_str(2, url);
@@ -402,7 +381,6 @@ pub fn build_hyperlink_object(id: ObjectId, url: &str, utf16_len: u32) -> Archiv
     ArchiveObject::new_single(id, MSG_HYPERLINK_FIELD, vec![1, 0, 5], msg)
 }
 
-/// Represents `FootnoteEntry` (footnote entry) in `rich`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FootnoteEntry {
     pub attachment_id: ObjectId,
@@ -413,7 +391,6 @@ pub struct FootnoteEntry {
     pub raw_text: String,
 }
 
-/// Computes or performs `strip_leading_footnote_mark` in `rich`.
 pub fn strip_leading_footnote_mark(raw: &str) -> String {
     if let Some(rest) = raw.strip_prefix('\u{FFFC}') {
         rest.trim_start_matches([' ', '\u{00A0}', '\t']).to_string()
@@ -422,7 +399,6 @@ pub fn strip_leading_footnote_mark(raw: &str) -> String {
     }
 }
 
-/// Computes or performs `build_footnote_objects` in `rich`.
 pub fn build_footnote_objects(
     attachment_id: ObjectId,
     storage_id: ObjectId,
@@ -448,14 +424,12 @@ pub fn build_footnote_objects(
     (attach_obj, storage_obj)
 }
 
-/// Enumerates `CommentScope` variants for `rich`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommentScope {
     Body,
     Footnote { footnote_number: u32 },
 }
 
-/// Represents `CommentSpan` (comment span) in `rich`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentSpan {
     pub highlight_id: ObjectId,
@@ -468,7 +442,6 @@ pub struct CommentSpan {
     pub author_name: Option<String>,
 }
 
-/// Computes or performs `decode_comments_for_runs` in `rich`.
 pub fn decode_comments_for_runs(
     runs: &[StyleRun],
     source_text: &str,
@@ -527,14 +500,12 @@ pub fn decode_comments_for_runs(
     Ok(out)
 }
 
-/// Enumerates `TrackedChangeKind` variants for `rich`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrackedChangeKind {
     Insertion = 1,
     Deletion = 2,
 }
 
-/// Represents `TrackedChangeSpan` (tracked change span) in `rich`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrackedChangeSpan {
     pub change_id: ObjectId,
@@ -544,7 +515,6 @@ pub struct TrackedChangeSpan {
     pub text: String,
 }
 
-/// Computes or performs `decode_tracked_changes` in `rich`.
 pub fn decode_tracked_changes(
     runs: &[StyleRun],
     source_text: &str,
@@ -578,7 +548,6 @@ pub fn decode_tracked_changes(
     out
 }
 
-/// Represents `InlineImage` (inline image) in `rich`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InlineImage {
     pub attachment_id: ObjectId,
@@ -590,7 +559,6 @@ pub struct InlineImage {
     pub height_pt: f32,
 }
 
-/// Computes or performs `build_inline_image_objects` in `rich`.
 pub fn build_inline_image_objects(img: &InlineImage) -> (ArchiveObject, ArchiveObject) {
     let mut size_msg = RawMessage::default();
     size_msg.set_f32(1, img.width_pt);
@@ -623,7 +591,6 @@ pub fn build_inline_image_objects(img: &InlineImage) -> (ArchiveObject, ArchiveO
     (attach_obj, image_obj)
 }
 
-/// Computes or performs `decode_inline_image` in `rich`.
 pub fn decode_inline_image(
     attachment_id: ObjectId,
     anchor_utf16: u32,

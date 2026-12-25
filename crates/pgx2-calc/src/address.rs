@@ -2,12 +2,9 @@
 
 use std::fmt;
 
-/// Constant `MAX_CALC_COLS` (MAX CALC COLS).
 pub const MAX_CALC_COLS: u32 = 16_384;
-/// Constant `MAX_CALC_ROWS` (MAX CALC ROWS).
 pub const MAX_CALC_ROWS: u32 = 1_048_576;
 
-/// Represents `CellCoord` (cell coord) in `address`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct CellCoord {
     pub row: u32,
@@ -15,13 +12,11 @@ pub struct CellCoord {
 }
 
 impl CellCoord {
-    /// Creates a new `CellCoord` instance.
     #[inline]
     pub const fn new(row: u32, col: u32) -> Self {
         Self { row, col }
     }
 
-    /// Executes `parse_a1` on `CellCoord`.
     pub fn parse_a1(s: &str) -> Option<Self> {
         let r = CellRef::parse(s)?;
         if r.table_name.is_some() {
@@ -30,7 +25,6 @@ impl CellCoord {
         Some(r.coord)
     }
 
-    /// Converts `CellCoord` using `to_a1`.
     pub fn to_a1(self) -> String {
         format!("{}{}", col_index_to_letters(self.col), self.row + 1)
     }
@@ -42,7 +36,6 @@ impl fmt::Display for CellCoord {
     }
 }
 
-/// Computes or performs `col_index_to_letters` in `address`.
 pub fn col_index_to_letters(mut col: u32) -> String {
     let mut buf = [0u8; 8];
     let mut pos = 8usize;
@@ -57,7 +50,6 @@ pub fn col_index_to_letters(mut col: u32) -> String {
     std::str::from_utf8(&buf[pos..]).unwrap_or("A").to_string()
 }
 
-/// Computes or performs `col_letters_to_index` in `address`.
 pub fn col_letters_to_index(letters: &str) -> Option<u32> {
     if letters.is_empty() || letters.len() > 4 {
         return None;
@@ -79,7 +71,6 @@ pub fn col_letters_to_index(letters: &str) -> Option<u32> {
     Some(zero_based)
 }
 
-/// Represents `CellRef` (cell ref) in `address`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CellRef {
     pub table_name: Option<String>,
@@ -89,7 +80,6 @@ pub struct CellRef {
 }
 
 impl CellRef {
-    /// Executes `relative` on `CellRef`.
     pub fn relative(row: u32, col: u32) -> Self {
         Self {
             table_name: None,
@@ -99,7 +89,6 @@ impl CellRef {
         }
     }
 
-    /// Executes `absolute` on `CellRef`.
     pub fn absolute(row: u32, col: u32) -> Self {
         Self {
             table_name: None,
@@ -109,13 +98,11 @@ impl CellRef {
         }
     }
 
-    /// Executes `with_table` on `CellRef`.
     pub fn with_table(mut self, table_name: &str) -> Self {
         self.table_name = Some(table_name.to_string());
         self
     }
 
-    /// Executes `parse` on `CellRef`.
     pub fn parse(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
@@ -125,7 +112,6 @@ impl CellRef {
         parse_bare_cell_ref(cell_part, table_name)
     }
 
-    /// Executes `format_a1` on `CellRef`.
     pub fn format_a1(&self) -> String {
         let mut out = String::new();
         if let Some(tbl) = &self.table_name {
@@ -152,7 +138,6 @@ impl CellRef {
         out
     }
 
-    /// Executes `shifted` on `CellRef`.
     pub fn shifted(&self, delta_row: i32, delta_col: i32) -> Option<Self> {
         let nr = if self.abs_row {
             self.coord.row as i64
@@ -175,7 +160,6 @@ impl CellRef {
         })
     }
 
-    /// Executes `rewrite_on_row_insert` on `CellRef`.
     pub fn rewrite_on_row_insert(&self, at_row: u32, count: u32) -> Self {
         let mut copy = self.clone();
         if copy.coord.row >= at_row {
@@ -184,7 +168,6 @@ impl CellRef {
         copy
     }
 
-    /// Executes `rewrite_on_row_delete` on `CellRef`.
     pub fn rewrite_on_row_delete(&self, at_row: u32, count: u32) -> Option<Self> {
         let del_end = at_row.saturating_add(count);
         if self.coord.row >= at_row && self.coord.row < del_end {
@@ -197,7 +180,6 @@ impl CellRef {
         Some(copy)
     }
 
-    /// Executes `rewrite_on_col_insert` on `CellRef`.
     pub fn rewrite_on_col_insert(&self, at_col: u32, count: u32) -> Self {
         let mut copy = self.clone();
         if copy.coord.col >= at_col {
@@ -206,7 +188,6 @@ impl CellRef {
         copy
     }
 
-    /// Executes `rewrite_on_col_delete` on `CellRef`.
     pub fn rewrite_on_col_delete(&self, at_col: u32, count: u32) -> Option<Self> {
         let del_end = at_col.saturating_add(count);
         if self.coord.col >= at_col && self.coord.col < del_end {
@@ -220,7 +201,6 @@ impl CellRef {
     }
 }
 
-/// Represents `RangeRef` (range ref) in `address`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RangeRef {
     pub table_name: Option<String>,
@@ -233,7 +213,6 @@ pub struct RangeRef {
 }
 
 impl RangeRef {
-    /// Executes `normalized` on `RangeRef`.
     pub fn normalized(
         table_name: Option<String>,
         a: CellCoord,
@@ -255,7 +234,6 @@ impl RangeRef {
         }
     }
 
-    /// Constructs `RangeRef` via `from_coords`.
     pub fn from_coords(r0: u32, c0: u32, r1: u32, c1: u32) -> Self {
         Self::normalized(
             None,
@@ -265,7 +243,6 @@ impl RangeRef {
         )
     }
 
-    /// Executes `parse` on `RangeRef`.
     pub fn parse(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
         let (table_name, body) = split_optional_table_qualifier(trimmed);
@@ -282,25 +259,21 @@ impl RangeRef {
         ))
     }
 
-    /// Executes `row_count` on `RangeRef`.
     #[inline]
     pub fn row_count(&self) -> u32 {
         self.end.row - self.start.row + 1
     }
 
-    /// Executes `col_count` on `RangeRef`.
     #[inline]
     pub fn col_count(&self) -> u32 {
         self.end.col - self.start.col + 1
     }
 
-    /// Executes `cell_count` on `RangeRef`.
     #[inline]
     pub fn cell_count(&self) -> usize {
         (self.row_count() as usize).saturating_mul(self.col_count() as usize)
     }
 
-    /// Executes `contains` on `RangeRef`.
     #[inline]
     pub fn contains(&self, coord: CellCoord) -> bool {
         coord.row >= self.start.row
@@ -309,7 +282,6 @@ impl RangeRef {
             && coord.col <= self.end.col
     }
 
-    /// Executes `iter_coords` on `RangeRef`.
     pub fn iter_coords(&self) -> RangeCoordIter {
         RangeCoordIter {
             start_col: self.start.col,
@@ -321,7 +293,6 @@ impl RangeRef {
         }
     }
 
-    /// Executes `format_a1` on `RangeRef`.
     pub fn format_a1(&self) -> String {
         let left = CellRef {
             table_name: self.table_name.clone(),
@@ -339,7 +310,6 @@ impl RangeRef {
     }
 }
 
-/// Represents `RangeCoordIter` (range coord iter) in `address`.
 pub struct RangeCoordIter {
     start_col: u32,
     end_col: u32,
@@ -369,7 +339,6 @@ impl Iterator for RangeCoordIter {
     }
 }
 
-/// Enumerates `FullAxisRef` variants for `address`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FullAxisRef {
     Columns {
@@ -385,7 +354,6 @@ pub enum FullAxisRef {
 }
 
 impl FullAxisRef {
-    /// Converts `FullAxisRef` using `to_bounded_range`.
     pub fn to_bounded_range(&self, sheet_rows: u32, sheet_cols: u32) -> RangeRef {
         let max_r = sheet_rows.max(1) - 1;
         let max_c = sheet_cols.max(1) - 1;
@@ -414,7 +382,6 @@ impl FullAxisRef {
     }
 }
 
-/// Computes or performs `split_optional_table_qualifier` in `address`.
 pub fn split_optional_table_qualifier(s: &str) -> (Option<String>, &str) {
     if let Some(rest) = s.strip_prefix('\'') {
         let bytes = rest.as_bytes();
@@ -463,7 +430,6 @@ pub fn split_optional_table_qualifier(s: &str) -> (Option<String>, &str) {
     (None, s)
 }
 
-/// Computes or performs `parse_bare_cell_ref` in `address`.
 pub fn parse_bare_cell_ref(s: &str, table_name: Option<String>) -> Option<CellRef> {
     let bytes = s.as_bytes();
     if bytes.is_empty() {
@@ -511,7 +477,6 @@ pub fn parse_bare_cell_ref(s: &str, table_name: Option<String>) -> Option<CellRe
     })
 }
 
-/// Computes or performs `parse_bare_axis_token` in `address`.
 pub fn parse_bare_axis_token(s: &str) -> Option<(bool, u32)> {
     let trimmed = s.trim().trim_start_matches('$');
     if trimmed.is_empty() {

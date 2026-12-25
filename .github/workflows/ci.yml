@@ -155,3 +155,48 @@ jobs:
           npm test
           node web/dev-server.mjs --check
           npm run pack:check
+
+  sonar:
+    name: SonarCloud Analysis & LCOV Coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - name: Check SonarCloud Token
+        shell: bash
+        run: |
+          if [ -z "${SONAR_TOKEN:-}" ]; then
+            echo "SONAR_TOKEN secret is not set; skipping SonarCloud scan."
+          fi
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: env.SONAR_TOKEN != ''
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust Toolchain & llvm-tools-preview
+        if: env.SONAR_TOKEN != ''
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        if: env.SONAR_TOKEN != ''
+
+      - name: Install cargo-llvm-cov
+        if: env.SONAR_TOKEN != ''
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Generate LCOV Coverage Report
+        if: env.SONAR_TOKEN != ''
+        run: |
+          mkdir -p coverage
+          cargo llvm-cov --workspace --locked --lcov --output-path coverage/lcov.info
+
+      - name: SonarCloud Scan
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@e805d875275f728fac1885b413934be6d7c63f65 # v8.4.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

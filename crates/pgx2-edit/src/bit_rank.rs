@@ -10,7 +10,6 @@ struct RankBlock {
     surrogate_mask: u64,
 }
 
-/// Represents `BitRankUtfIndex` (bit rank utf index) in `bit_rank`.
 #[derive(Debug, Clone)]
 pub struct BitRankUtfIndex {
     blocks: Vec<RankBlock>,
@@ -20,7 +19,6 @@ pub struct BitRankUtfIndex {
 }
 
 impl BitRankUtfIndex {
-    /// Executes `build` on `BitRankUtfIndex`.
     pub fn build(text: &str) -> Self {
         let bytes = text.as_bytes();
         let num_blocks = (bytes.len() + 63) >> 6;
@@ -68,25 +66,21 @@ impl BitRankUtfIndex {
         }
     }
 
-    /// Executes `heap_bytes` on `BitRankUtfIndex`.
     #[inline]
     pub fn heap_bytes(&self) -> usize {
         self.blocks.capacity() * std::mem::size_of::<RankBlock>()
     }
 
-    /// Executes `total_utf16` on `BitRankUtfIndex`.
     #[inline]
     pub fn total_utf16(&self) -> Utf16Offset {
         Utf16Offset(self.total_utf16)
     }
 
-    /// Executes `total_chars` on `BitRankUtfIndex`.
     #[inline]
     pub fn total_chars(&self) -> u32 {
         self.total_chars
     }
 
-    /// Converts `BitRankUtfIndex` using `to_utf16`.
     #[inline]
     pub fn to_utf16(&self, offset: Utf8Offset) -> Result<Utf16Offset, EditError> {
         let b_off = offset.0;
@@ -108,7 +102,6 @@ impl BitRankUtfIndex {
         Ok(Utf16Offset(u16_pos))
     }
 
-    /// Converts `BitRankUtfIndex` using `to_utf8`.
     pub fn to_utf8(&self, offset: Utf16Offset) -> Result<Utf8Offset, EditError> {
         let target = offset.0;
         if target == self.total_utf16 {
@@ -152,7 +145,6 @@ impl BitRankUtfIndex {
         Err(EditError::InvalidUtf16Boundary(target))
     }
 
-    /// Executes `snap_utf16_floor` on `BitRankUtfIndex`.
     pub fn snap_utf16_floor(&self, raw_utf16: u32) -> Utf16Offset {
         let clamped = raw_utf16.min(self.total_utf16);
         if self.to_utf8(Utf16Offset(clamped)).is_ok() {

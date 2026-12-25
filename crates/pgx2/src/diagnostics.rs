@@ -37,7 +37,6 @@ impl fmt::Display for EncryptedQueryError {
 
 impl std::error::Error for EncryptedQueryError {}
 
-/// Enumerates `DiagnosticStage` variants for `diagnostics`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticStage {
     Contracts,
@@ -59,7 +58,6 @@ pub enum DiagnosticStage {
     Cancelled,
 }
 
-/// Represents `Pgx2Diagnostic` (pgx 2 diagnostic) in `diagnostics`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pgx2Diagnostic {
@@ -275,7 +273,7 @@ impl From<ContainerError> for Pgx2Diagnostic {
             ContainerError::LegacyIwork09Unsupported => Self {
                 code: "PGX2-E103",
                 stage: DiagnosticStage::Container,
-                message: "Legacy iWork '08/'09 XML package detected".to_string(),
+                message: "Legacy '08/'09 XML .pages package detected".to_string(),
                 hint: "Call Editor::open_bytes or pgx2_legacy09::open_pages09_zip_bytes to auto-migrate.",
                 utf16_offset: None,
             },

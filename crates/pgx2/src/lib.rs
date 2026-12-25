@@ -1,13 +1,13 @@
 #![forbid(unsafe_code)]
 
-//! Clean-room pure-Rust Apple Pages (`.pages`) document engine facade.
+//! Clean-room pure-Rust IWA (`.pages`) archive document engine facade.
 //!
 //! ```
 //! use pgx2::prelude::*;
 //!
 //! let mut editor = DocumentBuilder::a4_korean()
 //!     .heading1("Architecture Summary")
-//!     .paragraph("Clean-room pure-Rust Apple Pages engine.")
+//!     .paragraph("Clean-room pure-Rust IWA (.pages) document engine.")
 //!     .build_editor()
 //!     .expect("build editor");
 //! let bytes = editor.save_pages_bytes().expect("save .pages zip");
@@ -17,7 +17,6 @@
 mod builder;
 mod builder_build;
 mod editor;
-/// Submodule `query_exec`.
 pub mod query_exec;
 pub use builder::{ChartBuilder, FloatingBoxBuilder, Span, TableBuilder};
 pub use builder_build::DocumentBuilder;
@@ -86,15 +85,13 @@ pub use pgx2_table::{
     TableSheetModel,
 };
 
-/// Submodule `diagnostics`.
 pub mod diagnostics;
-/// Submodule `interop_dx`.
 pub mod interop_dx;
 
 pub use diagnostics::{DiagnosticStage, EncryptedQueryError, Pgx2Diagnostic};
 /// Ergonomic alias for structured actionable `pgx2` diagnostics with stage, code, and hint context.
 pub type PgxError = Pgx2Diagnostic;
-/// Ergonomic fluent builder alias for authoring Apple Pages documents.
+/// Ergonomic fluent builder alias for authoring `.pages` documents.
 pub type PagesBuilder = DocumentBuilder;
 
 /// Fluent rendering options controlling DPI, font resolution, and raster output settings.
@@ -120,25 +117,25 @@ impl Default for RenderOptions {
 }
 
 impl RenderOptions {
-    /// Executes `with_dpi` on `RenderOptions`.
+    /// Sets the target rasterization resolution in dots per inch (clamped to `>= 36`).
     pub fn with_dpi(mut self, dpi: u16) -> Self {
         self.dpi = dpi.max(36);
         self
     }
 
-    /// Executes `with_font_dir` on `RenderOptions`.
+    /// Overrides the directory scanned for TrueType/OpenType/TTC fonts.
     pub fn with_font_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.font_dir = Some(dir.into());
         self
     }
 
-    /// Executes `with_procedural_fallback` on `RenderOptions`.
+    /// Forces deterministic procedural glyph outlines instead of OS font files.
     pub fn with_procedural_fallback(mut self, enabled: bool) -> Self {
         self.force_procedural_glyphs = enabled;
         self
     }
 
-    /// Converts `RenderOptions` using `to_raster_config`.
+    /// Translates fluent options into a low-level `RasterConfig`.
     pub fn to_raster_config(&self) -> RasterConfig {
         RasterConfig {
             dpi: self.dpi as u32,
@@ -282,7 +279,7 @@ use pgx2_model::{
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Submodule `prelude`.
+/// Commonly used types and builders re-exported for ergonomic facade usage.
 pub mod prelude {
     pub use crate::{
         AlphaMaskBitGrid, ArrowheadKind, BezierPath, CalcValue, CanvasPageSpec, CellAlign,
@@ -315,7 +312,7 @@ pub mod prelude {
     };
 }
 
-/// Represents `TableInspectionItem` (table inspection item) in `pgx2`.
+/// Per-table structural summary emitted by `Editor::inspect_tables`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableInspectionItem {
     pub name: String,
@@ -334,7 +331,7 @@ pub struct TableInspectionItem {
     pub page_slice_count: usize,
 }
 
-/// Represents `TableInspectionReport` (table inspection report) in `pgx2`.
+/// Aggregate table and formula-engine inspection summary for a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableInspectionReport {
     pub table_count: usize,
@@ -345,7 +342,6 @@ pub struct TableInspectionReport {
 }
 
 impl TableInspectionReport {
-    /// Executes `format_summary` on `TableInspectionReport`.
     pub fn format_summary(&self) -> String {
         format!(
             "tables={} builtin_fns={} evaluated_cells={} cycle_cells={}",
@@ -357,7 +353,7 @@ impl TableInspectionReport {
     }
 }
 
-/// Represents `LayoutInspectionReport` (layout inspection report) in `pgx2`.
+/// Summary of dual-mode pagination, spreads, linked threads, TOC, and footnotes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayoutInspectionReport {
     pub document_mode: DocumentMode,
@@ -378,7 +374,6 @@ pub struct LayoutInspectionReport {
 }
 
 impl LayoutInspectionReport {
-    /// Executes `format_summary` on `LayoutInspectionReport`.
     pub fn format_summary(&self) -> String {
         format!(
             "mode={:?} pages={} sections={} facing={} spreads={} threads={} frames={} overflow_threads={} tocs={} toc_entries={} toc_passes={} toc_converged={} footnotes={} placement={:?}",

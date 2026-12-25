@@ -2,11 +2,8 @@
 
 //! Shared fixed-point geometry (`Q26Pt`, `Affine2DQ26`), `SecurityBudget`, and error contracts.
 
-/// Submodule `budget`.
 pub mod budget;
-/// Submodule `geometry`.
 pub mod geometry;
-/// Submodule `manifest`.
 pub mod manifest;
 
 pub use budget::{BudgetViolation, SecurityBudget};

@@ -5,7 +5,6 @@
 use crate::builder::*;
 use crate::*;
 
-/// Represents `DocumentBuilder` (document builder) in `builder_build`.
 pub struct DocumentBuilder {
     setup: PageSetup,
     layout_cfg: LayoutConfig,
@@ -14,7 +13,6 @@ pub struct DocumentBuilder {
 }
 
 impl DocumentBuilder {
-    /// Executes `a4_korean` on `DocumentBuilder`.
     pub fn a4_korean() -> Self {
         Self {
             setup: PageSetup::default(),
@@ -24,7 +22,6 @@ impl DocumentBuilder {
         }
     }
 
-    /// Executes `margins_pt` on `DocumentBuilder`.
     pub fn margins_pt(mut self, left: f32, right: f32, top: f32, bottom: f32) -> Self {
         self.setup.left_margin_pt = left;
         self.setup.right_margin_pt = right;
@@ -33,14 +30,12 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `header_footer` on `DocumentBuilder`.
     pub fn header_footer(mut self, header: &str, footer: &str) -> Self {
         self.setup.header_text = header.to_string();
         self.setup.footer_text = footer.to_string();
         self
     }
 
-    /// Executes `system_korean_fonts` on `DocumentBuilder`.
     pub fn system_korean_fonts(mut self, regular_ttc: &Path, bold_ttc: &Path) -> Self {
         if let Ok(reg) = OpenTypeMetrics::load_path(regular_ttc, "KR") {
             self.layout_cfg.regular_font = Some(reg);
@@ -58,20 +53,17 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `shaping_font` on `DocumentBuilder`.
     pub fn shaping_font(mut self, face: FontFace) -> Self {
         self.layout_cfg.shaping_face = Some(face);
         self
     }
 
-    /// Executes `shaping_font_pair` on `DocumentBuilder`.
     pub fn shaping_font_pair(mut self, regular: FontFace, bold: FontFace) -> Self {
         self.layout_cfg.shaping_face = Some(regular);
         self.layout_cfg.bold_shaping_face = Some(bold);
         self
     }
 
-    /// Executes `system_font_registry` on `DocumentBuilder`.
     pub fn system_font_registry(mut self) -> Self {
         let budget = SecurityBudget::strict_default();
         let reg = FontRegistry::with_system_defaults(&budget);
@@ -84,13 +76,11 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `opentype_features` on `DocumentBuilder`.
     pub fn opentype_features(mut self, features: OpenTypeFeatureSet) -> Self {
         self.layout_cfg.opentype_features = features;
         self
     }
 
-    /// Executes `writing_mode` on `DocumentBuilder`.
     pub fn writing_mode(mut self, mode: WritingMode) -> Self {
         self.layout_cfg.writing_mode = mode;
         if mode.is_vertical() {
@@ -99,7 +89,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `vector_glyph_outlines` on `DocumentBuilder`.
     pub fn vector_glyph_outlines(mut self, enabled: bool) -> Self {
         self.layout_cfg.glyph_render_mode = if enabled {
             GlyphRenderMode::VectorOutlinePaths
@@ -109,25 +98,21 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `knuth_plass_optimal_breaks` on `DocumentBuilder`.
     pub fn knuth_plass_optimal_breaks(mut self, enabled: bool) -> Self {
         self.layout_cfg.use_knuth_plass = enabled;
         self
     }
 
-    /// Executes `columns` on `DocumentBuilder`.
     pub fn columns(mut self, count: u32, gap_pt: f32) -> Self {
         self.initial_columns = Some((ColumnLayoutSpec::equal(count, gap_pt), false));
         self
     }
 
-    /// Executes `columns_with_rule` on `DocumentBuilder`.
     pub fn columns_with_rule(mut self, count: u32, gap_pt: f32, show_rule: bool) -> Self {
         self.initial_columns = Some((ColumnLayoutSpec::equal(count, gap_pt), show_rule));
         self
     }
 
-    /// Executes `custom_columns` on `DocumentBuilder`.
     pub fn custom_columns(mut self, widths_pt: &[f32], gaps_pt: &[f32], show_rule: bool) -> Self {
         self.initial_columns = Some((
             ColumnLayoutSpec::NonEqual {
@@ -139,7 +124,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `section_break_columns` on `DocumentBuilder`.
     pub fn section_break_columns(
         mut self,
         name: &str,
@@ -157,7 +141,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `section_break_custom_columns` on `DocumentBuilder`.
     pub fn section_break_custom_columns(
         mut self,
         name: &str,
@@ -178,7 +161,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `floating_text_box` on `DocumentBuilder`.
     pub fn floating_text_box<F>(mut self, f: F) -> Self
     where
         F: FnOnce(&mut FloatingBoxBuilder),
@@ -189,7 +171,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `drawable_node` on `DocumentBuilder`.
     pub fn drawable_node(mut self, node: DrawableNode) -> Self {
         self.blocks.push(StagedBlock::Drawable {
             node,
@@ -198,7 +179,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `floating_preset_shape` on `DocumentBuilder`.
     #[allow(clippy::too_many_arguments)]
     pub fn floating_preset_shape(
         mut self,
@@ -235,7 +215,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `floating_masked_image` on `DocumentBuilder`.
     #[allow(clippy::too_many_arguments)]
     pub fn floating_masked_image(
         mut self,
@@ -269,7 +248,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `heading1` on `DocumentBuilder`.
     pub fn heading1(mut self, text: &str) -> Self {
         self.blocks.push(StagedBlock::StyledParagraph {
             text: text.to_string(),
@@ -279,7 +257,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `heading2` on `DocumentBuilder`.
     pub fn heading2(mut self, text: &str) -> Self {
         self.blocks.push(StagedBlock::StyledParagraph {
             text: text.to_string(),
@@ -289,7 +266,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `paragraph` on `DocumentBuilder`.
     pub fn paragraph(mut self, text: &str) -> Self {
         self.blocks.push(StagedBlock::StyledParagraph {
             text: text.to_string(),
@@ -299,7 +275,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `paragraph_justified` on `DocumentBuilder`.
     pub fn paragraph_justified(mut self, text: &str) -> Self {
         self.blocks.push(StagedBlock::StyledParagraph {
             text: text.to_string(),
@@ -309,7 +284,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `rich_paragraph` on `DocumentBuilder`.
     pub fn rich_paragraph(mut self, spans: Vec<Span>) -> Self {
         self.blocks.push(StagedBlock::RichParagraph {
             spans,
@@ -318,7 +292,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `bullet_list` on `DocumentBuilder`.
     pub fn bullet_list(mut self, items: &[&str]) -> Self {
         self.blocks.push(StagedBlock::ListItems {
             kind: ListKind::Bullet,
@@ -329,7 +302,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `numbered_list` on `DocumentBuilder`.
     pub fn numbered_list(mut self, start_at: u32, items: &[&str]) -> Self {
         self.blocks.push(StagedBlock::ListItems {
             kind: ListKind::Numbered,
@@ -340,7 +312,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `callout` on `DocumentBuilder`.
     pub fn callout(mut self, title: &str, body: &str) -> Self {
         self.blocks.push(StagedBlock::Callout {
             title: title.to_string(),
@@ -349,7 +320,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `table` on `DocumentBuilder`.
     pub fn table<F>(mut self, cols: u32, f: F) -> Self
     where
         F: FnOnce(&mut TableBuilder),
@@ -360,7 +330,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `chart` on `DocumentBuilder`.
     pub fn chart<F>(
         mut self,
         title: &str,
@@ -378,7 +347,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `floating_chart` on `DocumentBuilder`.
     #[allow(clippy::too_many_arguments)]
     pub fn floating_chart<F>(
         mut self,
@@ -401,7 +369,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `display_equation` on `DocumentBuilder`.
     pub fn display_equation(mut self, latex: &str, font_size_pt: f32) -> Self {
         self.blocks.push(StagedBlock::Equation {
             latex: latex.to_string(),
@@ -412,7 +379,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `inline_equation` on `DocumentBuilder`.
     pub fn inline_equation(mut self, latex: &str, font_size_pt: f32) -> Self {
         self.blocks.push(StagedBlock::Equation {
             latex: latex.to_string(),
@@ -423,7 +389,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `paragraph_with_inline_equation` on `DocumentBuilder`.
     pub fn paragraph_with_inline_equation(
         mut self,
         prefix: &str,
@@ -440,7 +405,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `inline_image` on `DocumentBuilder`.
     pub fn inline_image(
         mut self,
         file_name: &str,
@@ -457,7 +421,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `paragraph_with_footnote` on `DocumentBuilder`.
     pub fn paragraph_with_footnote(
         mut self,
         prefix: &str,
@@ -474,7 +437,6 @@ impl DocumentBuilder {
         self
     }
 
-    /// Executes `build_editor` on `DocumentBuilder`.
     pub fn build_editor(self) -> Result<Editor, Pgx2Diagnostic> {
         let mut doc = PagesDocument::new_with_setup("", self.setup)?;
         let mut snap = doc.read_body_snapshot()?;

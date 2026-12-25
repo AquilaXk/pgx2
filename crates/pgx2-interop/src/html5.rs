@@ -11,7 +11,6 @@ use pgx2_contracts::SecurityBudget;
 use pgx2_image::{decode_base64, format_data_uri};
 use pgx2_model::{CellAlign, PagesDocument, TextAlignment};
 
-/// Represents `Html5ExportStats` (html 5 export stats) in `html5`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Html5ExportStats {
     pub html_bytes: usize,
@@ -24,7 +23,6 @@ pub struct Html5ExportStats {
     pub footnote_count: usize,
 }
 
-/// Computes or performs `export_pages_to_html5` in `html5`.
 pub fn export_pages_to_html5(
     doc: &mut PagesDocument,
     title_override: Option<&str>,
@@ -34,7 +32,6 @@ pub fn export_pages_to_html5(
     Ok(export_ir_to_html5(&ir))
 }
 
-/// Computes or performs `export_ir_to_html5` in `html5`.
 pub fn export_ir_to_html5(ir: &InteropDocumentIr) -> (String, Html5ExportStats) {
     let mut stats = Html5ExportStats {
         footnote_count: ir.footnotes.len(),
@@ -113,7 +110,6 @@ pub fn export_ir_to_html5(ir: &InteropDocumentIr) -> (String, Html5ExportStats) 
     (html, stats)
 }
 
-/// Computes or performs `render_ir_blocks_xhtml` in `html5`.
 pub fn render_ir_blocks_xhtml(
     blocks: &[InteropBlock],
     strict_xhtml: bool,
@@ -458,7 +454,6 @@ fn render_table_row_html(
     out.push_str("</tr>\n");
 }
 
-/// Computes or performs `build_html5_stylesheet` in `html5`.
 pub fn build_html5_stylesheet(ir: &InteropDocumentIr) -> String {
     format!(
         "@page {{ size: {:.2}pt {:.2}pt; margin: {:.2}pt {:.2}pt {:.2}pt {:.2}pt; }}\n\
@@ -497,7 +492,6 @@ pub fn build_html5_stylesheet(ir: &InteropDocumentIr) -> String {
     )
 }
 
-/// Computes or performs `import_html5_to_pages` in `html5`.
 pub fn import_html5_to_pages(
     html_str: &str,
     budget: &SecurityBudget,
@@ -506,7 +500,6 @@ pub fn import_html5_to_pages(
     ir.materialize_into_pages(budget)
 }
 
-/// Computes or performs `parse_html_or_xhtml_into_ir` in `html5`.
 pub fn parse_html_or_xhtml_into_ir(
     markup: &str,
     html_mode: bool,

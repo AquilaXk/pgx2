@@ -3,7 +3,6 @@
 use crate::outline::GlyphOutline;
 use crate::sfnt::{be_u16_at, be_u32_at, FontError, SfntTag};
 
-/// Represents `BgraColorRecord` (bgra color record) in `colr_cpal`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BgraColorRecord {
     pub b: u8,
@@ -13,25 +12,21 @@ pub struct BgraColorRecord {
 }
 
 impl BgraColorRecord {
-    /// Converts `BgraColorRecord` using `to_rgba`.
     #[inline]
     pub const fn to_rgba(self) -> [u8; 4] {
         [self.r, self.g, self.b, self.a]
     }
 
-    /// Converts `BgraColorRecord` using `to_css_hex`.
     pub fn to_css_hex(self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
     }
 
-    /// Executes `opacity_f32` on `BgraColorRecord`.
     #[inline]
     pub fn opacity_f32(self) -> f32 {
         (self.a as f32) / 255.0
     }
 }
 
-/// Represents `CpalTable` (cpal table) in `colr_cpal`.
 #[derive(Debug, Clone)]
 pub struct CpalTable {
     pub version: u16,
@@ -40,7 +35,6 @@ pub struct CpalTable {
 }
 
 impl CpalTable {
-    /// Executes `parse` on `CpalTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 12 {
             return Err(FontError::CorruptTable {
@@ -91,7 +85,6 @@ impl CpalTable {
         })
     }
 
-    /// Executes `resolve_color` on `CpalTable`.
     pub fn resolve_color(
         &self,
         palette_index: usize,
@@ -110,7 +103,6 @@ impl CpalTable {
     }
 }
 
-/// Represents `ColrLayerRecord` (colr layer record) in `colr_cpal`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ColrLayerRecord {
     pub layer_glyph_id: u16,
@@ -124,7 +116,6 @@ struct ColrBaseGlyphRecord {
     num_layers: u16,
 }
 
-/// Represents `ColrTable` (colr table) in `colr_cpal`.
 #[derive(Debug, Clone)]
 pub struct ColrTable {
     pub version: u16,
@@ -133,7 +124,6 @@ pub struct ColrTable {
 }
 
 impl ColrTable {
-    /// Executes `parse` on `ColrTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 14 {
             return Err(FontError::CorruptTable {
@@ -187,7 +177,6 @@ impl ColrTable {
         })
     }
 
-    /// Executes `layers_for_glyph` on `ColrTable`.
     pub fn layers_for_glyph(&self, glyph_id: u16) -> Option<&[ColrLayerRecord]> {
         let idx = self
             .base_records
@@ -199,13 +188,11 @@ impl ColrTable {
         self.layers.get(start..end)
     }
 
-    /// Executes `color_glyph_count` on `ColrTable`.
     pub fn color_glyph_count(&self) -> usize {
         self.base_records.len()
     }
 }
 
-/// Represents `ColoredOutlineLayer` (colored outline layer) in `colr_cpal`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ColoredOutlineLayer {
     pub layer_glyph_id: u16,
@@ -214,7 +201,6 @@ pub struct ColoredOutlineLayer {
 }
 
 impl ColoredOutlineLayer {
-    /// Converts `ColoredOutlineLayer` using `to_svg_path_element`.
     pub fn to_svg_path_element(&self, dpi: u32) -> String {
         let d = self.outline.to_svg_path_d(dpi);
         if d.is_empty() {
@@ -237,7 +223,6 @@ impl ColoredOutlineLayer {
     }
 }
 
-/// Represents `SbixStrikeInfo` (sbix strike info) in `colr_cpal`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SbixStrikeInfo {
     pub ppem: u16,
@@ -245,7 +230,6 @@ pub struct SbixStrikeInfo {
     pub strike_offset: usize,
 }
 
-/// Represents `SbixGlyphBitmap` (sbix glyph bitmap) in `colr_cpal`.
 #[derive(Debug, Clone)]
 pub struct SbixGlyphBitmap<'a> {
     pub origin_offset_x: i16,
@@ -254,7 +238,6 @@ pub struct SbixGlyphBitmap<'a> {
     pub payload: &'a [u8],
 }
 
-/// Represents `SbixTable` (sbix table) in `colr_cpal`.
 #[derive(Debug, Clone)]
 pub struct SbixTable {
     pub flags: u16,
@@ -262,7 +245,6 @@ pub struct SbixTable {
 }
 
 impl SbixTable {
-    /// Executes `parse` on `SbixTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 8 {
             return Err(FontError::CorruptTable {
@@ -295,7 +277,6 @@ impl SbixTable {
         Ok(Self { flags, strikes })
     }
 
-    /// Executes `select_strike` on `SbixTable`.
     pub fn select_strike(&self, target_ppem: u16) -> Option<SbixStrikeInfo> {
         if self.strikes.is_empty() {
             return None;
@@ -307,7 +288,6 @@ impl SbixTable {
             .or_else(|| self.strikes.last().copied())
     }
 
-    /// Executes `glyph_bitmap` on `SbixTable`.
     pub fn glyph_bitmap<'a>(
         &self,
         raw: &'a [u8],

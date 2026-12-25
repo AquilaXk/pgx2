@@ -7,7 +7,6 @@ use crate::value::{CalcError, CalcValue};
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-/// Represents `DirtyCellBitset` (dirty cell bitset) in `dag_engine`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirtyCellBitset {
     rows: u32,
@@ -16,7 +15,6 @@ pub struct DirtyCellBitset {
 }
 
 impl DirtyCellBitset {
-    /// Creates a new `DirtyCellBitset` instance.
     pub fn new(rows: u32, cols: u32) -> Self {
         let total = (rows as usize).saturating_mul(cols as usize);
         let word_len = total.div_ceil(64);
@@ -27,7 +25,6 @@ impl DirtyCellBitset {
         }
     }
 
-    /// Executes `linear_index` on `DirtyCellBitset`.
     #[inline]
     pub fn linear_index(&self, coord: CellCoord) -> Option<usize> {
         if coord.row >= self.rows || coord.col >= self.cols {
@@ -36,14 +33,12 @@ impl DirtyCellBitset {
         Some((coord.row as usize) * (self.cols as usize) + (coord.col as usize))
     }
 
-    /// Executes `coord_from_linear` on `DirtyCellBitset`.
     #[inline]
     pub fn coord_from_linear(&self, idx: usize) -> CellCoord {
         let c = self.cols.max(1) as usize;
         CellCoord::new((idx / c) as u32, (idx % c) as u32)
     }
 
-    /// Executes `mark_linear` on `DirtyCellBitset`.
     #[inline]
     pub fn mark_linear(&mut self, idx: usize) {
         let w = idx >> 6;
@@ -53,7 +48,6 @@ impl DirtyCellBitset {
         }
     }
 
-    /// Executes `mark_dirty` on `DirtyCellBitset`.
     #[inline]
     pub fn mark_dirty(&mut self, coord: CellCoord) {
         if let Some(idx) = self.linear_index(coord) {
@@ -61,7 +55,6 @@ impl DirtyCellBitset {
         }
     }
 
-    /// Executes `clear_linear` on `DirtyCellBitset`.
     #[inline]
     pub fn clear_linear(&mut self, idx: usize) {
         let w = idx >> 6;
@@ -71,7 +64,6 @@ impl DirtyCellBitset {
         }
     }
 
-    /// Executes `clear` on `DirtyCellBitset`.
     #[inline]
     pub fn clear(&mut self, coord: CellCoord) {
         if let Some(idx) = self.linear_index(coord) {
@@ -79,12 +71,10 @@ impl DirtyCellBitset {
         }
     }
 
-    /// Executes `clear_all` on `DirtyCellBitset`.
     pub fn clear_all(&mut self) {
         self.words.fill(0);
     }
 
-    /// Returns whether `DirtyCellBitset` satisfies `is_dirty_linear`.
     #[inline]
     pub fn is_dirty_linear(&self, idx: usize) -> bool {
         let w = idx >> 6;
@@ -94,19 +84,16 @@ impl DirtyCellBitset {
             .is_some_and(|word| (*word & (1u64 << b)) != 0)
     }
 
-    /// Returns whether `DirtyCellBitset` satisfies `is_dirty`.
     #[inline]
     pub fn is_dirty(&self, coord: CellCoord) -> bool {
         self.linear_index(coord)
             .is_some_and(|idx| self.is_dirty_linear(idx))
     }
 
-    /// Executes `count_ones` on `DirtyCellBitset`.
     pub fn count_ones(&self) -> usize {
         self.words.iter().map(|w| w.count_ones() as usize).sum()
     }
 
-    /// Executes `collect_dirty_linear_indices` on `DirtyCellBitset`.
     pub fn collect_dirty_linear_indices(&self) -> Vec<usize> {
         let mut out = Vec::with_capacity(self.count_ones());
         for (wi, &word_val) in self.words.iter().enumerate() {
@@ -120,13 +107,11 @@ impl DirtyCellBitset {
         out
     }
 
-    /// Executes `words_slice` on `DirtyCellBitset`.
     pub fn words_slice(&self) -> &[u64] {
         &self.words
     }
 }
 
-/// Represents `WorkbookNodeId` (workbook node id) in `dag_engine`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WorkbookNodeId {
     pub table_idx: u16,
@@ -135,7 +120,6 @@ pub struct WorkbookNodeId {
 }
 
 impl WorkbookNodeId {
-    /// Creates a new `WorkbookNodeId` instance.
     #[inline]
     pub const fn new(table_idx: u16, coord: CellCoord) -> Self {
         Self {
@@ -145,14 +129,12 @@ impl WorkbookNodeId {
         }
     }
 
-    /// Executes `coord` on `WorkbookNodeId`.
     #[inline]
     pub const fn coord(self) -> CellCoord {
         CellCoord::new(self.row, self.col)
     }
 }
 
-/// Represents `CalcCellSlot` (calc cell slot) in `dag_engine`.
 #[derive(Debug, Clone, Default)]
 pub struct CalcCellSlot {
     pub raw_input: CalcValue,
@@ -164,14 +146,12 @@ pub struct CalcCellSlot {
 }
 
 impl CalcCellSlot {
-    /// Returns whether `CalcCellSlot` satisfies `is_user_occupied`.
     #[inline]
     pub fn is_user_occupied(&self) -> bool {
         self.formula_text.is_some() || !matches!(self.raw_input, CalcValue::Empty)
     }
 }
 
-/// Represents `CalcTableSheet` (calc table sheet) in `dag_engine`.
 #[derive(Debug, Clone)]
 pub struct CalcTableSheet {
     pub name: String,
@@ -183,7 +163,6 @@ pub struct CalcTableSheet {
 }
 
 impl CalcTableSheet {
-    /// Creates a new `CalcTableSheet` instance.
     pub fn new(
         name: impl Into<String>,
         rows: u32,
@@ -202,7 +181,6 @@ impl CalcTableSheet {
         })
     }
 
-    /// Executes `linear_index` on `CalcTableSheet`.
     #[inline]
     pub fn linear_index(&self, coord: CellCoord) -> Option<usize> {
         if coord.row >= self.rows || coord.col >= self.cols {
@@ -211,13 +189,11 @@ impl CalcTableSheet {
         Some((coord.row as usize) * (self.cols as usize) + (coord.col as usize))
     }
 
-    /// Reads `CalcTableSheet` via `get_slot`.
     pub fn get_slot(&self, coord: CellCoord) -> Option<&CalcCellSlot> {
         let idx = self.linear_index(coord)?;
         self.cells.get(idx)
     }
 
-    /// Reads `CalcTableSheet` via `get_value`.
     pub fn get_value(&self, coord: CellCoord) -> CalcValue {
         match self.get_slot(coord) {
             Some(slot) => slot.cached_value.scalar(),
@@ -225,7 +201,6 @@ impl CalcTableSheet {
         }
     }
 
-    /// Reads `CalcTableSheet` via `get_raw_or_array_value`.
     pub fn get_raw_or_array_value(&self, coord: CellCoord) -> &CalcValue {
         match self.get_slot(coord) {
             Some(slot) => &slot.cached_value,
@@ -233,12 +208,10 @@ impl CalcTableSheet {
         }
     }
 
-    /// Reads `CalcTableSheet` via `get_formula`.
     pub fn get_formula(&self, coord: CellCoord) -> Option<&str> {
         self.get_slot(coord)?.formula_text.as_deref()
     }
 
-    /// Updates `CalcTableSheet` via `set_literal_value`.
     pub fn set_literal_value(&mut self, coord: CellCoord, val: CalcValue, gen_id: u64) -> bool {
         let Some(idx) = self.linear_index(coord) else {
             return false;
@@ -260,7 +233,6 @@ impl CalcTableSheet {
         had_formula
     }
 
-    /// Updates `CalcTableSheet` via `set_compiled_formula`.
     pub fn set_compiled_formula(
         &mut self,
         coord: CellCoord,
@@ -287,7 +259,6 @@ impl CalcTableSheet {
         true
     }
 
-    /// Executes `clear_spill_children_of` on `CalcTableSheet`.
     pub fn clear_spill_children_of(&mut self, anchor: CellCoord) -> Vec<CellCoord> {
         let mut cleared = Vec::new();
         for r in anchor.row..self.rows {
@@ -309,7 +280,6 @@ impl CalcTableSheet {
     }
 }
 
-/// Represents `RecalcStats` (recalc stats) in `dag_engine`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RecalcStats {
     pub evaluated_cells: usize,
@@ -320,7 +290,6 @@ pub struct RecalcStats {
     pub generation: u64,
 }
 
-/// Represents `CalcWorkbook` (calc workbook) in `dag_engine`.
 #[derive(Debug, Clone)]
 pub struct CalcWorkbook {
     pub sheets: Vec<CalcTableSheet>,
@@ -340,7 +309,6 @@ impl Default for CalcWorkbook {
 }
 
 impl CalcWorkbook {
-    /// Creates a new `CalcWorkbook` instance.
     pub fn new(budget: SecurityBudget) -> Self {
         Self {
             sheets: Vec::new(),
@@ -354,7 +322,6 @@ impl CalcWorkbook {
         }
     }
 
-    /// Executes `add_sheet` on `CalcWorkbook`.
     pub fn add_sheet(
         &mut self,
         name: impl Into<String>,
@@ -368,7 +335,6 @@ impl CalcWorkbook {
         Ok(idx)
     }
 
-    /// Executes `sheet_index` on `CalcWorkbook`.
     pub fn sheet_index(&self, name: &str) -> Option<usize> {
         let clean = name.trim().trim_matches('\'');
         self.sheets
@@ -376,7 +342,6 @@ impl CalcWorkbook {
             .position(|s| s.name.eq_ignore_ascii_case(clean))
     }
 
-    /// Updates `CalcWorkbook` via `set_value`.
     pub fn set_value(&mut self, table_idx: usize, coord: CellCoord, val: CalcValue) {
         self.generation += 1;
         let gen_id = self.generation;
@@ -389,7 +354,6 @@ impl CalcWorkbook {
         self.propagate_dirty_from(WorkbookNodeId::new(table_idx as u16, coord));
     }
 
-    /// Updates `CalcWorkbook` via `set_formula`.
     pub fn set_formula(
         &mut self,
         table_idx: usize,
@@ -406,7 +370,6 @@ impl CalcWorkbook {
         Ok(())
     }
 
-    /// Executes `fill_formula_range` on `CalcWorkbook`.
     pub fn fill_formula_range(
         &mut self,
         table_idx: usize,
@@ -444,7 +407,6 @@ impl CalcWorkbook {
         Ok(count)
     }
 
-    /// Reads `CalcWorkbook` via `get_value`.
     pub fn get_value(&self, table_idx: usize, coord: CellCoord) -> CalcValue {
         self.sheets
             .get(table_idx)
@@ -452,7 +414,6 @@ impl CalcWorkbook {
             .unwrap_or(CalcValue::Error(CalcError::Ref))
     }
 
-    /// Executes `rebuild_dependency_dag` on `CalcWorkbook`.
     pub fn rebuild_dependency_dag(&mut self) {
         self.forward_precedents.clear();
         self.reverse_dependents.clear();
@@ -528,7 +489,6 @@ impl CalcWorkbook {
         }
     }
 
-    /// Executes `recalc_all` on `CalcWorkbook`.
     pub fn recalc_all(&mut self) -> Result<RecalcStats, BudgetViolation> {
         for sh in &mut self.sheets {
             for &coord in &sh.formula_coords {
@@ -538,7 +498,6 @@ impl CalcWorkbook {
         self.recalc_dirty()
     }
 
-    /// Executes `recalc_dirty` on `CalcWorkbook`.
     pub fn recalc_dirty(&mut self) -> Result<RecalcStats, BudgetViolation> {
         if self.graph_dirty {
             self.rebuild_dependency_dag();

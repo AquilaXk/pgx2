@@ -1,5 +1,5 @@
 /**
- * React adapter for @consorsoffice/pgx2-wasm (zero build-time JSX dependency;
+ * React adapter for pgx2-wasm (zero build-time JSX dependency;
  * works directly in React 18/19 ESM and Next.js client components).
  */
 import { loadPgx2Wasm } from "../pgx2-wasm.js";

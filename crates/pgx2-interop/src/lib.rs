@@ -2,15 +2,10 @@
 
 //! Bidirectional DOCX (OOXML+OMML), HTML5 (+MathML/SVG), and EPUB 3.3 importers and exporters.
 
-/// Submodule `docx`.
 pub mod docx;
-/// Submodule `epub3`.
 pub mod epub3;
-/// Submodule `html5`.
 pub mod html5;
-/// Submodule `ir`.
 pub mod ir;
-/// Submodule `xml_pull`.
 pub mod xml_pull;
 
 pub use docx::{

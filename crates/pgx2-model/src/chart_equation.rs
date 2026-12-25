@@ -12,33 +12,20 @@ use pgx2_equation::{
 use pgx2_wire::{decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Constant `MSG_CHART_MEDIATOR` (MSG CHART MEDIATOR).
 pub const MSG_CHART_MEDIATOR: u32 = 5000;
-/// Constant `MSG_CHART_GRID` (MSG CHART GRID).
 pub const MSG_CHART_GRID: u32 = 5002;
-/// Constant `MSG_CHART_PRESET_MODEL` (MSG CHART PRESET MODEL).
 pub const MSG_CHART_PRESET_MODEL: u32 = 5020;
-/// Constant `MSG_CHART_ARCHIVE` (MSG CHART ARCHIVE).
 pub const MSG_CHART_ARCHIVE: u32 = 5021;
-/// Constant `MSG_CHART_ARCHIVE_LEGACY` (MSG CHART ARCHIVE LEGACY).
 pub const MSG_CHART_ARCHIVE_LEGACY: u32 = 10_821;
 
-/// Constant `MSG_EQUATION_ARCHIVE` (MSG EQUATION ARCHIVE).
 pub const MSG_EQUATION_ARCHIVE: u32 = 2015;
-/// Constant `MSG_EQUATION_IMAGE_ARCHIVE` (MSG EQUATION IMAGE ARCHIVE).
 pub const MSG_EQUATION_IMAGE_ARCHIVE: u32 = 3005;
-/// Constant `MSG_EQUATION_ARCHIVE_LEGACY` (MSG EQUATION ARCHIVE LEGACY).
 pub const MSG_EQUATION_ARCHIVE_LEGACY: u32 = 10_822;
-/// Constant `EXT_EQUATION_SOURCE` (EXT EQUATION SOURCE).
 pub const EXT_EQUATION_SOURCE: u32 = 100;
-/// Constant `EXT_EQUATION_DESCENT` (EXT EQUATION DESCENT).
 pub const EXT_EQUATION_DESCENT: u32 = 101;
-/// Constant `EXT_EQUATION_MATHML` (EXT EQUATION MATHML).
 pub const EXT_EQUATION_MATHML: u32 = 102;
-/// Constant `EXT_EQUATION_METRICS` (EXT EQUATION METRICS).
 pub const EXT_EQUATION_METRICS: u32 = 103;
 
-/// Represents `PagesChart` (pages chart) in `chart_equation`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PagesChart {
     pub chart_id: ObjectId,
@@ -49,7 +36,6 @@ pub struct PagesChart {
     pub spec: ChartSpec,
 }
 
-/// Represents `PagesEquation` (pages equation) in `chart_equation`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PagesEquation {
     pub equation_id: ObjectId,
@@ -68,7 +54,6 @@ pub struct PagesEquation {
 }
 
 impl PagesEquation {
-    /// Constructs `PagesEquation` via `from_latex`.
     pub fn from_latex(
         equation_id: ObjectId,
         anchor: ShapeAnchor,
@@ -96,7 +81,6 @@ impl PagesEquation {
         })
     }
 
-    /// Constructs `PagesEquation` via `from_mathml`.
     pub fn from_mathml(
         equation_id: ObjectId,
         anchor: ShapeAnchor,
@@ -123,7 +107,6 @@ impl PagesEquation {
         })
     }
 
-    /// Executes `typeset` on `PagesEquation`.
     pub fn typeset(&self, budget: &SecurityBudget) -> Result<TypesetEquation, EquationError> {
         if !self.latex_source.trim().is_empty() {
             Ok(compile_latex_equation(
@@ -289,7 +272,6 @@ fn decode_chart_grid_5002(grid_msg: &RawMessage) -> (Vec<String>, Vec<ChartSerie
     (categories, series)
 }
 
-/// Computes or performs `encode_chart_archive_objects` in `chart_equation`.
 pub fn encode_chart_archive_objects(chart: &PagesChart) -> Vec<ArchiveObject> {
     let aux_base = chart.chart_id.0.saturating_mul(8).saturating_add(850_000);
     let mediator_id = ObjectId(aux_base + 1);
@@ -419,7 +401,6 @@ pub fn encode_chart_archive_objects(chart: &PagesChart) -> Vec<ArchiveObject> {
     }
 }
 
-/// Computes or performs `count_chart_preset_models` in `chart_equation`.
 pub fn count_chart_preset_models(all_objs: &BTreeMap<ObjectId, &ArchiveObject>) -> usize {
     all_objs
         .values()
@@ -427,7 +408,6 @@ pub fn count_chart_preset_models(all_objs: &BTreeMap<ObjectId, &ArchiveObject>) 
         .count()
 }
 
-/// Computes or performs `decode_all_charts` in `chart_equation`.
 pub fn decode_all_charts(
     attachment_anchors: &BTreeMap<ObjectId, u32>,
     all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
@@ -649,7 +629,6 @@ pub fn decode_all_charts(
     Ok(out)
 }
 
-/// Computes or performs `encode_equation_archive_objects` in `chart_equation`.
 pub fn encode_equation_archive_objects(eq: &PagesEquation) -> Vec<ArchiveObject> {
     let mut metrics = RawMessage::default();
     metrics.set_bool(1, eq.display_mode);
@@ -704,7 +683,6 @@ pub fn encode_equation_archive_objects(eq: &PagesEquation) -> Vec<ArchiveObject>
     }
 }
 
-/// Computes or performs `decode_all_equations` in `chart_equation`.
 pub fn decode_all_equations(
     attachment_anchors: &BTreeMap<ObjectId, u32>,
     all_objs: &BTreeMap<ObjectId, &ArchiveObject>,

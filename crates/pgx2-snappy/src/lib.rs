@@ -2,22 +2,16 @@
 
 //! Apple IWA Snappy framing encoder/decoder with SWAR long-match acceleration and strict bounds.
 
-/// Submodule `bit_swar`.
 pub mod bit_swar;
 
 use bit_swar::{fast_copy_backref, fast_match_len_swar, hash4_14bit, read_u32_le};
 use std::fmt;
 
-/// Constant `IWA_CHUNK_TYPE_COMPRESSED` (IWA CHUNK TYPE COMPRESSED).
 pub const IWA_CHUNK_TYPE_COMPRESSED: u8 = 0x00;
-/// Constant `IWA_MAX_UNCOMPRESSED_CHUNK` (IWA MAX UNCOMPRESSED CHUNK).
 pub const IWA_MAX_UNCOMPRESSED_CHUNK: usize = 65_536;
-/// Constant `IWA_MAX_STREAM_CHUNK_UNCOMPRESSED` (IWA MAX STREAM CHUNK UNCOMPRESSED).
 pub const IWA_MAX_STREAM_CHUNK_UNCOMPRESSED: usize = 4 * 1024 * 1024;
-/// Constant `DEFAULT_MAX_STREAM_BYTES` (DEFAULT MAX STREAM BYTES).
 pub const DEFAULT_MAX_STREAM_BYTES: usize = 64 * 1024 * 1024;
 
-/// Represents `SnappyStreamStats` (snappy stream stats) in `pgx2-snappy`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SnappyStreamStats {
     pub chunk_count: u32,
@@ -25,7 +19,6 @@ pub struct SnappyStreamStats {
     pub uncompressed_bytes: usize,
 }
 
-/// Enumerates `SnappyError` variants for `pgx2-snappy`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SnappyError {
@@ -46,7 +39,6 @@ impl fmt::Display for SnappyError {
 
 impl std::error::Error for SnappyError {}
 
-/// Computes or performs `read_varint_u32` in `pgx2-snappy`.
 #[inline]
 pub fn read_varint_u32(input: &[u8], pos: &mut usize) -> Result<u32, SnappyError> {
     if *pos < input.len() {
@@ -76,7 +68,6 @@ pub fn read_varint_u32(input: &[u8], pos: &mut usize) -> Result<u32, SnappyError
     Err(SnappyError::VarintOverflow)
 }
 
-/// Computes or performs `write_varint_u32` in `pgx2-snappy`.
 #[inline]
 pub fn write_varint_u32(mut val: u32, out: &mut Vec<u8>) {
     while val >= 0x80 {
@@ -86,13 +77,11 @@ pub fn write_varint_u32(mut val: u32, out: &mut Vec<u8>) {
     out.push(val as u8);
 }
 
-/// Computes or performs `peek_raw_uncompressed_len` in `pgx2-snappy`.
 pub fn peek_raw_uncompressed_len(input: &[u8]) -> Result<usize, SnappyError> {
     let mut pos = 0;
     read_varint_u32(input, &mut pos).map(|v| v as usize)
 }
 
-/// Computes or performs `inspect_iwa_stream` in `pgx2-snappy`.
 pub fn inspect_iwa_stream(
     input: &[u8],
     max_total_len: usize,
@@ -150,7 +139,6 @@ pub fn inspect_iwa_stream(
     Ok(stats)
 }
 
-/// Computes or performs `decompress_raw_into` in `pgx2-snappy`.
 pub fn decompress_raw_into(
     input: &[u8],
     max_len: usize,
@@ -313,7 +301,6 @@ pub fn decompress_raw_into(
     Ok(actual_block)
 }
 
-/// Computes or performs `decompress_raw` in `pgx2-snappy`.
 pub fn decompress_raw(input: &[u8], max_len: usize) -> Result<Vec<u8>, SnappyError> {
     let mut out = Vec::new();
     let _ = decompress_raw_into(input, max_len, &mut out)?;
@@ -377,7 +364,6 @@ fn emit_copy(offset: usize, mut len: usize, out: &mut Vec<u8>) {
     }
 }
 
-/// Computes or performs `compress_raw_into` in `pgx2-snappy`.
 pub fn compress_raw_into(input: &[u8], table: &mut [u32; 1 << 14], out: &mut Vec<u8>) {
     write_varint_u32(input.len() as u32, out);
     if input.len() < 16 {
@@ -422,7 +408,6 @@ pub fn compress_raw_into(input: &[u8], table: &mut [u32; 1 << 14], out: &mut Vec
     }
 }
 
-/// Computes or performs `compress_raw` in `pgx2-snappy`.
 pub fn compress_raw(input: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(input.len().saturating_add(32));
     let mut table = Box::new([u32::MAX; 1 << 14]);
@@ -430,7 +415,6 @@ pub fn compress_raw(input: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Computes or performs `decompress_iwa_chunks` in `pgx2-snappy`.
 pub fn decompress_iwa_chunks(input: &[u8], max_total_len: usize) -> Result<Vec<u8>, SnappyError> {
     let stats = inspect_iwa_stream(input, max_total_len)?;
     let initial_cap = stats
@@ -456,7 +440,6 @@ pub fn decompress_iwa_chunks(input: &[u8], max_total_len: usize) -> Result<Vec<u
     Ok(out)
 }
 
-/// Computes or performs `compress_iwa_chunks` in `pgx2-snappy`.
 pub fn compress_iwa_chunks(uncompressed: &[u8]) -> Vec<u8> {
     let mut table = Box::new([u32::MAX; 1 << 14]);
     if uncompressed.is_empty() {

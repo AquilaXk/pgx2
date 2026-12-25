@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Apple Pages '09 XML document parser and style/drawable loaders.
+//! Legacy `'09` XML `.pages` document parser and style/drawable loaders.
 
 use crate::model09_parse::{
     parse_body_text_storage, parse_chart_info_node, parse_image_attachment, parse_paragraph,
@@ -20,7 +20,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-/// Computes or performs `open_pages09_zip_bytes` in `model09`.
 pub fn open_pages09_zip_bytes(
     bytes: &[u8],
     budget: &SecurityBudget,
@@ -59,7 +58,6 @@ pub fn open_pages09_zip_bytes(
     Ok(doc)
 }
 
-/// Computes or performs `open_pages09_dir` in `model09`.
 pub fn open_pages09_dir(
     dir: &Path,
     budget: &SecurityBudget,
@@ -109,7 +107,6 @@ pub fn open_pages09_dir(
     Ok(doc)
 }
 
-/// Computes or performs `parse_pages09_xml` in `model09`.
 pub fn parse_pages09_xml(
     xml_src: &str,
     budget: &SecurityBudget,

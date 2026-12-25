@@ -32,7 +32,6 @@ const fn build_slice4_tables() -> [[u32; 256]; 4] {
 
 const CRC32_SLICE4: [[u32; 256]; 4] = build_slice4_tables();
 
-/// Computes or performs `crc32_ieee_fast` in `crc32_fast`.
 #[inline]
 pub fn crc32_ieee_fast(data: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;
@@ -50,7 +49,6 @@ pub fn crc32_ieee_fast(data: &[u8]) -> u32 {
     !crc
 }
 
-/// Computes or performs `fnv1a_64` in `crc32_fast`.
 #[inline]
 pub fn fnv1a_64(data: &[u8]) -> u64 {
     let mut h: u64 = 0xCBF2_9CE4_8422_2325;

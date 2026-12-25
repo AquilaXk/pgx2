@@ -254,7 +254,7 @@ fn property_zip_and_iwpv2_crypto_roundtrip_and_tamper_rejection() {
 
     let key = [0x5Au8; 16];
     let seed = [0x33u8; 32];
-    let pt = b"Confidential ConsorsOffice IWPV2 payload 0123456789";
+    let pt = b"Confidential host shell IWPV2 payload 0123456789";
     let enc = encrypt_iwpv2_member_seeded(&key, pt, "Index/Document.iwa", &seed);
     assert_eq!(decrypt_iwpv2_member(&key, &enc).expect("decrypt iwpv2"), pt);
     let mut tampered = enc.clone();

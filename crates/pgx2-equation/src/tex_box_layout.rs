@@ -6,7 +6,6 @@ use crate::symbols::{
     AccentKind, AtomClass, DelimiterKind, MathFontVariant,
 };
 
-/// Enumerates `MathStyleLevel` variants for `tex_box_layout`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MathStyleLevel {
     Display,
@@ -15,7 +14,6 @@ pub enum MathStyleLevel {
     ScriptScript,
 }
 
-/// Represents `MathStyle` (math style) in `tex_box_layout`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MathStyle {
     pub level: MathStyleLevel,
@@ -23,18 +21,15 @@ pub struct MathStyle {
 }
 
 impl MathStyle {
-    /// Constant `DISPLAY` (DISPLAY).
     pub const DISPLAY: Self = Self {
         level: MathStyleLevel::Display,
         cramped: false,
     };
-    /// Constant `TEXT` (TEXT).
     pub const TEXT: Self = Self {
         level: MathStyleLevel::Text,
         cramped: false,
     };
 
-    /// Executes `scale_factor` on `MathStyle`.
     pub const fn scale_factor(self) -> f32 {
         match self.level {
             MathStyleLevel::Display | MathStyleLevel::Text => 1.0,
@@ -43,7 +38,6 @@ impl MathStyle {
         }
     }
 
-    /// Returns whether `MathStyle` satisfies `is_script_or_smaller`.
     pub const fn is_script_or_smaller(self) -> bool {
         matches!(
             self.level,
@@ -51,7 +45,6 @@ impl MathStyle {
         )
     }
 
-    /// Converts `MathStyle` using `as_cramped`.
     pub const fn as_cramped(self) -> Self {
         Self {
             level: self.level,
@@ -59,7 +52,6 @@ impl MathStyle {
         }
     }
 
-    /// Executes `fraction_numer` on `MathStyle`.
     pub const fn fraction_numer(self) -> Self {
         match self.level {
             MathStyleLevel::Display => Self {
@@ -77,12 +69,10 @@ impl MathStyle {
         }
     }
 
-    /// Executes `fraction_denom` on `MathStyle`.
     pub const fn fraction_denom(self) -> Self {
         self.fraction_numer().as_cramped()
     }
 
-    /// Executes `superscript` on `MathStyle`.
     pub const fn superscript(self) -> Self {
         match self.level {
             MathStyleLevel::Display | MathStyleLevel::Text => Self {
@@ -96,13 +86,11 @@ impl MathStyle {
         }
     }
 
-    /// Executes `subscript` on `MathStyle`.
     pub const fn subscript(self) -> Self {
         self.superscript().as_cramped()
     }
 }
 
-/// Constant `TEX_ATOM_SPACING_BITLUT` (TEX ATOM SPACING BITLUT).
 pub const TEX_ATOM_SPACING_BITLUT: [u32; 8] = [
     0x2000_4310,
     0x2000_4011,
@@ -114,7 +102,6 @@ pub const TEX_ATOM_SPACING_BITLUT: [u32; 8] = [
     0x2202_4312,
 ];
 
-/// Computes or performs `lookup_atom_spacing_mu_bitlut` in `tex_box_layout`.
 #[inline]
 pub fn lookup_atom_spacing_mu_bitlut(left: AtomClass, right: AtomClass, style: MathStyle) -> i16 {
     let code = (TEX_ATOM_SPACING_BITLUT[left as usize] >> ((right as usize) << 2)) & 0xF;
@@ -146,7 +133,6 @@ pub fn lookup_atom_spacing_mu_bitlut(left: AtomClass, right: AtomClass, style: M
     }
 }
 
-/// Computes or performs `naive_atom_spacing_mu` in `tex_box_layout`.
 pub fn naive_atom_spacing_mu(left: AtomClass, right: AtomClass, style: MathStyle) -> i16 {
     let non_script = !style.is_script_or_smaller();
     match (left, right) {
@@ -188,7 +174,6 @@ pub fn naive_atom_spacing_mu(left: AtomClass, right: AtomClass, style: MathStyle
     }
 }
 
-/// Enumerates `LocalMathCmd` variants for `tex_box_layout`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LocalMathCmd {
     Glyph {
@@ -245,7 +230,6 @@ impl MathBox {
     }
 }
 
-/// Enumerates `EquationPrimitive` variants for `tex_box_layout`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EquationPrimitive {
     GlyphRun {
@@ -275,7 +259,6 @@ pub enum EquationPrimitive {
     },
 }
 
-/// Represents `TypesetEquation` (typeset equation) in `tex_box_layout`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypesetEquation {
     pub width_pt: f32,
@@ -316,7 +299,6 @@ impl TypesetCtx {
     }
 }
 
-/// Computes or performs `typeset_math_node` in `tex_box_layout`.
 pub fn typeset_math_node(
     root: &MathNode,
     base_font_size_pt: f32,

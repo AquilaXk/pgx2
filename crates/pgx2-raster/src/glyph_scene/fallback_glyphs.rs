@@ -4,7 +4,6 @@
 
 use crate::subpixel_edge::RasterPath2D;
 
-/// Computes or performs `synthesize_fallback_glyph_paths_px` in `fallback_glyphs`.
 pub fn synthesize_fallback_glyph_paths_px(
     ch: char,
     x_px: f32,

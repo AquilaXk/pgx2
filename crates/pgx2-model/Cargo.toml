@@ -1,6 +1,6 @@
 [package]
 name = "pgx2-model"
-description = "Apple Pages IWA document object graph, styles, tables, shapes, and rich runs"
+description = "IWA (.pages) document object graph, styles, tables, shapes, and rich runs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

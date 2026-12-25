@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency CSP-safe static dev server for @consorsoffice/pgx2-wasm studio.
+ * Zero-dependency CSP-safe static dev server for pgx2-wasm studio.
  * Enforces strict CSP (no 'unsafe-eval', no external CDN origins, no inline scripts).
  * Supports `--check` for automated fail-closed HTTP/CSP/COOP/COEP self-verification.
  */

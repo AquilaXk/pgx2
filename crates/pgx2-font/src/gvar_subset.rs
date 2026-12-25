@@ -17,7 +17,6 @@ const DELTAS_ARE_ZERO: u8 = 0x80;
 const DELTAS_ARE_WORDS: u8 = 0x40;
 const DELTA_RUN_COUNT_MASK: u8 = 0x3F;
 
-/// Represents `GvarTable` (gvar table) in `gvar_subset`.
 #[derive(Debug, Clone)]
 pub struct GvarTable {
     pub axis_count: u16,
@@ -28,7 +27,6 @@ pub struct GvarTable {
 }
 
 impl GvarTable {
-    /// Executes `parse` on `GvarTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 20 {
             return Err(FontError::CorruptTable {
@@ -99,7 +97,6 @@ impl GvarTable {
         })
     }
 
-    /// Executes `apply_variation_to_outline` on `GvarTable`.
     pub fn apply_variation_to_outline(
         &self,
         gvar_raw: &[u8],
@@ -544,7 +541,6 @@ fn apply_deltas_to_outline_commands(cmds: &mut [DesignOutlineCmd], dx_q14: &[i64
     }
 }
 
-/// Computes or performs `assemble_sfnt_binary` in `gvar_subset`.
 pub fn assemble_sfnt_binary(mut tables: Vec<(SfntTag, Vec<u8>)>, is_cff: bool) -> Vec<u8> {
     tables.sort_by_key(|t| t.0);
     let num_tables = tables.len() as u16;

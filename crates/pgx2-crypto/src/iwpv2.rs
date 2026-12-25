@@ -9,19 +9,12 @@ use crate::sha256::{ct_eq_bytes, hmac_sha256, sha256_digest};
 use crate::CryptoError;
 use pgx2_contracts::SecurityBudget;
 
-/// Constant `IWPV2_VERIFIER_LEN` (IWPV2 VERIFIER LEN).
 pub const IWPV2_VERIFIER_LEN: usize = 104;
-/// Constant `IWPV2_DEFAULT_ITERATIONS` (IWPV2 DEFAULT ITERATIONS).
 pub const IWPV2_DEFAULT_ITERATIONS: u32 = 100_000;
-/// Constant `IWPV2_CHUNK_PLAINTEXT_LEN` (IWPV2 CHUNK PLAINTEXT LEN).
 pub const IWPV2_CHUNK_PLAINTEXT_LEN: usize = 65_536;
-/// Constant `IWPV2_FULL_64K_FRAME_NONCE_LEN` (IWPV2 FULL 64K FRAME NONCE LEN).
 pub const IWPV2_FULL_64K_FRAME_NONCE_LEN: usize = 16 + (16 + IWPV2_CHUNK_PLAINTEXT_LEN + 16) + 20;
-/// Constant `IWPV2_FULL_64K_FRAME_RAW_LEN` (IWPV2 FULL 64K FRAME RAW LEN).
 pub const IWPV2_FULL_64K_FRAME_RAW_LEN: usize = 16 + (IWPV2_CHUNK_PLAINTEXT_LEN + 16) + 20;
-/// Constant `LEGACY09_DEFAULT_ITERATIONS` (LEGACY09 DEFAULT ITERATIONS).
 pub const LEGACY09_DEFAULT_ITERATIONS: u32 = 4_000;
-/// Constant `LEGACY09_FIXED_SALT` (LEGACY09 FIXED SALT).
 pub const LEGACY09_FIXED_SALT: &[u8; 8] = b"someSalt";
 
 static WASM_ENTROPY_SEED: [std::sync::atomic::AtomicU64; 4] = [
@@ -43,7 +36,6 @@ pub fn set_host_entropy_seed(seed: [u8; 32]) {
     WASM_ENTROPY_CTR.fetch_add(1, Ordering::Relaxed);
 }
 
-/// Computes or performs `fill_os_csprng` in `iwpv2`.
 pub fn fill_os_csprng(out: &mut [u8]) -> Result<(), CryptoError> {
     if out.is_empty() {
         return Ok(());
@@ -116,7 +108,6 @@ fn derive_domain_mac_subkey(aes_key: &[u8; 16]) -> [u8; 32] {
     hmac_sha256(aes_key, b"pgx2.iwpv2.hmac_sha1.subkey.v2")
 }
 
-/// Represents `Iwpv2Verifier` (iwpv 2 verifier) in `iwpv2`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Iwpv2Verifier {
     pub version: u16,
@@ -129,7 +120,6 @@ pub struct Iwpv2Verifier {
 }
 
 impl Iwpv2Verifier {
-    /// Constructs `Iwpv2Verifier` via `from_bytes`.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
         if bytes.len() != IWPV2_VERIFIER_LEN {
             return Err(CryptoError::MalformedVerifier(
@@ -161,7 +151,6 @@ impl Iwpv2Verifier {
         })
     }
 
-    /// Converts `Iwpv2Verifier` using `to_bytes`.
     pub fn to_bytes(&self) -> [u8; IWPV2_VERIFIER_LEN] {
         let mut out = [0u8; IWPV2_VERIFIER_LEN];
         out[0..2].copy_from_slice(&self.version.to_le_bytes());
@@ -173,7 +162,6 @@ impl Iwpv2Verifier {
         out
     }
 
-    /// Executes `derive_key` on `Iwpv2Verifier`.
     pub fn derive_key(
         &self,
         password: &str,
@@ -195,7 +183,6 @@ impl Iwpv2Verifier {
         Ok(key)
     }
 
-    /// Executes `verify_password` on `Iwpv2Verifier`.
     pub fn verify_password(
         &self,
         password: &str,
@@ -213,7 +200,6 @@ impl Iwpv2Verifier {
         Ok((key, secret_token))
     }
 
-    /// Executes `create_os_random` on `Iwpv2Verifier`.
     pub fn create_os_random(
         password: &str,
         iterations: u32,
@@ -260,7 +246,6 @@ impl Iwpv2Verifier {
         ))
     }
 
-    /// Executes `create_seeded` on `Iwpv2Verifier`.
     pub fn create_seeded(
         password: &str,
         iterations: u32,
@@ -310,7 +295,6 @@ impl Iwpv2Verifier {
         ))
     }
 
-    /// Converts `Iwpv2Verifier` using `to_hashcat_23300_line`.
     pub fn to_hashcat_23300_line(&self) -> String {
         let hash_ver = if self.version == 1 { 2 } else { 1 };
         let active_salt = &self.salt[..self.salt_len];
@@ -326,7 +310,6 @@ impl Iwpv2Verifier {
         )
     }
 
-    /// Constructs `Iwpv2Verifier` via `from_hashcat_23300_line`.
     pub fn from_hashcat_23300_line(line: &str) -> Result<Self, CryptoError> {
         let trimmed = line.trim();
         if !trimmed.starts_with("$iwork$") {
@@ -387,7 +370,6 @@ impl Iwpv2Verifier {
     }
 }
 
-/// Computes or performs `is_cleartext_passthrough_member` in `iwpv2`.
 #[inline]
 pub fn is_cleartext_passthrough_member(path: &str) -> bool {
     path == ".iwpv2"
@@ -459,7 +441,7 @@ fn verify_and_decrypt_single_envelope(
         let mac_apple_plain = Sha1MidstateHmac::new(pw).mac_bytes(&plain);
         if !ct_eq_bytes(&mac_apple_plain, provided_mac) {
             return Err(CryptoError::IntegrityCheckFailed(
-                "20-byte HMAC-SHA1 tag mismatch against Apple Pages plaintext MAC",
+                "20-byte HMAC-SHA1 tag mismatch against IWA plaintext MAC",
             ));
         }
     }
@@ -517,7 +499,6 @@ fn try_decrypt_chunked_frames(
     Some(Ok(out))
 }
 
-/// Computes or performs `decrypt_iwpv2_member_with_password` in `iwpv2`.
 pub fn decrypt_iwpv2_member_with_password(
     key: &[u8; 16],
     password_bytes: Option<&[u8]>,
@@ -554,7 +535,6 @@ pub fn decrypt_iwpv2_member_with_password(
     verify_and_decrypt_single_envelope(key, &mac_subkey, password_bytes, member_bytes, true)
 }
 
-/// Computes or performs `decrypt_iwpv2_member` in `iwpv2`.
 pub fn decrypt_iwpv2_member(key: &[u8; 16], member_bytes: &[u8]) -> Result<Vec<u8>, CryptoError> {
     decrypt_iwpv2_member_with_password(key, None, member_bytes)
 }
@@ -579,7 +559,6 @@ fn encrypt_single_nonce_envelope(
     frame
 }
 
-/// Computes or performs `encrypt_iwpv2_member_os_random` in `iwpv2`.
 pub fn encrypt_iwpv2_member_os_random(
     key: &[u8; 16],
     plaintext: &[u8],
@@ -611,7 +590,6 @@ pub fn encrypt_iwpv2_member_os_random(
     Ok(out)
 }
 
-/// Computes or performs `encrypt_iwpv2_member_chunked_seeded` in `iwpv2`.
 pub fn encrypt_iwpv2_member_chunked_seeded(
     key: &[u8; 16],
     plaintext: &[u8],
@@ -646,7 +624,6 @@ pub fn encrypt_iwpv2_member_chunked_seeded(
     out
 }
 
-/// Computes or performs `encrypt_iwpv2_member_seeded` in `iwpv2`.
 pub fn encrypt_iwpv2_member_seeded(
     key: &[u8; 16],
     plaintext: &[u8],
@@ -656,7 +633,6 @@ pub fn encrypt_iwpv2_member_seeded(
     encrypt_iwpv2_member_chunked_seeded(key, plaintext, member_name, master_seed)
 }
 
-/// Represents `EncryptedArchiveSummary` (encrypted archive summary) in `iwpv2`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncryptedArchiveSummary {
     pub verifier_version: u16,
@@ -667,7 +643,6 @@ pub struct EncryptedArchiveSummary {
     pub total_encrypted_bytes: usize,
 }
 
-/// Represents `DecryptionStats` (decryption stats) in `iwpv2`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DecryptionStats {
     pub pbkdf2_iterations: u32,
@@ -678,7 +653,6 @@ pub struct DecryptionStats {
     pub passthrough_cleartext_members: usize,
 }
 
-/// Computes or performs `inspect_encrypted_zip_entries` in `iwpv2`.
 pub fn inspect_encrypted_zip_entries(
     entries: &[(String, Vec<u8>)],
 ) -> Result<Option<EncryptedArchiveSummary>, CryptoError> {
@@ -722,7 +696,6 @@ pub fn inspect_encrypted_zip_entries(
 /// Type alias `DecryptedZipEntriesResult` for `iwpv2`.
 pub type DecryptedZipEntriesResult = (Vec<(String, Vec<u8>)>, DecryptionStats);
 
-/// Computes or performs `decrypt_zip_entries_selective` in `iwpv2`.
 pub fn decrypt_zip_entries_selective<F>(
     entries: &[(String, Vec<u8>)],
     password: &str,
@@ -786,7 +759,6 @@ where
     Ok((out, stats))
 }
 
-/// Computes or performs `decrypt_zip_entries_all` in `iwpv2`.
 pub fn decrypt_zip_entries_all(
     entries: &[(String, Vec<u8>)],
     password: &str,
@@ -795,7 +767,6 @@ pub fn decrypt_zip_entries_all(
     decrypt_zip_entries_selective(entries, password, budget, |_| true)
 }
 
-/// Computes or performs `encrypt_zip_entries_os_random` in `iwpv2`.
 pub fn encrypt_zip_entries_os_random(
     entries: &[(String, Vec<u8>)],
     password: &str,
@@ -831,7 +802,6 @@ pub fn encrypt_zip_entries_os_random(
     Ok(out)
 }
 
-/// Computes or performs `encrypt_zip_entries_seeded` in `iwpv2`.
 pub fn encrypt_zip_entries_seeded(
     entries: &[(String, Vec<u8>)],
     password: &str,
@@ -868,7 +838,6 @@ pub fn encrypt_zip_entries_seeded(
     Ok(out)
 }
 
-/// Computes or performs `encode_hex_lower` in `iwpv2`.
 pub fn encode_hex_lower(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(bytes.len() * 2);
@@ -879,7 +848,6 @@ pub fn encode_hex_lower(bytes: &[u8]) -> String {
     s
 }
 
-/// Computes or performs `decode_hex` in `iwpv2`.
 pub fn decode_hex(hex: &str) -> Result<Vec<u8>, CryptoError> {
     let bytes = hex.as_bytes();
     if !bytes.len().is_multiple_of(2) {

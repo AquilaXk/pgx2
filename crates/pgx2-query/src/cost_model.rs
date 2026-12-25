@@ -77,7 +77,6 @@ impl CostModel {
         }
     }
 
-    /// Executes `combine_cost` on `CostModel`.
     #[inline]
     pub fn combine_cost(&self, latency_us: f64, memory_bytes: usize) -> f64 {
         let mem_cost = ((memory_bytes as f64) / 1024.0) * self.mem_cost_per_kb;
@@ -140,7 +139,6 @@ pub enum CorpusScanStrategy {
 }
 
 impl CorpusScanStrategy {
-    /// Converts `CorpusScanStrategy` using `as_str`.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::LinearFullScan => "LinearFullScan",
@@ -240,12 +238,10 @@ pub struct CostBasedQueryPlanner {
 }
 
 impl CostBasedQueryPlanner {
-    /// Creates a new `CostBasedQueryPlanner` instance.
     pub fn new(cost_model: CostModel) -> Self {
         Self { cost_model }
     }
 
-    /// Executes `plan` on `CostBasedQueryPlanner`.
     pub fn plan(
         &self,
         index: &BlockMaxWandCorpusIndex,
@@ -362,7 +358,6 @@ impl CostBasedQueryPlanner {
         }
     }
 
-    /// Executes `execute` on `CostBasedQueryPlanner`.
     pub fn execute(
         &self,
         index: &mut BlockMaxWandCorpusIndex,

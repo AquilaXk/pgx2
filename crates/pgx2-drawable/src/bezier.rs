@@ -4,10 +4,8 @@ use pgx2_contracts::{Affine2DQ26, PointQ26, Q26Pt, RectQ26};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::fmt::{self, Write as _};
 
-/// Constant `KAPPA_CIRCLE_CUBIC` (KAPPA CIRCLE CUBIC).
 pub const KAPPA_CIRCLE_CUBIC: f32 = 0.552_284_8;
 
-/// Enumerates `DrawableError` variants for `bezier`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DrawableError {
@@ -54,7 +52,6 @@ impl fmt::Display for DrawableError {
 
 impl std::error::Error for DrawableError {}
 
-/// Represents `PointF32` (point 32) in `bezier`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PointF32 {
     pub x: f32,
@@ -62,16 +59,13 @@ pub struct PointF32 {
 }
 
 impl PointF32 {
-    /// Constant `ZERO` (ZERO).
     pub const ZERO: Self = Self { x: 0.0, y: 0.0 };
 
-    /// Creates a new `PointF32` instance.
     #[inline]
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
     }
 
-    /// Constructs `PointF32` via `from_q26`.
     #[inline]
     pub fn from_q26(p: PointQ26) -> Self {
         Self {
@@ -80,13 +74,11 @@ impl PointF32 {
         }
     }
 
-    /// Converts `PointF32` using `to_q26`.
     #[inline]
     pub fn to_q26(self) -> PointQ26 {
         PointQ26::from_pt_f32(self.x, self.y)
     }
 
-    /// Executes `add` on `PointF32`.
     #[inline]
     #[allow(clippy::should_implement_trait)]
     pub fn add(self, rhs: Self) -> Self {
@@ -96,7 +88,6 @@ impl PointF32 {
         }
     }
 
-    /// Executes `sub` on `PointF32`.
     #[inline]
     #[allow(clippy::should_implement_trait)]
     pub fn sub(self, rhs: Self) -> Self {
@@ -106,7 +97,6 @@ impl PointF32 {
         }
     }
 
-    /// Executes `scale` on `PointF32`.
     #[inline]
     pub fn scale(self, s: f32) -> Self {
         Self {
@@ -115,43 +105,36 @@ impl PointF32 {
         }
     }
 
-    /// Executes `dot` on `PointF32`.
     #[inline]
     pub fn dot(self, rhs: Self) -> f32 {
         self.x * rhs.x + self.y * rhs.y
     }
 
-    /// Executes `cross` on `PointF32`.
     #[inline]
     pub fn cross(self, rhs: Self) -> f32 {
         self.x * rhs.y - self.y * rhs.x
     }
 
-    /// Executes `length_sq` on `PointF32`.
     #[inline]
     pub fn length_sq(self) -> f32 {
         self.x * self.x + self.y * self.y
     }
 
-    /// Executes `length` on `PointF32`.
     #[inline]
     pub fn length(self) -> f32 {
         self.length_sq().sqrt()
     }
 
-    /// Executes `dist_sq` on `PointF32`.
     #[inline]
     pub fn dist_sq(self, other: Self) -> f32 {
         self.sub(other).length_sq()
     }
 
-    /// Executes `dist` on `PointF32`.
     #[inline]
     pub fn dist(self, other: Self) -> f32 {
         self.dist_sq(other).sqrt()
     }
 
-    /// Executes `normalized` on `PointF32`.
     #[inline]
     pub fn normalized(self) -> Self {
         let len = self.length();
@@ -165,7 +148,6 @@ impl PointF32 {
         }
     }
 
-    /// Executes `perp_ccw` on `PointF32`.
     #[inline]
     pub fn perp_ccw(self) -> Self {
         Self {
@@ -174,7 +156,6 @@ impl PointF32 {
         }
     }
 
-    /// Executes `perp_cw` on `PointF32`.
     #[inline]
     pub fn perp_cw(self) -> Self {
         Self {
@@ -183,7 +164,6 @@ impl PointF32 {
         }
     }
 
-    /// Executes `lerp` on `PointF32`.
     #[inline]
     pub fn lerp(self, other: Self, t: f32) -> Self {
         Self {
@@ -192,13 +172,11 @@ impl PointF32 {
         }
     }
 
-    /// Executes `apply_affine_q26` on `PointF32`.
     #[inline]
     pub fn apply_affine_q26(self, xf: Affine2DQ26) -> Self {
         Self::from_q26(xf.transform_point(self.to_q26()))
     }
 
-    /// Executes `snap_to_dpi_pt` on `PointF32`.
     #[inline]
     pub fn snap_to_dpi_pt(self, dpi: u32, half_pixel: bool) -> Self {
         let d = if dpi == 0 { 72.0 } else { dpi as f32 };
@@ -219,7 +197,6 @@ impl PointF32 {
     }
 }
 
-/// Represents `RectF32` (rect 32) in `bezier`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RectF32 {
     pub min_x: f32,
@@ -235,7 +212,6 @@ impl Default for RectF32 {
 }
 
 impl RectF32 {
-    /// Constant `EMPTY` (EMPTY).
     pub const EMPTY: Self = Self {
         min_x: f32::INFINITY,
         min_y: f32::INFINITY,
@@ -243,7 +219,6 @@ impl RectF32 {
         max_y: f32::NEG_INFINITY,
     };
 
-    /// Constructs `RectF32` via `from_xywh`.
     #[inline]
     pub fn from_xywh(x: f32, y: f32, w: f32, h: f32) -> Self {
         let w_pos = w.max(0.0);
@@ -256,7 +231,6 @@ impl RectF32 {
         }
     }
 
-    /// Constructs `RectF32` via `from_q26`.
     #[inline]
     pub fn from_q26(r: RectQ26) -> Self {
         Self {
@@ -267,7 +241,6 @@ impl RectF32 {
         }
     }
 
-    /// Converts `RectF32` using `to_q26`.
     #[inline]
     pub fn to_q26(self) -> RectQ26 {
         if !self.is_valid() {
@@ -281,7 +254,6 @@ impl RectF32 {
         }
     }
 
-    /// Returns whether `RectF32` satisfies `is_valid`.
     #[inline]
     pub fn is_valid(self) -> bool {
         self.min_x.is_finite()
@@ -292,7 +264,6 @@ impl RectF32 {
             && self.max_y >= self.min_y
     }
 
-    /// Returns whether `RectF32` satisfies `is_empty`.
     #[inline]
     pub fn is_empty(self) -> bool {
         !self.is_valid()
@@ -300,7 +271,6 @@ impl RectF32 {
             || (self.max_y - self.min_y <= 1.0e-6)
     }
 
-    /// Executes `width` on `RectF32`.
     #[inline]
     pub fn width(self) -> f32 {
         if self.is_valid() {
@@ -310,7 +280,6 @@ impl RectF32 {
         }
     }
 
-    /// Executes `height` on `RectF32`.
     #[inline]
     pub fn height(self) -> f32 {
         if self.is_valid() {
@@ -320,7 +289,6 @@ impl RectF32 {
         }
     }
 
-    /// Executes `center` on `RectF32`.
     #[inline]
     pub fn center(self) -> PointF32 {
         if self.is_valid() {
@@ -333,7 +301,6 @@ impl RectF32 {
         }
     }
 
-    /// Executes `include_point` on `RectF32`.
     #[inline]
     pub fn include_point(&mut self, p: PointF32) {
         if !p.x.is_finite() || !p.y.is_finite() {
@@ -353,7 +320,6 @@ impl RectF32 {
         }
     }
 
-    /// Executes `union` on `RectF32`.
     #[inline]
     pub fn union(self, other: Self) -> Self {
         if !self.is_valid() {
@@ -370,7 +336,6 @@ impl RectF32 {
         }
     }
 
-    /// Executes `intersection` on `RectF32`.
     #[inline]
     pub fn intersection(self, other: Self) -> Option<Self> {
         if !self.is_valid() || !other.is_valid() {
@@ -392,7 +357,6 @@ impl RectF32 {
         }
     }
 
-    /// Executes `expand` on `RectF32`.
     #[inline]
     pub fn expand(self, margin: f32) -> Self {
         if !self.is_valid() {
@@ -415,7 +379,6 @@ impl RectF32 {
         }
     }
 
-    /// Executes `inset_ltrb` on `RectF32`.
     #[inline]
     pub fn inset_ltrb(self, left: f32, top: f32, right: f32, bottom: f32) -> Self {
         if !self.is_valid() {
@@ -433,7 +396,6 @@ impl RectF32 {
         }
     }
 
-    /// Executes `contains` on `RectF32`.
     #[inline]
     pub fn contains(self, p: PointF32) -> bool {
         self.is_valid()
@@ -444,7 +406,6 @@ impl RectF32 {
     }
 }
 
-/// Enumerates `PathVerb` variants for `bezier`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PathVerb {
     MoveTo(PointF32),
@@ -461,7 +422,6 @@ pub enum PathVerb {
     Close,
 }
 
-/// Represents `CubicSegment` (cubic segment) in `bezier`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CubicSegment {
     pub p0: PointF32,
@@ -471,13 +431,11 @@ pub struct CubicSegment {
 }
 
 impl CubicSegment {
-    /// Creates a new `CubicSegment` instance.
     #[inline]
     pub const fn new(p0: PointF32, p1: PointF32, p2: PointF32, p3: PointF32) -> Self {
         Self { p0, p1, p2, p3 }
     }
 
-    /// Constructs `CubicSegment` via `from_line`.
     #[inline]
     pub fn from_line(p0: PointF32, p1: PointF32) -> Self {
         Self {
@@ -488,7 +446,6 @@ impl CubicSegment {
         }
     }
 
-    /// Constructs `CubicSegment` via `from_quad`.
     #[inline]
     pub fn from_quad(p0: PointF32, ctrl: PointF32, p2: PointF32) -> Self {
         let c1 = PointF32::new(
@@ -507,7 +464,6 @@ impl CubicSegment {
         }
     }
 
-    /// Executes `eval` on `CubicSegment`.
     #[inline]
     pub fn eval(&self, t: f32) -> PointF32 {
         let u = 1.0 - t;
@@ -523,7 +479,6 @@ impl CubicSegment {
         )
     }
 
-    /// Executes `derivative` on `CubicSegment`.
     #[inline]
     pub fn derivative(&self, t: f32) -> PointF32 {
         let u = 1.0 - t;
@@ -539,7 +494,6 @@ impl CubicSegment {
         )
     }
 
-    /// Executes `second_derivative` on `CubicSegment`.
     #[inline]
     pub fn second_derivative(&self, t: f32) -> PointF32 {
         let u = 1.0 - t;
@@ -548,7 +502,6 @@ impl CubicSegment {
         PointF32::new(6.0 * (u * dd0.x + t * dd1.x), 6.0 * (u * dd0.y + t * dd1.y))
     }
 
-    /// Executes `tangent_unit` on `CubicSegment`.
     #[inline]
     pub fn tangent_unit(&self, t: f32) -> PointF32 {
         let d = self.derivative(t);
@@ -559,7 +512,6 @@ impl CubicSegment {
         }
     }
 
-    /// Executes `split_at` on `CubicSegment`.
     #[inline]
     pub fn split_at(&self, t: f32) -> (Self, Self) {
         let p01 = self.p0.lerp(self.p1, t);
@@ -574,7 +526,6 @@ impl CubicSegment {
         )
     }
 
-    /// Executes `subsegment` on `CubicSegment`.
     pub fn subsegment(&self, t0: f32, t1: f32) -> Self {
         let a = t0.clamp(0.0, 1.0);
         let b = t1.clamp(0.0, 1.0);
@@ -592,7 +543,6 @@ impl CubicSegment {
         sub
     }
 
-    /// Executes `exact_tight_bbox` on `CubicSegment`.
     pub fn exact_tight_bbox(&self) -> RectF32 {
         let mut rect = RectF32::EMPTY;
         rect.include_point(self.p0);
@@ -655,7 +605,6 @@ impl CubicSegment {
         rect
     }
 
-    /// Executes `flatness_sq` on `CubicSegment`.
     #[inline]
     pub fn flatness_sq(&self) -> f32 {
         let ux = 3.0 * self.p1.x - 2.0 * self.p0.x - self.p3.x;
@@ -667,7 +616,6 @@ impl CubicSegment {
         (mx + my) * (1.0 / 16.0)
     }
 
-    /// Executes `arc_length_gauss5` on `CubicSegment`.
     pub fn arc_length_gauss5(&self) -> f32 {
         const ABSCISSAE: [f32; 5] = [0.046_910_08, 0.230_765_34, 0.5, 0.769_234_66, 0.953_089_9];
         const WEIGHTS: [f32; 5] = [
@@ -685,7 +633,6 @@ impl CubicSegment {
         sum
     }
 
-    /// Executes `flatten_into` on `CubicSegment`.
     pub fn flatten_into(&self, tol_sq: f32, depth: u8, out: &mut Vec<PointF32>) {
         if depth >= 12 || self.flatness_sq() <= tol_sq {
             out.push(self.p3);
@@ -697,7 +644,6 @@ impl CubicSegment {
     }
 }
 
-/// Represents `SubpathPolyline` (subpath polyline) in `bezier`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SubpathPolyline {
     pub points: Vec<PointF32>,
@@ -705,7 +651,6 @@ pub struct SubpathPolyline {
 }
 
 impl SubpathPolyline {
-    /// Executes `bounds` on `SubpathPolyline`.
     pub fn bounds(&self) -> RectF32 {
         let mut r = RectF32::EMPTY;
         for &p in &self.points {
@@ -714,7 +659,6 @@ impl SubpathPolyline {
         r
     }
 
-    /// Executes `perimeter` on `SubpathPolyline`.
     pub fn perimeter(&self) -> f32 {
         if self.points.len() < 2 {
             return 0.0;
@@ -730,7 +674,6 @@ impl SubpathPolyline {
     }
 }
 
-/// Represents `ArcLengthSample` (arc length sample) in `bezier`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArcLengthSample {
     pub distance_pt: f32,
@@ -738,7 +681,6 @@ pub struct ArcLengthSample {
     pub tangent: PointF32,
 }
 
-/// Represents `PathArcLengthTable` (path arc length table) in `bezier`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PathArcLengthTable {
     pub samples: Vec<ArcLengthSample>,
@@ -746,7 +688,6 @@ pub struct PathArcLengthTable {
 }
 
 impl PathArcLengthTable {
-    /// Executes `point_and_tangent_at_distance` on `PathArcLengthTable`.
     pub fn point_and_tangent_at_distance(&self, s: f32) -> (PointF32, PointF32) {
         if self.samples.is_empty() {
             return (PointF32::ZERO, PointF32::new(1.0, 0.0));
@@ -782,27 +723,23 @@ impl PathArcLengthTable {
         )
     }
 
-    /// Executes `point_and_tangent_at_fraction` on `PathArcLengthTable`.
     #[inline]
     pub fn point_and_tangent_at_fraction(&self, u: f32) -> (PointF32, PointF32) {
         self.point_and_tangent_at_distance(u.clamp(0.0, 1.0) * self.total_length_pt)
     }
 }
 
-/// Represents `BezierPath` (bezier path) in `bezier`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BezierPath {
     pub verbs: Vec<PathVerb>,
 }
 
 impl BezierPath {
-    /// Creates a new `BezierPath` instance.
     #[inline]
     pub fn new() -> Self {
         Self { verbs: Vec::new() }
     }
 
-    /// Executes `with_capacity` on `BezierPath`.
     #[inline]
     pub fn with_capacity(cap: usize) -> Self {
         Self {
@@ -810,47 +747,40 @@ impl BezierPath {
         }
     }
 
-    /// Returns whether `BezierPath` satisfies `is_empty`.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.verbs.is_empty()
     }
 
-    /// Executes `verb_count` on `BezierPath`.
     #[inline]
     pub fn verb_count(&self) -> usize {
         self.verbs.len()
     }
 
-    /// Executes `move_to` on `BezierPath`.
     #[inline]
     pub fn move_to(&mut self, x: f32, y: f32) -> &mut Self {
         self.verbs.push(PathVerb::MoveTo(PointF32::new(x, y)));
         self
     }
 
-    /// Executes `move_to_pt` on `BezierPath`.
     #[inline]
     pub fn move_to_pt(&mut self, p: PointF32) -> &mut Self {
         self.verbs.push(PathVerb::MoveTo(p));
         self
     }
 
-    /// Executes `line_to` on `BezierPath`.
     #[inline]
     pub fn line_to(&mut self, x: f32, y: f32) -> &mut Self {
         self.verbs.push(PathVerb::LineTo(PointF32::new(x, y)));
         self
     }
 
-    /// Executes `line_to_pt` on `BezierPath`.
     #[inline]
     pub fn line_to_pt(&mut self, p: PointF32) -> &mut Self {
         self.verbs.push(PathVerb::LineTo(p));
         self
     }
 
-    /// Executes `quad_to` on `BezierPath`.
     #[inline]
     pub fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) -> &mut Self {
         self.verbs.push(PathVerb::QuadTo {
@@ -860,7 +790,6 @@ impl BezierPath {
         self
     }
 
-    /// Executes `cubic_to` on `BezierPath`.
     #[inline]
     pub fn cubic_to(
         &mut self,
@@ -879,27 +808,23 @@ impl BezierPath {
         self
     }
 
-    /// Executes `cubic_to_pts` on `BezierPath`.
     #[inline]
     pub fn cubic_to_pts(&mut self, ctrl1: PointF32, ctrl2: PointF32, to: PointF32) -> &mut Self {
         self.verbs.push(PathVerb::CubicTo { ctrl1, ctrl2, to });
         self
     }
 
-    /// Executes `close` on `BezierPath`.
     #[inline]
     pub fn close(&mut self) -> &mut Self {
         self.verbs.push(PathVerb::Close);
         self
     }
 
-    /// Executes `append_path` on `BezierPath`.
     pub fn append_path(&mut self, other: &Self) -> &mut Self {
         self.verbs.extend_from_slice(&other.verbs);
         self
     }
 
-    /// Executes `current_point` on `BezierPath`.
     pub fn current_point(&self) -> PointF32 {
         let mut subpath_start = PointF32::ZERO;
         let mut cur = PointF32::ZERO;
@@ -922,7 +847,6 @@ impl BezierPath {
         cur
     }
 
-    /// Executes `arc_svg` on `BezierPath`.
     pub fn arc_svg(
         &mut self,
         mut rx: f32,
@@ -1041,7 +965,6 @@ impl BezierPath {
         self
     }
 
-    /// Executes `rect` on `BezierPath`.
     pub fn rect(r: RectF32) -> Self {
         let mut p = Self::with_capacity(5);
         if !r.is_valid() {
@@ -1055,7 +978,6 @@ impl BezierPath {
         p
     }
 
-    /// Executes `rounded_rect` on `BezierPath`.
     pub fn rounded_rect(r: RectF32, radius_pt: f32) -> Self {
         if !r.is_valid() {
             return Self::new();
@@ -1085,7 +1007,6 @@ impl BezierPath {
         p
     }
 
-    /// Executes `ellipse` on `BezierPath`.
     pub fn ellipse(r: RectF32) -> Self {
         if !r.is_valid() {
             return Self::new();
@@ -1107,7 +1028,6 @@ impl BezierPath {
         p
     }
 
-    /// Executes `circle` on `BezierPath`.
     pub fn circle(center: PointF32, radius: f32) -> Self {
         let r = radius.max(0.0);
         Self::ellipse(RectF32::from_xywh(
@@ -1118,7 +1038,6 @@ impl BezierPath {
         ))
     }
 
-    /// Constructs `BezierPath` via `from_polyline`.
     pub fn from_polyline(points: &[PointF32], closed: bool) -> Self {
         if points.is_empty() {
             return Self::new();
@@ -1134,7 +1053,6 @@ impl BezierPath {
         p
     }
 
-    /// Constructs `BezierPath` via `from_q26_polygon`.
     pub fn from_q26_polygon(points: &[PointQ26]) -> Self {
         if points.is_empty() {
             return Self::new();
@@ -1148,7 +1066,6 @@ impl BezierPath {
         p
     }
 
-    /// Executes `map_points` on `BezierPath`.
     pub fn map_points<F: FnMut(PointF32) -> PointF32>(&self, mut f: F) -> Self {
         let mut out = Self::with_capacity(self.verbs.len());
         for &v in &self.verbs {
@@ -1171,17 +1088,14 @@ impl BezierPath {
         out
     }
 
-    /// Executes `transformed_affine_q26` on `BezierPath`.
     pub fn transformed_affine_q26(&self, xf: Affine2DQ26) -> Self {
         self.map_points(|p| p.apply_affine_q26(xf))
     }
 
-    /// Executes `translated` on `BezierPath`.
     pub fn translated(&self, dx: f32, dy: f32) -> Self {
         self.map_points(|p| PointF32::new(p.x + dx, p.y + dy))
     }
 
-    /// Executes `scaled_about` on `BezierPath`.
     pub fn scaled_about(&self, sx: f32, sy: f32, origin: PointF32) -> Self {
         self.map_points(|p| {
             PointF32::new(
@@ -1191,7 +1105,6 @@ impl BezierPath {
         })
     }
 
-    /// Executes `rotated_deg_around` on `BezierPath`.
     pub fn rotated_deg_around(&self, deg: f32, pivot: PointF32) -> Self {
         let rad = deg.to_radians();
         let (s, c) = rad.sin_cos();
@@ -1202,7 +1115,6 @@ impl BezierPath {
         })
     }
 
-    /// Executes `fit_into_rect` on `BezierPath`.
     pub fn fit_into_rect(&self, dst: RectF32) -> Self {
         let src = self.exact_bounds();
         if !src.is_valid() || !dst.is_valid() {
@@ -1220,7 +1132,6 @@ impl BezierPath {
         })
     }
 
-    /// Executes `exact_bounds` on `BezierPath`.
     pub fn exact_bounds(&self) -> RectF32 {
         let mut bounds = RectF32::EMPTY;
         let mut start = PointF32::ZERO;
@@ -1272,13 +1183,11 @@ impl BezierPath {
         bounds
     }
 
-    /// Executes `exact_bounds_q26` on `BezierPath`.
     #[inline]
     pub fn exact_bounds_q26(&self) -> RectQ26 {
         self.exact_bounds().to_q26()
     }
 
-    /// Executes `flatten` on `BezierPath`.
     pub fn flatten(&self, tolerance_pt: f32) -> Vec<SubpathPolyline> {
         let tol = tolerance_pt.max(0.05);
         let tol_sq = tol * tol;
@@ -1363,7 +1272,6 @@ impl BezierPath {
         subpaths
     }
 
-    /// Executes `flatten_primary_closed_q26` on `BezierPath`.
     pub fn flatten_primary_closed_q26(&self, tolerance_pt: f32) -> Vec<PointQ26> {
         let subs = self.flatten(tolerance_pt);
         let chosen = subs
@@ -1376,7 +1284,6 @@ impl BezierPath {
         }
     }
 
-    /// Executes `arc_length_table` on `BezierPath`.
     pub fn arc_length_table(&self, steps_per_curve: usize) -> PathArcLengthTable {
         let steps = steps_per_curve.clamp(4, 128);
         let mut samples = Vec::new();
@@ -1471,7 +1378,6 @@ impl BezierPath {
         }
     }
 
-    /// Executes `total_arc_length` on `BezierPath`.
     pub fn total_arc_length(&self) -> f32 {
         let mut sum = 0.0f32;
         let mut start = PointF32::ZERO;
@@ -1514,7 +1420,6 @@ impl BezierPath {
         sum
     }
 
-    /// Converts `BezierPath` using `to_svg_d`.
     pub fn to_svg_d(&self, precision: u8) -> String {
         let mut out = String::with_capacity(self.verbs.len() * 18);
         let prec = (precision as usize).min(4);
@@ -1581,13 +1486,11 @@ impl BezierPath {
         out
     }
 
-    /// Converts `BezierPath` using `to_pixel_snapped_svg_d`.
     pub fn to_pixel_snapped_svg_d(&self, dpi: u32, half_pixel_stroke: bool) -> String {
         let snapped = self.map_points(|p| p.snap_to_dpi_pt(dpi, half_pixel_stroke));
         snapped.to_svg_d(2)
     }
 
-    /// Executes `parse_svg_d` on `BezierPath`.
     pub fn parse_svg_d(input: &str) -> Result<Self, DrawableError> {
         let bytes = input.as_bytes();
         let mut pos = 0usize;

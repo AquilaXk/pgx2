@@ -5,7 +5,6 @@ use crate::RasterImage;
 use pgx2_contracts::SecurityBudget;
 use std::collections::BTreeMap;
 
-/// Represents `GifFrame` (gif frame) in `gif`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GifFrame {
     pub width: u32,
@@ -187,7 +186,6 @@ fn decode_gif_lzw(
     Ok(out)
 }
 
-/// Computes or performs `decode_gif_animation` in `gif`.
 pub fn decode_gif_animation(
     bytes: &[u8],
     budget: &SecurityBudget,
@@ -407,7 +405,6 @@ pub fn decode_gif_animation(
     Ok(frames)
 }
 
-/// Computes or performs `decode_gif` in `gif`.
 pub fn decode_gif(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, ImageError> {
     let frames = decode_gif_animation(bytes, budget)?;
     let first = frames
@@ -480,7 +477,6 @@ impl GifSubBlockBitWriter {
     }
 }
 
-/// Computes or performs `encode_gif_rgba` in `gif`.
 pub fn encode_gif_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, ImageError> {
     if width == 0 || height == 0 || width > 65_535 || height > 65_535 {
         return Err(ImageError::InvalidDimensions { width, height });

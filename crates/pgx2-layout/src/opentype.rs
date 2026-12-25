@@ -63,7 +63,6 @@ impl OpenTypeMetrics {
         Ok(Self::from_font_face(face))
     }
 
-    /// Constructs `OpenTypeMetrics` via `from_font_face`.
     pub fn from_font_face(face: FontFace) -> Self {
         let family_name = if !face.names.effective_family().is_empty() {
             face.names.effective_family().to_string()
@@ -80,25 +79,21 @@ impl OpenTypeMetrics {
         }
     }
 
-    /// Executes `inner_face` on `OpenTypeMetrics`.
     #[inline]
     pub fn inner_face(&self) -> &FontFace {
         &self.face
     }
 
-    /// Executes `glyph_id` on `OpenTypeMetrics`.
     #[inline]
     pub fn glyph_id(&self, ch: char) -> u16 {
         self.face.glyph_id(ch)
     }
 
-    /// Executes `advance_q26` on `OpenTypeMetrics`.
     #[inline]
     pub fn advance_q26(&self, ch: char, font_size: FpPt) -> i32 {
         self.face.char_advance_q26(ch, Q26Pt(font_size.0)).0
     }
 
-    /// Executes `natural_line_height_q26` on `OpenTypeMetrics`.
     #[inline]
     pub fn natural_line_height_q26(&self, font_size: FpPt, multiplier_x64: i32) -> i32 {
         let span =
@@ -108,7 +103,6 @@ impl OpenTypeMetrics {
         ((base.max(font_size.0) * multiplier_x64) + 32) >> 6
     }
 
-    /// Executes `baseline_offset_q26` on `OpenTypeMetrics`.
     #[inline]
     pub fn baseline_offset_q26(&self, font_size: FpPt) -> i32 {
         let asc = (self.ascender.max(1)) as i64;

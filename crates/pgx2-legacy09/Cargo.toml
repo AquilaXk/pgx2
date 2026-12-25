@@ -1,6 +1,6 @@
 [package]
 name = "pgx2-legacy09"
-description = "Apple Pages '09 XML/Gzip parser, writer, and bidirectional IWA migration bridge"
+description = "Legacy '09 XML/Gzip .pages parser, writer, and bidirectional IWA migration bridge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

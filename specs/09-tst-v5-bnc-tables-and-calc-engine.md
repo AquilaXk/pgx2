@@ -2,9 +2,9 @@
 
 ## 1. Scope & Clean-Room Invariants (Wave 5 — `pgx2 v0.9.0`, ABI `0x0009_0000`)
 
-Wave 5 upgrades `pgx2` from basic rectangular text/number tables to a complete production clean-room Apple Pages / Numbers (`TST` + `TSCE`) table and spreadsheet engine across two new pure-Rust crates (`pgx2-table` and `pgx2-calc`), zero external dependencies (`Zero-3P`), `#![forbid(unsafe_code)]`, zero `.proto` files, and zero source comments.
+Wave 5 upgrades `pgx2` from basic rectangular text/number tables to a complete production clean-room IWA (`TST` + `TSCE`) table and spreadsheet engine across two new pure-Rust crates (`pgx2-table` and `pgx2-calc`), zero external dependencies (`Zero-3P`), `#![forbid(unsafe_code)]`, zero `.proto` files, and zero source comments.
 
-All 6 real `.pages` fixtures (`swifttext_Sample.pages`, `emoji.pages`, `formatting.pages`, `kitchen-sink.pages`, `sample-content.pages`, `iwaread_go-magnetar.pages`) must decode, recalculate, slice across pages, and render pixel-aligned SVGs at `72 / 96 / 144` PPI with zero regressions.
+All permissive upstream corpus `.pages` fixtures must decode, recalculate, slice across pages, and render pixel-aligned SVGs at `72 / 96 / 144` PPI with zero regressions.
 
 ## 2. Security Budgets (`pgx2-contracts` `v0.9.0`)
 
@@ -20,7 +20,7 @@ All 6 real `.pages` fixtures (`swifttext_Sample.pages`, `emoji.pages`, `formatti
    - `TileRowOccupancy256` (`[u64; 4]`): 256-column presence bitset built from the `255 * 2B` `0xFFFF` sentinel offset directory for `trailing_zeros()` sparse non-empty cell iteration.
    - Multi-tile table assembly (`256` rows per tile, `Index/Tables/Tile-*.iwa` + `DataList-*.iwa` string, formula, style, format, rich-text tables) compatible with both native Apple V5 BNC `.pages` archives and legacy `pgx2` V0..V4 tables.
 
-2. **`format_cond.rs` — Apple iWork Number/Currency/Date/Duration/Control Formatter & Conditional Styling**
+2. **`format_cond.rs` — IWA Number/Currency/Date/Duration/Control Formatter & Conditional Styling**
    - `CellDataFormat`: Automatic, Number (thousands separator, fixed decimals, negative parens/red), Currency (`KRW ₩`, `USD $`, `JPY ¥`, `EUR €`), Accounting, Percentage, Scientific, Fraction (continued-fraction rational approximation), Base (`2..=36`), DateTime (Mac 2001 epoch <-> proleptic Gregorian `YYYY-MM-DD`, `YYYY년 M월 D일`, `HH:MM:SS`), Duration (`w/d/h/m/s`), and Interactive Controls (`Checkbox`, `StarRating 0..=5`, `Slider`, `Stepper`, `PopUpMenu`).
    - `ConditionalFormatRuleSet`: numeric comparisons (`GreaterThan`, `LessThan`, `Between`, `EqualTo`), text predicates (`TextContains`, `TextStartsWith`, `TextEndsWith`), statistical rules (`AboveAverage`, `BelowAverage`, `TopN`, `DuplicateValues`), producing `CellVisualOverride` (fill color, text color, bold/italic).
 
@@ -46,7 +46,7 @@ All 6 real `.pages` fixtures (`swifttext_Sample.pages`, `emoji.pages`, `formatti
    - Pratt operator-precedence parser enforcing `PGX2-B015` (`max_formula_ast_depth`), supporting unary `+/-`, postfix `%`, `^` (right-associative), `* /`, `+ -`, `&` string concat, `= <> < <= > >=`, array literals `{1,2;3,4}`, and variadic function calls `FN(arg1, arg2, ...)`.
    - Compiles AST once into compact flat `FormulaBytecode` (`Vec<RpnOp>`) + extracted `DependencyFootprint` (point refs + rectangular ranges) so repeated recalculations execute linearly in a stack VM with `PGX2-B016` step budgeting and zero AST recursion.
 
-3. **`functions_*.rs` — 255 Built-In Apple iWork / Numbers / Excel-Compatible Functions**
+3. **`functions_*.rs` — 255+ Built-In Spreadsheet & Formula Functions**
    - `fn_math.rs` (64 functions): `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `COUNTA`, `COUNTBLANK`, `SUMPRODUCT`, `SUMSQ`, `SUMX2MY2`, `SUMX2PY2`, `SUMXMY2`, `ABS`, `SIGN`, `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `MROUND`, `CEILING`, `FLOOR`, `TRUNC`, `INT`, `MOD`, `QUOTIENT`, `POWER`, `SQRT`, `SQRTPI`, `CBRT`, `HYPOT`, `EXP`, `LN`, `LOG`, `LOG10`, `LOG2`, `FACT`, `FACTDOUBLE`, `COMBIN`, `PERMUT`, `GCD`, `LCM`, `EVEN`, `ODD`, `PI`, `TAU`, `DEGREES`, `RADIANS`, `SIN`, `COS`, `TAN`, `ASIN`, `ACOS`, `ATAN`, `ATAN2`, `SINH`, `COSH`, `TANH`, `ASINH`, `ACOSH`, `ATANH`, `COT`, `CSC`, `SEC`, `RANDBETWEEN`, `ROMAN`, `ARABIC`, `BASE`, `DECIMAL`, `SUBTOTAL`, `PRODUCT`, `MULTINOMIAL`, `SERIESSUM`.
    - `fn_stats.rs` (52 functions): `MEDIAN`, `MODE`, `STDEV`, `STDEVP`, `STDEV.S`, `STDEV.P`, `VAR`, `VARP`, `VAR.S`, `VAR.P`, `AVEDEV`, `DEVSQ`, `GEOMEAN`, `HARMEAN`, `KURT`, `SKEW`, `LARGE`, `SMALL`, `PERCENTILE`, `PERCENTILE.INC`, `PERCENTILE.EXC`, `QUARTILE`, `QUARTILE.INC`, `RANK`, `PERCENTRANK`, `CORREL`, `COVAR`, `COVARIANCE.P`, `COVARIANCE.S`, `SLOPE`, `INTERCEPT`, `RSQ`, `STEYX`, `FORECAST`, `STANDARDIZE`, `FISHER`, `FISHERINV`, `NORMDIST`, `NORMSDIST`, `NORM.S.INV`, `POISSON`, `BINOMDIST`, `EXPON.DIST`, `CONFIDENCE`, `TRIMMEAN`, `COUNTIF`, `COUNTIFS`, `SUMIF`, `SUMIFS`, `AVERAGEIF`, `AVERAGEIFS`, `MAXIFS`, `MINIFS`.
    - `fn_logic_lookup.rs` (50 functions): `IF`, `IFS`, `IFERROR`, `IFNA`, `AND`, `OR`, `NOT`, `XOR`, `SWITCH`, `TRUE`, `FALSE`, `ISBLANK`, `ISERROR`, `ISERR`, `ISNA`, `ISNUMBER`, `ISTEXT`, `ISLOGICAL`, `ISNONTEXT`, `ISEVEN`, `ISODD`, `N`, `NA`, `TYPE`, `ERROR.TYPE`, `COALESCE`, `VLOOKUP`, `HLOOKUP`, `XLOOKUP`, `LOOKUP`, `INDEX`, `MATCH`, `XMATCH`, `CHOOSE`, `ROW`, `COLUMN`, `ROWS`, `COLUMNS`, `ADDRESS`, `TRANSPOSE`, `MMULT`, `MDETERM`, `MUNIT`, `UNIQUE`, `SORT`, `FILTER`, `TAKE`, `DROP`, `FLATTEN`, `SEQUENCE`.

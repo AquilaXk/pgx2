@@ -1,4 +1,5 @@
 export declare const HOST_FONTS_PROTOCOL: "host-fonts-v1";
+export declare const HOST_FONTS_SCHEMA_VERSION: 1;
 
 export interface HostFontDescriptor {
   family: string;
@@ -7,6 +8,32 @@ export interface HostFontDescriptor {
   italic?: boolean;
   faceIndex?: number;
   revision?: number;
+}
+
+export interface HostFontsRequest {
+  schemaVersion: 1;
+  reason: "shell_fonts";
+  requestId: string;
+  op: "list" | "read";
+  face?: string;
+  family?: string;
+  faceIndex?: number;
+  revision?: number;
+}
+
+export interface HostFontsResponse {
+  schemaVersion?: 1;
+  reason: "shell_fonts";
+  requestId: string;
+  op?: "list" | "read";
+  ok?: boolean;
+  list?: HostFontDescriptor[];
+  data?: ArrayBuffer;
+  faces?: HostFontDescriptor[];
+  bytes?: ArrayBuffer;
+  family?: string;
+  faceIndex?: number;
+  error?: string;
 }
 
 export interface WasmFontRegistrar {

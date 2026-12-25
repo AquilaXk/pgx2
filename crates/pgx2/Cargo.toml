@@ -1,6 +1,6 @@
 [package]
 name = "pgx2"
-description = "Clean-room pure-Rust Apple Pages (.pages) document engine facade"
+description = "Clean-room pure-Rust IWA (.pages) archive document engine facade"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

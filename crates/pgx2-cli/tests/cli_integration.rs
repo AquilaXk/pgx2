@@ -38,7 +38,7 @@ fn cli_help_and_roadmap_succeed() {
 }
 
 #[test]
-fn cli_verify_cleanroom_and_audit_easyoffice_pass_on_workspace() {
+fn cli_verify_cleanroom_and_audit_host_readiness_pass_on_workspace() {
     let root = repo_root();
     let v = Command::new(cli_bin())
         .arg("verify-cleanroom")
@@ -55,7 +55,7 @@ fn cli_verify_cleanroom_and_audit_easyoffice_pass_on_workspace() {
     assert!(out.contains("0 unsafe blocks"));
 
     let a = Command::new(cli_bin())
-        .arg("audit-easyoffice")
+        .arg("audit-host-readiness")
         .output()
         .unwrap();
     assert!(a.status.success());

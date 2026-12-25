@@ -3,7 +3,6 @@
 use crate::model::{CurveInterpolation, ErrorBarSpec, TrendlineKind};
 use std::fmt::Write as _;
 
-/// Represents `ComputedTrendline` (computed trendline) in `stats_trend`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComputedTrendline {
     pub kind: TrendlineKind,
@@ -12,7 +11,6 @@ pub struct ComputedTrendline {
     pub formula_badge: String,
 }
 
-/// Computes or performs `solve_series_trendline` in `stats_trend`.
 pub fn solve_series_trendline(
     kind: TrendlineKind,
     xs: &[f64],
@@ -285,7 +283,6 @@ fn compute_r2<F: Fn(f64) -> f64>(pairs: &[(f64, f64)], predict: F) -> f64 {
     }
 }
 
-/// Computes or performs `compute_error_bar_intervals` in `stats_trend`.
 pub fn compute_error_bar_intervals(values: &[f64], spec: ErrorBarSpec) -> Vec<(f64, f64)> {
     match spec {
         ErrorBarSpec::None => Vec::new(),
@@ -317,7 +314,6 @@ pub fn compute_error_bar_intervals(values: &[f64], spec: ErrorBarSpec) -> Vec<(f
     }
 }
 
-/// Computes or performs `build_curve_svg_path` in `stats_trend`.
 pub fn build_curve_svg_path(pts: &[(f32, f32)], mode: CurveInterpolation) -> String {
     if pts.is_empty() {
         return String::new();

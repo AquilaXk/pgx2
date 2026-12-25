@@ -12,14 +12,12 @@ use pgx2_drawable::{
 use pgx2_image::{PhysicalDpi, RasterImage};
 use std::f32::consts::{PI, TAU};
 
-/// Computes or performs `div255_u32` in `paint_blend`.
 #[inline]
 pub const fn div255_u32(v: u32) -> u8 {
     let t = v + 128;
     ((t + (t >> 8)) >> 8) as u8
 }
 
-/// Enumerates `BlendMode` variants for `paint_blend`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BlendMode {
     #[default]
@@ -31,7 +29,6 @@ pub enum BlendMode {
     Lighten,
 }
 
-/// Enumerates `PaintShader` variants for `paint_blend`.
 #[derive(Debug, Clone)]
 pub enum PaintShader {
     Solid(ColorRgba8),
@@ -54,13 +51,11 @@ pub enum PaintShader {
 }
 
 impl PaintShader {
-    /// Executes `solid` on `PaintShader`.
     #[inline]
     pub fn solid(c: ColorRgba8) -> Self {
         Self::Solid(c)
     }
 
-    /// Executes `build_gradient_lut` on `PaintShader`.
     pub fn build_gradient_lut(stops: &[GradientStop], opacity: f32) -> Box<[[u8; 4]; 256]> {
         let mut lut = Box::new([[0u8; 4]; 256]);
         let op = opacity.clamp(0.0, 1.0);
@@ -113,7 +108,6 @@ impl PaintShader {
         lut
     }
 
-    /// Executes `linear_in_rect` on `PaintShader`.
     pub fn linear_in_rect(
         rect_px: RectF32,
         angle_deg: f32,
@@ -144,7 +138,6 @@ impl PaintShader {
         }
     }
 
-    /// Executes `radial_in_rect` on `PaintShader`.
     pub fn radial_in_rect(
         rect_px: RectF32,
         center_norm: PointF32,
@@ -170,7 +163,6 @@ impl PaintShader {
         }
     }
 
-    /// Constructs `PaintShader` via `from_drawable_fill`.
     pub fn from_drawable_fill(
         fill: &DrawableFill,
         rect_px: RectF32,
@@ -215,7 +207,6 @@ impl PaintShader {
         }
     }
 
-    /// Executes `sample_rgba` on `PaintShader`.
     #[inline]
     pub fn sample_rgba(&self, px_x: f32, px_y: f32) -> [u8; 4] {
         match self {
@@ -256,7 +247,6 @@ impl PaintShader {
     }
 }
 
-/// Computes or performs `blend_pixel_rgba8` in `paint_blend`.
 #[inline]
 pub fn blend_pixel_rgba8(dst: &mut [u8], src: [u8; 4], cov_alpha: u8, mode: BlendMode) {
     if cov_alpha == 0 || src[3] == 0 {
@@ -338,7 +328,6 @@ pub fn blend_pixel_rgba8(dst: &mut [u8], src: [u8; 4], cov_alpha: u8, mode: Blen
     dst[3] = out_a.min(255) as u8;
 }
 
-/// Represents `StrokeStylePx` (stroke style px) in `paint_blend`.
 #[derive(Debug, Clone)]
 pub struct StrokeStylePx {
     pub width_px: f32,
@@ -349,7 +338,6 @@ pub struct StrokeStylePx {
 }
 
 impl StrokeStylePx {
-    /// Executes `solid` on `StrokeStylePx`.
     pub fn solid(width_px: f32) -> Self {
         Self {
             width_px: width_px.max(0.5),
@@ -360,7 +348,6 @@ impl StrokeStylePx {
         }
     }
 
-    /// Constructs `StrokeStylePx` via `from_drawable_stroke`.
     pub fn from_drawable_stroke(st: &DrawableStroke, pt_to_px: f32) -> Self {
         let width_px = (st.width_pt * pt_to_px).max(0.65);
         let dash_pt = st.dash.resolve_segments_pt(st.width_pt);
@@ -379,7 +366,6 @@ impl StrokeStylePx {
     }
 }
 
-/// Computes or performs `expand_stroke_to_path_px` in `paint_blend`.
 pub fn expand_stroke_to_path_px(
     src: &RasterPath2D,
     style: &StrokeStylePx,
@@ -785,7 +771,6 @@ fn append_cap_vertices(
     }
 }
 
-/// Computes or performs `blur_coverage_mask_3pass` in `paint_blend`.
 pub fn blur_coverage_mask_3pass(
     src: &PixelCoverageMask,
     radius_px: u32,
@@ -854,7 +839,6 @@ pub fn blur_coverage_mask_3pass(
     }
 }
 
-/// Represents `RasterCanvas` (raster canvas) in `paint_blend`.
 #[derive(Debug, Clone)]
 pub struct RasterCanvas {
     pub width: u32,
@@ -868,7 +852,6 @@ pub struct RasterCanvas {
 }
 
 impl RasterCanvas {
-    /// Executes `new_rgba` on `RasterCanvas`.
     pub fn new_rgba(
         width: u32,
         height: u32,
@@ -900,30 +883,25 @@ impl RasterCanvas {
         })
     }
 
-    /// Executes `pt_to_px` on `RasterCanvas`.
     #[inline]
     pub fn pt_to_px(&self) -> f32 {
         (self.dpi as f32) / 72.0
     }
 
-    /// Executes `q26_to_px` on `RasterCanvas`.
     #[inline]
     pub fn q26_to_px(&self) -> f32 {
         (self.dpi as f32) / (72.0 * 64.0)
     }
 
-    /// Updates `RasterCanvas` via `set_scissor`.
     pub fn set_scissor(&mut self, rect: IntRectPx) {
         let full = IntRectPx::new(0, 0, self.width as i32, self.height as i32);
         self.scissor = rect.intersect(full);
     }
 
-    /// Executes `reset_scissor` on `RasterCanvas`.
     pub fn reset_scissor(&mut self) {
         self.scissor = IntRectPx::new(0, 0, self.width as i32, self.height as i32);
     }
 
-    /// Executes `clear_scissor_region` on `RasterCanvas`.
     pub fn clear_scissor_region(&mut self, color: ColorRgba8) {
         if self.scissor.is_empty() {
             return;
@@ -941,7 +919,6 @@ impl RasterCanvas {
         }
     }
 
-    /// Executes `push_clip_path` on `RasterCanvas`.
     pub fn push_clip_path(
         &mut self,
         path: &RasterPath2D,
@@ -956,12 +933,10 @@ impl RasterCanvas {
         Ok(())
     }
 
-    /// Executes `pop_clip` on `RasterCanvas`.
     pub fn pop_clip(&mut self) {
         let _ = self.clip_stack.pop();
     }
 
-    /// Executes `composite_mask` on `RasterCanvas`.
     pub fn composite_mask(
         &mut self,
         mask: &PixelCoverageMask,
@@ -1011,7 +986,6 @@ impl RasterCanvas {
         }
     }
 
-    /// Executes `fill_path` on `RasterCanvas`.
     pub fn fill_path(
         &mut self,
         path: &RasterPath2D,
@@ -1028,7 +1002,6 @@ impl RasterCanvas {
         Ok(())
     }
 
-    /// Executes `stroke_path` on `RasterCanvas`.
     pub fn stroke_path(
         &mut self,
         path: &RasterPath2D,
@@ -1044,7 +1017,6 @@ impl RasterCanvas {
         self.fill_path(&expanded, FillRule::NonZero, shader, mode, budget)
     }
 
-    /// Executes `draw_drop_shadow` on `RasterCanvas`.
     pub fn draw_drop_shadow(
         &mut self,
         path: &RasterPath2D,
@@ -1072,7 +1044,6 @@ impl RasterCanvas {
         Ok(())
     }
 
-    /// Executes `blit_rgba_image` on `RasterCanvas`.
     #[allow(clippy::too_many_arguments)]
     pub fn blit_rgba_image(
         &mut self,
@@ -1191,7 +1162,6 @@ impl RasterCanvas {
         }
     }
 
-    /// Converts `RasterCanvas` using `into_raster_image`.
     pub fn into_raster_image(self) -> Result<RasterImage, RasterError> {
         let mut img = RasterImage::new_rgba(self.width, self.height, self.rgba)?;
         img.dpi = PhysicalDpi::sanitized(self.dpi as f32, self.dpi as f32);

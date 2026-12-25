@@ -3,7 +3,6 @@
 use crate::bezier::{BezierPath, PointF32, RectF32, SubpathPolyline};
 use std::f32::consts::PI;
 
-/// Enumerates `FillRule` variants for `path_ops`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FillRule {
     #[default]
@@ -12,7 +11,6 @@ pub enum FillRule {
 }
 
 impl FillRule {
-    /// Executes `svg_attr` on `FillRule`.
     #[inline]
     pub const fn svg_attr(self) -> &'static str {
         match self {
@@ -22,7 +20,6 @@ impl FillRule {
     }
 }
 
-/// Enumerates `OffsetJoinStyle` variants for `path_ops`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum OffsetJoinStyle {
     Miter { miter_limit: f32 },
@@ -36,7 +33,6 @@ impl Default for OffsetJoinStyle {
     }
 }
 
-/// Computes or performs `polygon_signed_area_f32` in `path_ops`.
 pub fn polygon_signed_area_f32(poly: &[PointF32]) -> f32 {
     if poly.len() < 3 {
         return 0.0;
@@ -50,12 +46,10 @@ pub fn polygon_signed_area_f32(poly: &[PointF32]) -> f32 {
     0.5 * sum
 }
 
-/// Computes or performs `polygon_area_abs_f32` in `path_ops`.
 pub fn polygon_area_abs_f32(poly: &[PointF32]) -> f32 {
     polygon_signed_area_f32(poly).abs()
 }
 
-/// Computes or performs `polygon_centroid_f32` in `path_ops`.
 pub fn polygon_centroid_f32(poly: &[PointF32]) -> PointF32 {
     if poly.is_empty() {
         return PointF32::ZERO;
@@ -96,21 +90,18 @@ pub fn polygon_centroid_f32(poly: &[PointF32]) -> PointF32 {
     }
 }
 
-/// Computes or performs `ensure_clockwise_screen` in `path_ops`.
 pub fn ensure_clockwise_screen(poly: &mut [PointF32]) {
     if polygon_signed_area_f32(poly) < 0.0 {
         poly.reverse();
     }
 }
 
-/// Computes or performs `ensure_ccw_screen` in `path_ops`.
 pub fn ensure_ccw_screen(poly: &mut [PointF32]) {
     if polygon_signed_area_f32(poly) > 0.0 {
         poly.reverse();
     }
 }
 
-/// Computes or performs `closest_point_on_segment` in `path_ops`.
 #[inline]
 pub fn closest_point_on_segment(pt: PointF32, a: PointF32, b: PointF32) -> (PointF32, f32) {
     let ab = b.sub(a);
@@ -122,14 +113,12 @@ pub fn closest_point_on_segment(pt: PointF32, a: PointF32, b: PointF32) -> (Poin
     (a.add(ab.scale(t)), t)
 }
 
-/// Computes or performs `point_to_segment_dist_sq` in `path_ops`.
 #[inline]
 pub fn point_to_segment_dist_sq(pt: PointF32, a: PointF32, b: PointF32) -> f32 {
     let (proj, _) = closest_point_on_segment(pt, a, b);
     pt.dist_sq(proj)
 }
 
-/// Computes or performs `segment_intersection` in `path_ops`.
 pub fn segment_intersection(
     a0: PointF32,
     a1: PointF32,
@@ -157,7 +146,6 @@ fn is_left_of_edge(p0: PointF32, p1: PointF32, q: PointF32) -> f32 {
     (p1.x - p0.x) * (q.y - p0.y) - (q.x - p0.x) * (p1.y - p0.y)
 }
 
-/// Computes or performs `winding_number_polygon` in `path_ops`.
 pub fn winding_number_polygon(pt: PointF32, poly: &[PointF32]) -> i32 {
     if poly.len() < 3 {
         return 0;
@@ -177,7 +165,6 @@ pub fn winding_number_polygon(pt: PointF32, poly: &[PointF32]) -> i32 {
     wn
 }
 
-/// Computes or performs `polygon_contains_point` in `path_ops`.
 pub fn polygon_contains_point(poly: &[PointF32], pt: PointF32, fill_rule: FillRule) -> bool {
     let wn = winding_number_polygon(pt, poly);
     match fill_rule {
@@ -186,7 +173,6 @@ pub fn polygon_contains_point(poly: &[PointF32], pt: PointF32, fill_rule: FillRu
     }
 }
 
-/// Computes or performs `subpaths_contain_point` in `path_ops`.
 pub fn subpaths_contain_point(
     subpaths: &[SubpathPolyline],
     pt: PointF32,
@@ -204,7 +190,6 @@ pub fn subpaths_contain_point(
     }
 }
 
-/// Computes or performs `path_contains_point` in `path_ops`.
 pub fn path_contains_point(
     path: &BezierPath,
     pt: PointF32,
@@ -219,7 +204,6 @@ pub fn path_contains_point(
     subpaths_contain_point(&subpaths, pt, fill_rule)
 }
 
-/// Computes or performs `path_hits_stroke` in `path_ops`.
 pub fn path_hits_stroke(
     path: &BezierPath,
     pt: PointF32,
@@ -265,7 +249,6 @@ fn clean_dedup_polygon(poly: &[PointF32], eps_sq: f32) -> Vec<PointF32> {
     out
 }
 
-/// Computes or performs `offset_closed_polygon_outward` in `path_ops`.
 pub fn offset_closed_polygon_outward(
     raw_poly: &[PointF32],
     margin_pt: f32,
@@ -352,7 +335,6 @@ pub fn offset_closed_polygon_outward(
     clean_dedup_polygon(&out, 1.0e-5)
 }
 
-/// Computes or performs `offset_path_outward_polygons` in `path_ops`.
 pub fn offset_path_outward_polygons(
     path: &BezierPath,
     margin_pt: f32,
@@ -384,7 +366,6 @@ pub fn offset_path_outward_polygons(
     result
 }
 
-/// Computes or performs `convex_hull_monotone_chain` in `path_ops`.
 pub fn convex_hull_monotone_chain(points: &[PointF32]) -> Vec<PointF32> {
     let mut pts: Vec<PointF32> = points
         .iter()
@@ -434,7 +415,6 @@ pub fn convex_hull_monotone_chain(points: &[PointF32]) -> Vec<PointF32> {
     lower
 }
 
-/// Computes or performs `clip_polygon_to_rect_sutherland_hodgman` in `path_ops`.
 pub fn clip_polygon_to_rect_sutherland_hodgman(poly: &[PointF32], clip: RectF32) -> Vec<PointF32> {
     if poly.len() < 3 || !clip.is_valid() {
         return Vec::new();
@@ -504,7 +484,6 @@ pub fn clip_polygon_to_rect_sutherland_hodgman(poly: &[PointF32], clip: RectF32)
     })
 }
 
-/// Computes or performs `scanline_x_chords_for_polygons` in `path_ops`.
 pub fn scanline_x_chords_for_polygons(
     polygons: &[Vec<PointF32>],
     y_pt: f32,

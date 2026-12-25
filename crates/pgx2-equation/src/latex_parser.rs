@@ -7,7 +7,6 @@ use crate::symbols::{
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use std::fmt;
 
-/// Enumerates `MatrixEnvKind` variants for `latex_parser`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatrixEnvKind {
     Plain,
@@ -21,7 +20,6 @@ pub enum MatrixEnvKind {
 }
 
 impl MatrixEnvKind {
-    /// Constructs `MatrixEnvKind` via `from_env_name`.
     pub fn from_env_name(name: &str) -> Option<Self> {
         match name.trim() {
             "matrix" | "array" => Some(MatrixEnvKind::Plain),
@@ -36,7 +34,6 @@ impl MatrixEnvKind {
         }
     }
 
-    /// Executes `surrounding_delimiters` on `MatrixEnvKind`.
     pub const fn surrounding_delimiters(self) -> (DelimiterKind, DelimiterKind) {
         match self {
             MatrixEnvKind::Plain | MatrixEnvKind::Aligned => {
@@ -52,7 +49,6 @@ impl MatrixEnvKind {
     }
 }
 
-/// Enumerates `MathNode` variants for `latex_parser`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MathNode {
     Row(Vec<MathNode>),
@@ -104,7 +100,6 @@ pub enum MathNode {
     },
 }
 
-/// Enumerates `EquationError` variants for `latex_parser`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EquationError {
@@ -131,7 +126,6 @@ impl From<BudgetViolation> for EquationError {
     }
 }
 
-/// Computes or performs `strip_outer_math_delimiters` in `latex_parser`.
 pub fn strip_outer_math_delimiters(raw: &str) -> (&str, Option<bool>) {
     let s = raw.trim();
     if s.starts_with("$$") && s.ends_with("$$") && s.len() >= 4 {
@@ -149,7 +143,6 @@ pub fn strip_outer_math_delimiters(raw: &str) -> (&str, Option<bool>) {
     (s, None)
 }
 
-/// Computes or performs `parse_latex_equation` in `latex_parser`.
 pub fn parse_latex_equation(
     latex: &str,
     budget: &SecurityBudget,

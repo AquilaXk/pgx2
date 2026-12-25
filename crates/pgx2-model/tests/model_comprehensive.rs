@@ -255,7 +255,7 @@ fn character_list_and_paragraph_styles_roundtrip_in_stylesheet() {
 fn hyperlinks_and_footnotes_persist_and_decode_accurately() {
     let mut doc = PagesDocument::new_blank_korean_a4("Visit site\u{FFFC}").unwrap();
     let hid = doc.allocate_object_id().unwrap();
-    let hobj = build_hyperlink_object(hid, "https://consorsoffice.example/docs", 4);
+    let hobj = build_hyperlink_object(hid, "https://host.example/docs", 4);
     let fn_att = doc.allocate_object_id().unwrap();
     let fn_st = doc.allocate_object_id().unwrap();
     let (fa, fs) = build_footnote_objects(fn_att, fn_st, doc.stylesheet_id, "Reference citation");
@@ -278,7 +278,7 @@ fn hyperlinks_and_footnotes_persist_and_decode_accurately() {
 
     let links = doc.hyperlinks().unwrap();
     assert_eq!(links.len(), 1);
-    assert_eq!(links[0].url, "https://consorsoffice.example/docs");
+    assert_eq!(links[0].url, "https://host.example/docs");
 
     let fns = doc.footnotes().unwrap();
     assert_eq!(fns.len(), 1);

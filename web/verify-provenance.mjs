@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Fail-Closed PROVENANCE.json verifier for @consorsoffice/pgx2-wasm.
+ * Fail-Closed PROVENANCE.json verifier for pgx2-wasm.
  * Verifies schemaVersion, required metadata fields, and exact byte length + SHA-256
  * digest for every listed deliverable artifact.
  */

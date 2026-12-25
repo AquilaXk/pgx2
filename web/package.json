@@ -1,9 +1,9 @@
 {
-  "name": "@consorsoffice/pgx2-wasm",
+  "name": "pgx2-wasm",
   "version": "1.0.0",
   "type": "module",
   "license": "MIT",
-  "description": "Clean-room Apple Pages (.pages) WASM engine, Zero-Copy RGBA8/PGXW Canvas2D renderer, and ConsorsOffice embed contract",
+  "description": "Clean-room IWA (.pages) archive WASM engine, Zero-Copy RGBA8/PGXW Canvas2D/WebGPU renderer, and host office shell embed contract",
   "main": "./src/index.js",
   "types": "./src/index.d.ts",
   "exports": {
@@ -63,11 +63,11 @@
     "node": ">=20.0.0"
   },
   "keywords": [
-    "apple-pages",
-    "iwork",
+    "pages",
     "iwa",
     "wasm",
-    "consorsoffice",
-    "document-engine"
+    "webassembly",
+    "document-engine",
+    "renderer"
   ]
 }

@@ -9,7 +9,7 @@ use pgx2::{DocumentBuilder, Dpi, Editor, LayoutConfig, Utf16Offset};
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// Maximum `.pages` archive size accepted by `open_bytes` (ConsorsOffice 64 MiB contract).
+/// Maximum `.pages` archive size accepted by `open_bytes` (host office shell 64 MiB contract).
 pub const MAX_WASM_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
 
 /// Structured error returned by `WasmDocSession` operations.

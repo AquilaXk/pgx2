@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-//! End-to-end visual parity vs Apple Pages previews, real 23-fixture corpus verification,
-//! real Apple Pages 14.5 `.iwpv2` decryption, and fluent DX API tests.
+//! End-to-end visual parity vs reference viewer previews, real 23-fixture corpus verification,
+//! real `.iwpv2` archive decryption, and fluent DX API tests.
 
 use pgx2::prelude::*;
 use pgx2::{
@@ -618,7 +618,7 @@ fn real_apple_pages_14_5_iwpv2_decryption_and_tamper_rejection() {
     }));
 
     let mut ed = Editor::open_bytes_with_password(&raw, "pgx2-fixture-pass")
-        .expect("open real Apple Pages 14.5 encrypted doc");
+        .expect("open encrypted .pages fixture");
     let text = ed.session.snapshot().text.clone();
     assert!(
         !text.trim().is_empty(),

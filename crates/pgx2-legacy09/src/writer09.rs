@@ -9,7 +9,6 @@ use pgx2_model::{
     CellValue, ColumnLayoutSpec, ListKind, RgbaColor, TextWrapMode, VerticalTextAlign,
 };
 
-/// Computes or performs `write_pages09_xml` in `writer09`.
 pub fn write_pages09_xml(doc: &Pages09Document) -> String {
     let mut out = String::with_capacity(16_384);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -850,7 +849,6 @@ fn append_paragraph_xml(
     out.push_str("</sf:p>\n");
 }
 
-/// Computes or performs `write_pages09_zip_bytes` in `writer09`.
 pub fn write_pages09_zip_bytes(
     doc: &Pages09Document,
     compress_xml_gz: bool,

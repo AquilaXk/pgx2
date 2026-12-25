@@ -2,7 +2,6 @@
 
 use pgx2_font::SfntTag;
 
-/// Enumerates `Script` variants for `unicode_props`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Script {
     Common,
@@ -25,7 +24,6 @@ pub enum Script {
 }
 
 impl Script {
-    /// Converts `Script` using `to_opentype_tag`.
     pub const fn to_opentype_tag(self) -> SfntTag {
         match self {
             Script::Latin => SfntTag::from_bytes(*b"latn"),
@@ -46,7 +44,6 @@ impl Script {
         }
     }
 
-    /// Returns whether `Script` satisfies `is_cjk`.
     #[inline]
     pub const fn is_cjk(self) -> bool {
         matches!(
@@ -55,13 +52,11 @@ impl Script {
         )
     }
 
-    /// Returns whether `Script` satisfies `is_complex_joining`.
     #[inline]
     pub const fn is_complex_joining(self) -> bool {
         matches!(self, Script::Arabic)
     }
 
-    /// Executes `classify` on `Script`.
     pub const fn classify(ch: char) -> Self {
         let u = ch as u32;
         match u {
@@ -122,7 +117,6 @@ impl Script {
     }
 }
 
-/// Computes or performs `resolve_script_runs` in `unicode_props`.
 pub fn resolve_script_runs(chars: &[char]) -> Vec<Script> {
     if chars.is_empty() {
         return Vec::new();
@@ -181,7 +175,6 @@ pub fn resolve_script_runs(chars: &[char]) -> Vec<Script> {
     resolved
 }
 
-/// Computes or performs `matching_closing_bracket` in `unicode_props`.
 pub const fn matching_closing_bracket(ch: char) -> Option<char> {
     match ch {
         '(' => Some(')'),
@@ -203,7 +196,6 @@ pub const fn matching_closing_bracket(ch: char) -> Option<char> {
     }
 }
 
-/// Computes or performs `is_closing_bracket` in `unicode_props`.
 pub const fn is_closing_bracket(ch: char) -> bool {
     matches!(
         ch,
@@ -224,7 +216,6 @@ pub const fn is_closing_bracket(ch: char) -> bool {
     )
 }
 
-/// Enumerates `GraphemeProp` variants for `unicode_props`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphemeProp {
     Other,
@@ -245,7 +236,6 @@ pub enum GraphemeProp {
 }
 
 impl GraphemeProp {
-    /// Executes `classify` on `GraphemeProp`.
     pub const fn classify(ch: char) -> Self {
         let u = ch as u32;
         match u {
@@ -319,7 +309,6 @@ impl GraphemeProp {
     }
 }
 
-/// Represents `GraphemeClusterSpan` (grapheme cluster span) in `unicode_props`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GraphemeClusterSpan {
     pub byte_start: usize,
@@ -328,7 +317,6 @@ pub struct GraphemeClusterSpan {
     pub utf16_len: u16,
 }
 
-/// Computes or performs `segment_grapheme_clusters` in `unicode_props`.
 pub fn segment_grapheme_clusters(text: &str, base_utf16: u32) -> Vec<GraphemeClusterSpan> {
     if text.is_empty() {
         return Vec::new();
@@ -456,7 +444,6 @@ fn should_break_grapheme(
     true
 }
 
-/// Enumerates `VerticalOrientation` variants for `unicode_props`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerticalOrientation {
     Upright,
@@ -466,7 +453,6 @@ pub enum VerticalOrientation {
 }
 
 impl VerticalOrientation {
-    /// Executes `classify` on `VerticalOrientation`.
     pub const fn classify(ch: char) -> Self {
         let u = ch as u32;
         if matches!(
@@ -533,14 +519,12 @@ impl VerticalOrientation {
         Self::Rotated90Cw
     }
 
-    /// Executes `prefers_upright` on `VerticalOrientation`.
     #[inline]
     pub const fn prefers_upright(self) -> bool {
         matches!(self, Self::Upright | Self::TransformedUpright)
     }
 }
 
-/// Enumerates `ArabicJoiningType` variants for `unicode_props`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArabicJoiningType {
     NonJoining,
@@ -550,7 +534,6 @@ pub enum ArabicJoiningType {
     Transparent,
 }
 
-/// Enumerates `ArabicPositionalForm` variants for `unicode_props`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArabicPositionalForm {
     None,
@@ -561,7 +544,6 @@ pub enum ArabicPositionalForm {
 }
 
 impl ArabicPositionalForm {
-    /// Executes `feature_tag` on `ArabicPositionalForm`.
     pub const fn feature_tag(self) -> Option<SfntTag> {
         match self {
             Self::None => None,
@@ -574,7 +556,6 @@ impl ArabicPositionalForm {
 }
 
 impl ArabicJoiningType {
-    /// Executes `classify` on `ArabicJoiningType`.
     pub const fn classify(ch: char) -> Self {
         let u = ch as u32;
         match u {
@@ -616,13 +597,11 @@ impl ArabicJoiningType {
         }
     }
 
-    /// Executes `joins_to_left` on `ArabicJoiningType`.
     #[inline]
     pub const fn joins_to_left(self) -> bool {
         matches!(self, Self::DualJoining | Self::JoinCausing)
     }
 
-    /// Executes `joins_to_right` on `ArabicJoiningType`.
     #[inline]
     pub const fn joins_to_right(self) -> bool {
         matches!(
@@ -632,7 +611,6 @@ impl ArabicJoiningType {
     }
 }
 
-/// Computes or performs `compute_arabic_joining_forms` in `unicode_props`.
 pub fn compute_arabic_joining_forms(chars: &[char]) -> Vec<ArabicPositionalForm> {
     let n = chars.len();
     let types: Vec<ArabicJoiningType> = chars

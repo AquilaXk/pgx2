@@ -2,7 +2,7 @@
 
 ## 1. Scope & Clean-Room Provenance
 
-This specification defines Wave 2 (`v0.6.0`) of the `pgx2` headless Apple Pages engine. All structures and algorithms are derived strictly from public ISO/IEC 14496-22 (OpenType 1.9), Adobe Technical Notes #5176 (CFF) and #5177 (Type 2 CharStrings), Apple TrueType / AAT Reference Manual (`kern`, `morx`, `trak`), and Unicode Technical Standards UAX #9 (Bidirectional Algorithm), UAX #14 (Line Breaking), UAX #24 (Script Property), UAX #29 (Text Segmentation), and UAX #50 (Vertical Text Layout), plus empirical header inspection of macOS system fonts (`/System/Library/Fonts`).
+This specification defines Wave 2 (`v0.6.0`) of the `pgx2` headless IWA (`.pages`) archive engine. All structures and algorithms are derived strictly from public ISO/IEC 14496-22 (OpenType 1.9), Technical Notes #5176 (CFF) and #5177 (Type 2 CharStrings), public TrueType / AAT table specifications (`kern`, `morx`, `trak`), and Unicode Technical Standards UAX #9 (Bidirectional Algorithm), UAX #14 (Line Breaking), UAX #24 (Script Property), UAX #29 (Text Segmentation), and UAX #50 (Vertical Text Layout), plus empirical header inspection of locally installed OS fonts.
 
 Constraints:
 - `#![forbid(unsafe_code)]` across every module.
@@ -11,7 +11,7 @@ Constraints:
 
 ## 2. Empirical Font Dialect Requirements on Apple Platforms
 
-Apple Pages documents reference four distinct SFNT dialects that `pgx2-font` and `pgx2-shaping` must handle transparently:
+IWA (`.pages`) documents reference four distinct SFNT dialects that `pgx2-font` and `pgx2-shaping` must handle transparently:
 
 1. **CID-Keyed CFF OpenType + CJK Vertical (`AppleSDGothicNeo.ttc`, `Hiragino Sans GB.ttc`)**:
    - `OTTO` signature, `CFF ` v1.0 with `FDArray`, `FDSelect` (Formats 0 and 3), `Charsets` (Formats 0, 1, 2), Global/Local Subrs, and Type 2 CharStrings.
@@ -47,7 +47,7 @@ Apple Pages documents reference four distinct SFNT dialects that `pgx2-font` and
 - `cff.rs`: `CffFont` (INDEX, Top/Private DICT, Charsets 0/1/2, FDSelect 0/3, FDArray, Global/Local Subrs, Type 2 CharString stack VM).
 - `varfont.rs`: `FvarTable`, `AvarTable`, `HvarTable`, normalized `F2Dot14` coordinate vector, and per-glyph advance delta evaluation.
 - `aat.rs`: Dual v0/v1.0 `KernTable` (Formats 0 and 2) and `MorxTable` (Type 4 non-contextual substitution & Type 2 ligature substitution).
-- `registry.rs`: `FontFace`, `FontStyleKey`, `FontRegistry` with Apple Pages PostScript/family alias resolution and 128-bit Unicode block fallback cascade.
+- `registry.rs`: `FontFace`, `FontStyleKey`, `FontRegistry` with IWA PostScript/family alias resolution and 128-bit Unicode block fallback cascade.
 
 ## 5. `pgx2-shaping` Module Contracts
 

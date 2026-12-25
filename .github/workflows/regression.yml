@@ -1,4 +1,4 @@
-name: Regression & Apple Pages Visual Parity
+name: Regression & Reference Visual Parity
 
 on:
   push:
@@ -63,7 +63,7 @@ jobs:
       - name: Run Workspace Benchmarks
         run: cargo bench --workspace --locked
 
-      - name: Run Conformance & Enforced Visual Parity Gate vs Apple Pages Previews / QuickLook
+      - name: Run Conformance & Enforced Visual Parity Gate vs Reference Previews / QuickLook
         run: |
           cargo test --release -p pgx2-conformance -p pgx2-corpus -p pgx2 --locked -- --nocapture
           python3 scripts/visual_parity_apple_pages.py \

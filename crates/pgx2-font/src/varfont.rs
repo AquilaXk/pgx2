@@ -2,7 +2,6 @@
 
 use crate::sfnt::{be_i16_at, be_i32_at, be_u16_at, be_u32_at, FontError, SfntTag};
 
-/// Represents `VariationAxis` (variation axis) in `varfont`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VariationAxis {
     pub tag: SfntTag,
@@ -14,7 +13,6 @@ pub struct VariationAxis {
 }
 
 impl VariationAxis {
-    /// Executes `normalize_f2dot14` on `VariationAxis`.
     pub fn normalize_f2dot14(&self, user_value: f32) -> i16 {
         if !user_value.is_finite() {
             return 0;
@@ -33,7 +31,6 @@ impl VariationAxis {
     }
 }
 
-/// Represents `NamedVariationInstance` (named variation instance) in `varfont`.
 #[derive(Debug, Clone)]
 pub struct NamedVariationInstance {
     pub subfamily_name_id: u16,
@@ -41,7 +38,6 @@ pub struct NamedVariationInstance {
     pub coordinates: Vec<f32>,
 }
 
-/// Represents `FvarTable` (fvar table) in `varfont`.
 #[derive(Debug, Clone)]
 pub struct FvarTable {
     pub axes: Vec<VariationAxis>,
@@ -49,7 +45,6 @@ pub struct FvarTable {
 }
 
 impl FvarTable {
-    /// Executes `parse` on `FvarTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 16 {
             return Err(FontError::CorruptTable {
@@ -123,7 +118,6 @@ impl FvarTable {
         Ok(Self { axes, instances })
     }
 
-    /// Executes `normalize_user_coords` on `FvarTable`.
     pub fn normalize_user_coords(
         &self,
         user_coords: &[(SfntTag, f32)],
@@ -146,14 +140,12 @@ impl FvarTable {
     }
 }
 
-/// Represents `AvarTable` (avar table) in `varfont`.
 #[derive(Debug, Clone)]
 pub struct AvarTable {
     segments: Vec<Vec<(i16, i16)>>,
 }
 
 impl AvarTable {
-    /// Executes `parse` on `AvarTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 8 {
             return Err(FontError::CorruptTable {
@@ -189,7 +181,6 @@ impl AvarTable {
         Ok(Self { segments })
     }
 
-    /// Executes `map_axis_coord` on `AvarTable`.
     pub fn map_axis_coord(&self, axis_index: usize, coord_q14: i16) -> i16 {
         let map = match self.segments.get(axis_index) {
             Some(m) if m.len() >= 2 => m,
@@ -253,7 +244,6 @@ impl RegionAxisCoords {
     }
 }
 
-/// Represents `HvarTable` (hvar table) in `varfont`.
 #[derive(Debug, Clone)]
 pub struct HvarTable {
     raw: Vec<u8>,
@@ -263,7 +253,6 @@ pub struct HvarTable {
 }
 
 impl HvarTable {
-    /// Executes `parse` on `HvarTable`.
     pub fn parse(raw: &[u8]) -> Result<Self, FontError> {
         if raw.len() < 20 {
             return Err(FontError::CorruptTable {
@@ -288,7 +277,6 @@ impl HvarTable {
         })
     }
 
-    /// Executes `advance_width_delta` on `HvarTable`.
     pub fn advance_width_delta(&self, gid: u16, norm_coords_q14: &[i16]) -> i32 {
         if norm_coords_q14.is_empty() || norm_coords_q14.iter().all(|&c| c == 0) {
             return 0;
@@ -300,7 +288,6 @@ impl HvarTable {
         evaluate_ivs_delta(&self.raw, self.ivs_offset, outer, inner, norm_coords_q14).unwrap_or(0)
     }
 
-    /// Executes `lsb_delta` on `HvarTable`.
     pub fn lsb_delta(&self, gid: u16, norm_coords_q14: &[i16]) -> i32 {
         let map_off = match self.lsb_map_offset {
             Some(o) => o,

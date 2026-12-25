@@ -108,11 +108,11 @@ fn aes_cbc_and_key_wrap_detect_padding_and_integrity_tampering() {
 
 #[test]
 fn iwpv2_apple_pages_plaintext_mac_format_verifies_and_rejects_tamper() {
-    let password = b"ApplePages14.5-Secret!";
+    let password = b"Pages14.5-Secret!";
     let key = [0x5Au8; 16];
     let iv = [0xA5u8; 16];
     let nonce = [0x3Cu8; 16];
-    let plaintext = "Real Apple Pages 14.5 member payload with 한글 content!"
+    let plaintext = "IWA (.pages) member payload with 한글 content!"
         .as_bytes()
         .to_vec();
 

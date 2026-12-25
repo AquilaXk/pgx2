@@ -1,7 +1,7 @@
 /**
- * ConsorsOffice Sandbox Embed Protocol (pgx2-connect / MessagePort RPC).
+ * Host Office Shell Sandbox Embed Protocol (pgx2-connect / MessagePort RPC).
  * Supports opaque-origin <iframe sandbox="allow-scripts allow-modals"> hosting
- * with zero-copy Transferable ArrayBuffer (<= 64 MiB), host-fonts-v1 (PD-128),
+ * with zero-copy Transferable ArrayBuffer (<= 64 MiB), host-fonts-v1,
  * Copilot paragraph read/edit RPCs, real layout caret geometry,
  * shell shortcut/command delegation, and document-change-events-v1.
  */
@@ -39,7 +39,7 @@ export const PGX2_DEFAULT_CAPABILITIES: readonly Pgx2EmbedCapability[] = [
 ];
 
 /**
- * Validates whether a postMessage parent origin is usable for ConsorsOffice embedding.
+ * Validates whether a postMessage parent origin is usable for host office shell embedding.
  * Permits http:, https:, tauri:, and app: origins; rejects null, opaque, file:, javascript:, and data:.
  */
 export function isUsableParentOrigin(origin: string): boolean {

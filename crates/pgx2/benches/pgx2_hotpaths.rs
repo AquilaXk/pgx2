@@ -64,7 +64,7 @@ fn main() {
     let mut unicode_text = String::with_capacity(64 * 1024);
     for i in 0..1024 {
         unicode_text.push_str(&format!(
-            "문단 {} — Apple Pages UTF-16 rank/select 🚀 {:?}\n",
+            "문단 {} — IWA (.pages) UTF-16 rank/select 🚀 {:?}\n",
             i,
             i % 17
         ));
@@ -90,7 +90,7 @@ fn main() {
         "korean",
         "매출원가",
         "typography",
-        "consorsoffice",
+        "hostshell",
         "pages",
         "snappy",
     ];

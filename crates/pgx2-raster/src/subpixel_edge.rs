@@ -6,7 +6,6 @@ use pgx2_font::{GlyphOutline, OutlineCommand};
 use pgx2_image::ImageError;
 use std::fmt;
 
-/// Enumerates `RasterError` variants for `subpixel_edge`.
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum RasterError {
@@ -55,7 +54,6 @@ impl From<DrawableError> for RasterError {
     }
 }
 
-/// Represents `IntRectPx` (int rect px) in `subpixel_edge`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IntRectPx {
     pub x0: i32,
@@ -65,7 +63,6 @@ pub struct IntRectPx {
 }
 
 impl IntRectPx {
-    /// Constant `EMPTY` (EMPTY).
     pub const EMPTY: Self = Self {
         x0: 0,
         y0: 0,
@@ -73,19 +70,16 @@ impl IntRectPx {
         y1: 0,
     };
 
-    /// Creates a new `IntRectPx` instance.
     #[inline]
     pub const fn new(x0: i32, y0: i32, x1: i32, y1: i32) -> Self {
         Self { x0, y0, x1, y1 }
     }
 
-    /// Returns whether `IntRectPx` satisfies `is_empty`.
     #[inline]
     pub const fn is_empty(self) -> bool {
         self.x1 <= self.x0 || self.y1 <= self.y0
     }
 
-    /// Executes `width` on `IntRectPx`.
     #[inline]
     pub const fn width(self) -> u32 {
         if self.x1 > self.x0 {
@@ -95,7 +89,6 @@ impl IntRectPx {
         }
     }
 
-    /// Executes `height` on `IntRectPx`.
     #[inline]
     pub const fn height(self) -> u32 {
         if self.y1 > self.y0 {
@@ -105,7 +98,6 @@ impl IntRectPx {
         }
     }
 
-    /// Executes `intersect` on `IntRectPx`.
     #[inline]
     pub fn intersect(self, other: Self) -> Self {
         let nx0 = self.x0.max(other.x0);
@@ -124,7 +116,6 @@ impl IntRectPx {
         }
     }
 
-    /// Executes `expand` on `IntRectPx`.
     #[inline]
     pub fn expand(self, pad: i32) -> Self {
         if self.is_empty() {
@@ -139,7 +130,6 @@ impl IntRectPx {
     }
 }
 
-/// Represents `PixelCoverageMask` (pixel coverage mask) in `subpixel_edge`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PixelCoverageMask {
     pub x0: u32,
@@ -150,7 +140,6 @@ pub struct PixelCoverageMask {
 }
 
 impl PixelCoverageMask {
-    /// Executes `empty` on `PixelCoverageMask`.
     pub fn empty() -> Self {
         Self {
             x0: 0,
@@ -161,7 +150,6 @@ impl PixelCoverageMask {
         }
     }
 
-    /// Executes `full_opaque` on `PixelCoverageMask`.
     pub fn full_opaque(x0: u32, y0: u32, width: u32, height: u32) -> Self {
         let count = (width as usize).saturating_mul(height as usize);
         Self {
@@ -173,13 +161,11 @@ impl PixelCoverageMask {
         }
     }
 
-    /// Returns whether `PixelCoverageMask` satisfies `is_empty`.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.width == 0 || self.height == 0 || self.alphas.is_empty()
     }
 
-    /// Executes `bounds_px` on `PixelCoverageMask`.
     #[inline]
     pub fn bounds_px(&self) -> IntRectPx {
         IntRectPx::new(
@@ -190,7 +176,6 @@ impl PixelCoverageMask {
         )
     }
 
-    /// Executes `alpha_at_canvas` on `PixelCoverageMask`.
     #[inline]
     pub fn alpha_at_canvas(&self, cx: u32, cy: u32) -> u8 {
         if cx < self.x0 || cy < self.y0 || cx >= self.x0 + self.width || cy >= self.y0 + self.height
@@ -202,17 +187,14 @@ impl PixelCoverageMask {
         self.alphas[ly * (self.width as usize) + lx]
     }
 
-    /// Executes `non_zero_pixel_count` on `PixelCoverageMask`.
     pub fn non_zero_pixel_count(&self) -> usize {
         self.alphas.iter().filter(|&&a| a > 0).count()
     }
 
-    /// Executes `coverage_sum_u64` on `PixelCoverageMask`.
     pub fn coverage_sum_u64(&self) -> u64 {
         self.alphas.iter().map(|&a| a as u64).sum()
     }
 
-    /// Executes `scale_opacity_in_place` on `PixelCoverageMask`.
     pub fn scale_opacity_in_place(&mut self, opacity_u8: u8) {
         if opacity_u8 == 255 {
             return;
@@ -228,7 +210,6 @@ impl PixelCoverageMask {
         }
     }
 
-    /// Executes `intersect_with_clip` on `PixelCoverageMask`.
     pub fn intersect_with_clip(&mut self, clip: &PixelCoverageMask) {
         if self.is_empty() {
             return;
@@ -257,7 +238,6 @@ impl PixelCoverageMask {
     }
 }
 
-/// Enumerates `RasterVerbPx` variants for `subpixel_edge`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RasterVerbPx {
     MoveTo(f32, f32),
@@ -267,20 +247,17 @@ pub enum RasterVerbPx {
     Close,
 }
 
-/// Represents `RasterPath2D` (raster path 2 D) in `subpixel_edge`.
 #[derive(Debug, Clone, Default)]
 pub struct RasterPath2D {
     pub verbs: Vec<RasterVerbPx>,
 }
 
 impl RasterPath2D {
-    /// Creates a new `RasterPath2D` instance.
     #[inline]
     pub fn new() -> Self {
         Self { verbs: Vec::new() }
     }
 
-    /// Executes `with_capacity` on `RasterPath2D`.
     #[inline]
     pub fn with_capacity(cap: usize) -> Self {
         Self {
@@ -288,34 +265,29 @@ impl RasterPath2D {
         }
     }
 
-    /// Returns whether `RasterPath2D` satisfies `is_empty`.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.verbs.is_empty()
     }
 
-    /// Executes `move_to` on `RasterPath2D`.
     #[inline]
     pub fn move_to(&mut self, x: f32, y: f32) -> &mut Self {
         self.verbs.push(RasterVerbPx::MoveTo(x, y));
         self
     }
 
-    /// Executes `line_to` on `RasterPath2D`.
     #[inline]
     pub fn line_to(&mut self, x: f32, y: f32) -> &mut Self {
         self.verbs.push(RasterVerbPx::LineTo(x, y));
         self
     }
 
-    /// Executes `quad_to` on `RasterPath2D`.
     #[inline]
     pub fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) -> &mut Self {
         self.verbs.push(RasterVerbPx::QuadTo(cx, cy, x, y));
         self
     }
 
-    /// Executes `cubic_to` on `RasterPath2D`.
     #[inline]
     pub fn cubic_to(
         &mut self,
@@ -331,19 +303,16 @@ impl RasterPath2D {
         self
     }
 
-    /// Executes `close` on `RasterPath2D`.
     #[inline]
     pub fn close(&mut self) -> &mut Self {
         self.verbs.push(RasterVerbPx::Close);
         self
     }
 
-    /// Executes `append` on `RasterPath2D`.
     pub fn append(&mut self, other: &Self) {
         self.verbs.extend_from_slice(&other.verbs);
     }
 
-    /// Executes `translated` on `RasterPath2D`.
     pub fn translated(&self, dx: f32, dy: f32) -> Self {
         let mut out = Self::with_capacity(self.verbs.len());
         for &v in &self.verbs {
@@ -363,7 +332,6 @@ impl RasterPath2D {
         out
     }
 
-    /// Executes `rect_px` on `RasterPath2D`.
     pub fn rect_px(x: f32, y: f32, w: f32, h: f32) -> Self {
         let mut p = Self::with_capacity(5);
         if w <= 0.0 || h <= 0.0 {
@@ -377,7 +345,6 @@ impl RasterPath2D {
         p
     }
 
-    /// Executes `rounded_rect_px` on `RasterPath2D`.
     pub fn rounded_rect_px(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Self {
         if w <= 0.0 || h <= 0.0 {
             return Self::new();
@@ -405,7 +372,6 @@ impl RasterPath2D {
         p
     }
 
-    /// Executes `ellipse_px` on `RasterPath2D`.
     pub fn ellipse_px(cx: f32, cy: f32, rx: f32, ry: f32) -> Self {
         if rx <= 0.0 || ry <= 0.0 {
             return Self::new();
@@ -422,12 +388,10 @@ impl RasterPath2D {
         p
     }
 
-    /// Executes `circle_px` on `RasterPath2D`.
     pub fn circle_px(cx: f32, cy: f32, r: f32) -> Self {
         Self::ellipse_px(cx, cy, r, r)
     }
 
-    /// Executes `polygon_px` on `RasterPath2D`.
     pub fn polygon_px(points: &[(f32, f32)]) -> Self {
         if points.len() < 3 {
             return Self::new();
@@ -441,7 +405,6 @@ impl RasterPath2D {
         p
     }
 
-    /// Constructs `RasterPath2D` via `from_bezier_path_px`.
     pub fn from_bezier_path_px(
         path: &BezierPath,
         pt_to_px: f32,
@@ -481,7 +444,6 @@ impl RasterPath2D {
         out
     }
 
-    /// Constructs `RasterPath2D` via `from_bezier_path_affine_px`.
     pub fn from_bezier_path_affine_px(
         path: &BezierPath,
         xf_pt: Affine2DQ26,
@@ -491,7 +453,6 @@ impl RasterPath2D {
         Self::from_bezier_path_px(&transformed, pt_to_px, 0.0, 0.0)
     }
 
-    /// Constructs `RasterPath2D` via `from_glyph_outline_px`.
     pub fn from_glyph_outline_px(
         outline: &GlyphOutline,
         q26_to_px: f32,
@@ -534,7 +495,6 @@ impl RasterPath2D {
         out
     }
 
-    /// Executes `control_bounds_px` on `RasterPath2D`.
     pub fn control_bounds_px(&self) -> RectF32 {
         let mut b = RectF32::EMPTY;
         for &v in &self.verbs {
@@ -557,7 +517,6 @@ impl RasterPath2D {
         b
     }
 
-    /// Executes `flatten_segments_px` on `RasterPath2D`.
     pub fn flatten_segments_px(
         &self,
         flatness_px: f32,
@@ -839,7 +798,6 @@ fn paint_subscan_span_u16(
     }
 }
 
-/// Computes or performs `rasterize_path_coverage_4x4_popcnt` in `subpixel_edge`.
 pub fn rasterize_path_coverage_4x4_popcnt(
     path: &RasterPath2D,
     fill_rule: FillRule,
@@ -858,7 +816,6 @@ pub fn rasterize_path_coverage_4x4_popcnt(
     rasterize_segments_coverage_4x4_popcnt(&segs, fill_rule, clip_bounds)
 }
 
-/// Computes or performs `rasterize_segments_coverage_4x4_popcnt` in `subpixel_edge`.
 pub fn rasterize_segments_coverage_4x4_popcnt(
     segs: &[(f32, f32, f32, f32)],
     fill_rule: FillRule,
@@ -1033,7 +990,6 @@ pub fn rasterize_segments_coverage_4x4_popcnt(
     })
 }
 
-/// Computes or performs `naive_point_in_poly_supersample_4x4` in `subpixel_edge`.
 pub fn naive_point_in_poly_supersample_4x4(
     segs: &[(f32, f32, f32, f32)],
     fill_rule: FillRule,
@@ -1119,10 +1075,8 @@ fn point_in_segments(segs: &[(f32, f32, f32, f32)], sx: f32, sy: f32, fill_rule:
     }
 }
 
-/// Constant `TILE_SIZE_PX` (TILE SIZE PX).
 pub const TILE_SIZE_PX: u32 = 64;
 
-/// Represents `TileDirtyBitmask64` (tile dirty bitmask 64) in `subpixel_edge`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TileDirtyBitmask64 {
     pub canvas_width: u32,
@@ -1134,7 +1088,6 @@ pub struct TileDirtyBitmask64 {
 }
 
 impl TileDirtyBitmask64 {
-    /// Executes `new_all_dirty` on `TileDirtyBitmask64`.
     pub fn new_all_dirty(canvas_width: u32, canvas_height: u32) -> Self {
         let tiles_x = canvas_width.max(1).div_ceil(TILE_SIZE_PX);
         let tiles_y = canvas_height.max(1).div_ceil(TILE_SIZE_PX);
@@ -1156,7 +1109,6 @@ impl TileDirtyBitmask64 {
         }
     }
 
-    /// Executes `new_clean` on `TileDirtyBitmask64`.
     pub fn new_clean(canvas_width: u32, canvas_height: u32) -> Self {
         let tiles_x = canvas_width.max(1).div_ceil(TILE_SIZE_PX);
         let tiles_y = canvas_height.max(1).div_ceil(TILE_SIZE_PX);
@@ -1172,19 +1124,16 @@ impl TileDirtyBitmask64 {
         }
     }
 
-    /// Executes `total_tiles` on `TileDirtyBitmask64`.
     #[inline]
     pub fn total_tiles(&self) -> usize {
         (self.tiles_x as usize) * (self.tiles_y as usize)
     }
 
-    /// Executes `clear_dirty` on `TileDirtyBitmask64`.
     #[inline]
     pub fn clear_dirty(&mut self) {
         self.dirty_words.fill(0);
     }
 
-    /// Executes `mark_tile_dirty` on `TileDirtyBitmask64`.
     #[inline]
     pub fn mark_tile_dirty(&mut self, tx: u32, ty: u32) {
         if tx >= self.tiles_x || ty >= self.tiles_y {
@@ -1194,7 +1143,6 @@ impl TileDirtyBitmask64 {
         self.dirty_words[idx >> 6] |= 1u64 << (idx & 63);
     }
 
-    /// Executes `mark_rect_px_dirty` on `TileDirtyBitmask64`.
     pub fn mark_rect_px_dirty(&mut self, rect: IntRectPx) {
         let canvas = IntRectPx::new(0, 0, self.canvas_width as i32, self.canvas_height as i32);
         let clipped = rect.intersect(canvas);
@@ -1212,7 +1160,6 @@ impl TileDirtyBitmask64 {
         }
     }
 
-    /// Executes `mark_rect_q26_dirty` on `TileDirtyBitmask64`.
     pub fn mark_rect_q26_dirty(&mut self, rect_pt: RectQ26, dpi: u32) {
         let scale = (dpi.max(1) as f32) / (72.0 * 64.0);
         let px_rect = IntRectPx::new(
@@ -1224,7 +1171,6 @@ impl TileDirtyBitmask64 {
         self.mark_rect_px_dirty(px_rect);
     }
 
-    /// Executes `update_digests_and_mark_changed` on `TileDirtyBitmask64`.
     pub fn update_digests_and_mark_changed(&mut self, next_digests: &[u64]) -> usize {
         self.clear_dirty();
         let n = self.tile_digests.len().min(next_digests.len());
@@ -1239,7 +1185,6 @@ impl TileDirtyBitmask64 {
         changed
     }
 
-    /// Executes `dirty_tile_count` on `TileDirtyBitmask64`.
     #[inline]
     pub fn dirty_tile_count(&self) -> usize {
         self.dirty_words
@@ -1248,7 +1193,6 @@ impl TileDirtyBitmask64 {
             .sum()
     }
 
-    /// Executes `tile_bounds_px` on `TileDirtyBitmask64`.
     #[inline]
     pub fn tile_bounds_px(&self, tile_index: usize) -> IntRectPx {
         let tx = (tile_index % (self.tiles_x as usize)) as u32;
@@ -1260,7 +1204,6 @@ impl TileDirtyBitmask64 {
         IntRectPx::new(x0, y0, x1, y1)
     }
 
-    /// Executes `collect_dirty_tile_rects_tzcnt` on `TileDirtyBitmask64`.
     pub fn collect_dirty_tile_rects_tzcnt(&self) -> Vec<(usize, IntRectPx)> {
         let total = self.total_tiles();
         let mut out = Vec::with_capacity(self.dirty_tile_count());

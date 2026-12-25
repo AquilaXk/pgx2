@@ -2,7 +2,6 @@
 
 //! Schema-free IWA Protobuf wire codec, ZigZag varints, `ColumnMask` projection, and `DirtyBitSet`.
 
-/// Submodule `projector`.
 pub mod projector;
 
 pub use projector::{
@@ -15,20 +14,14 @@ use pgx2_snappy::{
 };
 use std::fmt;
 
-/// Constant `MAX_WIRE_NESTING_DEPTH` (MAX WIRE NESTING DEPTH).
 pub const MAX_WIRE_NESTING_DEPTH: usize = 32;
-/// Constant `MAX_FIELDS_PER_MESSAGE` (MAX FIELDS PER MESSAGE).
 pub const MAX_FIELDS_PER_MESSAGE: usize = 65_536;
-/// Constant `MAX_ARCHIVE_RECORDS` (MAX ARCHIVE RECORDS).
 pub const MAX_ARCHIVE_RECORDS: usize = 1_000_000;
-/// Constant `MAX_DENSE_DIRTY_BITS` (MAX DENSE DIRTY BITS).
 pub const MAX_DENSE_DIRTY_BITS: u64 = 1_048_576;
 
-/// Represents `ObjectId` (object id) in `pgx2-wire`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ObjectId(pub u64);
 
-/// Enumerates `WireType` variants for `pgx2-wire`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WireType {
     Varint,
@@ -39,7 +32,6 @@ pub enum WireType {
     Fixed32,
 }
 
-/// Enumerates `WireError` variants for `pgx2-wire`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WireError {
@@ -71,19 +63,16 @@ impl fmt::Display for WireError {
 
 impl std::error::Error for WireError {}
 
-/// Computes or performs `encode_zigzag_i64` in `pgx2-wire`.
 #[inline]
 pub fn encode_zigzag_i64(n: i64) -> u64 {
     ((n << 1) ^ (n >> 63)) as u64
 }
 
-/// Computes or performs `decode_zigzag_i64` in `pgx2-wire`.
 #[inline]
 pub fn decode_zigzag_i64(u: u64) -> i64 {
     ((u >> 1) as i64) ^ (-((u & 1) as i64))
 }
 
-/// Computes or performs `read_varint_u64` in `pgx2-wire`.
 #[inline]
 pub fn read_varint_u64(buf: &[u8], pos: &mut usize) -> Result<u64, WireError> {
     let rem = buf.len().saturating_sub(*pos);
@@ -121,7 +110,6 @@ pub fn read_varint_u64(buf: &[u8], pos: &mut usize) -> Result<u64, WireError> {
     Err(WireError::VarintOverflow)
 }
 
-/// Computes or performs `write_varint_u64` in `pgx2-wire`.
 #[inline]
 pub fn write_varint_u64(mut val: u64, out: &mut Vec<u8>) {
     while val >= 0x80 {
@@ -131,7 +119,6 @@ pub fn write_varint_u64(mut val: u64, out: &mut Vec<u8>) {
     out.push(val as u8);
 }
 
-/// Enumerates `FieldValue` variants for `pgx2-wire`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FieldValue {
     Varint(u64),
@@ -141,7 +128,6 @@ pub enum FieldValue {
     Fixed32([u8; 4]),
 }
 
-/// Represents `RawField` (raw field) in `pgx2-wire`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawField {
     pub field_number: u32,
@@ -162,7 +148,6 @@ impl RawField {
         }
     }
 
-    /// Executes `varint` on `RawField`.
     pub fn varint(field_number: u32, v: u64) -> Self {
         Self {
             field_number,
@@ -171,7 +156,6 @@ impl RawField {
         }
     }
 
-    /// Executes `fixed32_f32` on `RawField`.
     pub fn fixed32_f32(field_number: u32, v: f32) -> Self {
         Self {
             field_number,
@@ -180,7 +164,6 @@ impl RawField {
         }
     }
 
-    /// Executes `fixed64_f64` on `RawField`.
     pub fn fixed64_f64(field_number: u32, v: f64) -> Self {
         Self {
             field_number,
@@ -189,7 +172,6 @@ impl RawField {
         }
     }
 
-    /// Executes `bytes` on `RawField`.
     pub fn bytes(field_number: u32, data: Vec<u8>) -> Self {
         Self {
             field_number,
@@ -198,7 +180,6 @@ impl RawField {
         }
     }
 
-    /// Executes `encode` on `RawField`.
     pub fn encode(&self, out: &mut Vec<u8>) {
         if let Some(raw) = &self.original_wire_bytes {
             out.extend_from_slice(raw);
@@ -293,7 +274,6 @@ pub(crate) fn skip_group(
     }
 }
 
-/// Computes or performs `validate_submessage_nesting` in `pgx2-wire`.
 pub fn validate_submessage_nesting(buf: &[u8], max_depth: usize) -> Result<(), WireError> {
     fn walk(slice: &[u8], depth: usize, max_depth: usize) -> Result<(), WireError> {
         if depth > max_depth {
@@ -359,19 +339,16 @@ pub fn validate_submessage_nesting(buf: &[u8], max_depth: usize) -> Result<(), W
     walk(buf, 1, max_depth)
 }
 
-/// Represents `RawMessage` (raw message) in `pgx2-wire`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RawMessage {
     pub fields: Vec<RawField>,
 }
 
 impl RawMessage {
-    /// Executes `decode` on `RawMessage`.
     pub fn decode(buf: &[u8]) -> Result<Self, WireError> {
         decode_projected_message(buf, ColumnMask::all()).map(|(msg, _)| msg)
     }
 
-    /// Executes `decode_with_depth` on `RawMessage`.
     pub fn decode_with_depth(buf: &[u8], depth: usize) -> Result<Self, WireError> {
         if depth > MAX_WIRE_NESTING_DEPTH {
             return Err(WireError::SubmessageDepthExceeded);
@@ -379,7 +356,6 @@ impl RawMessage {
         Self::decode(buf)
     }
 
-    /// Executes `encode` on `RawMessage`.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.fields.len().saturating_mul(8));
         for f in &self.fields {
@@ -388,7 +364,6 @@ impl RawMessage {
         out
     }
 
-    /// Reads `RawMessage` via `get_varint`.
     pub fn get_varint(&self, field_number: u32) -> Option<u64> {
         self.fields.iter().rev().find_map(|f| {
             if f.field_number == field_number {
@@ -400,12 +375,10 @@ impl RawMessage {
         })
     }
 
-    /// Reads `RawMessage` via `get_bool`.
     pub fn get_bool(&self, field_number: u32) -> Option<bool> {
         self.get_varint(field_number).map(|v| v != 0)
     }
 
-    /// Reads `RawMessage` via `get_f32`.
     pub fn get_f32(&self, field_number: u32) -> Option<f32> {
         self.fields.iter().rev().find_map(|f| {
             if f.field_number == field_number {
@@ -417,7 +390,6 @@ impl RawMessage {
         })
     }
 
-    /// Reads `RawMessage` via `get_f64`.
     pub fn get_f64(&self, field_number: u32) -> Option<f64> {
         self.fields.iter().rev().find_map(|f| {
             if f.field_number == field_number {
@@ -429,7 +401,6 @@ impl RawMessage {
         })
     }
 
-    /// Reads `RawMessage` via `get_bytes`.
     pub fn get_bytes(&self, field_number: u32) -> Option<&[u8]> {
         self.fields.iter().rev().find_map(|f| {
             if f.field_number == field_number {
@@ -441,7 +412,6 @@ impl RawMessage {
         })
     }
 
-    /// Reads `RawMessage` via `get_submessage`.
     pub fn get_submessage(
         &self,
         field_number: u32,
@@ -456,7 +426,6 @@ impl RawMessage {
         }
     }
 
-    /// Reads `RawMessage` via `get_all_bytes`.
     pub fn get_all_bytes(&self, field_number: u32) -> Vec<&[u8]> {
         self.fields
             .iter()
@@ -471,7 +440,6 @@ impl RawMessage {
             .collect()
     }
 
-    /// Reads `RawMessage` via `get_str`.
     pub fn get_str(&self, field_number: u32) -> Result<Option<&str>, WireError> {
         match self.get_bytes(field_number) {
             Some(b) => std::str::from_utf8(b)
@@ -481,42 +449,34 @@ impl RawMessage {
         }
     }
 
-    /// Updates `RawMessage` via `set_varint`.
     pub fn set_varint(&mut self, field_number: u32, val: u64) {
         self.upsert_single(RawField::varint(field_number, val));
     }
 
-    /// Updates `RawMessage` via `set_bool`.
     pub fn set_bool(&mut self, field_number: u32, val: bool) {
         self.set_varint(field_number, if val { 1 } else { 0 });
     }
 
-    /// Updates `RawMessage` via `set_f32`.
     pub fn set_f32(&mut self, field_number: u32, val: f32) {
         self.upsert_single(RawField::fixed32_f32(field_number, val));
     }
 
-    /// Updates `RawMessage` via `set_f64`.
     pub fn set_f64(&mut self, field_number: u32, val: f64) {
         self.upsert_single(RawField::fixed64_f64(field_number, val));
     }
 
-    /// Updates `RawMessage` via `set_bytes`.
     pub fn set_bytes(&mut self, field_number: u32, data: Vec<u8>) {
         self.upsert_single(RawField::bytes(field_number, data));
     }
 
-    /// Updates `RawMessage` via `set_str`.
     pub fn set_str(&mut self, field_number: u32, s: &str) {
         self.set_bytes(field_number, s.as_bytes().to_vec());
     }
 
-    /// Executes `remove_field` on `RawMessage`.
     pub fn remove_field(&mut self, field_number: u32) {
         self.fields.retain(|f| f.field_number != field_number);
     }
 
-    /// Executes `replace_repeated_bytes` on `RawMessage`.
     pub fn replace_repeated_bytes(&mut self, field_number: u32, items: Vec<Vec<u8>>) {
         let first_idx = self
             .fields
@@ -549,7 +509,6 @@ impl RawMessage {
         }
     }
 
-    /// Executes `decode_packed_varints` on `RawMessage`.
     pub fn decode_packed_varints(&self, field_number: u32) -> Result<Vec<u64>, WireError> {
         let mut out = Vec::new();
         for f in &self.fields {
@@ -577,7 +536,6 @@ impl RawMessage {
         Ok(out)
     }
 
-    /// Updates `RawMessage` via `set_packed_varints`.
     pub fn set_packed_varints(&mut self, field_number: u32, values: &[u64]) {
         if values.is_empty() {
             self.fields.retain(|f| f.field_number != field_number);
@@ -591,14 +549,12 @@ impl RawMessage {
     }
 }
 
-/// Computes or performs `encode_reference` in `pgx2-wire`.
 pub fn encode_reference(id: ObjectId) -> Vec<u8> {
     let mut msg = RawMessage::default();
     msg.set_varint(1, id.0);
     msg.encode()
 }
 
-/// Computes or performs `decode_reference` in `pgx2-wire`.
 pub fn decode_reference(bytes: &[u8]) -> Result<ObjectId, WireError> {
     let msg = RawMessage::decode(bytes)?;
     let id = msg
@@ -607,7 +563,6 @@ pub fn decode_reference(bytes: &[u8]) -> Result<ObjectId, WireError> {
     Ok(ObjectId(id))
 }
 
-/// Represents `MessageInfo` (message info) in `pgx2-wire`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageInfo {
     pub message_type: u32,
@@ -619,7 +574,6 @@ pub struct MessageInfo {
 }
 
 impl MessageInfo {
-    /// Creates a new `MessageInfo` instance.
     pub fn new(message_type: u32, version: Vec<u32>, length: u32) -> Self {
         let mut raw = RawMessage::default();
         raw.set_varint(1, message_type as u64);
@@ -636,7 +590,6 @@ impl MessageInfo {
         }
     }
 
-    /// Executes `decode` on `MessageInfo`.
     pub fn decode(bytes: &[u8]) -> Result<Self, WireError> {
         let raw = RawMessage::decode_with_depth(bytes, 1)?;
         let message_type =
@@ -667,7 +620,6 @@ impl MessageInfo {
         })
     }
 
-    /// Executes `sync_and_encode` on `MessageInfo`.
     pub fn sync_and_encode(&mut self) -> Vec<u8> {
         self.raw.set_varint(1, self.message_type as u64);
         let ver_u64: Vec<u64> = self.version.iter().map(|&v| v as u64).collect();
@@ -680,7 +632,6 @@ impl MessageInfo {
     }
 }
 
-/// Represents `ArchiveObject` (archive object) in `pgx2-wire`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArchiveObject {
     pub id: ObjectId,
@@ -690,7 +641,6 @@ pub struct ArchiveObject {
 }
 
 impl ArchiveObject {
-    /// Executes `new_single` on `ArchiveObject`.
     pub fn new_single(
         id: ObjectId,
         message_type: u32,
@@ -709,23 +659,19 @@ impl ArchiveObject {
         }
     }
 
-    /// Executes `primary_type` on `ArchiveObject`.
     pub fn primary_type(&self) -> Option<u32> {
         self.messages.first().map(|(m, _)| m.message_type)
     }
 
-    /// Executes `primary_message` on `ArchiveObject`.
     pub fn primary_message(&self) -> Option<&RawMessage> {
         self.messages.first().map(|(_, p)| p)
     }
 
-    /// Executes `primary_message_mut` on `ArchiveObject`.
     pub fn primary_message_mut(&mut self) -> Option<&mut RawMessage> {
         self.untouched_frame = None;
         self.messages.first_mut().map(|(_, p)| p)
     }
 
-    /// Updates `ArchiveObject` via `set_object_references`.
     pub fn set_object_references(&mut self, refs: Vec<ObjectId>) {
         self.untouched_frame = None;
         if let Some((info, _)) = self.messages.first_mut() {
@@ -733,7 +679,6 @@ impl ArchiveObject {
         }
     }
 
-    /// Updates `ArchiveObject` via `set_data_references`.
     pub fn set_data_references(&mut self, refs: Vec<u64>) {
         self.untouched_frame = None;
         if let Some((info, _)) = self.messages.first_mut() {
@@ -741,7 +686,6 @@ impl ArchiveObject {
         }
     }
 
-    /// Executes `encode_frame` on `ArchiveObject`.
     pub fn encode_frame(&self) -> Vec<u8> {
         if let Some(verbatim) = &self.untouched_frame {
             return verbatim.clone();
@@ -771,12 +715,10 @@ impl ArchiveObject {
     }
 }
 
-/// Computes or performs `decode_iwa_objects` in `pgx2-wire`.
 pub fn decode_iwa_objects(iwa_compressed: &[u8]) -> Result<Vec<ArchiveObject>, WireError> {
     decode_iwa_objects_with_limit(iwa_compressed, DEFAULT_MAX_STREAM_BYTES)
 }
 
-/// Computes or performs `decode_iwa_objects_with_limit` in `pgx2-wire`.
 pub fn decode_iwa_objects_with_limit(
     iwa_compressed: &[u8],
     max_stream_bytes: usize,
@@ -785,7 +727,6 @@ pub fn decode_iwa_objects_with_limit(
     decode_uncompressed_archive_stream(&stream)
 }
 
-/// Computes or performs `decode_uncompressed_archive_stream` in `pgx2-wire`.
 pub fn decode_uncompressed_archive_stream(stream: &[u8]) -> Result<Vec<ArchiveObject>, WireError> {
     let mut pos = 0usize;
     let mut objects = Vec::new();
@@ -844,7 +785,6 @@ pub fn decode_uncompressed_archive_stream(stream: &[u8]) -> Result<Vec<ArchiveOb
     Ok(objects)
 }
 
-/// Computes or performs `encode_iwa_objects` in `pgx2-wire`.
 pub fn encode_iwa_objects(objects: &[ArchiveObject]) -> Vec<u8> {
     let mut stream = Vec::new();
     for obj in objects {

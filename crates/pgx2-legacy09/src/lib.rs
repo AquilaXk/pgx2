@@ -1,18 +1,13 @@
 #![forbid(unsafe_code)]
 
-//! Apple Pages '09 XML (`index.xml.gz`) parser, GZIP codec, and bidirectional IWA bridge.
+//! Legacy `'09` `.pages` XML (`index.xml.gz`) parser, GZIP codec, and bidirectional IWA bridge.
 
-/// Submodule `bridge`.
 pub mod bridge;
-/// Submodule `gzip`.
 pub mod gzip;
-/// Submodule `model09`.
 pub mod model09;
 mod model09_parse;
 mod model09_types;
-/// Submodule `writer09`.
 pub mod writer09;
-/// Submodule `xml_arena`.
 pub mod xml_arena;
 
 pub use bridge::{export_iwa_to_pages09, migrate_pages09_to_iwa};
@@ -35,7 +30,6 @@ use pgx2_contracts::BudgetViolation;
 use pgx2_model::ModelError;
 use std::fmt;
 
-/// Enumerates `Legacy09Error` variants for `pgx2-legacy09`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Legacy09Error {
@@ -51,7 +45,6 @@ pub enum Legacy09Error {
 }
 
 impl Legacy09Error {
-    /// Executes `code` on `Legacy09Error`.
     pub const fn code(&self) -> &'static str {
         match self {
             Legacy09Error::MissingIndexXml => "PGX2-L001",
@@ -96,7 +89,7 @@ mod tests {
         let mut xml = String::new();
         xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         xml.push_str("<sl:document xmlns:sfa=\"http://developer.apple.com/namespaces/sfa\" xmlns:sf=\"http://developer.apple.com/namespaces/sf\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:sl=\"http://developer.apple.com/namespaces/sl\" sl:version=\"72007061400\">\n");
-        xml.push_str("  <sf:metadata><sf:title><sf:string sfa:string=\"Apple iWork '09 Guide Sample\"/></sf:title></sf:metadata>\n");
+        xml.push_str("  <sf:metadata><sf:title><sf:string sfa:string=\"Legacy '09 Guide Sample\"/></sf:title></sf:metadata>\n");
         xml.push_str("  <sl:slprint-info sfa:ID=\"SLPrintInfo-0\" sl:page-width=\"612\" sl:page-height=\"792\" sl:page-scale=\"1\">\n");
         xml.push_str("    <sf:page-margins sfa:ID=\"SFWPMargins-0\" sf:top=\"72\" sf:left=\"72\" sf:bottom=\"72\" sf:right=\"72\" sf:header=\"36\" sf:footer=\"43.2\"/>\n");
         xml.push_str("  </sl:slprint-info>\n");
@@ -136,7 +129,7 @@ mod tests {
 
         let budget = SecurityBudget::strict_default();
         let doc09 = parse_pages09_xml(&xml, &budget).unwrap();
-        assert_eq!(doc09.metadata.title, "Apple iWork '09 Guide Sample");
+        assert_eq!(doc09.metadata.title, "Legacy '09 Guide Sample");
         assert_eq!(doc09.print_info.page_width_pt, 612.0);
         assert_eq!(doc09.footnotes.len(), 1);
         assert_eq!(doc09.tables.len(), 1);

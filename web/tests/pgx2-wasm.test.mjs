@@ -134,7 +134,7 @@ test("2. WASM cdylib init, multi-session open/edit/undo/redo/PGXW/exports on rea
     assert.equal(decoded.commands[decoded.commands.length - 1].kind, "EndFrameChecksum64");
 
     const stateBefore = s1.getState();
-    s1.replaceUtf16(0, 0, "ConsorsOffice WASM Edit\n");
+    s1.replaceUtf16(0, 0, "Host Shell WASM Edit\n");
     const stateEdited = s1.getState();
     assert.equal(stateEdited.canUndo, true);
     assert.ok(stateEdited.charCount > stateBefore.charCount);
@@ -163,7 +163,7 @@ test("2. WASM cdylib init, multi-session open/edit/undo/redo/PGXW/exports on rea
   }
 });
 
-test("3. ConsorsOffice MessagePort RPC contract + host-fonts-v1 (PD-128) + 64 MiB guard", async () => {
+test("3. Host office shell MessagePort RPC contract + host-fonts-v1 + 64 MiB guard", async () => {
   const mod = await loadPgx2Wasm();
   const session = mod.createSession();
   let lastChrome = null;
@@ -301,17 +301,25 @@ test("3. ConsorsOffice MessagePort RPC contract + host-fonts-v1 (PD-128) + 64 Mi
     const paraAfter = await callRpc("readParagraphRange", { start: 0, count: 1 });
     assert.equal(paraAfter.result.paragraphs[0].text, "Copilot Rewritten Heading");
 
-    assert.equal(isUsableParentOrigin("https://app.consorsoffice.local"), true);
+    assert.equal(isUsableParentOrigin("https://app.host.local"), true);
     assert.equal(isUsableParentOrigin("tauri://localhost"), true);
     assert.equal(isUsableParentOrigin("null"), false);
     assert.equal(isUsableParentOrigin("javascript:alert(1)"), false);
+
+    // Ensure studio.js enforces strict parent origin validation without allowOpaqueOrigin bypass.
+    const studioSrc = fs.readFileSync(path.join(webDir, "studio.js"), "utf8");
+    assert.ok(
+      !studioSrc.includes("allowOpaqueOrigin"),
+      "studio.js must not bypass isUsableParentOrigin with allowOpaqueOrigin"
+    );
 
     const scRes = await callRpc("shell_shortcut", { shortcut: "Mod+S" });
     assert.equal(scRes.ok, true);
     const cmdRes = await callRpc("shell_command", { command: "file.print" });
     assert.equal(cmdRes.result.output, "executed:file.print");
 
-    // Genuine integrated host-fonts-v1 (PD-128) over the SAME Pgx2EmbedBridge MessagePort!
+    // Genuine integrated host-fonts-v1 canonical wire schema ({ schemaVersion: 1, reason: 'shell_fonts', requestId, op, list, data })
+    // plus backward-compatible fallback on the SAME Pgx2EmbedBridge MessagePort!
     const fontCand = [
       "/System/Library/Fonts/Supplemental/Arial.ttf",
       "/System/Library/Fonts/HelveticaNeue.ttc",
@@ -324,11 +332,14 @@ test("3. ConsorsOffice MessagePort RPC contract + host-fonts-v1 (PD-128) + 64 Mi
     hostPort.onmessage = (ev) => {
       const msg = ev.data;
       if (msg?.reason === "shell_fonts") {
+        assert.equal(msg.schemaVersion, 1, "host-fonts-v1 request must carry schemaVersion: 1");
         if (msg.op === "list") {
           void callRpc("hostFontsReply", {
+            schemaVersion: 1,
             requestId: msg.requestId,
+            op: "list",
             ok: true,
-            faces: [{ family: "Helvetica Neue", faceIndex: 0 }],
+            list: [{ family: "Helvetica Neue", faceIndex: 0 }],
           });
         } else if (msg.op === "read") {
           const ab = fontBytes.buffer.slice(
@@ -337,12 +348,14 @@ test("3. ConsorsOffice MessagePort RPC contract + host-fonts-v1 (PD-128) + 64 Mi
           );
           hostPort.postMessage(
             {
+              schemaVersion: 1,
               reason: "shell_fonts",
               requestId: msg.requestId,
+              op: "read",
               ok: true,
               family: msg.face,
               faceIndex: 0,
-              bytes: ab,
+              data: ab,
             },
             [ab]
           );
@@ -357,6 +370,56 @@ test("3. ConsorsOffice MessagePort RPC contract + host-fonts-v1 (PD-128) + 64 Mi
     assert.equal(hfEnable.result.enabled, true);
     assert.deepEqual(hfEnable.result.synced, ["Helvetica Neue"]);
     assert.equal(bridge.isHostFontsEnabled(), true);
+
+    // Also verify backward compatibility with legacy { faces, bytes } response payload.
+    const legacyResp = await new Promise((resolve, reject) => {
+      const { port1: p1, port2: p2 } = new MessageChannel();
+      const hb = new (bridge.getHostFontsBridge().constructor)(p1);
+      p1.onmessage = (ev) => hb.handleHostMessage(ev.data);
+      p1.start();
+      p2.onmessage = (ev) => {
+        const req = ev.data;
+        if (req.op === "list") {
+          p2.postMessage({
+            reason: "shell_fonts",
+            requestId: req.requestId,
+            ok: true,
+            faces: [{ family: "LegacySans", faceIndex: 0 }],
+          });
+        } else if (req.op === "read") {
+          const ab = fontBytes.buffer.slice(
+            fontBytes.byteOffset,
+            fontBytes.byteOffset + fontBytes.byteLength
+          );
+          p2.postMessage(
+            {
+              reason: "shell_fonts",
+              requestId: req.requestId,
+              ok: true,
+              family: "LegacySans",
+              faceIndex: 0,
+              bytes: ab,
+            },
+            [ab]
+          );
+        }
+      };
+      p2.start();
+      hb.listFonts()
+        .then(async (list) => {
+          const read = await hb.readFontBytes(list[0].family, 0);
+          p1.close();
+          p2.close();
+          resolve({ list, len: read.bytes.byteLength });
+        })
+        .catch((err) => {
+          p1.close();
+          p2.close();
+          reject(err);
+        });
+    });
+    assert.equal(legacyResp.list[0].family, "LegacySans");
+    assert.equal(legacyResp.len, fontBytes.byteLength);
 
     const blankRes = await callRpc("createBlankDocument");
     assert.equal(blankRes.ok, true);

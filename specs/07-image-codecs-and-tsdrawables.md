@@ -2,12 +2,12 @@
 
 ## 1. Scope & Clean-Room Provenance
 
-This specification defines Wave 3 (`v0.7.0`, ABI `0x0007_0000`) of the `pgx2` headless Apple Pages engine. All codecs, data structures, and geometric algorithms are derived strictly from public specifications:
+This specification defines Wave 3 (`v0.7.0`, ABI `0x0007_0000`) of the `pgx2` headless IWA (`.pages`) archive engine. All codecs, data structures, and geometric algorithms are derived strictly from public specifications:
 - W3C PNG Specification (ISO/IEC 15948), RFC 1950 (`zlib` + Adler-32), and RFC 1951 (`DEFLATE`).
 - ITU-T T.81 / ISO/IEC 10918-1 (JPEG Baseline `SOF0`, Extended `SOF1`, Progressive `SOF2`, `DRI`/`RSTm` restart intervals), JFIF 1.02, and CIPA DC-008 EXIF 2.32 TIFF IFD orientation tags.
 - Adobe TIFF Revision 6.0 (`II`/`MM` IFD, PackBits `32773`, LZW `5`, Zlib/Deflate `8`/`32946`, Predictor `317`).
 - CompuServe GIF87a and GIF89a Specifications (Graphic Control Extension, variable-width LZW, 4-pass interlace, frame disposal).
-- Public Apple `iWork Programming Guide` (`sf:image-media`, `sf:drawable-shape`, `sf:bezier-path`, `sf:point-path`, `sf:scalar-path`, `sf:callout2-path`, `sf:connection-line`, `sf:group`) and empirical header/archive observation of the 6 MIT-licensed `.pages` sample fixtures in `fixtures/samples/`.
+- Public legacy XML drawable element specifications (`sf:image-media`, `sf:drawable-shape`, `sf:bezier-path`, `sf:point-path`, `sf:scalar-path`, `sf:callout2-path`, `sf:connection-line`, `sf:group`) and empirical header/archive observation of the permissive upstream corpus in `fixtures/samples/`.
 
 Constraints:
 - `#![forbid(unsafe_code)]` in every `.rs` file.
@@ -16,7 +16,7 @@ Constraints:
 
 ## 2. Empirical Findings Across the 6 Real `.pages` Sample Fixtures
 
-Direct binary inspection of all 6 real `.pages` archives (`emoji.pages`, `formatting.pages`, `iwaread_go-magnetar.pages`, `kitchen-sink.pages`, `sample-content.pages`, `swifttext_Sample.pages`) established:
+Direct binary inspection of the permissive upstream corpus archives established:
 1. Every archive contains 3 Apple CoreGraphics-encoded JPEG assets (`preview.jpg` at `724 x 1024`, `preview-web.jpg` at `159 x 225`, and `preview-micro.jpg` at `38 x 54`; 18 real JPEGs total).
 2. All 18 real JPEGs use `SOF0` 8-bit 3-component `YCbCr` `4:2:0` (`Y = 2x2`, `Cb = 1x1`, `Cr = 1x1`), `APP0` (JFIF), `APP1` (EXIF/XMP), `APP2` (ICC profile), `APP13` (IPTC), four `DHT` tables, two `DQT` tables, and **`0xFFDD` (`DRI`) with `restart_interval = 46` MCUs** (one MCU row per `RST0..RST7` marker). Clean-room JPEG entropy decoding must reset DC predictors and byte-align on `0xFFD0..0xFFD7` while unstuffing `0xFF00`.
 3. Embedded document media assets live under `Data/<filename>` and are indexed in `Index/Metadata.iwa` (`MSG_PACKAGE_METADATA = 11006`, field `#4` `TSP.DataInfo`: `#1` identifier, `#2` 20-byte digest, `#3` filename) and referenced by `TSD.ImageArchive` (`MSG_IMAGE = 3005`).
@@ -53,7 +53,7 @@ Direct binary inspection of all 6 real `.pages` archives (`emoji.pages`, `format
 
 - `bezier.rs`: `PathVerb`, `BezierPath`, `CubicSegment`, de Casteljau split, exact derivative-root AABB, arc-length parameterization, adaptive flatness polyline flattener, and SVG `d` parser/formatter.
 - `path_ops.rs`: `FillRule` (`NonZero`, `EvenOdd`), winding/ray-crossing hit test, polyline miter/round/bevel outward offset (`margin_pt` expansion), convex hull, and boolean clip helpers.
-- `presets.rs`: `PresetShapeKind` (24 Apple Pages parametric shapes including `Star`, `RegularPolygon`, `SpeechBubbleCallout`, `ArrowSingle`, `ArrowDouble`, `Heart`, `Cloud`, `Chevron`, `DonutRing`, `BannerRibbon`, `Cylinder`, `Shield`) -> `BezierPath`.
+- `presets.rs`: `PresetShapeKind` (24 IWA parametric shapes including `Star`, `RegularPolygon`, `SpeechBubbleCallout`, `ArrowSingle`, `ArrowDouble`, `Heart`, `Cloud`, `Chevron`, `DonutRing`, `BannerRibbon`, `Cylinder`, `Shield`) -> `BezierPath`.
 - `style.rs`: `GradientStop`, `DrawableFill` (solid, linear/radial gradient, image fill), `DashPattern`, `ArrowheadKind`, `DrawableStroke`, `DropShadowSpec`, `ReflectionSpec`, `DrawableGraphicStyle`.
 - `contour_wrap.rs`: `WrapFitMode`, `WrapSidePolicy`, `WrapSpanQ26`, `ContourObstacle`, `ContourWrapBitGrid` (`[u64; 4]` band bitmask + per-band multi-chord interval subtraction).
 - `connector.rs`: `MagnetAnchor`, `ConnectorCurveKind` (`Straight`, `OrthogonalManhattan`, `CurvedCubic`), auto-routed connection path solver with arrowhead tangents.

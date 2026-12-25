@@ -11,7 +11,6 @@ use crate::value::{CalcError, CalcMatrix, CalcValue, SECONDS_PER_DAY};
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use std::cmp::Ordering;
 
-/// Represents `DependencyFootprint` (dependency footprint) in `bytecode`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DependencyFootprint {
     pub cell_refs: Vec<CellRef>,
@@ -21,7 +20,6 @@ pub struct DependencyFootprint {
 }
 
 impl DependencyFootprint {
-    /// Executes `referenced_coords_on_table` on `DependencyFootprint`.
     pub fn referenced_coords_on_table(
         &self,
         current_table: &str,
@@ -77,7 +75,6 @@ impl DependencyFootprint {
     }
 }
 
-/// Enumerates `BytecodeOp` variants for `bytecode`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BytecodeOp {
     PushConst(CalcValue),
@@ -112,7 +109,6 @@ pub trait CellResolver {
     }
 }
 
-/// Represents `CompiledFormula` (compiled formula) in `bytecode`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompiledFormula {
     pub ops: Vec<BytecodeOp>,
@@ -120,13 +116,11 @@ pub struct CompiledFormula {
 }
 
 impl CompiledFormula {
-    /// Executes `compile_str` on `CompiledFormula`.
     pub fn compile_str(raw: &str, budget: &SecurityBudget) -> Result<Self, FormulaParseError> {
         let ast = parse_formula_ast(raw, budget)?;
         Ok(Self::compile_ast(&ast))
     }
 
-    /// Executes `compile_ast` on `CompiledFormula`.
     pub fn compile_ast(ast: &FormulaExpr) -> Self {
         let mut compiler = BytecodeCompiler {
             ops: Vec::with_capacity(16),
@@ -139,7 +133,6 @@ impl CompiledFormula {
         }
     }
 
-    /// Executes `execute` on `CompiledFormula`.
     pub fn execute(
         &self,
         caller: CellCoord,
@@ -153,7 +146,6 @@ impl CompiledFormula {
         }
     }
 
-    /// Executes `execute_checked` on `CompiledFormula`.
     pub fn execute_checked(
         &self,
         caller: CellCoord,
@@ -333,7 +325,6 @@ fn load_range_matrix(
     Ok(CalcValue::Array(CalcMatrix::new(rows, cols, vals)))
 }
 
-/// Computes or performs `dispatch_builtin_function` in `bytecode`.
 pub fn dispatch_builtin_function(
     name: &str,
     args: &[CalcValue],

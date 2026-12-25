@@ -2,15 +2,10 @@
 
 //! LaTeX and MathML3 parser, Knuth-TeX box/glue typesetter, and SVG equation emitter.
 
-/// Submodule `latex_parser`.
 pub mod latex_parser;
-/// Submodule `mathml`.
 pub mod mathml;
-/// Submodule `svg_renderer`.
 pub mod svg_renderer;
-/// Submodule `symbols`.
 pub mod symbols;
-/// Submodule `tex_box_layout`.
 pub mod tex_box_layout;
 
 pub use latex_parser::{
@@ -32,12 +27,10 @@ pub use tex_box_layout::{
 
 use pgx2_contracts::{fnv1a64_fingerprint, SecurityBudget};
 
-/// Represents `EquationDigest64` (equation digest 64) in `pgx2-equation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EquationDigest64(pub u64);
 
 impl EquationDigest64 {
-    /// Executes `compute` on `EquationDigest64`.
     pub fn compute(source: &str, font_size_pt: f32, display_mode: bool, color_rgba: u32) -> Self {
         let mut buf = Vec::with_capacity(source.len() + 16);
         buf.extend_from_slice(source.as_bytes());
@@ -49,7 +42,6 @@ impl EquationDigest64 {
     }
 }
 
-/// Represents `CompiledEquationBundle` (compiled equation bundle) in `pgx2-equation`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompiledEquationBundle {
     pub digest: EquationDigest64,
@@ -59,7 +51,6 @@ pub struct CompiledEquationBundle {
     pub typeset: TypesetEquation,
 }
 
-/// Computes or performs `compile_latex_equation` in `pgx2-equation`.
 pub fn compile_latex_equation(
     latex: &str,
     base_font_size_pt: f32,
@@ -82,7 +73,6 @@ pub fn compile_latex_equation(
     })
 }
 
-/// Computes or performs `compile_mathml_equation` in `pgx2-equation`.
 pub fn compile_mathml_equation(
     mathml_xml: &str,
     base_font_size_pt: f32,

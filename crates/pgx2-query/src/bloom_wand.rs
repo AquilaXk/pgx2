@@ -4,25 +4,21 @@ use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_model::PagesDocument;
 use std::collections::BTreeMap;
 
-/// Constant `WAND_BLOCK_DOCS` (WAND BLOCK DOCS).
 pub const WAND_BLOCK_DOCS: usize = 64;
 const BM25_K1: f64 = 1.2;
 const BM25_B: f64 = 0.75;
 
-/// Represents `Bloom256` (bloom 256) in `bloom_wand`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Bloom256 {
     pub words: [u64; 4],
 }
 
 impl Bloom256 {
-    /// Executes `empty` on `Bloom256`.
     #[inline]
     pub const fn empty() -> Self {
         Self { words: [0; 4] }
     }
 
-    /// Constructs `Bloom256` via `from_tokens`.
     #[inline]
     pub fn from_tokens<'a, I>(tokens: I) -> Self
     where
@@ -35,14 +31,12 @@ impl Bloom256 {
         sig
     }
 
-    /// Executes `insert_token` on `Bloom256`.
     #[inline]
     pub fn insert_token(&mut self, token: &str) {
         let (h1, h2) = hash_token_pair(token.as_bytes());
         self.insert_hash_pair(h1, h2);
     }
 
-    /// Executes `insert_hash_pair` on `Bloom256`.
     #[inline]
     pub fn insert_hash_pair(&mut self, h1: u64, h2: u64) {
         let step = h2 | 1;
@@ -54,7 +48,6 @@ impl Bloom256 {
         }
     }
 
-    /// Executes `union_assign` on `Bloom256`.
     #[inline]
     pub fn union_assign(&mut self, other: &Self) {
         self.words[0] |= other.words[0];
@@ -63,7 +56,6 @@ impl Bloom256 {
         self.words[3] |= other.words[3];
     }
 
-    /// Executes `contains_all_bits` on `Bloom256`.
     #[inline]
     pub fn contains_all_bits(&self, query_mask: &Self) -> bool {
         let m0 = (self.words[0] & query_mask.words[0]) ^ query_mask.words[0];
@@ -85,7 +77,6 @@ impl Bloom256 {
         mask
     }
 
-    /// Executes `intersects_any_bits` on `Bloom256`.
     #[inline]
     pub fn intersects_any_bits(&self, query_mask: &Self) -> bool {
         ((self.words[0] & query_mask.words[0])
@@ -95,7 +86,6 @@ impl Bloom256 {
             != 0
     }
 
-    /// Executes `popcount` on `Bloom256`.
     #[inline]
     pub fn popcount(&self) -> u32 {
         self.words[0].count_ones()
@@ -104,14 +94,12 @@ impl Bloom256 {
             + self.words[3].count_ones()
     }
 
-    /// Executes `estimated_fill_ratio` on `Bloom256`.
     #[inline]
     pub fn estimated_fill_ratio(&self) -> f64 {
         (self.popcount() as f64) / 256.0
     }
 }
 
-/// Computes or performs `hash_token_pair` in `bloom_wand`.
 #[inline]
 pub fn hash_token_pair(bytes: &[u8]) -> (u64, u64) {
     let mut h: u64 = 0xCBF2_9CE4_8422_2325;
@@ -126,7 +114,6 @@ pub fn hash_token_pair(bytes: &[u8]) -> (u64, u64) {
     (h, h2)
 }
 
-/// Computes or performs `naive_linear_token_contains_all` in `bloom_wand`.
 pub fn naive_linear_token_contains_all(doc_tokens: &[String], query_tokens: &[String]) -> bool {
     for qt in query_tokens {
         if !doc_tokens.iter().any(|dt| dt == qt) {
@@ -145,7 +132,6 @@ fn is_cjk_or_hangul(ch: char) -> bool {
         || (0x4E00..=0x9FFF).contains(&u)
 }
 
-/// Computes or performs `tokenize_multilingual_bm25` in `bloom_wand`.
 pub fn tokenize_multilingual_bm25(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur_word = String::new();
@@ -191,7 +177,6 @@ pub fn tokenize_multilingual_bm25(text: &str) -> Vec<String> {
     out
 }
 
-/// Represents `CorpusDocEntry` (corpus doc entry) in `bloom_wand`.
 #[derive(Debug, Clone)]
 pub struct CorpusDocEntry {
     pub doc_id: u32,
@@ -204,7 +189,6 @@ pub struct CorpusDocEntry {
     pub bloom: Bloom256,
 }
 
-/// Represents `WandPostingBlock64` (wand posting block 64) in `bloom_wand`.
 #[derive(Debug, Clone)]
 pub struct WandPostingBlock64 {
     pub max_doc_id: u32,
@@ -213,7 +197,6 @@ pub struct WandPostingBlock64 {
     pub term_freqs: Vec<u32>,
 }
 
-/// Represents `WandPostingList` (wand posting list) in `bloom_wand`.
 #[derive(Debug, Clone)]
 pub struct WandPostingList {
     pub term: String,
@@ -223,7 +206,6 @@ pub struct WandPostingList {
     pub blocks: Vec<WandPostingBlock64>,
 }
 
-/// Represents `CorpusSearchHit` (corpus search hit) in `bloom_wand`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CorpusSearchHit {
     pub doc_id: u32,
@@ -234,7 +216,6 @@ pub struct CorpusSearchHit {
     pub snippet: String,
 }
 
-/// Represents `WandExecutionMetrics` (wand execution metrics) in `bloom_wand`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WandExecutionMetrics {
     pub total_docs: usize,
@@ -245,7 +226,6 @@ pub struct WandExecutionMetrics {
     pub full_bm25_evaluations: usize,
 }
 
-/// Represents `BlockMaxWandCorpusIndex` (block max wand corpus index) in `bloom_wand`.
 #[derive(Debug, Clone, Default)]
 pub struct BlockMaxWandCorpusIndex {
     pub docs: Vec<CorpusDocEntry>,
@@ -257,24 +237,20 @@ pub struct BlockMaxWandCorpusIndex {
 }
 
 impl BlockMaxWandCorpusIndex {
-    /// Creates a new `BlockMaxWandCorpusIndex` instance.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Executes `doc_count` on `BlockMaxWandCorpusIndex`.
     #[inline]
     pub fn doc_count(&self) -> usize {
         self.docs.len()
     }
 
-    /// Executes `doc_entry` on `BlockMaxWandCorpusIndex`.
     #[inline]
     pub fn doc_entry(&self, doc_id: u32) -> Option<&CorpusDocEntry> {
         self.docs.get(doc_id as usize)
     }
 
-    /// Executes `term_doc_freq` on `BlockMaxWandCorpusIndex`.
     pub fn term_doc_freq(&self, term: &str) -> usize {
         if let Some(pl) = self.lists.get(term) {
             return pl.doc_freq as usize;
@@ -282,7 +258,6 @@ impl BlockMaxWandCorpusIndex {
         self.raw_postings.get(term).map(|v| v.len()).unwrap_or(0)
     }
 
-    /// Executes `index_pages_document` on `BlockMaxWandCorpusIndex`.
     pub fn index_pages_document(
         &mut self,
         doc_key: &str,
@@ -373,7 +348,6 @@ impl BlockMaxWandCorpusIndex {
         )
     }
 
-    /// Executes `index_text_document` on `BlockMaxWandCorpusIndex`.
     pub fn index_text_document(
         &mut self,
         doc_key: &str,
@@ -443,7 +417,6 @@ impl BlockMaxWandCorpusIndex {
         Ok(doc_id)
     }
 
-    /// Executes `finalize_blocks` on `BlockMaxWandCorpusIndex`.
     pub fn finalize_blocks(&mut self) {
         if self.finalized {
             return;
@@ -510,12 +483,10 @@ impl BlockMaxWandCorpusIndex {
         self.finalized = true;
     }
 
-    /// Executes `unique_term_count` on `BlockMaxWandCorpusIndex`.
     pub fn unique_term_count(&self) -> usize {
         self.raw_postings.len()
     }
 
-    /// Executes `search_conjunctive_bloom256` on `BlockMaxWandCorpusIndex`.
     pub fn search_conjunctive_bloom256(
         &mut self,
         query: &str,
@@ -561,7 +532,6 @@ impl BlockMaxWandCorpusIndex {
         sort_and_materialize_hits(&self.docs, scored, top_k, metrics)
     }
 
-    /// Executes `naive_full_scan_bm25_topk` on `BlockMaxWandCorpusIndex`.
     pub fn naive_full_scan_bm25_topk(
         &mut self,
         query: &str,
@@ -610,7 +580,6 @@ impl BlockMaxWandCorpusIndex {
         sort_and_materialize_hits(&self.docs, scored, top_k, metrics)
     }
 
-    /// Executes `search_block_max_wand_topk` on `BlockMaxWandCorpusIndex`.
     pub fn search_block_max_wand_topk(
         &mut self,
         query: &str,

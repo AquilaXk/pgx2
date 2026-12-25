@@ -35,7 +35,7 @@ version = "1.0.0"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT"
-repository = "https://github.com/consorsoffice/pgx2"
+repository = "https://github.com/AquilaXk/pgx2"
 readme = "README.md"
 
 [workspace.dependencies]

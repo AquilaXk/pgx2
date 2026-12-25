@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 //! Deep test suite for `pgx2-legacy09`: SWAR DEFLATE/gzip compression & corruption rejection,
-//! real Apple Pages '09 XML fixtures (`apache_tika/testPages*.pages`, `native_wp_legacy09.pages`),
+//! real legacy `'09` XML `.pages` fixtures from the permissive upstream corpus,
 //! bidirectional Pages '09 <-> modern IWA migration, and XML security budget guards.
 
 use pgx2_contracts::SecurityBudget;

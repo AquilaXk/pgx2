@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_arch = "wasm32"), forbid(unsafe_code))]
 
-//! Zero-`unsafe` `wasm32-unknown-unknown` C-ABI linear-memory exports for `@consorsoffice/pgx2-wasm`.
+//! Zero-`unsafe` `wasm32-unknown-unknown` C-ABI linear-memory exports for `pgx2-wasm`.
 //!
 //! Host-allocated transfer buffers are tracked safely in a `Mutex<BTreeMap<usize, Vec<u8>>>`
 //! table keyed by each buffer's linear-memory address, avoiding raw pointer dereferences
@@ -308,7 +308,7 @@ pub extern "C" fn pgx2_get_caret_rect_json(handle: u32, offset: i32, dpi: u32) -
     })
 }
 
-/// Reads a range of body paragraphs into `last_out` as JSON for ConsorsOffice Copilot RPCs.
+/// Reads a range of body paragraphs into `last_out` as JSON for host office shell Copilot RPCs.
 #[no_mangle]
 pub extern "C" fn pgx2_read_paragraph_range_json(handle: u32, start: u32, count: u32) -> i32 {
     with_store(|s| match s.get_mut(handle) {

@@ -12,13 +12,13 @@
 - **Container Format Classification (`ContainerFormatKind`)**:
   - Classifies raw byte streams or bundle paths without full decompression into `ModernIwaFlatZip`, `ModernIwaNestedZip`, `ModernIwaPackageDir`, `EncryptedIwpv2Zip`, `LegacyPages09XmlZip`, `LegacyPages09XmlGzZip`, `LegacyPages09PackageDir`, or `MacOsAlias`.
 
-## 2. Clean-Room Apple iWork Cryptographic Specification (`pgx2-crypto`)
+## 2. Clean-Room `.iwpv2` Cryptographic Specification (`pgx2-crypto`)
 - **Primitives**:
   - FIPS 180-4 SHA-1 (`20`-byte digest, `64`-byte block) with **Midstate Caching (`Sha1Midstate`)**: precomputes the 5-word `(h0..h4)` state after compressing `key ^ ipad` (`0x36`) and `key ^ opad` (`0x5C`), reducing 100,000-iteration PBKDF2-HMAC-SHA1 from `400,000` to `200,002` SHA-1 block compressions.
   - FIPS 180-4 SHA-256 (`32`-byte digest, `64`-byte block), `HmacSha1`, `HmacSha256`, RFC 8018 `pbkdf2_hmac_sha1` and `pbkdf2_hmac_sha256`.
   - FIPS 197 AES-128 (`10` rounds) and AES-256 (`14` rounds) using compile-time `const` 32-bit `Te0..Te3` / `Td0..Td3` tables, AES-CBC mode, constant-time PKCS#7 padding verification, and RFC 3394 AES Key Wrap / Unwrap (`A0 = 0xA6A6A6A6A6A6A6A6`).
 - **`.iwpv2` 104-Byte Password Verifier Structure (Little-Endian)**:
-  - `0..2`: `version: u16` (`2` for Pages 5.0+ / iWork `'13+`; `1` for legacy iWork `'09`).
+  - `0..2`: `version: u16` (`2` for modern IWA `'13+`; `1` for legacy `'09`).
   - `2..4`: `format: u16` (`1`).
   - `4..8`: `iterations: u32` (typically `100,000` for `.iwpv2`, `4,000` for legacy `'09`).
   - `8..24`: `salt: [u8; 16]` (for legacy `'09` `version == 1`, 8-byte ASCII `"someSalt"` padded/sliced per verifier version).

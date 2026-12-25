@@ -87,7 +87,7 @@ fn gzip_compress_and_decompress_roundtrip_empty_small_and_large_payloads() {
     for payload in [
         b"".as_slice(),
         b"single-byte-x".as_slice(),
-        &b"Repeated Apple Pages 09 XML content 1234567890! ".repeat(500),
+        &b"Repeated Legacy 09 XML content 1234567890! ".repeat(500),
     ] {
         let gz = gzip_compress_bytes(payload);
         assert!(gz.starts_with(&[0x1F, 0x8B, 0x08]));

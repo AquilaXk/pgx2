@@ -2,7 +2,6 @@
 
 use std::fmt;
 
-/// Represents `SecurityBudget` (security budget) in `budget`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SecurityBudget {
     pub max_zip_entries: usize,
@@ -42,7 +41,6 @@ impl Default for SecurityBudget {
 }
 
 impl SecurityBudget {
-    /// Executes `strict_default` on `SecurityBudget`.
     pub const fn strict_default() -> Self {
         Self {
             max_zip_entries: 10_000,
@@ -76,7 +74,6 @@ impl SecurityBudget {
         }
     }
 
-    /// Executes `batch_corpus` on `SecurityBudget`.
     pub const fn batch_corpus() -> Self {
         Self {
             max_zip_entries: 25_000,
@@ -110,7 +107,6 @@ impl SecurityBudget {
         }
     }
 
-    /// Executes `check_zip_entry_count` on `SecurityBudget`.
     #[inline]
     pub fn check_zip_entry_count(&self, count: usize) -> Result<(), BudgetViolation> {
         if count > self.max_zip_entries {
@@ -122,7 +118,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_entry_bytes` on `SecurityBudget`.
     #[inline]
     pub fn check_entry_bytes(&self, bytes: usize) -> Result<(), BudgetViolation> {
         if bytes > self.max_entry_bytes {
@@ -134,7 +129,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_total_bytes` on `SecurityBudget`.
     #[inline]
     pub fn check_total_bytes(&self, total: usize) -> Result<(), BudgetViolation> {
         if total > self.max_total_bytes {
@@ -146,7 +140,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_pbkdf2_iterations` on `SecurityBudget`.
     #[inline]
     pub fn check_pbkdf2_iterations(&self, iterations: u32) -> Result<(), BudgetViolation> {
         if iterations < self.min_pbkdf2_iterations || iterations > self.max_pbkdf2_iterations {
@@ -159,7 +152,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_xml_depth` on `SecurityBudget`.
     #[inline]
     pub fn check_xml_depth(&self, depth: usize) -> Result<(), BudgetViolation> {
         if depth > self.max_xml_depth {
@@ -171,7 +163,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_xml_nodes` on `SecurityBudget`.
     #[inline]
     pub fn check_xml_nodes(&self, nodes: usize) -> Result<(), BudgetViolation> {
         if nodes > self.max_xml_nodes {
@@ -183,7 +174,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_xml_attributes` on `SecurityBudget`.
     #[inline]
     pub fn check_xml_attributes(&self, count: usize) -> Result<(), BudgetViolation> {
         if count > self.max_xml_attributes_per_node {
@@ -195,7 +185,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_idref_hops` on `SecurityBudget`.
     #[inline]
     pub fn check_idref_hops(&self, hops: usize) -> Result<(), BudgetViolation> {
         if hops > self.max_idref_hops {
@@ -207,7 +196,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_image_dimensions` on `SecurityBudget`.
     #[inline]
     pub fn check_image_dimensions(&self, width: u32, height: u32) -> Result<(), BudgetViolation> {
         if width == 0
@@ -231,7 +219,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_drawable_group_depth` on `SecurityBudget`.
     #[inline]
     pub fn check_drawable_group_depth(&self, depth: usize) -> Result<(), BudgetViolation> {
         if depth > self.max_drawable_group_depth {
@@ -243,7 +230,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_linked_frame_hops` on `SecurityBudget`.
     #[inline]
     pub fn check_linked_frame_hops(&self, hops: usize) -> Result<(), BudgetViolation> {
         if hops > self.max_linked_frame_hops {
@@ -255,7 +241,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_toc_fixedpoint_passes` on `SecurityBudget`.
     #[inline]
     pub fn check_toc_fixedpoint_passes(&self, passes: usize) -> Result<(), BudgetViolation> {
         if passes == 0 || passes > self.max_toc_fixedpoint_passes {
@@ -267,7 +252,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_paginated_pages` on `SecurityBudget`.
     #[inline]
     pub fn check_paginated_pages(&self, pages: usize) -> Result<(), BudgetViolation> {
         if pages > self.max_paginated_pages {
@@ -279,7 +263,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_formula_ast_depth` on `SecurityBudget`.
     #[inline]
     pub fn check_formula_ast_depth(&self, depth: usize) -> Result<(), BudgetViolation> {
         if depth > self.max_formula_ast_depth {
@@ -291,7 +274,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_formula_eval_steps` on `SecurityBudget`.
     #[inline]
     pub fn check_formula_eval_steps(&self, steps: usize) -> Result<(), BudgetViolation> {
         if steps > self.max_formula_eval_steps {
@@ -303,7 +285,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_table_cells` on `SecurityBudget`.
     #[inline]
     pub fn check_table_cells(&self, rows: u32, cols: u32) -> Result<(), BudgetViolation> {
         let total = (rows as usize).saturating_mul(cols as usize);
@@ -317,7 +298,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_chart_data_points` on `SecurityBudget`.
     #[inline]
     pub fn check_chart_data_points(&self, points: usize) -> Result<(), BudgetViolation> {
         if points > self.max_chart_data_points {
@@ -329,7 +309,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_equation_ast_depth` on `SecurityBudget`.
     #[inline]
     pub fn check_equation_ast_depth(&self, depth: usize) -> Result<(), BudgetViolation> {
         if depth > self.max_equation_ast_depth {
@@ -341,7 +320,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_equation_nodes` on `SecurityBudget`.
     #[inline]
     pub fn check_equation_nodes(&self, nodes: usize) -> Result<(), BudgetViolation> {
         if nodes > self.max_equation_nodes {
@@ -353,7 +331,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_raster_framebuffer` on `SecurityBudget`.
     #[inline]
     pub fn check_raster_framebuffer(&self, width: u32, height: u32) -> Result<(), BudgetViolation> {
         let pixels = (width as u64).saturating_mul(height as u64);
@@ -368,7 +345,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_raster_path_segments` on `SecurityBudget`.
     #[inline]
     pub fn check_raster_path_segments(&self, segments: usize) -> Result<(), BudgetViolation> {
         if segments > self.max_raster_path_segments {
@@ -380,7 +356,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_pdf_objects` on `SecurityBudget`.
     #[inline]
     pub fn check_pdf_objects(&self, objects: usize) -> Result<(), BudgetViolation> {
         if objects > self.max_pdf_objects {
@@ -392,7 +367,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_interop_xml_depth` on `SecurityBudget`.
     #[inline]
     pub fn check_interop_xml_depth(&self, depth: usize) -> Result<(), BudgetViolation> {
         if depth > self.max_interop_xml_depth {
@@ -404,7 +378,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_interop_archive_entries` on `SecurityBudget`.
     #[inline]
     pub fn check_interop_archive_entries(&self, entries: usize) -> Result<(), BudgetViolation> {
         if entries > self.max_interop_archive_entries {
@@ -416,7 +389,6 @@ impl SecurityBudget {
         Ok(())
     }
 
-    /// Executes `check_corpus_posting_entries` on `SecurityBudget`.
     #[inline]
     pub fn check_corpus_posting_entries(&self, postings: usize) -> Result<(), BudgetViolation> {
         if postings > self.max_corpus_posting_entries {
@@ -429,7 +401,6 @@ impl SecurityBudget {
     }
 }
 
-/// Enumerates `BudgetViolation` variants for `budget`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BudgetViolation {
@@ -545,7 +516,6 @@ pub enum BudgetViolation {
 }
 
 impl BudgetViolation {
-    /// Executes `code` on `BudgetViolation`.
     pub const fn code(&self) -> &'static str {
         match self {
             BudgetViolation::ZipEntryCountExceeded { .. } => "PGX2-B001",

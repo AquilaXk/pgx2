@@ -24,12 +24,10 @@ pub struct SplitMix64 {
 }
 
 impl SplitMix64 {
-    /// Creates a new `SplitMix64` instance.
     pub const fn new(seed: u64) -> Self {
         Self { state: seed }
     }
 
-    /// Executes `next_u64` on `SplitMix64`.
     #[inline]
     pub fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -39,7 +37,6 @@ impl SplitMix64 {
         z ^ (z >> 31)
     }
 
-    /// Executes `next_usize` on `SplitMix64`.
     #[inline]
     pub fn next_usize(&mut self, modulo: usize) -> usize {
         if modulo <= 1 {
@@ -68,7 +65,6 @@ pub enum MutationOperator {
 }
 
 impl MutationOperator {
-    /// Constant `ALL_12` (ALL 12).
     pub const ALL_12: [Self; 12] = [
         Self::SnappyVarintInflationBomb,
         Self::SnappyInvalidCopyOffset,
@@ -85,7 +81,6 @@ impl MutationOperator {
     ];
 }
 
-/// Represents `FuzzCampaignSummary` (fuzz campaign summary) in `pgx2-corpus`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FuzzCampaignSummary {
     pub seed: u64,
@@ -251,7 +246,6 @@ pub fn run_deterministic_fuzz_campaign(
     summary
 }
 
-/// Represents `SampleDifferentialReport` (sample differential report) in `pgx2-corpus`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SampleDifferentialReport {
     pub sample_name: String,
@@ -460,24 +454,24 @@ pub fn audit_real_pages_differential(
     })
 }
 
-/// Comprehensive `EasyOffice` selective-integration readiness verification report.
+/// Comprehensive host office shell selective-integration readiness verification report.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EasyOfficeReadinessReport {
+pub struct HostIntegrationReadinessReport {
     pub engine_version: &'static str,
     pub abi_version_hex: u32,
     pub all_11_waves_completed: bool,
-    pub real_apple_iwa_schema_verified: bool,
+    pub real_iwa_schema_verified: bool,
     pub ieee754_bid128_verified: bool,
     pub iwpv2_hmac_and_csprng_verified: bool,
     pub fail_closed_budget_verified: bool,
     pub c11_header_and_mask_presets_verified: bool,
 }
 
-impl EasyOfficeReadinessReport {
-    /// Returns whether `EasyOfficeReadinessReport` satisfies `is_go_for_selective_integration`.
+impl HostIntegrationReadinessReport {
+    /// Returns `true` when every readiness gate required for host office shell integration passes.
     pub fn is_go_for_selective_integration(&self) -> bool {
         self.all_11_waves_completed
-            && self.real_apple_iwa_schema_verified
+            && self.real_iwa_schema_verified
             && self.ieee754_bid128_verified
             && self.iwpv2_hmac_and_csprng_verified
             && self.fail_closed_budget_verified
@@ -485,8 +479,8 @@ impl EasyOfficeReadinessReport {
     }
 }
 
-/// Computes or performs `run_easyoffice_readiness_audit` in `pgx2-corpus`.
-pub fn run_easyoffice_readiness_audit() -> EasyOfficeReadinessReport {
+/// Executes the end-to-end host office shell selective-integration readiness audit.
+pub fn run_host_integration_audit() -> HostIntegrationReadinessReport {
     let manifest = EngineCapabilityManifest::current();
     let all_11_waves_completed = manifest.waves.len() == 11
         && manifest
@@ -494,7 +488,7 @@ pub fn run_easyoffice_readiness_audit() -> EasyOfficeReadinessReport {
             .iter()
             .all(|w| w.status == WaveStatus::Completed);
 
-    let real_apple_iwa_schema_verified = (|| -> Option<bool> {
+    let real_iwa_schema_verified = (|| -> Option<bool> {
         let doc = PagesDocument::new_blank_korean_a4("스키마 검증").ok()?;
         let saved = doc.package.to_zip_bytes().ok()?;
         let mut reopened = PagesDocument::open_zip_bytes(&saved).ok()?;
@@ -553,11 +547,11 @@ pub fn run_easyoffice_readiness_audit() -> EasyOfficeReadinessReport {
     let c11_header_and_mask_presets_verified =
         hdr.contains("pgx2_handle_t") && PagesMaskPreset7::ALL_7.len() == 7;
 
-    EasyOfficeReadinessReport {
+    HostIntegrationReadinessReport {
         engine_version: manifest.engine_version,
         abi_version_hex: manifest.abi_version_hex,
         all_11_waves_completed,
-        real_apple_iwa_schema_verified,
+        real_iwa_schema_verified,
         ieee754_bid128_verified,
         iwpv2_hmac_and_csprng_verified,
         fail_closed_budget_verified,
@@ -570,7 +564,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deterministic_fuzz_256_cases_zero_panics_and_easyoffice_readiness() {
+    fn deterministic_fuzz_256_cases_zero_panics_and_host_readiness() {
         let mut ed = pgx2::DocumentBuilder::a4_korean()
             .heading1("퍼저 시드 문서")
             .paragraph("결정론적 변이 퍼징 검증용 기본 아카이브.")

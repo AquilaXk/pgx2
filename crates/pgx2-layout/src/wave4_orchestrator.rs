@@ -39,7 +39,6 @@ fn fnv_mix_i32(h: u64, v: i32) -> u64 {
     fnv_mix_bytes(h, &v.to_le_bytes())
 }
 
-/// Computes or performs `compute_single_page_digest_fnv64` in `wave4_orchestrator`.
 pub fn compute_single_page_digest_fnv64(page: &PageScene) -> u64 {
     let mut h: u64 = 0xCBF2_9CE4_8422_2325;
     h = fnv_mix_i32(h, page.page_number as i32);
@@ -115,7 +114,6 @@ pub fn compute_single_page_digest_fnv64(page: &PageScene) -> u64 {
     h
 }
 
-/// Computes or performs `compute_page_digests_fnv64` in `wave4_orchestrator`.
 pub fn compute_page_digests_fnv64(pages: &[PageScene]) -> Vec<u64> {
     pages.iter().map(compute_single_page_digest_fnv64).collect()
 }
@@ -161,7 +159,6 @@ fn make_blank_page_scene(
     }
 }
 
-/// Computes or performs `paginate_page_layout_mode` in `wave4_orchestrator`.
 pub fn paginate_page_layout_mode(
     snap: &BodyStorageSnapshot,
     sections: &[PagesSection],
@@ -504,7 +501,6 @@ fn strip_legacy_footnotes_from_pages(pages: &mut [PageScene]) {
     }
 }
 
-/// Computes or performs `enhance_word_processing_scene` in `wave4_orchestrator`.
 #[allow(clippy::too_many_arguments)]
 pub fn enhance_word_processing_scene(
     mut pages: Vec<PageScene>,

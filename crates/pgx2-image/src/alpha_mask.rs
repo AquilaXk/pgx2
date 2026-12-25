@@ -3,7 +3,6 @@
 use crate::RasterImage;
 use pgx2_contracts::{PointQ26, Q26Pt, RectQ26};
 
-/// Represents `AlphaMaskBitGrid` (alpha mask bit grid) in `alpha_mask`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlphaMaskBitGrid {
     pub width: u32,
@@ -15,12 +14,10 @@ pub struct AlphaMaskBitGrid {
 }
 
 impl AlphaMaskBitGrid {
-    /// Constructs `AlphaMaskBitGrid` via `from_image`.
     pub fn from_image(img: &RasterImage, threshold: u8) -> Self {
         Self::from_rgba(img.width, img.height, &img.rgba, threshold)
     }
 
-    /// Constructs `AlphaMaskBitGrid` via `from_rgba`.
     pub fn from_rgba(width: u32, height: u32, rgba: &[u8], threshold: u8) -> Self {
         let w = width as usize;
         let h = height as usize;
@@ -63,7 +60,6 @@ impl AlphaMaskBitGrid {
         }
     }
 
-    /// Reads `AlphaMaskBitGrid` via `get_bit`.
     #[inline]
     pub fn get_bit(&self, x: u32, y: u32) -> bool {
         if x >= self.width || y >= self.height {
@@ -73,7 +69,6 @@ impl AlphaMaskBitGrid {
         ((self.words[idx] >> (x & 63)) & 1) != 0
     }
 
-    /// Updates `AlphaMaskBitGrid` via `set_bit`.
     #[inline]
     pub fn set_bit(&mut self, x: u32, y: u32) {
         if x >= self.width || y >= self.height {
@@ -85,7 +80,6 @@ impl AlphaMaskBitGrid {
         self.row_nonempty_bits[yi >> 6] |= 1u64 << (yi & 63);
     }
 
-    /// Executes `opaque_pixel_count` on `AlphaMaskBitGrid`.
     pub fn opaque_pixel_count(&self) -> u64 {
         let mut total = 0u64;
         for &w in &self.words {
@@ -94,7 +88,6 @@ impl AlphaMaskBitGrid {
         total
     }
 
-    /// Returns whether `AlphaMaskBitGrid` satisfies `is_row_empty`.
     #[inline]
     pub fn is_row_empty(&self, y: u32) -> bool {
         if y >= self.height {
@@ -104,7 +97,6 @@ impl AlphaMaskBitGrid {
         ((self.row_nonempty_bits[yi >> 6] >> (yi & 63)) & 1) == 0
     }
 
-    /// Executes `row_x_bounds` on `AlphaMaskBitGrid`.
     pub fn row_x_bounds(&self, y: u32) -> Option<(u32, u32)> {
         if self.is_row_empty(y) {
             return None;
@@ -131,7 +123,6 @@ impl AlphaMaskBitGrid {
         min_x.map(|lx| (lx, max_x.min(self.width)))
     }
 
-    /// Executes `band_x_bounds` on `AlphaMaskBitGrid`.
     pub fn band_x_bounds(&self, y_start: u32, y_end: u32) -> Option<(u32, u32)> {
         let y0 = y_start.min(self.height);
         let y1 = y_end.min(self.height);
@@ -174,7 +165,6 @@ impl AlphaMaskBitGrid {
         Some((min_x, max_x.min(self.width)))
     }
 
-    /// Executes `row_opaque_spans` on `AlphaMaskBitGrid`.
     pub fn row_opaque_spans(&self, y: u32) -> Vec<(u32, u32)> {
         if self.is_row_empty(y) {
             return Vec::new();
@@ -237,7 +227,6 @@ impl AlphaMaskBitGrid {
         spans
     }
 
-    /// Executes `tight_opaque_bbox` on `AlphaMaskBitGrid`.
     pub fn tight_opaque_bbox(&self) -> Option<(u32, u32, u32, u32)> {
         let mut min_y: Option<u32> = None;
         let mut max_y = 0u32;
@@ -258,7 +247,6 @@ impl AlphaMaskBitGrid {
         min_y.map(|ty| (min_x, ty, max_x - min_x, max_y - ty))
     }
 
-    /// Executes `dilate_box_radius` on `AlphaMaskBitGrid`.
     pub fn dilate_box_radius(&self, radius_px: u32) -> Self {
         if radius_px == 0 || self.width == 0 || self.height == 0 {
             return self.clone();
@@ -337,7 +325,6 @@ impl AlphaMaskBitGrid {
         }
     }
 
-    /// Executes `trace_outer_contour_px` on `AlphaMaskBitGrid`.
     pub fn trace_outer_contour_px(&self) -> Vec<(i32, i32)> {
         let mut start: Option<(i32, i32)> = None;
         'find_seed: for y in 0..self.height {
@@ -409,7 +396,6 @@ impl AlphaMaskBitGrid {
         contour
     }
 
-    /// Executes `extract_wrap_polygon_q26` on `AlphaMaskBitGrid`.
     pub fn extract_wrap_polygon_q26(
         &self,
         dest_rect: RectQ26,
@@ -461,7 +447,6 @@ impl AlphaMaskBitGrid {
     }
 }
 
-/// Computes or performs `naive_alpha_row_bounds_rgba` in `alpha_mask`.
 pub fn naive_alpha_row_bounds_rgba(
     width: u32,
     height: u32,
@@ -523,7 +508,6 @@ fn rdp_open_chain(pts: &[PointQ26], eps_sq: i64, keep: &mut [bool], i0: usize, i
     }
 }
 
-/// Computes or performs `rdp_simplify_closed_polygon_q26` in `alpha_mask`.
 pub fn rdp_simplify_closed_polygon_q26(pts: &[PointQ26], tolerance_q26: i32) -> Vec<PointQ26> {
     if pts.len() <= 4 {
         return pts.to_vec();

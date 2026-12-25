@@ -8,7 +8,6 @@ const SHA1_INIT: [u32; 5] = [
     0xC3D2_E1F0,
 ];
 
-/// Computes or performs `compress_sha1_words` in `sha1`.
 #[inline(always)]
 pub fn compress_sha1_words(state: &mut [u32; 5], w_in: &[u32; 16]) {
     let mut w = [0u32; 80];
@@ -117,7 +116,6 @@ fn state_to_digest(state: &[u32; 5]) -> [u8; 20] {
     out
 }
 
-/// Represents `Sha1` (sha 1) in `sha1`.
 #[derive(Clone)]
 pub struct Sha1 {
     state: [u32; 5],
@@ -133,7 +131,6 @@ impl Default for Sha1 {
 }
 
 impl Sha1 {
-    /// Creates a new `Sha1` instance.
     pub const fn new() -> Self {
         Self {
             state: SHA1_INIT,
@@ -143,7 +140,6 @@ impl Sha1 {
         }
     }
 
-    /// Constructs `Sha1` via `from_midstate`.
     pub const fn from_midstate(state: [u32; 5], prehashed_bytes: u64) -> Self {
         Self {
             state,
@@ -153,7 +149,6 @@ impl Sha1 {
         }
     }
 
-    /// Executes `update` on `Sha1`.
     pub fn update(&mut self, mut data: &[u8]) {
         self.total_bytes = self.total_bytes.wrapping_add(data.len() as u64);
         if self.buf_len > 0 {
@@ -182,7 +177,6 @@ impl Sha1 {
         }
     }
 
-    /// Executes `finalize_words` on `Sha1`.
     pub fn finalize_words(mut self) -> [u32; 5] {
         let bit_len = self.total_bytes.wrapping_mul(8);
         self.buf[self.buf_len] = 0x80;
@@ -208,21 +202,18 @@ impl Sha1 {
         self.state
     }
 
-    /// Executes `finalize` on `Sha1`.
     pub fn finalize(self) -> [u8; 20] {
         let st = self.finalize_words();
         state_to_digest(&st)
     }
 }
 
-/// Computes or performs `sha1_digest` in `sha1`.
 pub fn sha1_digest(data: &[u8]) -> [u8; 20] {
     let mut h = Sha1::new();
     h.update(data);
     h.finalize()
 }
 
-/// Computes or performs `hmac_sha1_naive` in `sha1`.
 pub fn hmac_sha1_naive(key: &[u8], message: &[u8]) -> [u8; 20] {
     let mut key_block = [0u8; 64];
     if key.len() > 64 {
@@ -252,7 +243,6 @@ pub fn hmac_sha1_naive(key: &[u8], message: &[u8]) -> [u8; 20] {
     outer.finalize()
 }
 
-/// Represents `Sha1MidstateHmac` (sha 1 midstate hmac) in `sha1`.
 #[derive(Clone, Copy)]
 pub struct Sha1MidstateHmac {
     inner_midstate: [u32; 5],
@@ -260,7 +250,6 @@ pub struct Sha1MidstateHmac {
 }
 
 impl Sha1MidstateHmac {
-    /// Creates a new `Sha1MidstateHmac` instance.
     pub fn new(key: &[u8]) -> Self {
         let mut key_block = [0u8; 64];
         if key.len() > 64 {
@@ -293,14 +282,12 @@ impl Sha1MidstateHmac {
         }
     }
 
-    /// Executes `mac_bytes` on `Sha1MidstateHmac`.
     #[inline]
     pub fn mac_bytes(&self, message: &[u8]) -> [u8; 20] {
         let inner_words = self.mac_bytes_to_words(message);
         state_to_digest(&inner_words)
     }
 
-    /// Executes `mac_bytes_to_words` on `Sha1MidstateHmac`.
     #[inline]
     pub fn mac_bytes_to_words(&self, message: &[u8]) -> [u32; 5] {
         let mut inner = Sha1::from_midstate(self.inner_midstate, 64);
@@ -309,7 +296,6 @@ impl Sha1MidstateHmac {
         self.finish_outer_from_words(&digest_words)
     }
 
-    /// Executes `mac_20byte_words` on `Sha1MidstateHmac`.
     #[inline(always)]
     pub fn mac_20byte_words(&self, msg_words: &[u32; 5]) -> [u32; 5] {
         let mut block = [0u32; 16];
@@ -343,7 +329,6 @@ impl Sha1MidstateHmac {
     }
 }
 
-/// Computes or performs `pbkdf2_hmac_sha1_naive` in `sha1`.
 pub fn pbkdf2_hmac_sha1_naive(password: &[u8], salt: &[u8], iterations: u32, out: &mut [u8]) {
     let rounds = iterations.max(1);
     let mut salt_counter = Vec::with_capacity(salt.len() + 4);
@@ -374,7 +359,6 @@ pub fn pbkdf2_hmac_sha1_naive(password: &[u8], salt: &[u8], iterations: u32, out
     }
 }
 
-/// Computes or performs `pbkdf2_hmac_sha1_midstate` in `sha1`.
 pub fn pbkdf2_hmac_sha1_midstate(password: &[u8], salt: &[u8], iterations: u32, out: &mut [u8]) {
     let rounds = iterations.max(1);
     let prf = Sha1MidstateHmac::new(password);

@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-/// Enumerates `ParagraphDirection` variants for `bidi`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParagraphDirection {
     Auto,
@@ -8,7 +7,6 @@ pub enum ParagraphDirection {
     RightToLeft,
 }
 
-/// Enumerates `BidiClass` variants for `bidi`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BidiClass {
     L,
@@ -37,7 +35,6 @@ pub enum BidiClass {
 }
 
 impl BidiClass {
-    /// Executes `classify` on `BidiClass`.
     pub const fn classify(ch: char) -> Self {
         let u = ch as u32;
         match u {
@@ -171,13 +168,11 @@ impl BidiClass {
         }
     }
 
-    /// Returns whether `BidiClass` satisfies `is_isolate_initiator`.
     #[inline]
     pub const fn is_isolate_initiator(self) -> bool {
         matches!(self, Self::LRI | Self::RLI | Self::FSI)
     }
 
-    /// Returns whether `BidiClass` satisfies `is_removed_by_x9`.
     #[inline]
     pub const fn is_removed_by_x9(self) -> bool {
         matches!(
@@ -186,7 +181,6 @@ impl BidiClass {
         )
     }
 
-    /// Returns whether `BidiClass` satisfies `is_neutral_or_isolate`.
     #[inline]
     pub const fn is_neutral_or_isolate(self) -> bool {
         matches!(
@@ -221,7 +215,6 @@ struct StatusStackEntry {
 
 const MAX_BIDI_DEPTH: u8 = 125;
 
-/// Represents `BidiParagraph` (bidi paragraph) in `bidi`.
 #[derive(Debug, Clone)]
 pub struct BidiParagraph {
     pub base_level: u8,
@@ -230,7 +223,6 @@ pub struct BidiParagraph {
     pub levels: Vec<u8>,
 }
 
-/// Represents `VisualBidiRun` (visual bidi run) in `bidi`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VisualBidiRun {
     pub logical_start: usize,
@@ -239,7 +231,6 @@ pub struct VisualBidiRun {
 }
 
 impl VisualBidiRun {
-    /// Returns whether `VisualBidiRun` satisfies `is_rtl`.
     #[inline]
     pub const fn is_rtl(&self) -> bool {
         (self.level & 1) == 1
@@ -247,7 +238,6 @@ impl VisualBidiRun {
 }
 
 impl BidiParagraph {
-    /// Executes `analyze` on `BidiParagraph`.
     pub fn analyze(chars: &[char], dir: ParagraphDirection) -> Self {
         let orig: Vec<BidiClass> = chars.iter().map(|&c| BidiClass::classify(c)).collect();
         let base_level = match dir {
@@ -439,7 +429,6 @@ impl BidiParagraph {
         }
     }
 
-    /// Executes `line_levels` on `BidiParagraph`.
     pub fn line_levels(&self, line_start: usize, line_end: usize) -> Vec<u8> {
         let end = line_end.min(self.levels.len());
         let start = line_start.min(end);
@@ -485,7 +474,6 @@ impl BidiParagraph {
         line_lvls
     }
 
-    /// Executes `visual_runs` on `BidiParagraph`.
     pub fn visual_runs(&self, line_start: usize, line_end: usize) -> Vec<VisualBidiRun> {
         let line_lvls = self.line_levels(line_start, line_end);
         if line_lvls.is_empty() {
@@ -907,7 +895,6 @@ fn resolve_paired_brackets_n0(
     }
 }
 
-/// Computes or performs `bidi_mirror_char` in `bidi`.
 pub const fn bidi_mirror_char(ch: char) -> Option<char> {
     match ch {
         '(' => Some(')'),

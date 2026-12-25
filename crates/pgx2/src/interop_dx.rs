@@ -26,24 +26,20 @@ pub struct CancelToken {
 }
 
 impl CancelToken {
-    /// Creates a new `CancelToken` instance.
     pub fn new() -> Self {
         Self {
             cancelled: Arc::new(AtomicBool::new(false)),
         }
     }
 
-    /// Executes `cancel` on `CancelToken`.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
     }
 
-    /// Returns whether `CancelToken` satisfies `is_cancelled`.
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
     }
 
-    /// Executes `check` on `CancelToken`.
     pub fn check(&self) -> Result<(), Pgx2Diagnostic> {
         if self.is_cancelled() {
             Err(Pgx2Diagnostic::cancelled(
@@ -66,7 +62,7 @@ pub enum PagesWriteLossKind {
     TrackedChangesFlattenedInTarget,
 }
 
-/// Structured write/export fidelity warning item for EasyOffice format-bridge reporting.
+/// Structured write/export fidelity warning item for host office shell format-bridge reporting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PagesWriteLoss {
     pub kind: PagesWriteLossKind,
@@ -94,7 +90,6 @@ pub enum TabStopLeaderKind {
 }
 
 impl TabStopLeaderKind {
-    /// Executes `leader_glyph` on `TabStopLeaderKind`.
     pub const fn leader_glyph(self) -> Option<char> {
         match self {
             Self::None => None,
@@ -132,7 +127,6 @@ fn escape_json_str(s: &str) -> String {
 }
 
 impl Editor {
-    /// Executes `open_bytes_with_budget` on `Editor`.
     pub fn open_bytes_with_budget(
         bytes: &[u8],
         budget: &SecurityBudget,
@@ -140,7 +134,6 @@ impl Editor {
         Self::open_bytes_with_budget_and_cancel(bytes, budget, None)
     }
 
-    /// Executes `open_bytes_with_budget_and_cancel` on `Editor`.
     pub fn open_bytes_with_budget_and_cancel(
         bytes: &[u8],
         budget: &SecurityBudget,
@@ -170,7 +163,6 @@ impl Editor {
         ))
     }
 
-    /// Executes `open_template_bytes` on `Editor`.
     pub fn open_template_bytes(
         template_bytes: &[u8],
         budget: &SecurityBudget,
@@ -193,7 +185,6 @@ impl Editor {
         Ok(editor)
     }
 
-    /// Executes `extract_quicklook_thumbnail_bytes` on `Editor`.
     pub fn extract_quicklook_thumbnail_bytes(
         archive_bytes: &[u8],
         budget: &SecurityBudget,
@@ -202,7 +193,6 @@ impl Editor {
         Ok(extract_quicklook_thumbnail(archive_bytes)?)
     }
 
-    /// Executes `detect_properties_plist_encrypted` on `Editor`.
     pub fn detect_properties_plist_encrypted(
         archive_bytes: &[u8],
         budget: &SecurityBudget,
@@ -221,7 +211,6 @@ impl Editor {
         Ok(false)
     }
 
-    /// Executes `audit_write_losses` on `Editor`.
     pub fn audit_write_losses(
         &mut self,
         target_format: &str,
@@ -282,14 +271,12 @@ impl Editor {
         Ok(losses)
     }
 
-    /// Executes `save_pages_with_report` on `Editor`.
     pub fn save_pages_with_report(&mut self) -> Result<PagesWriteReport, Pgx2Diagnostic> {
         let warnings = self.audit_write_losses("pages")?;
         let bytes = self.save_pages_bytes()?;
         Ok(PagesWriteReport { bytes, warnings })
     }
 
-    /// Updates `Editor` via `set_section_background_color`.
     pub fn set_section_background_color(
         &mut self,
         section_index: usize,
@@ -306,17 +293,14 @@ impl Editor {
             .set_section_background_color(sec.section_id, color)?)
     }
 
-    /// Executes `accept_all_tracked_changes` on `Editor`.
     pub fn accept_all_tracked_changes(&mut self) -> Result<usize, Pgx2Diagnostic> {
         Ok(self.session.accept_all_tracked_changes()?)
     }
 
-    /// Executes `reject_all_tracked_changes` on `Editor`.
     pub fn reject_all_tracked_changes(&mut self) -> Result<usize, Pgx2Diagnostic> {
         Ok(self.session.reject_all_tracked_changes()?)
     }
 
-    /// Converts `Editor` using `to_json_metadata`.
     pub fn to_json_metadata(&mut self) -> Result<String, Pgx2Diagnostic> {
         self.session.flush_to_document()?;
         let setup = self.session.doc.page_setup()?;
@@ -347,7 +331,6 @@ impl Editor {
         ))
     }
 
-    /// Executes `export_docx_bytes` on `Editor`.
     pub fn export_docx_bytes(
         &mut self,
         title_override: Option<&str>,
@@ -356,7 +339,6 @@ impl Editor {
         self.export_docx_bytes_with_budget(title_override, &budget, None)
     }
 
-    /// Executes `export_docx_bytes_with_budget` on `Editor`.
     pub fn export_docx_bytes_with_budget(
         &mut self,
         title_override: Option<&str>,
@@ -374,13 +356,11 @@ impl Editor {
         )?)
     }
 
-    /// Executes `import_docx_bytes` on `Editor`.
     pub fn import_docx_bytes(docx_bytes: &[u8]) -> Result<Self, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         Self::import_docx_bytes_with_budget(docx_bytes, &budget, None)
     }
 
-    /// Executes `import_docx_bytes_with_budget` on `Editor`.
     pub fn import_docx_bytes_with_budget(
         docx_bytes: &[u8],
         budget: &SecurityBudget,
@@ -396,13 +376,11 @@ impl Editor {
         ))
     }
 
-    /// Executes `inspect_docx_bytes` on `Editor`.
     pub fn inspect_docx_bytes(docx_bytes: &[u8]) -> Result<DocxInspectionReport, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         Ok(DocxInspector::inspect(docx_bytes, &budget)?)
     }
 
-    /// Executes `export_html5` on `Editor`.
     pub fn export_html5(
         &mut self,
         title_override: Option<&str>,
@@ -416,7 +394,6 @@ impl Editor {
         )?)
     }
 
-    /// Executes `import_html5` on `Editor`.
     pub fn import_html5(html_str: &str) -> Result<Self, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         let doc = import_html5_to_pages(html_str, &budget)?;
@@ -426,7 +403,6 @@ impl Editor {
         ))
     }
 
-    /// Executes `export_epub3_bytes` on `Editor`.
     pub fn export_epub3_bytes(
         &mut self,
         title_override: Option<&str>,
@@ -435,7 +411,6 @@ impl Editor {
         self.export_epub3_bytes_with_budget(title_override, &budget, None)
     }
 
-    /// Executes `export_epub3_bytes_with_budget` on `Editor`.
     pub fn export_epub3_bytes_with_budget(
         &mut self,
         title_override: Option<&str>,
@@ -453,7 +428,6 @@ impl Editor {
         )?)
     }
 
-    /// Executes `import_epub3_bytes` on `Editor`.
     pub fn import_epub3_bytes(epub_bytes: &[u8]) -> Result<Self, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         let doc = import_epub3_to_pages(epub_bytes, &budget)?;
@@ -463,13 +437,11 @@ impl Editor {
         ))
     }
 
-    /// Executes `inspect_epub3_bytes` on `Editor`.
     pub fn inspect_epub3_bytes(epub_bytes: &[u8]) -> Result<Epub3InspectionReport, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         Ok(Epub3Inspector::inspect(epub_bytes, &budget)?)
     }
 
-    /// Executes `search_corpus_block_max_wand` on `Editor`.
     pub fn search_corpus_block_max_wand(
         &mut self,
         index: &mut BlockMaxWandCorpusIndex,
@@ -487,7 +459,6 @@ impl Editor {
 }
 
 impl Pgx2Diagnostic {
-    /// Executes `cancelled` on `Pgx2Diagnostic`.
     pub fn cancelled(msg: &str) -> Self {
         Self {
             code: "PGX2-B099",

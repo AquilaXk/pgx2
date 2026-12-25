@@ -6,7 +6,6 @@ use crate::sfnt::{be_u16_at, FontError, SfntTag};
 const MAX_SUBR_DEPTH: usize = 16;
 const MAX_CHARSTRING_OPS: usize = 16_384;
 
-/// Represents `CffIndex` (cff index) in `cff`.
 #[derive(Debug, Clone, Copy)]
 pub struct CffIndex<'a> {
     data: &'a [u8],
@@ -18,7 +17,6 @@ pub struct CffIndex<'a> {
 }
 
 impl<'a> CffIndex<'a> {
-    /// Executes `parse` on `CffIndex`.
     pub fn parse(cff: &'a [u8], start: usize) -> Result<Self, FontError> {
         let count = be_u16_at(cff, start).ok_or(FontError::CorruptTable {
             tag: SfntTag::CFF,
@@ -94,25 +92,21 @@ impl<'a> CffIndex<'a> {
         })
     }
 
-    /// Executes `len` on `CffIndex`.
     #[inline]
     pub const fn len(&self) -> usize {
         self.count
     }
 
-    /// Returns whether `CffIndex` satisfies `is_empty`.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.count == 0
     }
 
-    /// Executes `next_offset` on `CffIndex`.
     #[inline]
     pub const fn next_offset(&self) -> usize {
         self.end_offset
     }
 
-    /// Executes `get` on `CffIndex`.
     pub fn get(&self, index: usize) -> Option<&'a [u8]> {
         if index >= self.count {
             return None;
@@ -195,7 +189,6 @@ impl FdSelect {
     }
 }
 
-/// Represents `CffFontMeta` (cff font meta) in `cff`.
 #[derive(Debug, Clone)]
 pub struct CffFontMeta {
     pub font_name: String,
@@ -208,7 +201,6 @@ pub struct CffFontMeta {
 }
 
 impl CffFontMeta {
-    /// Executes `parse` on `CffFontMeta`.
     pub fn parse(cff: &[u8]) -> Result<Self, FontError> {
         if cff.len() < 8 {
             return Err(FontError::CorruptTable {
@@ -291,7 +283,6 @@ impl CffFontMeta {
         })
     }
 
-    /// Executes `decode_glyph_outline` on `CffFontMeta`.
     pub fn decode_glyph_outline(
         &self,
         cff: &[u8],

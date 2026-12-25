@@ -4,7 +4,6 @@ use crate::fn_math::{collect_numeric_args, lanczos_ln_gamma};
 use crate::value::{CalcError, CalcValue, CriteriaPredicate};
 use std::f64::consts::{PI, SQRT_2};
 
-/// Constant `STATS_FUNCTION_NAMES` (STATS FUNCTION NAMES).
 pub const STATS_FUNCTION_NAMES: &[&str] = &[
     "MEDIAN",
     "MODE",
@@ -78,7 +77,6 @@ pub const STATS_FUNCTION_NAMES: &[&str] = &[
     "MINIFS",
 ];
 
-/// Computes or performs `erf_approx` in `fn_stats`.
 pub fn erf_approx(x: f64) -> f64 {
     let sign = if x < 0.0 { -1.0 } else { 1.0 };
     let ax = x.abs();
@@ -91,17 +89,14 @@ pub fn erf_approx(x: f64) -> f64 {
     sign * y
 }
 
-/// Computes or performs `norm_s_cdf` in `fn_stats`.
 pub fn norm_s_cdf(z: f64) -> f64 {
     0.5 * (1.0 + erf_approx(z / SQRT_2))
 }
 
-/// Computes or performs `norm_s_pdf` in `fn_stats`.
 pub fn norm_s_pdf(z: f64) -> f64 {
     (-0.5 * z * z).exp() / (2.0 * PI).sqrt()
 }
 
-/// Computes or performs `norm_s_inv_acklam` in `fn_stats`.
 pub fn norm_s_inv_acklam(p: f64) -> Result<f64, CalcError> {
     if p <= 0.0 || p >= 1.0 || !p.is_finite() {
         return Err(CalcError::Num);
@@ -268,7 +263,6 @@ fn eval_multi_criteria_indices(pairs: &[(CalcValue, CalcValue)]) -> Result<Vec<u
     Ok(matched)
 }
 
-/// Computes or performs `eval_stats_function` in `fn_stats`.
 pub fn eval_stats_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> {
     let res: Result<CalcValue, CalcError> = (|| match name {
         "MEDIAN" => {

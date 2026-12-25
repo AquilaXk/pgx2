@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Deterministic build script for @consorsoffice/pgx2-wasm.
+ * Deterministic build script for pgx2-wasm.
  * Compiles crates/pgx2-wasm for wasm32-unknown-unknown (--release --locked),
  * copies pgx2_wasm.wasm into web/dist/pgx2_wasm.wasm, and writes PROVENANCE.json.
  */

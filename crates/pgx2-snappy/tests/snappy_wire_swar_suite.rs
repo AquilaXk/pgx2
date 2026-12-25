@@ -17,7 +17,7 @@ fn swar_backref_periods_1_2_3_4_8_and_large_payloads_roundtrip() {
         b"XYZ".repeat(5_461),
         b"PGX2".repeat(4_096),
         b"12345678".repeat(2_048),
-        b"CleanRoomApplePagesEngine2026!".repeat(4_000),
+        b"CleanRoomIwaPagesEngine2026!".repeat(4_000),
         Vec::new(),
         vec![42u8],
         (0..200_000usize)

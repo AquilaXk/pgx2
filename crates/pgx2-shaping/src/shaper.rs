@@ -17,7 +17,6 @@ use std::collections::BTreeMap;
 
 const WORD_CACHE_SLOTS: usize = 2048;
 
-/// Represents `OpenTypeFeatureSet` (open type feature set) in `shaper`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenTypeFeatureSet {
     pub mask_u64: u64,
@@ -31,72 +30,39 @@ impl Default for OpenTypeFeatureSet {
 }
 
 impl OpenTypeFeatureSet {
-    /// Constant `BIT_CCMP` (BIT CCMP).
     pub const BIT_CCMP: u32 = 0;
-    /// Constant `BIT_LOCL` (BIT LOCL).
     pub const BIT_LOCL: u32 = 1;
-    /// Constant `BIT_RLIG` (BIT RLIG).
     pub const BIT_RLIG: u32 = 2;
-    /// Constant `BIT_LIGA` (BIT LIGA).
     pub const BIT_LIGA: u32 = 3;
-    /// Constant `BIT_CLIG` (BIT CLIG).
     pub const BIT_CLIG: u32 = 4;
-    /// Constant `BIT_CALT` (BIT CALT).
     pub const BIT_CALT: u32 = 5;
-    /// Constant `BIT_DLIG` (BIT DLIG).
     pub const BIT_DLIG: u32 = 6;
-    /// Constant `BIT_KERN` (BIT KERN).
     pub const BIT_KERN: u32 = 7;
-    /// Constant `BIT_MARK` (BIT MARK).
     pub const BIT_MARK: u32 = 8;
-    /// Constant `BIT_MKMK` (BIT MKMK).
     pub const BIT_MKMK: u32 = 9;
-    /// Constant `BIT_CURS` (BIT CURS).
     pub const BIT_CURS: u32 = 10;
-    /// Constant `BIT_SMCP` (BIT SMCP).
     pub const BIT_SMCP: u32 = 11;
-    /// Constant `BIT_C2SC` (BIT C2SC).
     pub const BIT_C2SC: u32 = 12;
-    /// Constant `BIT_LNUM` (BIT LNUM).
     pub const BIT_LNUM: u32 = 13;
-    /// Constant `BIT_ONUM` (BIT ONUM).
     pub const BIT_ONUM: u32 = 14;
-    /// Constant `BIT_PNUM` (BIT PNUM).
     pub const BIT_PNUM: u32 = 15;
-    /// Constant `BIT_TNUM` (BIT TNUM).
     pub const BIT_TNUM: u32 = 16;
-    /// Constant `BIT_FRAC` (BIT FRAC).
     pub const BIT_FRAC: u32 = 17;
-    /// Constant `BIT_SUPS` (BIT SUPS).
     pub const BIT_SUPS: u32 = 18;
-    /// Constant `BIT_SUBS` (BIT SUBS).
     pub const BIT_SUBS: u32 = 19;
-    /// Constant `BIT_ZERO` (BIT ZERO).
     pub const BIT_ZERO: u32 = 20;
-    /// Constant `BIT_VERT` (BIT VERT).
     pub const BIT_VERT: u32 = 21;
-    /// Constant `BIT_VRT2` (BIT VRT2).
     pub const BIT_VRT2: u32 = 22;
-    /// Constant `BIT_VKNA` (BIT VKNA).
     pub const BIT_VKNA: u32 = 23;
-    /// Constant `BIT_ISOL` (BIT ISOL).
     pub const BIT_ISOL: u32 = 24;
-    /// Constant `BIT_INIT` (BIT INIT).
     pub const BIT_INIT: u32 = 25;
-    /// Constant `BIT_MEDI` (BIT MEDI).
     pub const BIT_MEDI: u32 = 26;
-    /// Constant `BIT_FINA` (BIT FINA).
     pub const BIT_FINA: u32 = 27;
-    /// Constant `BIT_LJMO` (BIT LJMO).
     pub const BIT_LJMO: u32 = 28;
-    /// Constant `BIT_VJMO` (BIT VJMO).
     pub const BIT_VJMO: u32 = 29;
-    /// Constant `BIT_TJMO` (BIT TJMO).
     pub const BIT_TJMO: u32 = 30;
-    /// Constant `BIT_HALT` (BIT HALT).
     pub const BIT_HALT: u32 = 31;
 
-    /// Executes `standard_horizontal` on `OpenTypeFeatureSet`.
     pub const fn standard_horizontal() -> Self {
         let mask = (1u64 << Self::BIT_CCMP)
             | (1u64 << Self::BIT_LOCL)
@@ -122,7 +88,6 @@ impl OpenTypeFeatureSet {
         }
     }
 
-    /// Executes `standard_vertical` on `OpenTypeFeatureSet`.
     pub const fn standard_vertical() -> Self {
         let mut s = Self::standard_horizontal();
         s.mask_u64 |=
@@ -130,13 +95,11 @@ impl OpenTypeFeatureSet {
         s
     }
 
-    /// Returns whether `OpenTypeFeatureSet` satisfies `has_bit`.
     #[inline]
     pub const fn has_bit(&self, bit: u32) -> bool {
         (self.mask_u64 & (1u64 << bit)) != 0
     }
 
-    /// Updates `OpenTypeFeatureSet` via `set_bit`.
     pub fn set_bit(&mut self, bit: u32, enabled: bool) {
         if enabled {
             self.mask_u64 |= 1u64 << bit;
@@ -145,7 +108,6 @@ impl OpenTypeFeatureSet {
         }
     }
 
-    /// Executes `enable_tag` on `OpenTypeFeatureSet`.
     pub fn enable_tag(&mut self, tag: SfntTag) {
         if let Some(bit) = Self::bit_for_tag(tag) {
             self.set_bit(bit, true);
@@ -154,7 +116,6 @@ impl OpenTypeFeatureSet {
         }
     }
 
-    /// Executes `disable_tag` on `OpenTypeFeatureSet`.
     pub fn disable_tag(&mut self, tag: SfntTag) {
         if let Some(bit) = Self::bit_for_tag(tag) {
             self.set_bit(bit, false);
@@ -163,7 +124,6 @@ impl OpenTypeFeatureSet {
         }
     }
 
-    /// Executes `bit_for_tag` on `OpenTypeFeatureSet`.
     pub const fn bit_for_tag(tag: SfntTag) -> Option<u32> {
         match &tag.to_bytes() {
             b"ccmp" => Some(Self::BIT_CCMP),
@@ -202,7 +162,6 @@ impl OpenTypeFeatureSet {
         }
     }
 
-    /// Executes `gsub_tags_for_script` on `OpenTypeFeatureSet`.
     pub fn gsub_tags_for_script(&self, script: Script) -> Vec<SfntTag> {
         let mut tags = Vec::with_capacity(14);
         let candidates: &[(u32, [u8; 4])] = &[
@@ -256,7 +215,6 @@ impl OpenTypeFeatureSet {
         tags
     }
 
-    /// Executes `gpos_tags` on `OpenTypeFeatureSet`.
     pub fn gpos_tags(&self) -> Vec<SfntTag> {
         let mut tags = Vec::with_capacity(6);
         for &(bit, bytes) in &[
@@ -275,7 +233,6 @@ impl OpenTypeFeatureSet {
     }
 }
 
-/// Represents `ShapedGlyph` (shaped glyph) in `shaper`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShapedGlyph {
     pub face_id: usize,
@@ -291,7 +248,6 @@ pub struct ShapedGlyph {
     pub is_mark: bool,
 }
 
-/// Represents `ShapedLine` (shaped line) in `shaper`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShapedLine {
     pub glyphs: Vec<ShapedGlyph>,
@@ -303,7 +259,6 @@ pub struct ShapedLine {
 }
 
 impl ShapedLine {
-    /// Executes `shift_clusters_signed` on `ShapedLine`.
     pub fn shift_clusters_signed(&mut self, delta: i64) {
         if delta == 0 {
             return;
@@ -313,7 +268,6 @@ impl ShapedLine {
         }
     }
 
-    /// Executes `caret_x_for_utf16` on `ShapedLine`.
     pub fn caret_x_for_utf16(&self, target_utf16: u32) -> Q26Pt {
         let mut pen_x = 0i32;
         for g in &self.glyphs {
@@ -337,7 +291,6 @@ impl ShapedLine {
         Q26Pt(pen_x)
     }
 
-    /// Executes `hit_test_utf16_at_x` on `ShapedLine`.
     pub fn hit_test_utf16_at_x(&self, x: Q26Pt) -> u32 {
         if self.glyphs.is_empty() {
             return 0;
@@ -369,7 +322,6 @@ impl ShapedLine {
         last_end
     }
 
-    /// Executes `render_svg_vector_paths` on `ShapedLine`.
     pub fn render_svg_vector_paths(
         &self,
         face: &FontFace,
@@ -405,7 +357,6 @@ struct WordCacheEntry {
     glyphs: Vec<ShapedGlyph>,
 }
 
-/// Represents `ShapingWordCache` (shaping word cache) in `shaper`.
 #[derive(Debug, Clone)]
 pub struct ShapingWordCache {
     slots: Vec<Option<WordCacheEntry>>,
@@ -421,7 +372,6 @@ impl Default for ShapingWordCache {
 }
 
 impl ShapingWordCache {
-    /// Creates a new `ShapingWordCache` instance.
     pub fn new() -> Self {
         Self {
             slots: vec![None; WORD_CACHE_SLOTS],
@@ -431,14 +381,12 @@ impl ShapingWordCache {
         }
     }
 
-    /// Executes `clear` on `ShapingWordCache`.
     pub fn clear(&mut self) {
         self.slots.fill(None);
         self.hits = 0;
         self.misses = 0;
     }
 
-    /// Executes `gdef_for_face` on `ShapingWordCache`.
     pub fn gdef_for_face(&mut self, face: &FontFace) -> Option<&GdefTable> {
         if !face.table_mask().has(SfntTag::GDEF) {
             return None;
@@ -478,11 +426,9 @@ impl ShapingWordCache {
     }
 }
 
-/// Represents `TextShaper` (text shaper) in `shaper`.
 pub struct TextShaper;
 
 impl TextShaper {
-    /// Executes `shape_line_single_face` on `TextShaper`.
     pub fn shape_line_single_face(
         text: &str,
         base_utf16: u32,
@@ -497,7 +443,6 @@ impl TextShaper {
         )
     }
 
-    /// Executes `shape_line_with_registry` on `TextShaper`.
     #[allow(clippy::too_many_arguments)]
     pub fn shape_line_with_registry(
         text: &str,

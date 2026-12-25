@@ -9,12 +9,9 @@ use pgx2_wire::{
 };
 use std::collections::BTreeMap;
 
-/// Constant `MSG_LINKED_THREAD_ARCHIVE` (MSG LINKED THREAD ARCHIVE).
 pub const MSG_LINKED_THREAD_ARCHIVE: u32 = 10_816;
-/// Constant `MSG_CANVAS_PAGE_ARCHIVE` (MSG CANVAS PAGE ARCHIVE).
 pub const MSG_CANVAS_PAGE_ARCHIVE: u32 = 10_817;
 
-/// Enumerates `ThreadColorTag` variants for `linked_thread`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ThreadColorTag {
     Blue = 0,
@@ -28,7 +25,6 @@ pub enum ThreadColorTag {
 }
 
 impl ThreadColorTag {
-    /// Constructs `ThreadColorTag` via `from_u64`.
     pub const fn from_u64(v: u64) -> Self {
         match v & 7 {
             0 => ThreadColorTag::Blue,
@@ -42,7 +38,6 @@ impl ThreadColorTag {
         }
     }
 
-    /// Executes `badge_rgba` on `ThreadColorTag`.
     pub const fn badge_rgba(self) -> RgbaColor {
         match self {
             ThreadColorTag::Blue => RgbaColor {
@@ -96,7 +91,6 @@ impl ThreadColorTag {
         }
     }
 
-    /// Executes `short_name` on `ThreadColorTag`.
     pub const fn short_name(self) -> &'static str {
         match self {
             ThreadColorTag::Blue => "blue",
@@ -111,7 +105,6 @@ impl ThreadColorTag {
     }
 }
 
-/// Represents `FrameInsetPadding` (frame inset padding) in `linked_thread`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameInsetPadding {
     pub top_pt: f32,
@@ -127,7 +120,6 @@ impl Default for FrameInsetPadding {
 }
 
 impl FrameInsetPadding {
-    /// Executes `uniform` on `FrameInsetPadding`.
     pub const fn uniform(pt: f32) -> Self {
         Self {
             top_pt: pt,
@@ -137,7 +129,6 @@ impl FrameInsetPadding {
         }
     }
 
-    /// Executes `symmetric` on `FrameInsetPadding`.
     pub const fn symmetric(vertical_pt: f32, horizontal_pt: f32) -> Self {
         Self {
             top_pt: vertical_pt,
@@ -147,7 +138,6 @@ impl FrameInsetPadding {
         }
     }
 
-    /// Executes `inner_rect_q26` on `FrameInsetPadding`.
     pub fn inner_rect_q26(&self, outer: RectQ26) -> RectQ26 {
         let l = (outer.min_x + Q26Pt::from_pt_f32(self.left_pt.max(0.0))).min(outer.max_x);
         let t = (outer.min_y + Q26Pt::from_pt_f32(self.top_pt.max(0.0))).min(outer.max_y);
@@ -162,7 +152,6 @@ impl FrameInsetPadding {
     }
 }
 
-/// Represents `FrameColumnSpec` (frame column spec) in `linked_thread`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameColumnSpec {
     pub count: u8,
@@ -187,7 +176,6 @@ impl Default for FrameColumnSpec {
 }
 
 impl FrameColumnSpec {
-    /// Executes `equal` on `FrameColumnSpec`.
     pub fn equal(count: u8, gutter_pt: f32) -> Self {
         Self {
             count: count.clamp(1, 8),
@@ -199,7 +187,6 @@ impl FrameColumnSpec {
         }
     }
 
-    /// Executes `resolve_subcolumn_rects_q26` on `FrameColumnSpec`.
     pub fn resolve_subcolumn_rects_q26(&self, inner: RectQ26) -> Vec<RectQ26> {
         let n = (self.count.clamp(1, 8)) as usize;
         if n == 1 {
@@ -255,7 +242,6 @@ impl FrameColumnSpec {
     }
 }
 
-/// Represents `ThreadParagraphStyle` (thread paragraph style) in `linked_thread`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThreadParagraphStyle {
     pub utf16_start: u32,
@@ -297,7 +283,6 @@ impl Default for ThreadParagraphStyle {
     }
 }
 
-/// Represents `ThreadInlineLink` (thread inline link) in `linked_thread`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadInlineLink {
     pub utf16_start: u32,
@@ -305,7 +290,6 @@ pub struct ThreadInlineLink {
     pub url: String,
 }
 
-/// Represents `ThreadStoryParagraphView` (thread story paragraph view) in `linked_thread`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThreadStoryParagraphView<'a> {
     pub paragraph_index: usize,
@@ -315,7 +299,6 @@ pub struct ThreadStoryParagraphView<'a> {
     pub style: ThreadParagraphStyle,
 }
 
-/// Represents `ThreadStoryStorage` (thread story storage) in `linked_thread`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThreadStoryStorage {
     pub storage_id: ObjectId,
@@ -327,7 +310,6 @@ pub struct ThreadStoryStorage {
 }
 
 impl ThreadStoryStorage {
-    /// Creates a new `ThreadStoryStorage` instance.
     pub fn new(storage_id: ObjectId, thread_id: u32, text: &str) -> Self {
         Self {
             storage_id,
@@ -339,12 +321,10 @@ impl ThreadStoryStorage {
         }
     }
 
-    /// Executes `utf16_len` on `ThreadStoryStorage`.
     pub fn utf16_len(&self) -> u32 {
         self.text.encode_utf16().count() as u32
     }
 
-    /// Executes `style_at_utf16` on `ThreadStoryStorage`.
     pub fn style_at_utf16(&self, utf16_pos: u32) -> ThreadParagraphStyle {
         self.paragraph_styles
             .iter()
@@ -354,7 +334,6 @@ impl ThreadStoryStorage {
             .unwrap_or_default()
     }
 
-    /// Updates `ThreadStoryStorage` via `set_paragraph_style_at`.
     pub fn set_paragraph_style_at(&mut self, utf16_start: u32, mut style: ThreadParagraphStyle) {
         let next_para_u16 = {
             let mut cur_u16 = 0u32;
@@ -393,7 +372,6 @@ impl ThreadStoryStorage {
         self.paragraph_styles.sort_by_key(|s| s.utf16_start);
     }
 
-    /// Executes `paragraphs` on `ThreadStoryStorage`.
     pub fn paragraphs(&self) -> Vec<ThreadStoryParagraphView<'_>> {
         let mut out = Vec::new();
         let mut byte_start = 0usize;
@@ -433,7 +411,6 @@ impl ThreadStoryStorage {
         out
     }
 
-    /// Executes `utf16_to_byte_offset` on `ThreadStoryStorage`.
     pub fn utf16_to_byte_offset(&self, target_u16: u32) -> usize {
         if target_u16 == 0 {
             return 0;
@@ -448,7 +425,6 @@ impl ThreadStoryStorage {
         self.text.len()
     }
 
-    /// Executes `replace_utf16_range` on `ThreadStoryStorage`.
     pub fn replace_utf16_range(&mut self, start_u16: u32, end_u16: u32, replacement: &str) {
         let total = self.utf16_len();
         let s = start_u16.min(total);
@@ -491,7 +467,6 @@ impl ThreadStoryStorage {
     }
 }
 
-/// Represents `LinkedTextFrame` (linked text frame) in `linked_thread`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinkedTextFrame {
     pub frame_id: ObjectId,
@@ -518,7 +493,6 @@ pub struct LinkedTextFrame {
 }
 
 impl LinkedTextFrame {
-    /// Executes `new_box` on `LinkedTextFrame`.
     #[allow(clippy::too_many_arguments)]
     pub fn new_box(
         frame_id: ObjectId,
@@ -566,24 +540,20 @@ impl LinkedTextFrame {
         }
     }
 
-    /// Executes `outer_rect_q26` on `LinkedTextFrame`.
     pub fn outer_rect_q26(&self) -> RectQ26 {
         RectQ26::from_pt_xywh(self.x_pt, self.y_pt, self.width_pt, self.height_pt)
     }
 
-    /// Executes `inner_content_rect_q26` on `LinkedTextFrame`.
     pub fn inner_content_rect_q26(&self) -> RectQ26 {
         self.padding.inner_rect_q26(self.outer_rect_q26())
     }
 
-    /// Executes `subcolumn_rects_q26` on `LinkedTextFrame`.
     pub fn subcolumn_rects_q26(&self) -> Vec<RectQ26> {
         self.columns
             .resolve_subcolumn_rects_q26(self.inner_content_rect_q26())
     }
 }
 
-/// Represents `CanvasPageSpec` (canvas page spec) in `linked_thread`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CanvasPageSpec {
     pub page_index: u32,
@@ -597,7 +567,6 @@ pub struct CanvasPageSpec {
 }
 
 impl CanvasPageSpec {
-    /// Executes `standard` on `CanvasPageSpec`.
     pub fn standard(page_index: u32, section_id: ObjectId) -> Self {
         Self {
             page_index,
@@ -612,7 +581,6 @@ impl CanvasPageSpec {
     }
 }
 
-/// Represents `LinkedTextThreadGraph` (linked text thread graph) in `linked_thread`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinkedTextThreadGraph {
     pub archive_id: ObjectId,
@@ -629,7 +597,6 @@ impl Default for LinkedTextThreadGraph {
 }
 
 impl LinkedTextThreadGraph {
-    /// Creates a new `LinkedTextThreadGraph` instance.
     pub fn new(archive_id: ObjectId) -> Self {
         Self {
             archive_id,
@@ -640,12 +607,10 @@ impl LinkedTextThreadGraph {
         }
     }
 
-    /// Returns whether `LinkedTextThreadGraph` satisfies `is_empty`.
     pub fn is_empty(&self) -> bool {
         self.stories.is_empty() && self.frames.is_empty() && self.canvas_pages.is_empty()
     }
 
-    /// Executes `allocate_thread_id` on `LinkedTextThreadGraph`.
     pub fn allocate_thread_id(&mut self) -> u32 {
         let used_max = self.stories.keys().copied().max().unwrap_or(0);
         if self.next_thread_id <= used_max {
@@ -656,7 +621,6 @@ impl LinkedTextThreadGraph {
         id
     }
 
-    /// Executes `create_thread` on `LinkedTextThreadGraph`.
     pub fn create_thread(
         &mut self,
         storage_id: ObjectId,
@@ -677,7 +641,6 @@ impl LinkedTextThreadGraph {
         tid
     }
 
-    /// Executes `append_frame_to_thread` on `LinkedTextThreadGraph`.
     pub fn append_frame_to_thread(&mut self, thread_id: u32, mut frame: LinkedTextFrame) -> bool {
         if !self.stories.contains_key(&thread_id) {
             return false;
@@ -701,7 +664,6 @@ impl LinkedTextThreadGraph {
         true
     }
 
-    /// Executes `ordered_frames_for_thread` on `LinkedTextThreadGraph`.
     pub fn ordered_frames_for_thread(&self, thread_id: u32) -> Vec<&LinkedTextFrame> {
         let mut list: Vec<&LinkedTextFrame> = self
             .frames
@@ -712,7 +674,6 @@ impl LinkedTextThreadGraph {
         list
     }
 
-    /// Executes `frames_on_page` on `LinkedTextThreadGraph`.
     pub fn frames_on_page(&self, page_index: u32) -> Vec<&LinkedTextFrame> {
         self.frames
             .iter()
@@ -720,7 +681,6 @@ impl LinkedTextThreadGraph {
             .collect()
     }
 
-    /// Executes `max_referenced_page_index` on `LinkedTextThreadGraph`.
     pub fn max_referenced_page_index(&self) -> Option<u32> {
         let max_frame = self.frames.iter().map(|f| f.page_index).max();
         let max_canvas = self.canvas_pages.iter().map(|p| p.page_index).max();
@@ -732,7 +692,6 @@ impl LinkedTextThreadGraph {
         }
     }
 
-    /// Executes `renormalize_thread_orders` on `LinkedTextThreadGraph`.
     pub fn renormalize_thread_orders(&mut self, thread_id: u32) {
         let mut indices: Vec<usize> = self
             .frames
@@ -746,7 +705,6 @@ impl LinkedTextThreadGraph {
         }
     }
 
-    /// Executes `remove_frame_and_reflow` on `LinkedTextThreadGraph`.
     pub fn remove_frame_and_reflow(&mut self, frame_id: ObjectId) -> bool {
         let tid_opt = self
             .frames
@@ -765,7 +723,6 @@ impl LinkedTextThreadGraph {
         true
     }
 
-    /// Executes `reorder_frame_in_thread` on `LinkedTextThreadGraph`.
     pub fn reorder_frame_in_thread(
         &mut self,
         frame_id: ObjectId,
@@ -792,7 +749,6 @@ impl LinkedTextThreadGraph {
         true
     }
 
-    /// Executes `unlink_frame_into_standalone` on `LinkedTextThreadGraph`.
     pub fn unlink_frame_into_standalone(
         &mut self,
         frame_id: ObjectId,
@@ -814,7 +770,6 @@ impl LinkedTextThreadGraph {
         Some(new_tid)
     }
 
-    /// Executes `merge_threads` on `LinkedTextThreadGraph`.
     pub fn merge_threads(&mut self, target_thread_id: u32, source_thread_id: u32) -> bool {
         if target_thread_id == source_thread_id
             || !self.stories.contains_key(&target_thread_id)
@@ -873,7 +828,6 @@ impl LinkedTextThreadGraph {
         true
     }
 
-    /// Executes `insert_canvas_page` on `LinkedTextThreadGraph`.
     pub fn insert_canvas_page(&mut self, at_index: u32, section_id: ObjectId) {
         for p in &mut self.canvas_pages {
             if p.page_index >= at_index {
@@ -890,7 +844,6 @@ impl LinkedTextThreadGraph {
         self.canvas_pages.sort_by_key(|p| p.page_index);
     }
 
-    /// Executes `delete_canvas_page` on `LinkedTextThreadGraph`.
     pub fn delete_canvas_page(&mut self, page_index: u32) -> bool {
         let before = self.canvas_pages.len();
         self.canvas_pages.retain(|p| p.page_index != page_index);
@@ -919,7 +872,6 @@ impl LinkedTextThreadGraph {
         true
     }
 
-    /// Executes `validate_budget` on `LinkedTextThreadGraph`.
     pub fn validate_budget(&self, budget: &SecurityBudget) -> Result<(), BudgetViolation> {
         budget.check_linked_frame_hops(self.frames.len())?;
         for &tid in self.stories.keys() {
@@ -1285,7 +1237,6 @@ fn decode_canvas_page_msg(bytes: &[u8]) -> Result<CanvasPageSpec, WireError> {
     })
 }
 
-/// Computes or performs `encode_linked_thread_graph_object` in `linked_thread`.
 pub fn encode_linked_thread_graph_object(graph: &LinkedTextThreadGraph) -> ArchiveObject {
     let mut m = RawMessage::default();
     let stories: Vec<Vec<u8>> = graph.stories.values().map(encode_story_msg).collect();
@@ -1314,7 +1265,6 @@ pub fn encode_linked_thread_graph_object(graph: &LinkedTextThreadGraph) -> Archi
     ArchiveObject::new_single(archive_id, MSG_LINKED_THREAD_ARCHIVE, vec![1, 0, 5], m)
 }
 
-/// Computes or performs `decode_linked_thread_graph_object` in `linked_thread`.
 pub fn decode_linked_thread_graph_object(
     obj: &ArchiveObject,
 ) -> Result<Option<LinkedTextThreadGraph>, WireError> {

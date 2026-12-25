@@ -6,7 +6,6 @@ use pgx2_drawable::{
 };
 use std::fmt::Write as _;
 
-/// Represents `PdfContentStream` (pdf content stream) in `content_stream`.
 #[derive(Debug, Clone)]
 pub struct PdfContentStream {
     pub page_height_pt: f32,
@@ -14,7 +13,6 @@ pub struct PdfContentStream {
 }
 
 impl PdfContentStream {
-    /// Creates a new `PdfContentStream` instance.
     pub fn new(page_height_pt: f32) -> Self {
         Self {
             page_height_pt: page_height_pt.max(1.0),
@@ -22,36 +20,30 @@ impl PdfContentStream {
         }
     }
 
-    /// Executes `map_y` on `PdfContentStream`.
     #[inline]
     pub fn map_y(&self, y_topdown_pt: f32) -> f32 {
         self.page_height_pt - y_topdown_pt
     }
 
-    /// Converts `PdfContentStream` using `into_bytes`.
     #[inline]
     pub fn into_bytes(self) -> Vec<u8> {
         self.buf.into_bytes()
     }
 
-    /// Executes `save_state` on `PdfContentStream`.
     #[inline]
     pub fn save_state(&mut self) {
         self.buf.push_str("q\n");
     }
 
-    /// Executes `restore_state` on `PdfContentStream`.
     #[inline]
     pub fn restore_state(&mut self) {
         self.buf.push_str("Q\n");
     }
 
-    /// Updates `PdfContentStream` via `set_ext_gstate`.
     pub fn set_ext_gstate(&mut self, gs_name: &str) {
         let _ = writeln!(self.buf, "/{} gs", gs_name);
     }
 
-    /// Updates `PdfContentStream` via `set_fill_color`.
     pub fn set_fill_color(&mut self, c: ColorRgba8) {
         let _ = writeln!(
             self.buf,
@@ -62,7 +54,6 @@ impl PdfContentStream {
         );
     }
 
-    /// Updates `PdfContentStream` via `set_stroke_color`.
     pub fn set_stroke_color(&mut self, c: ColorRgba8) {
         let _ = writeln!(
             self.buf,
@@ -73,12 +64,10 @@ impl PdfContentStream {
         );
     }
 
-    /// Updates `PdfContentStream` via `set_line_width`.
     pub fn set_line_width(&mut self, w_pt: f32) {
         let _ = writeln!(self.buf, "{:.3} w", w_pt.max(0.1));
     }
 
-    /// Updates `PdfContentStream` via `set_line_cap`.
     pub fn set_line_cap(&mut self, cap: LineCap) {
         let code = match cap {
             LineCap::Butt => 0,
@@ -88,7 +77,6 @@ impl PdfContentStream {
         let _ = writeln!(self.buf, "{} J", code);
     }
 
-    /// Updates `PdfContentStream` via `set_line_join`.
     pub fn set_line_join(&mut self, join: LineJoin) {
         let code = match join {
             LineJoin::Miter => 0,
@@ -98,12 +86,10 @@ impl PdfContentStream {
         let _ = writeln!(self.buf, "{} j", code);
     }
 
-    /// Updates `PdfContentStream` via `set_miter_limit`.
     pub fn set_miter_limit(&mut self, limit: f32) {
         let _ = writeln!(self.buf, "{:.2} M", limit.max(1.0));
     }
 
-    /// Updates `PdfContentStream` via `set_dash`.
     pub fn set_dash(&mut self, segs_pt: &[f32]) {
         if segs_pt.is_empty() {
             self.buf.push_str("[] 0 d\n");
@@ -119,19 +105,16 @@ impl PdfContentStream {
         self.buf.push_str("] 0 d\n");
     }
 
-    /// Executes `move_to` on `PdfContentStream`.
     pub fn move_to(&mut self, x: f32, y_top: f32) {
         let y = self.map_y(y_top);
         let _ = writeln!(self.buf, "{:.3} {:.3} m", x, y);
     }
 
-    /// Executes `line_to` on `PdfContentStream`.
     pub fn line_to(&mut self, x: f32, y_top: f32) {
         let y = self.map_y(y_top);
         let _ = writeln!(self.buf, "{:.3} {:.3} l", x, y);
     }
 
-    /// Executes `cubic_to` on `PdfContentStream`.
     pub fn cubic_to(&mut self, c1x: f32, c1y_top: f32, c2x: f32, c2y_top: f32, x: f32, y_top: f32) {
         let _ = writeln!(
             self.buf,
@@ -145,7 +128,6 @@ impl PdfContentStream {
         );
     }
 
-    /// Executes `quad_to` on `PdfContentStream`.
     pub fn quad_to(
         &mut self,
         prev_x: f32,
@@ -162,19 +144,16 @@ impl PdfContentStream {
         self.cubic_to(c1x, c1y, c2x, c2y, x, y_top);
     }
 
-    /// Executes `close_path` on `PdfContentStream`.
     #[inline]
     pub fn close_path(&mut self) {
         self.buf.push_str("h\n");
     }
 
-    /// Executes `rect_topdown` on `PdfContentStream`.
     pub fn rect_topdown(&mut self, x: f32, y_top: f32, w: f32, h: f32) {
         let y_bot = self.map_y(y_top + h);
         let _ = writeln!(self.buf, "{:.3} {:.3} {:.3} {:.3} re", x, y_bot, w, h);
     }
 
-    /// Executes `rounded_rect_topdown` on `PdfContentStream`.
     pub fn rounded_rect_topdown(&mut self, x: f32, y_top: f32, w: f32, h: f32, radius: f32) {
         let r = radius.clamp(0.0, 0.5 * w.min(h));
         if r <= 0.05 {
@@ -199,7 +178,6 @@ impl PdfContentStream {
         self.close_path();
     }
 
-    /// Executes `ellipse_topdown` on `PdfContentStream`.
     pub fn ellipse_topdown(&mut self, cx: f32, cy_top: f32, rx: f32, ry: f32) {
         if rx <= 0.0 || ry <= 0.0 {
             return;
@@ -214,7 +192,6 @@ impl PdfContentStream {
         self.close_path();
     }
 
-    /// Executes `append_bezier_path` on `PdfContentStream`.
     pub fn append_bezier_path(&mut self, path: &BezierPath, ox: f32, oy: f32) {
         let mut cur_x = ox;
         let mut cur_y = oy;
@@ -264,7 +241,6 @@ impl PdfContentStream {
         }
     }
 
-    /// Executes `fill` on `PdfContentStream`.
     pub fn fill(&mut self, rule: FillRule) {
         match rule {
             FillRule::NonZero => self.buf.push_str("f\n"),
@@ -272,12 +248,10 @@ impl PdfContentStream {
         }
     }
 
-    /// Executes `stroke` on `PdfContentStream`.
     pub fn stroke(&mut self) {
         self.buf.push_str("S\n");
     }
 
-    /// Executes `clip` on `PdfContentStream`.
     pub fn clip(&mut self, rule: FillRule) {
         match rule {
             FillRule::NonZero => self.buf.push_str("W n\n"),
@@ -285,12 +259,10 @@ impl PdfContentStream {
         }
     }
 
-    /// Executes `paint_shading` on `PdfContentStream`.
     pub fn paint_shading(&mut self, shading_name: &str) {
         let _ = writeln!(self.buf, "/{} sh", shading_name);
     }
 
-    /// Executes `draw_image_xobject` on `PdfContentStream`.
     pub fn draw_image_xobject(&mut self, img_name: &str, x: f32, y_top: f32, w: f32, h: f32) {
         if w <= 0.0 || h <= 0.0 {
             return;
@@ -305,7 +277,6 @@ impl PdfContentStream {
         self.restore_state();
     }
 
-    /// Executes `draw_text_run_topdown` on `PdfContentStream`.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_text_run_topdown(
         &mut self,
@@ -387,7 +358,6 @@ impl PdfContentStream {
         pen_x
     }
 
-    /// Executes `emit_svg_group_fragment` on `PdfContentStream`.
     pub fn emit_svg_group_fragment(
         &mut self,
         fonts: &mut PdfFontTable,
@@ -630,7 +600,6 @@ fn escape_pdf_literal_into(s: &str, out: &mut String) {
     }
 }
 
-/// Computes or performs `estimate_pdf_text_width_pt` in `content_stream`.
 pub fn estimate_pdf_text_width_pt(text: &str, font_size_pt: f32) -> f32 {
     let mut sum_1000 = 0u32;
     for ch in text.chars() {
