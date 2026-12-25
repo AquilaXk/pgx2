@@ -378,3 +378,31 @@ fn cross_crate_error_sources_and_pgx2_diagnostics_cover_all_arms() {
     let d5 = Pgx2Diagnostic::from(EditError::TableIndexOutOfBounds(2));
     assert!(d5.message.contains("table index 2"));
 }
+
+#[test]
+fn extract_quicklook_thumbnail_bytes_enforces_caller_security_budget() {
+    let zip = pgx2_container::write_stored_zip(&[
+        ("Index/Document.iwa".to_string(), vec![1u8, 2, 3, 4]),
+        (
+            "QuickLook/Thumbnail.jpg".to_string(),
+            vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10],
+        ),
+    ])
+    .expect("build zip");
+
+    let ok_budget = SecurityBudget::strict_default();
+    let thumb = pgx2::Editor::extract_quicklook_thumbnail_bytes(&zip, &ok_budget)
+        .expect("extract thumbnail within default budget");
+    assert_eq!(thumb, Some(vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]));
+
+    let tight_budget = SecurityBudget::strict_default().with_max_zip_entries(1);
+    let err = pgx2::Editor::extract_quicklook_thumbnail_bytes(&zip, &tight_budget)
+        .expect_err("tight zip-entry budget must reject multi-entry archive");
+    assert!(
+        err.message.contains("ZIP")
+            || err.message.contains("budget")
+            || err.code.starts_with("PGX2-"),
+        "unexpected diagnostic: {:?}",
+        err
+    );
+}

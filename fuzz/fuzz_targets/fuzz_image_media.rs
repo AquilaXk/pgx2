@@ -9,7 +9,7 @@ use pgx2_contracts::SecurityBudget;
 fuzz_target!(|data: &[u8]| {
     let budget = SecurityBudget::strict_default()
         .with_max_image_pixels(512 * 512)
-        .with_max_image_dim(1024)
+        .with_max_image_dimension_px(1024)
         .with_max_entry_bytes(512 * 1024);
     let _ = pgx2_image::probe_image_header(data, &budget);
     let _ = pgx2_image::decode_image_with_diagnostics(data, &budget);

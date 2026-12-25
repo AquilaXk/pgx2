@@ -48,7 +48,7 @@ Every comparison triptych (`[Reference Viewer | pgx2-raster Live | 4x Diff]`) is
 | `formatting.pages` | `1/1` | `preview.jpg` | `0.8204` | `0.0997` | `90.41%` | `5.60%` | `11.54` | `0.2109` |
 | `kitchen-sink.pages` | `1/1` | `preview.jpg` | `0.7508` | `0.1220` | `86.70%` | `5.57%` | `15.67` | `0.2339` |
 | `apache_tika/testPagesComments.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.6661` | `0.0680` | `83.93%` | `5.94%` | `21.14` | `0.1456` |
-| **Full 20-fixture / 26-page parity mean** | **`26`** | mixed | **`0.7981`** | **`0.2640`** | **`89.98%`** | **`13.09%`** | **`12.06`** | **`0.3876`** |
+| **Full 20-fixture / 26-page parity mean** | **`26`** | mixed | **`0.7981`** | **`0.2665`** | **`89.98%`** | **`13.42%`** | **`12.06`** | **`0.3876`** |
 
 ## 4. Hot-Path Benchmarks (`pgx2_hotpaths` & `pgx2-cli bench`)
 

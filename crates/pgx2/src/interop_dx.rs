@@ -5,7 +5,7 @@
 use crate::diagnostics::{DiagnosticStage, Pgx2Diagnostic};
 use crate::{Editor, EditorSession, LayoutConfig};
 use pgx2_container::{
-    extract_quicklook_thumbnail, properties_plist_indicates_encrypted,
+    extract_quicklook_thumbnail_with_budget, properties_plist_indicates_encrypted,
     read_zip_entries_with_budget, ContainerError,
 };
 use pgx2_contracts::SecurityBudget;
@@ -196,7 +196,10 @@ impl Editor {
         budget: &SecurityBudget,
     ) -> Result<Option<Vec<u8>>, Pgx2Diagnostic> {
         budget.check_entry_bytes(archive_bytes.len())?;
-        Ok(extract_quicklook_thumbnail(archive_bytes)?)
+        Ok(extract_quicklook_thumbnail_with_budget(
+            archive_bytes,
+            budget,
+        )?)
     }
 
     pub fn detect_properties_plist_encrypted(
