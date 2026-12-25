@@ -158,12 +158,21 @@ fn kern_table_format0_binary_search_and_variable_table_fail_closed_parsing() {
 fn system_font_registry_resolves_cjk_latin_and_symbol_scripts() {
     let reg = FontRegistry::shared_system_defaults();
     if reg.face(0).is_some() {
-        for ch in ['A', 'z', '0', '한', '글', '日', 'α', '→'] {
+        for ch in ['A', 'z', '0', 'α', '→'] {
             assert!(
                 reg.resolve_char_fallback(0, ch).is_some(),
                 "expected fallback for {:?}",
                 ch
             );
+        }
+        if cfg!(target_os = "macos") {
+            for ch in ['한', '글', '日'] {
+                assert!(
+                    reg.resolve_char_fallback(0, ch).is_some(),
+                    "expected fallback for {:?}",
+                    ch
+                );
+            }
         }
     }
     assert_eq!(

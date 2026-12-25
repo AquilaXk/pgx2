@@ -590,6 +590,65 @@ pub fn build_sample_pages_bytes() -> Result<Vec<u8>, Pgx2Diagnostic> {
     editor.flush_and_save_pages_bytes()
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChartInspectionItem {
+    pub title: String,
+    pub kind: ChartKind,
+    pub series_count: usize,
+    pub category_count: usize,
+    pub total_data_points: usize,
+    pub has_table_bindings: bool,
+    pub primary_ticks: usize,
+    pub secondary_ticks: usize,
+    pub trendline_count: usize,
+    pub placed_label_count: usize,
+    pub digest64: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChartInspectionReport {
+    pub chart_count: usize,
+    pub evaluated_formula_cells: usize,
+    pub charts: Vec<ChartInspectionItem>,
+}
+
+impl ChartInspectionReport {
+    pub fn format_summary(&self) -> String {
+        format!(
+            "charts={} evaluated_formula_cells={}",
+            self.chart_count, self.evaluated_formula_cells
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EquationInspectionItem {
+    pub latex_source: String,
+    pub display_mode: bool,
+    pub font_size_pt: f32,
+    pub width_pt: f32,
+    pub ascent_pt: f32,
+    pub descent_pt: f32,
+    pub baseline_shift_pt: f32,
+    pub has_mathml: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EquationInspectionReport {
+    pub equation_count: usize,
+    pub symbol_table_entries: usize,
+    pub equations: Vec<EquationInspectionItem>,
+}
+
+impl EquationInspectionReport {
+    pub fn format_summary(&self) -> String {
+        format!(
+            "equations={} tex_symbols={}",
+            self.equation_count, self.symbol_table_entries
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::prelude::*;
@@ -1113,64 +1172,5 @@ mod tests {
         assert!(!opts.use_system_fonts);
         assert!(opts.force_procedural_glyphs);
         assert_eq!(opts.parallel_workers, 2);
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ChartInspectionItem {
-    pub title: String,
-    pub kind: ChartKind,
-    pub series_count: usize,
-    pub category_count: usize,
-    pub total_data_points: usize,
-    pub has_table_bindings: bool,
-    pub primary_ticks: usize,
-    pub secondary_ticks: usize,
-    pub trendline_count: usize,
-    pub placed_label_count: usize,
-    pub digest64: u64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ChartInspectionReport {
-    pub chart_count: usize,
-    pub evaluated_formula_cells: usize,
-    pub charts: Vec<ChartInspectionItem>,
-}
-
-impl ChartInspectionReport {
-    pub fn format_summary(&self) -> String {
-        format!(
-            "charts={} evaluated_formula_cells={}",
-            self.chart_count, self.evaluated_formula_cells
-        )
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct EquationInspectionItem {
-    pub latex_source: String,
-    pub display_mode: bool,
-    pub font_size_pt: f32,
-    pub width_pt: f32,
-    pub ascent_pt: f32,
-    pub descent_pt: f32,
-    pub baseline_shift_pt: f32,
-    pub has_mathml: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct EquationInspectionReport {
-    pub equation_count: usize,
-    pub symbol_table_entries: usize,
-    pub equations: Vec<EquationInspectionItem>,
-}
-
-impl EquationInspectionReport {
-    pub fn format_summary(&self) -> String {
-        format!(
-            "equations={} tex_symbols={}",
-            self.equation_count, self.symbol_table_entries
-        )
     }
 }
