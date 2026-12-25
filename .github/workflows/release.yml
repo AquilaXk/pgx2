@@ -241,3 +241,84 @@ jobs:
             release-assets/* \
             --title "pgx2 ${RELEASE_TAG}" \
             --generate-notes
+
+  publish-crates:
+    name: Publish Crates to crates.io (Topological)
+    needs: [build-native, build-wasm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Verify Release Tag Matches Cargo.toml Workspace Version
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          meta = json.loads(
+              subprocess.check_output(
+                  ["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"],
+                  text=True,
+              )
+          )
+          versions = {
+              p["version"]
+              for p in meta["packages"]
+              if p.get("publish") is None or len(p.get("publish")) > 0
+          }
+          if len(versions) != 1:
+              sys.exit(f"ERROR: publishable workspace crates have mismatched versions: {sorted(versions)}")
+          ws_version = next(iter(versions))
+          expected_tag = f"v{ws_version}"
+
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+          ref = os.environ.get("GITHUB_REF", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          input_tag = os.environ.get("INPUT_TAG", "").strip()
+
+          if ref.startswith("refs/tags/v"):
+              release_tag = ref_name
+          elif input_tag:
+              release_tag = input_tag
+          else:
+              print(f"Non-tag dispatch ({event_name} on {ref_name}); workspace version is {ws_version}.")
+              sys.exit(0)
+
+          if release_tag != expected_tag:
+              sys.exit(
+                  f"ERROR: release tag '{release_tag}' does not match Cargo.toml workspace version '{expected_tag}'"
+              )
+          print(f"OK: release tag '{release_tag}' matches workspace version '{ws_version}'")
+          PY
+
+      - name: Publish Crates (Dry-Run or Execute)
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          is_real_tag_release=0
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/tags/v* ]]; then
+            is_real_tag_release=1
+          fi
+
+          if [[ "${DRY_RUN_INPUT}" == "true" || "${is_real_tag_release}" -eq 0 || -z "${CARGO_REGISTRY_TOKEN}" ]]; then
+            echo "Running crates.io topological dry-run (real_tag=${is_real_tag_release}, dry_run=${DRY_RUN_INPUT:-unset}, token_set=$([[ -n "${CARGO_REGISTRY_TOKEN}" ]] && echo yes || echo no))."
+            ./scripts/publish_crates.sh --dry-run
+          else
+            echo "Running crates.io topological execute publish for ${GITHUB_REF}."
+            ./scripts/publish_crates.sh --execute
+          fi

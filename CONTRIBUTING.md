@@ -28,11 +28,19 @@ cargo build --release -p pgx2-cli --locked
 ./target/release/pgx2-cli verify-hygiene .
 ./target/release/pgx2-cli audit-host-readiness
 
+# Public API snapshot, SemVer plan, and crates.io publish dry-run
+python3 scripts/public_api_snapshot.py --check
+./scripts/run_semver_checks.sh --print-plan
+./scripts/publish_crates.sh --list
+./scripts/publish_crates.sh --dry-run
+
 # Browser WASM provenance, E2E suite, and dev server self-check
 npm run verify:provenance
 npm test
 node web/dev-server.mjs --check
 ```
+
+If you intentionally add SemVer-compatible public API items across any of the 22 publishable library crates, regenerate the committed snapshot with `python3 scripts/public_api_snapshot.py --update`. Breaking changes on `1.x` are blocked by `scripts/run_semver_checks.sh` (using `docs/api/semver-baseline.txt` before initial crates.io publication). Real crates.io releases run `./scripts/publish_crates.sh --execute` exclusively from `.github/workflows/release.yml` on `v*` tags.
 
 If you modify `crates/pgx2-wasm` or any asset listed in `web/PROVENANCE.json`, rebuild deterministically with `npm run build` and verify `npm run verify:provenance` reports zero host paths.
 
