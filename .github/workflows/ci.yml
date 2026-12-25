@@ -46,7 +46,8 @@ jobs:
               cdir = cargo.parent
               for rs in sorted((cdir / "src").rglob("*.rs")):
                   src = rs.read_text(encoding="utf-8")
-                  if re.search(r'\bunsafe\s*(\{|fn\b|impl\b|trait\b)', src):
+                  stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', src)
+                  if re.search(r'\bunsafe\s*(\{|fn\b|impl\b|trait\b)', stripped):
                       sys.exit(f"FAIL: unsafe block/item found in {rs}")
               entry = cdir / "src" / "lib.rs"
               if not entry.exists():

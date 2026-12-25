@@ -45,7 +45,6 @@ pub use varfont::{AvarTable, FvarTable, HvarTable, NamedVariationInstance, Varia
 mod tests {
     use super::*;
     use pgx2_contracts::{PointQ26, Q26Pt, SecurityBudget};
-    use std::path::Path;
 
     fn build_synthetic_truetype_font() -> Vec<u8> {
         let mut head = vec![0u8; 54];
@@ -226,6 +225,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn parses_live_macos_cff_cid_truetype_aat_and_variable_fonts_when_present() {
+        use std::path::Path;
         let budget = SecurityBudget::strict_default();
 
         let sd_path = Path::new("/System/Library/Fonts/AppleSDGothicNeo.ttc");
