@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/pgx2-drawable"
+readme.workspace = true
+keywords = ["pages", "iwa", "bezier", "vector", "graphics"]
+categories = ["graphics", "rendering"]
 [dependencies]
 pgx2-contracts.workspace = true
 pgx2-image.workspace = true

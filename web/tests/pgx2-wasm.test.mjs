@@ -91,6 +91,10 @@ function decodePngRgba(buf) {
 }
 
 test("1. PROVENANCE.json fail-closed verification passes and rejects tampering", () => {
+  const webPkg = JSON.parse(fs.readFileSync(path.join(webDir, "package.json"), "utf8"));
+  assert.equal(webPkg.private, true, "web/package.json must stay private");
+  assert.equal(webPkg.publishConfig, undefined, "web/package.json must not define publishConfig");
+
   const res = verifyProvenance(webDir);
   assert.equal(res.ok, true);
   assert.ok(res.count >= 15);

@@ -23,7 +23,7 @@ We aim to acknowledge reports within 72 hours and provide a coordinated remediat
 
 `pgx2` is designed to parse and render untrusted IWA (`.pages`) archives fail-closed:
 
-- **Zero External Dependencies**: Eliminates transitive supply-chain risk (`0` external crates in `Cargo.lock`, `0` third-party npm runtime dependencies).
+- **Zero External Dependencies**: Eliminates transitive supply-chain risk (`0` external crates in `Cargo.lock`, `0` third-party JavaScript runtime dependencies).
 - **Zero `unsafe` Code**: Enforced at compile time with `#![forbid(unsafe_code)]` across workspace crates and verified on every CI run.
 - **Bounded Resource Budgets (`SecurityBudget`)**: Strict fail-closed caps on ZIP entry count, compression inflation ratio, Snappy decompressed byte size, Protocol Buffers v2 wire nesting depth, image dimensions, and `64 MiB` WASM/embed document transfer payloads.
 - **Authenticated Encryption (`.iwpv2`)**: Constant-time HMAC verification and OS/host CSPRNG entropy injection.

@@ -28,11 +28,10 @@ cargo build --release -p pgx2-cli --locked
 ./target/release/pgx2-cli verify-hygiene .
 ./target/release/pgx2-cli audit-host-readiness
 
-# Browser WASM provenance, E2E suite, dev server self-check, and tarball check
+# Browser WASM provenance, E2E suite, and dev server self-check
 npm run verify:provenance
 npm test
 node web/dev-server.mjs --check
-npm run pack:check
 ```
 
 If you modify `crates/pgx2-wasm` or any asset listed in `web/PROVENANCE.json`, rebuild deterministically with `npm run build` and verify `npm run verify:provenance` reports zero host paths.

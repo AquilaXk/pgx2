@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/pgx2-table"
+readme.workspace = true
+keywords = ["pages", "iwa", "table", "spreadsheet", "bid128"]
+categories = ["data-structures", "parsing"]
 [dependencies]
 pgx2-contracts.workspace = true
 pgx2-wire.workspace = true

@@ -3,7 +3,7 @@
 This document records durable engineering, licensing, security, and CI policies governing the `pgx2` repository.
 
 ## 1. Zero Third-Party Dependencies (`Zero-3P`)
-- **Decision**: All 27 crates in `Cargo.toml` and `Cargo.lock` depend exclusively on Rust `std` (`0` external crates). `@aquilaxk/pgx2-wasm` has `0` third-party runtime npm dependencies.
+- **Decision**: All 27 crates in `Cargo.toml` and `Cargo.lock` depend exclusively on Rust `std` (`0` external crates). `web/` (`pgx2-web`) has `0` third-party JavaScript runtime dependencies and is kept private (`"private": true`, no npm registry publishing).
 - **Enforcement**: `ci.yml` (`audit-and-lint`) and `pgx2-cli verify-hygiene .` fail closed if any external `source =` or `checksum =` entry appears in `Cargo.lock`.
 
 ## 2. Memory Safety (`#![forbid(unsafe_code)]`)
@@ -20,4 +20,4 @@ This document records durable engineering, licensing, security, and CI policies 
 ## 5. Supply-Chain & CI Hardening
 - **Decision**: Pin every GitHub Actions `uses:` reference across all workflows to an immutable 40-character commit SHA. Pass all workflow expressions into `run:` blocks exclusively through `env:` variables.
 - **Provenance Verification Order**: Verify committed `web/PROVENANCE.json` against committed `web/dist/pgx2_wasm.wasm` BEFORE rebuilding fresh WASM on CI runners so cross-OS compiler differences never mask provenance checks.
-- **MSRV**: Rust `1.88` verified in `ci.yml` (`msrv-check`). Node.js `>= 24.0.0` for `@aquilaxk/pgx2-wasm`.
+- **MSRV**: Rust `1.88` verified in `ci.yml` (`msrv-check`). Node.js `>= 24.0.0` for the local `web/` studio and WASM E2E suite.

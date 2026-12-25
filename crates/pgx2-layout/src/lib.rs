@@ -11,7 +11,7 @@ pub mod shaping_bridge;
 pub mod svg_canvas;
 pub mod table_paginator;
 pub mod toc_paginator;
-pub mod wave4_orchestrator;
+pub(crate) mod wave4_orchestrator;
 pub mod wrap_bitgrid;
 
 pub use table_paginator::RichTablePaginatedPlan;

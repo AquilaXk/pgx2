@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Structured actionable diagnostics (`Pgx2Diagnostic` / `PgxError`) and stage classifications.
+
 use pgx2_container::ContainerError;
 use pgx2_contracts::BudgetViolation;
 use pgx2_crypto::CryptoError;
@@ -35,8 +37,17 @@ impl fmt::Display for EncryptedQueryError {
     }
 }
 
-impl std::error::Error for EncryptedQueryError {}
+impl std::error::Error for EncryptedQueryError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            EncryptedQueryError::Crypto(e) => Some(e),
+            EncryptedQueryError::Model(e) => Some(e),
+        }
+    }
+}
 
+/// Pipeline stage that originated a [`Pgx2Diagnostic`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticStage {
     Contracts,
@@ -280,14 +291,14 @@ impl From<ContainerError> for Pgx2Diagnostic {
             ContainerError::DeflateCorrupt { entry, detail } => Self {
                 code: "PGX2-E104",
                 stage: DiagnosticStage::Container,
-                message: format!("Corrupt DEFLATE stream in entry '{}': {:?}", entry, detail),
+                message: format!("Corrupt DEFLATE stream in entry '{}': {}", entry, detail),
                 hint: "Re-archive or repair the damaged ZIP member before opening.",
                 utf16_offset: None,
             },
             other => Self {
                 code: "PGX2-E199",
                 stage: DiagnosticStage::Container,
-                message: format!("{:?}", other),
+                message: other.to_string(),
                 hint: "Verify the .pages archive is an intact STORED/DEFLATE ZIP or package bundle.",
                 utf16_offset: None,
             },
@@ -300,7 +311,7 @@ impl From<WireError> for Pgx2Diagnostic {
         Self {
             code: "PGX2-E201",
             stage: DiagnosticStage::Wire,
-            message: format!("{:?}", e),
+            message: e.to_string(),
             hint:
                 "Check IWA Snappy chunk framing (0x00 + 24-bit LE length) and ArchiveInfo headers.",
             utf16_offset: None,
@@ -339,7 +350,7 @@ impl From<ModelError> for Pgx2Diagnostic {
             other => Self {
                 code: "PGX2-E399",
                 stage: DiagnosticStage::Model,
-                message: format!("{:?}", other),
+                message: other.to_string(),
                 hint: "Ensure Index/Document.iwa contains TP.DocumentArchive (type 10000) with field #15 super.",
                 utf16_offset: None,
             },
@@ -371,7 +382,7 @@ impl From<EditError> for Pgx2Diagnostic {
             other => Self {
                 code: "PGX2-E499",
                 stage: DiagnosticStage::Edit,
-                message: format!("{:?}", other),
+                message: other.to_string(),
                 hint: "Ensure edit start offset is <= end offset and within document bounds.",
                 utf16_offset: None,
             },

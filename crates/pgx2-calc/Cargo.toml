@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/pgx2-calc"
+readme.workspace = true
+keywords = ["pages", "formula", "spreadsheet", "calculator", "dag"]
+categories = ["parsing", "mathematics"]
 [dependencies]
 pgx2-contracts.workspace = true
 

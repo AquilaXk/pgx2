@@ -1,11 +1,13 @@
 [package]
 name = "pgx2-wasm"
 description = "Pure-Rust WebAssembly cdylib C-ABI and PGXW incremental Canvas2D runtime for pgx2"
+publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 

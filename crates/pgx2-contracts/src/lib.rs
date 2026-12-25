@@ -1,6 +1,15 @@
 #![forbid(unsafe_code)]
 
 //! Shared fixed-point geometry (`Q26Pt`, `Affine2DQ26`), `SecurityBudget`, and error contracts.
+//!
+//! ```
+//! use pgx2_contracts::{PgMicroPt, SecurityBudget};
+//!
+//! let budget = SecurityBudget::strict_default();
+//! assert!(budget.check_xml_depth(32).is_ok());
+//! assert!(budget.check_xml_depth(512).is_err());
+//! assert_eq!(PgMicroPt::ONE_INCH.to_pixels_round(96), 96);
+//! ```
 
 pub mod budget;
 pub mod geometry;

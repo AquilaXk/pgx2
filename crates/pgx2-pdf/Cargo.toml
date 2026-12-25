@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/pgx2-pdf"
+readme.workspace = true
+keywords = ["pages", "pdf", "export", "vector", "font-subset"]
+categories = ["rendering", "encoding"]
 [dependencies]
 pgx2-contracts.workspace = true
 pgx2-wire.workspace = true

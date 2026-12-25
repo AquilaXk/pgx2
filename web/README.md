@@ -1,21 +1,31 @@
-# `@aquilaxk/pgx2-wasm`
+# `pgx2` WebAssembly Studio & Embed Bridge
 
-Node.js 24 or newer (and modern browsers with WebAssembly). Ships a zero-dependency `wasm32-unknown-unknown` `cdylib` (`33` exports, `0` imports, `64 MiB` document cap), typed ESM entrypoints, zero-copy Canvas2D/WebGPU renderers, React/Vue 3/Web Component adapters, and a host office shell `MessagePort` embed contract.
+Node.js 24 or newer (and modern browsers with WebAssembly). Ships a zero-dependency `wasm32-unknown-unknown` `cdylib` (`33` exports, `0` imports, `64 MiB` document cap), typed ESM entrypoints, zero-copy Canvas2D/WebGPU renderers, React/Vue 3/Web Component adapters, a CSP-safe local browser studio, and a host office shell `MessagePort` embed contract.
 
-## Install
+This directory is a private local workspace (`"private": true`); it is not published to the npm registry.
+
+## Local usage
+
+Launch the CSP-safe browser studio (COOP/COEP headers, `default-src 'self'`, zero external CDNs, zero inline scripts) from the repository root:
 
 ```bash
-npm install @aquilaxk/pgx2-wasm
+npm run dev
 ```
 
-## Quick start
+Rebuild `web/dist/pgx2_wasm.wasm` and regenerate `web/PROVENANCE.json` deterministically:
+
+```bash
+npm run build
+```
+
+## ESM entrypoint example
 
 ```ts
 import {
   loadPgx2Wasm,
   WebGpuPageRenderer,
   decodePgxwStream,
-} from '@aquilaxk/pgx2-wasm';
+} from './src/index.js';
 
 const mod = await loadPgx2Wasm();
 const session = mod.createSession();
@@ -46,14 +56,14 @@ try {
 
 ## Host embed RPC & font bridge
 
-`@aquilaxk/pgx2-wasm/embed/protocol` implements the `pgx2-connect` `MessagePort` handshake (`isUsableParentOrigin` strict origin guard) and `19/19` host shell RPCs (`ready`, `loadFile`, `createBlankDocument`, `exportPages`, `exportPdf`, `exportDocx`, `exportHtml`, `verifyBytes`, `getDocumentState`, `notifySaved`, `getPrintPages`, `chrome.set`, `automation.execute`, `setShellContext`, `setDragOver`, `getCaretRect`, `readParagraphRange`, `applyCopilotEdits`, `enableHostFonts`/`hostFontsReply`, `shell_shortcut`, `shell_command`).
+`web/embed/protocol.js` implements the `pgx2-connect` `MessagePort` handshake (`isUsableParentOrigin` strict origin guard) and `19/19` host shell RPCs (`ready`, `loadFile`, `createBlankDocument`, `exportPages`, `exportPdf`, `exportDocx`, `exportHtml`, `verifyBytes`, `getDocumentState`, `notifySaved`, `getPrintPages`, `chrome.set`, `automation.execute`, `setShellContext`, `setDragOver`, `getCaretRect`, `readParagraphRange`, `applyCopilotEdits`, `enableHostFonts`/`hostFontsReply`, `shell_shortcut`, `shell_command`).
 
 ```ts
 import {
   loadPgx2Wasm,
   Pgx2EmbedBridge,
   installWindowEmbedHandshake,
-} from '@aquilaxk/pgx2-wasm';
+} from './src/index.js';
 
 const mod = await loadPgx2Wasm();
 const session = mod.createSession();
@@ -67,9 +77,9 @@ const bridge = new Pgx2EmbedBridge({
 const dispose = installWindowEmbedHandshake(bridge);
 ```
 
-`@aquilaxk/pgx2-wasm/embed/host-fonts` provides `HostFontsBridge` (`host-fonts-v1`, `schemaVersion: 1`) so an embedded guest can request `list` and `read` font bytes over `MessagePort` and register them into the WASM session with `session.registerFontBytes(...)`.
+`web/embed/host-fonts.js` provides `HostFontsBridge` (`host-fonts-v1`, `schemaVersion: 1`) so an embedded guest can request `list` and `read` font bytes over `MessagePort` and register them into the WASM session with `session.registerFontBytes(...)`.
 
-Framework adapters are exported at `@aquilaxk/pgx2-wasm/adapters/react`, `@aquilaxk/pgx2-wasm/adapters/vue`, and `@aquilaxk/pgx2-wasm/adapters/web-component`.
+Framework adapters live under `web/src/adapters/react.js`, `web/src/adapters/vue.js`, and `web/src/adapters/web-component.js`.
 
 ## Verification
 
@@ -79,5 +89,4 @@ From the repository root:
 npm run verify:provenance      # fail-closed SHA-256 check against PROVENANCE.json (0 host paths)
 npm test                       # Node/WASM E2E + 100.000% 0-LSB native CLI PNG == WASM RGBA8 parity
 node web/dev-server.mjs --check
-npm run pack:check             # inspect tarball contents before publishing
 ```

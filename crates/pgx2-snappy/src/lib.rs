@@ -1,8 +1,17 @@
 #![forbid(unsafe_code)]
 
-//! Apple IWA Snappy framing encoder/decoder with SWAR long-match acceleration and strict bounds.
+//! IWA Snappy framing encoder/decoder with SWAR long-match acceleration and strict bounds.
+//!
+//! ```
+//! use pgx2_snappy::{compress_iwa_chunks, decompress_iwa_chunks, DEFAULT_MAX_STREAM_BYTES};
+//!
+//! let payload = b"clean-room IWA snappy chunk roundtrip".repeat(32);
+//! let framed = compress_iwa_chunks(&payload);
+//! let restored = decompress_iwa_chunks(&framed, DEFAULT_MAX_STREAM_BYTES).expect("decompress");
+//! assert_eq!(restored, payload);
+//! ```
 
-pub mod bit_swar;
+pub(crate) mod bit_swar;
 
 use bit_swar::{fast_copy_backref, fast_match_len_swar, hash4_14bit, read_u32_le};
 use std::fmt;
@@ -33,7 +42,44 @@ pub enum SnappyError {
 
 impl fmt::Display for SnappyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}", self)
+        match self {
+            Self::UnexpectedEof => write!(f, "unexpected end of Snappy stream"),
+            Self::VarintOverflow => write!(f, "Snappy varint length overflow"),
+            Self::DecompressedLimitExceeded { declared, limit } => {
+                write!(
+                    f,
+                    "Snappy decompressed length {} exceeds limit {}",
+                    declared, limit
+                )
+            }
+            Self::InvalidCopyOffset { offset, output_len } => {
+                write!(
+                    f,
+                    "invalid Snappy copy offset {} for output length {}",
+                    offset, output_len
+                )
+            }
+            Self::LengthMismatch { expected, actual } => {
+                write!(
+                    f,
+                    "Snappy decoded length mismatch: expected {}, got {}",
+                    expected, actual
+                )
+            }
+            Self::InvalidIwaChunkType(ty) => {
+                write!(f, "unsupported IWA Snappy chunk type 0x{:02X}", ty)
+            }
+            Self::ChunkLengthOutOfBounds {
+                declared,
+                remaining,
+            } => {
+                write!(
+                    f,
+                    "Snappy chunk length {} exceeds {} remaining bytes",
+                    declared, remaining
+                )
+            }
+        }
     }
 }
 

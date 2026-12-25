@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Cooperative cancellation, fidelity loss reporting, and cross-format interop extensions for [`Editor`].
+
 use crate::diagnostics::{DiagnosticStage, Pgx2Diagnostic};
 use crate::{Editor, EditorSession, LayoutConfig};
 use pgx2_container::{
@@ -52,6 +54,7 @@ impl CancelToken {
 }
 
 /// Classification of fidelity trade-offs when writing or exporting `.pages` documents.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PagesWriteLossKind {
     HeicPassthroughPlaceholder,
@@ -79,6 +82,7 @@ pub struct PagesWriteReport {
 }
 
 /// Tab-stop leader style (`TSWP.TabArchive` leader fill pattern).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TabStopLeaderKind {
     #[default]

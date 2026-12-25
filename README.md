@@ -5,14 +5,13 @@
 <h1 align="center">pgx2</h1>
 
 <p align="center">
-  Zero-dependency, pure-Rust IWA (<code>.pages</code>) document engine with a WebAssembly browser SDK.
+  Zero-dependency, pure-Rust IWA (<code>.pages</code>) document engine with a local WebAssembly browser studio.
 </p>
 
 <p align="center">
   <a href="https://github.com/AquilaXk/pgx2/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/AquilaXk/pgx2/actions/workflows/ci.yml/badge.svg?branch=main&style=flat-square"></a>
   <a href="https://github.com/AquilaXk/pgx2/actions/workflows/security.yml"><img alt="Security" src="https://github.com/AquilaXk/pgx2/actions/workflows/security.yml/badge.svg?branch=main&style=flat-square"></a>
   <a href="https://github.com/AquilaXk/pgx2/releases"><img alt="Release" src="https://img.shields.io/github/v/release/AquilaXk/pgx2?include_prereleases&style=flat-square"></a>
-  <a href="https://www.npmjs.com/package/@aquilaxk/pgx2-wasm"><img alt="npm" src="https://img.shields.io/npm/v/%40aquilaxk%2Fpgx2-wasm?style=flat-square&logo=npm"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
   <a href="https://github.com/sponsors/AquilaXk"><img alt="GitHub Sponsors" src="https://img.shields.io/github/sponsors/AquilaXk?style=flat-square&logo=githubsponsors&label=Sponsors"></a>
 </p>
@@ -26,15 +25,15 @@
   <b>English</b> | <a href="README.ko.md">한국어</a>
 </p>
 
-`pgx2` (`v1.0.0`, ABI `0x0100_0000`) is a **27-crate**, 100% pure-Rust headless IWA (`.pages` / `.template`) document engine paired with a `wasm32-unknown-unknown` browser SDK (`@aquilaxk/pgx2-wasm`). Every crate compiles against Rust `std` alone with zero external dependencies and zero `unsafe` blocks.
+`pgx2` (`v1.0.0`, ABI `0x0100_0000`) is a **27-crate**, 100% pure-Rust headless IWA (`.pages` / `.template`) document engine paired with a `wasm32-unknown-unknown` local browser studio and host embed bridge (`web/`). Every crate compiles against Rust `std` alone with zero external dependencies and zero `unsafe` blocks.
 
 ## Highlights
 
-- **Zero external dependencies (`Zero-3P`).** `0` third-party crates in `Cargo.toml` and `Cargo.lock` across all 27 workspace crates (MSRV `1.88`) and `0` third-party runtime npm dependencies in `@aquilaxk/pgx2-wasm`.
+- **Zero external dependencies (`Zero-3P`).** `0` third-party crates in `Cargo.toml` and `Cargo.lock` across all 27 workspace crates (MSRV `1.88`) and `0` third-party JavaScript runtime dependencies in `web/`.
 - **Memory and thread safety.** `0` `unsafe` blocks and `0` `unsafe fn` across all 27 crates (`#![forbid(unsafe_code)]` across 26 pure-Rust crates and safe `Mutex`-staged `wasm_abi.rs` with `#![cfg_attr(not(target_arch = "wasm32"), forbid(unsafe_code))]`), `0` `Rc`/`RefCell`, `0` production `.unwrap()`/`.expect()`/`todo!()`, and `27/27` `#[non_exhaustive]` `std::error::Error` types.
 - **Schema-free wire preservation.** Zero `.proto` codegen. Protocol Buffers v2 wire preservation (`ComponentSlot::Clean`, `ArchiveObject::untouched_frame`, `RawField::original_wire_bytes`) keeps unknown and future IWA archive fields intact on round-trip save.
 - **Headless layout, typography, and export.** TrueType/TTC/OpenType font loading (including `fvar`/`avar`/`gvar`/`hvar` variable fonts, `GSUB`/`GPOS`/BiDi shaping, `COLR`/`CPAL`/`sbix` color emoji, and bundled SIL OFL `Carlito` reference fonts), dual-mode word-processing and page-layout pagination, `64x64` tile 4x4 POPCNT subpixel rasterizer, deterministic PDF 1.7 with `/FontFile2` subsetting, plus OOXML `.docx`, HTML5/MathML, and EPUB 3.3 interop.
-- **WebAssembly SDK and host embed contract.** `@aquilaxk/pgx2-wasm` ships a `wasm32-unknown-unknown` `cdylib` (`34` function exports including `pgx2_create_sample`, `0` imports, `64 MiB` cap) with zero-copy Canvas2D, `WebGpuPageRenderer` (WGSL with Canvas2D fallback), `PGXW` binary command stream, React/Vue 3/Web Component adapters, `19/19` host shell `MessagePort` RPCs, and `host-fonts-v1`.
+- **WebAssembly studio and host embed contract.** `web/` ships a `wasm32-unknown-unknown` `cdylib` (`34` function exports including `pgx2_create_sample`, `0` imports, `64 MiB` cap) with zero-copy Canvas2D, `WebGpuPageRenderer` (WGSL with Canvas2D fallback), `PGXW` binary command stream, React/Vue 3/Web Component adapters, `19/19` host shell `MessagePort` RPCs, and `host-fonts-v1`.
 - **Fails closed on untrusted input.** `SecurityBudget` enforces strict caps on ZIP entry count, compression inflation ratio, Snappy decompressed size, wire nesting depth, image dimensions, and transfer payloads. `.iwpv2` decryption uses PBKDF2-HMAC-SHA1, AES-128-CBC, and constant-time HMAC-SHA1 verification.
 - **Verified pixel parity and hot-path speed.** `100.000%` `0-LSB` pixel parity between native CLI PNG and browser WASM RGBA8, `0.7805` mean whole-page SSIM8 across the 20-fixture reference preview corpus, and bit-level speedups up to `10,402x` on lazy JPEG header probing and `2,639x` on 4x4 POPCNT subpixel rasterization.
 
@@ -53,7 +52,7 @@
 
 ## Quick start
 
-Requirements: Rust `1.88` or newer for native builds, and Node.js `24` or newer for the WebAssembly package and browser studio.
+Requirements: Rust `1.88` or newer for native builds, and Node.js `24` or newer for the local WebAssembly studio.
 
 ### Rust CLI
 
@@ -74,9 +73,15 @@ cargo build --release --locked -p pgx2-cli
 
 ### Rust library
 
+Add `pgx2` to your `Cargo.toml`:
+
+```toml
+[dependencies]
+pgx2 = "1.0"
+```
+
 ```rust
 use pgx2::prelude::*;
-use pgx2::{PagesBuilder, RenderOptions};
 
 let mut editor = PagesBuilder::a4_korean()
     .heading1("Quarterly Architecture Report")
@@ -87,11 +92,7 @@ let png_pages = editor.render_pages_png(&RenderOptions::default().with_dpi(96))?
 let (pdf_bytes, _, _) = editor.export_pdf_bytes(Some("Quarterly Report"))?;
 ```
 
-### npm package & browser studio
-
-```bash
-npm install @aquilaxk/pgx2-wasm
-```
+### Local browser studio
 
 To launch the local CSP-safe browser studio (COOP/COEP headers, `default-src 'self'`, no external CDNs, no inline scripts):
 
@@ -101,13 +102,13 @@ npm run dev
 
 ## API & CLI
 
-[`@aquilaxk/pgx2-wasm`](web/README.md) wraps `web/dist/pgx2_wasm.wasm` with typed ESM entrypoints, zero-copy RGBA8 frame views over `WebAssembly.Memory`, `PGXW` binary vector streams, `createSample()` synthetic document generation, framework adapters, and a host shell `MessagePort` bridge.
+[`web/`](web/README.md) wraps `web/dist/pgx2_wasm.wasm` with typed ESM entrypoints, zero-copy RGBA8 frame views over `WebAssembly.Memory`, `PGXW` binary vector streams, `createSample()` synthetic document generation, framework adapters, and a host shell `MessagePort` bridge.
 
 ```ts
 import {
   loadPgx2Wasm,
   WebGpuPageRenderer,
-} from '@aquilaxk/pgx2-wasm';
+} from './web/src/index.js';
 
 const mod = await loadPgx2Wasm();
 const session = mod.createSample();
@@ -126,7 +127,7 @@ try {
 }
 ```
 
-Subpath exports cover `@aquilaxk/pgx2-wasm`, `@aquilaxk/pgx2-wasm/renderer`, `@aquilaxk/pgx2-wasm/embed/protocol`, `@aquilaxk/pgx2-wasm/embed/host-fonts`, `@aquilaxk/pgx2-wasm/adapters/react`, `@aquilaxk/pgx2-wasm/adapters/vue`, `@aquilaxk/pgx2-wasm/adapters/web-component`, and `@aquilaxk/pgx2-wasm/wasm`.
+Local ESM entrypoints cover `web/src/index.js`, `web/src/renderer.js`, `web/embed/protocol.js`, `web/embed/host-fonts.js`, `web/src/adapters/react.js`, `web/src/adapters/vue.js`, `web/src/adapters/web-component.js`, and `web/dist/pgx2_wasm.wasm`.
 
 <details>
 <summary>CLI subcommand reference</summary>
@@ -219,15 +220,15 @@ pgx2/
 ├── fixtures/samples/        # 76 SHA-256 verified manifest entries (33 .pages docs + 43 bundle members)
 ├── specs/                   # Pure-Rust wire & architecture specifications (01..14)
 ├── scripts/                 # build_all.sh, visual_diff_corpus.sh, visual_parity_apple_pages.py
-├── web/                     # @aquilaxk/pgx2-wasm npm package, embed RPC, adapters, CSP-safe studio
-└── .github/workflows/       # SHA-pinned CI, Security (Trivy + Semgrep), Regression, and Release (npm OIDC)
+├── web/                     # Local WASM studio, embed RPC, adapters, and PROVENANCE.json
+└── .github/workflows/       # SHA-pinned CI, Security (Trivy + Semgrep), Regression, and Release
 ```
 
 </details>
 
 ## Development
 
-Run the full build, hygiene audit, visual parity gate, WASM build, and npm verification end-to-end:
+Run the full build, hygiene audit, visual parity gate, WASM build, and local studio verification end-to-end:
 
 ```bash
 ./scripts/build_all.sh
@@ -249,12 +250,11 @@ cargo build --release --locked -p pgx2-cli
 ./target/release/pgx2-cli audit-host-readiness
 ./scripts/visual_diff_corpus.sh
 
-# Browser WASM build, provenance check, E2E + 0-LSB parity, studio self-check, and tarball check
+# Browser WASM build, provenance check, E2E + 0-LSB parity, and studio self-check
 npm run build
 npm run verify:provenance
 npm test
 node web/dev-server.mjs --check
-npm run pack:check
 ```
 
 ## Documentation
@@ -262,7 +262,7 @@ npm run pack:check
 - [docs/ARCHITECTURE_SPEC.md](docs/ARCHITECTURE_SPEC.md): engineering invariants and index of all 14 subsystem specifications in `specs/`.
 - [docs/PIXEL_PARITY_REPORT.md](docs/PIXEL_PARITY_REPORT.md): visual parity metrics, `0-LSB` Native==WASM verification, bundled Carlito font baseline, and hot-path benchmarks.
 - [docs/policy-decisions.md](docs/policy-decisions.md): Zero-3P, memory-safety, bundled OFL font, and SHA-pinned supply-chain policies.
-- [web/README.md](web/README.md): `@aquilaxk/pgx2-wasm` API, host shell `MessagePort` RPC, `host-fonts-v1`, and provenance verification.
+- [web/README.md](web/README.md): local WebAssembly studio, host shell `MessagePort` RPC, `host-fonts-v1`, and provenance verification.
 - [PROVENANCE.md](PROVENANCE.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) · [SECURITY.md](SECURITY.md) · [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Feedback
@@ -275,7 +275,7 @@ Found a bug or rendering mismatch? [Open an issue](https://github.com/AquilaXk/p
 
 ### Supporters
 
-Your name here — [become a sponsor](https://github.com/sponsors/AquilaXk).
+Your name here — [become a sponsor](https://github.com/AquilaXk).
 
 ## Security
 

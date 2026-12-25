@@ -27,7 +27,14 @@ impl fmt::Display for OpenTypeMetricsError {
     }
 }
 
-impl std::error::Error for OpenTypeMetricsError {}
+impl std::error::Error for OpenTypeMetricsError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Font(err) => Some(err),
+            Self::Io(_) => None,
+        }
+    }
+}
 
 impl From<FontError> for OpenTypeMetricsError {
     fn from(err: FontError) -> Self {

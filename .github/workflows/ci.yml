@@ -221,8 +221,8 @@ jobs:
             echo "| Export HTML5 | Full Doc | $(jq -r '.export.html5.avgMs' ci_bench_out/bench.json) ms ($(jq -r '.export.html5.bytes' ci_bench_out/bench.json) B) |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  wasm-and-npm:
-    name: WASM cdylib Build, Provenance & npm E2E
+  wasm-and-web:
+    name: WASM cdylib Build, Provenance & Web Studio E2E
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -250,11 +250,10 @@ jobs:
           test -f target/wasm32-unknown-unknown/release/pgx2_wasm.wasm
           cargo build --release -p pgx2-cli --locked
 
-      - name: Run npm E2E (0-LSB Parity), dev-server --check, pack:check & Standalone ESM Exports Check
+      - name: Run Web E2E (0-LSB Parity), dev-server --check & Standalone ESM Exports Check
         run: |
           npm test
           node web/dev-server.mjs --check
-          npm run pack:check
           node --input-type=module -e '
             import fs from "node:fs";
             import path from "node:path";

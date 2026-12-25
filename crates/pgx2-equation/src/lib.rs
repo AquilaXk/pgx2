@@ -1,6 +1,17 @@
 #![forbid(unsafe_code)]
 
 //! LaTeX and MathML3 parser, Knuth-TeX box/glue typesetter, and SVG equation emitter.
+//!
+//! ```
+//! use pgx2_contracts::SecurityBudget;
+//! use pgx2_equation::{compile_latex_equation, render_equation_standalone_svg};
+//!
+//! let budget = SecurityBudget::strict_default();
+//! let eq = compile_latex_equation(r"E = mc^2", 14.0, true, 0x0F17_2AFF, &budget)
+//!     .expect("compile latex");
+//! assert!(eq.mathml.contains("<math"));
+//! assert!(render_equation_standalone_svg(&eq.typeset, None, 0x0F17_2AFF).contains("<svg"));
+//! ```
 
 pub mod latex_parser;
 pub mod mathml;

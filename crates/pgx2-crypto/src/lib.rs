@@ -1,6 +1,13 @@
 #![forbid(unsafe_code)]
 
 //! IWA `.iwpv2` AES-128-CBC/CTR + HMAC-SHA1/SHA256 + PBKDF2-HMAC-SHA1 encryption and decryption.
+//!
+//! ```
+//! use pgx2_crypto::{encode_hex_lower, sha256_digest};
+//!
+//! let hex = encode_hex_lower(&sha256_digest(b"pgx2"));
+//! assert_eq!(hex.len(), 64);
+//! ```
 
 pub mod aes;
 pub mod iwpv2;
@@ -116,7 +123,14 @@ impl fmt::Display for CryptoError {
     }
 }
 
-impl std::error::Error for CryptoError {}
+impl std::error::Error for CryptoError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            CryptoError::Budget(b) => Some(b),
+            _ => None,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -4,13 +4,12 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "description": "Root npm delegation scripts for @aquilaxk/pgx2-wasm",
+  "description": "Root scripts for the local pgx2 WebAssembly studio and embed bridge",
   "scripts": {
     "dev": "npm --prefix web run dev",
     "build": "npm --prefix web run build",
     "test": "npm --prefix web run test",
-    "verify:provenance": "npm --prefix web run verify:provenance",
-    "pack:check": "npm --prefix web run pack:check"
+    "verify:provenance": "npm --prefix web run verify:provenance"
   },
   "engines": {
     "node": ">=24.0.0"

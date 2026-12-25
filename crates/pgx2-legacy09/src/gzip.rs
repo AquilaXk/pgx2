@@ -276,7 +276,14 @@ impl std::fmt::Display for GzipError {
     }
 }
 
-impl std::error::Error for GzipError {}
+impl std::error::Error for GzipError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            GzipError::Deflate(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 pub fn gzip_compress_bytes(input: &[u8]) -> Vec<u8> {
     let deflated = deflate_compress_fast(input);

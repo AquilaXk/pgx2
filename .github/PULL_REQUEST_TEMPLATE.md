@@ -10,4 +10,4 @@
 - [ ] `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked`
 - [ ] `cargo test --workspace --locked`
 - [ ] `./target/release/pgx2-cli verify-hygiene .`
-- [ ] `npm run verify:provenance`, `npm test`, `node web/dev-server.mjs --check`, `npm run pack:check` (if `web/` or `pgx2-wasm` changed)
+- [ ] `npm run verify:provenance`, `npm test`, `node web/dev-server.mjs --check` (if `web/` or `pgx2-wasm` changed)

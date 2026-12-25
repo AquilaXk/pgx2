@@ -238,11 +238,49 @@ impl From<pgx2_equation::EquationError> for ModelError {
 
 impl fmt::Display for ModelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}", self)
+        match self {
+            Self::Container(e) => write!(f, "container error: {}", e),
+            Self::Wire(e) => write!(f, "wire decode error: {}", e),
+            Self::Image(e) => write!(f, "image codec error: {}", e),
+            Self::Drawable(e) => write!(f, "drawable geometry error: {}", e),
+            Self::Budget(b) => write!(f, "security budget violation: {}", b),
+            Self::FormulaSyntax(msg) => write!(f, "formula syntax error: {}", msg),
+            Self::EquationSyntax(msg) => write!(f, "equation syntax error: {}", msg),
+            Self::NotPagesDocument => write!(f, "archive does not contain a valid .pages document"),
+            Self::MissingBodyStorage => write!(f, "missing TSWP body storage archive"),
+            Self::MissingStylesheet => write!(f, "missing TSS stylesheet archive"),
+            Self::MissingPackageMetadata => write!(f, "missing IWA package metadata"),
+            Self::MissingFootnoteStorage(id) => {
+                write!(f, "missing footnote storage object {}", id)
+            }
+            Self::CorruptTableGraph => write!(f, "corrupt TST table object graph"),
+            Self::InvalidUtf16RunBounds {
+                run_index,
+                utf16_len,
+            } => write!(
+                f,
+                "attribute run UTF-16 index {} exceeds storage length {}",
+                run_index, utf16_len
+            ),
+            Self::CyclicStyleInheritance(id) => {
+                write!(f, "cyclic stylesheet inheritance at object {}", id.0)
+            }
+        }
     }
 }
 
-impl std::error::Error for ModelError {}
+impl std::error::Error for ModelError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Container(e) => Some(e),
+            Self::Wire(e) => Some(e),
+            Self::Image(e) => Some(e),
+            Self::Drawable(e) => Some(e),
+            Self::Budget(b) => Some(b),
+            _ => None,
+        }
+    }
+}
 
 pub fn decode_object_attribute_table(bytes: &[u8]) -> Result<Vec<StyleRun>, WireError> {
     let tbl = RawMessage::decode(bytes)?;

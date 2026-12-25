@@ -118,7 +118,14 @@ impl fmt::Display for EquationError {
     }
 }
 
-impl std::error::Error for EquationError {}
+impl std::error::Error for EquationError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            EquationError::Budget(b) => Some(b),
+            EquationError::Syntax { .. } => None,
+        }
+    }
+}
 
 impl From<BudgetViolation> for EquationError {
     fn from(v: BudgetViolation) -> Self {

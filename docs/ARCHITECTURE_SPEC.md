@@ -1,6 +1,6 @@
 # pgx2 Architecture & Engineering Specification
 
-`pgx2` (`v1.0.0`, ABI `0x0100_0000`) is a 27-crate, zero-dependency, pure-Rust IWA (`.pages` / `.template`) document engine with a `wasm32-unknown-unknown` browser SDK (`@aquilaxk/pgx2-wasm`).
+`pgx2` (`v1.0.0`, ABI `0x0100_0000`) is a 27-crate, zero-dependency, pure-Rust IWA (`.pages` / `.template`) document engine with a local `wasm32-unknown-unknown` browser studio and host embed bridge (`web/`).
 
 ## Core Architectural Invariants
 

@@ -34,9 +34,8 @@ echo "[4/5] Building wasm32-unknown-unknown cdylib and verifying provenance..."
 npm run build
 npm run verify:provenance
 
-echo "[5/5] Running Node.js WASM E2E (0-LSB parity), dev-server check, and npm pack dry-run..."
+echo "[5/5] Running Node.js WASM E2E (0-LSB parity) and dev-server check..."
 npm test
 node web/dev-server.mjs --check
-npm run pack:check
 
 echo "ALL_BUILDS_AND_TESTS_PASSED"

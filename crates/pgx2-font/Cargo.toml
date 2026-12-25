@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/pgx2-font"
+readme.workspace = true
+keywords = ["font", "opentype", "truetype", "sfnt", "typography"]
+categories = ["parsing", "rendering"]
 [dependencies]
 pgx2-contracts.workspace = true
 

@@ -1,8 +1,20 @@
 #![forbid(unsafe_code)]
 
 //! Schema-free IWA Protobuf wire codec, ZigZag varints, `ColumnMask` projection, and `DirtyBitSet`.
+//!
+//! ```
+//! use pgx2_wire::RawMessage;
+//!
+//! let mut msg = RawMessage::default();
+//! msg.set_varint(1, 42);
+//! msg.set_str(2, "pgx2");
+//! let bytes = msg.encode();
+//! let decoded = RawMessage::decode(&bytes).expect("decode message");
+//! assert_eq!(decoded.get_varint(1), Some(42));
+//! assert_eq!(decoded.get_str(2).expect("utf8"), Some("pgx2"));
+//! ```
 
-pub mod projector;
+pub(crate) mod projector;
 
 pub use projector::{
     decode_projected_message, scan_archive_headers_only, ArchiveHeaderEntry, ColumnMask,
@@ -57,11 +69,37 @@ impl From<SnappyError> for WireError {
 
 impl fmt::Display for WireError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}", self)
+        match self {
+            Self::Snappy(e) => write!(f, "IWA Snappy decode error: {}", e),
+            Self::UnexpectedEof => write!(f, "unexpected end of protobuf wire stream"),
+            Self::VarintOverflow => write!(f, "protobuf varint overflow"),
+            Self::InvalidWireType(wt) => write!(f, "invalid protobuf wire type {}", wt),
+            Self::ZeroFieldNumber => write!(f, "illegal protobuf field number 0"),
+            Self::UnmatchedGroupEnd(field) => {
+                write!(f, "unmatched protobuf end-group tag for field {}", field)
+            }
+            Self::GroupDepthExceeded => write!(f, "protobuf group nesting depth exceeded"),
+            Self::SubmessageDepthExceeded => {
+                write!(f, "protobuf submessage nesting depth exceeded")
+            }
+            Self::FieldCountExceeded => write!(f, "protobuf field count limit exceeded"),
+            Self::RecordCountExceeded => write!(f, "IWA archive record count limit exceeded"),
+            Self::InvalidUtf8 => write!(f, "invalid UTF-8 in wire string field"),
+            Self::MissingRequiredField(name) => {
+                write!(f, "missing required wire field '{}'", name)
+            }
+        }
     }
 }
 
-impl std::error::Error for WireError {}
+impl std::error::Error for WireError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Snappy(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 #[inline]
 pub fn encode_zigzag_i64(n: i64) -> u64 {

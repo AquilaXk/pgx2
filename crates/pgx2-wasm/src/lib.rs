@@ -105,7 +105,21 @@ pub enum WasmStreamError {
 
 impl fmt::Display for WasmStreamError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}", self)
+        match self {
+            Self::InvalidMagic => write!(f, "invalid PGXW command stream magic bytes"),
+            Self::UnsupportedVersion(v) => {
+                write!(f, "unsupported PGXW command stream version {}", v)
+            }
+            Self::UnexpectedEof => write!(f, "unexpected end of PGXW command stream"),
+            Self::UnknownOpCode(op) => write!(f, "unknown PGXW opcode 0x{:02X}", op),
+            Self::Utf8Fault => write!(f, "invalid UTF-8 string in PGXW command stream"),
+            Self::ChecksumMismatch { expected, actual } => write!(
+                f,
+                "PGXW frame checksum mismatch: expected {:#018X}, got {:#018X}",
+                expected, actual
+            ),
+            Self::RpcProtocolFault(msg) => write!(f, "WASM RPC protocol fault: {}", msg),
+        }
     }
 }
 

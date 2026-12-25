@@ -50,11 +50,56 @@ impl From<BudgetViolation> for FormulaParseError {
 
 impl fmt::Display for FormulaParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}", self)
+        match self {
+            Self::Budget(b) => write!(f, "formula security budget violation: {}", b),
+            Self::UnexpectedChar { pos, ch } => {
+                write!(f, "unexpected character '{}' at byte {}", ch, pos)
+            }
+            Self::UnterminatedString { pos } => {
+                write!(f, "unterminated string literal starting at byte {}", pos)
+            }
+            Self::UnterminatedTableQuote { pos } => {
+                write!(
+                    f,
+                    "unterminated quoted table qualifier starting at byte {}",
+                    pos
+                )
+            }
+            Self::ExpectedExpression { pos } => {
+                write!(f, "expected formula expression at byte {}", pos)
+            }
+            Self::UnclosedParen { pos } => {
+                write!(f, "unclosed parenthesis at byte {}", pos)
+            }
+            Self::UnclosedArrayBrace { pos } => {
+                write!(f, "unclosed array literal brace at byte {}", pos)
+            }
+            Self::RaggedArrayLiteral {
+                expected_cols,
+                got_cols,
+            } => write!(
+                f,
+                "ragged array literal: expected {} columns, got {}",
+                expected_cols, got_cols
+            ),
+            Self::InvalidRangeEndpoint { detail } => {
+                write!(f, "invalid cell range endpoint: {}", detail)
+            }
+            Self::TrailingTokens { pos } => {
+                write!(f, "unexpected trailing tokens at byte {}", pos)
+            }
+        }
     }
 }
 
-impl std::error::Error for FormulaParseError {}
+impl std::error::Error for FormulaParseError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Budget(b) => Some(b),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum FormulaToken {

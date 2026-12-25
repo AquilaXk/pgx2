@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/pgx2-query"
+readme.workspace = true
+keywords = ["pages", "search", "bloom-filter", "wand", "query-planner"]
+categories = ["algorithms", "data-structures"]
 [dependencies]
 pgx2-contracts.workspace = true
 pgx2-font.workspace = true

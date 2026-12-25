@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/pgx2-container"
+readme.workspace = true
+keywords = ["pages", "iwa", "zip", "deflate", "archive"]
+categories = ["compression", "parsing"]
 [dependencies]
 pgx2-contracts.workspace = true
 pgx2-snappy.workspace = true

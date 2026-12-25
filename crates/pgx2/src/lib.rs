@@ -9,7 +9,7 @@
 //! ```
 //! use pgx2::prelude::*;
 //!
-//! let mut editor = DocumentBuilder::a4_korean()
+//! let mut editor = PagesBuilder::a4_korean()
 //!     .heading1("Architecture Summary")
 //!     .paragraph("Pure-Rust IWA (.pages) document engine.")
 //!     .build_editor()
@@ -22,9 +22,8 @@
 //!
 //! ```
 //! use pgx2::prelude::*;
-//! use pgx2::RenderOptions;
 //!
-//! let mut editor = DocumentBuilder::a4_korean()
+//! let mut editor = PagesBuilder::a4_korean()
 //!     .heading1("Quarterly Brief")
 //!     .paragraph("Deterministic typography with 한글, English, and math.")
 //!     .build_editor()
@@ -63,13 +62,14 @@
 //! assert_eq!(eq.equation_count, 1);
 //! ```
 //!
-//! Generate and round-trip the built-in rich synthetic sample document:
+//! Generate and round-trip the built-in rich synthetic sample document with fail-closed `SecurityBudget`:
 //!
 //! ```
-//! use pgx2::{build_sample_pages_bytes, Editor};
+//! use pgx2::{build_sample_pages_bytes, prelude::*};
 //!
 //! let bytes = build_sample_pages_bytes().expect("build sample bytes");
-//! let mut reopened = Editor::open_bytes(&bytes).expect("reopen sample");
+//! let reopened = Editor::open_bytes_with_budget(&bytes, &SecurityBudget::strict_default())
+//!     .expect("reopen sample within budget");
 //! assert!(!reopened.session.snapshot().text.is_empty());
 //! ```
 
@@ -154,6 +154,7 @@ pub type PgxError = Pgx2Diagnostic;
 pub type PagesBuilder = DocumentBuilder;
 
 /// Fluent rendering options controlling DPI, font resolution, and raster output settings.
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct RenderOptions {
     pub dpi: u16,
@@ -188,9 +189,21 @@ impl RenderOptions {
         self
     }
 
+    /// Enables or disables discovery of host OS system fonts.
+    pub fn with_system_fonts(mut self, enabled: bool) -> Self {
+        self.use_system_fonts = enabled;
+        self
+    }
+
     /// Forces deterministic procedural glyph outlines instead of OS font files.
     pub fn with_procedural_fallback(mut self, enabled: bool) -> Self {
         self.force_procedural_glyphs = enabled;
+        self
+    }
+
+    /// Sets the parallel worker thread count for multi-page rasterization (clamped to `>= 1`).
+    pub fn with_parallel_workers(mut self, workers: usize) -> Self {
+        self.parallel_workers = workers.max(1);
         self
     }
 
@@ -341,33 +354,35 @@ use std::path::Path;
 /// Commonly used types and builders re-exported for ergonomic facade usage.
 pub mod prelude {
     pub use crate::{
-        AlphaMaskBitGrid, ArrowheadKind, BezierPath, CalcValue, CanvasPageSpec, CellAlign,
-        CellBorderBox, CellCoord, CellDataFormat, CellValue, ChartAxisRole, ChartBuilder,
-        ChartInspectionItem, ChartInspectionReport, ChartKind, ChartPalette, ChartSeries,
-        ChartSpec, ColorRgba8, ColumnLayoutSpec, ComboSeriesGlyph, ConditionalFormatRuleSet,
-        ConnectorCurveKind, ConnectorEndpoint, ContainerFormatKind, ContourWrapBitGrid,
-        CurveInterpolation, DecryptionStats, DocumentBuilder, DocumentMode, Dpi, DrawableContent,
-        DrawableFill, DrawableGraphicStyle, DrawableNode, DrawableSceneLayer, DrawableStroke,
-        DrawableTransformSpec, DrawableWrapSpec, Editor, EmbeddedMediaAsset,
-        EncryptedArchiveSummary, EngineCapabilityManifest, EquationInspectionItem,
-        EquationInspectionReport, ErrorBarSpec, ExifOrientation, ExplainAnalyzeReport,
-        FacingPagesSpec, FacingSpreadSlot, FillRule, FloatingBoxBuilder, FontFace, FontRegistry,
-        FootnoteLayoutPolicy, FootnoteMarkFormat, FootnoteNumberingRestart, FootnotePlacementKind,
-        FrameColumnSpec, FrameInsetPadding, GlyphRenderMode, HeaderFooterTriad, HitTarget,
-        ImageAdjustments, ImageFormat, ImageHeader, ImageMaskSpec, ImageScaleFit, KoreanWrapMode,
-        LayoutInspectionReport, LegendPlacement, LinkedTextFrame, LinkedTextThreadGraph,
-        MagnetAnchor, MasterBackgroundWatermark, MasterBorderOrnament, MergeRegion,
-        OpenTypeFeatureSet, PageDirtyMask256, PageNumberFormat, PageNumberStartMode,
-        PageOrientation, PageParity, PagesChart, PagesEquation, PaperPreset, ParagraphBreakPolicy,
-        ParagraphDirection, ParametricPresetSpec, Pgx2Diagnostic, PointF32, PresetShapeKind,
-        RasterImage, RasterMediaSpec, RecalcStats, RectF32, ResampleFilter, RgbaColor,
-        RichTablePaginatedPlan, SectionMasterSet, SectionPageNumbering, SectionStartKind,
-        SecurityBudget, SfntTag, ShapeAnchor, ShapedLine, ShapingWordCache, SheetCellSpan, Span,
-        SpreadLayoutPlan, TableBuilder, TableCell, TableInspectionItem, TableInspectionReport,
-        TablePageSlice, TableRichMetadata, TableSheetModel, TextAlignment, TextShaper,
-        TextWrapMode, ThreadColorTag, ThreadParagraphStyle, TiffCompression, TocConvergenceReport,
-        TocDefinition, TocLeaderKind, TocScope, TrendlineKind, Utf16Offset, VectorPathSource,
-        VerticalTextAlign, WrapFitMode, WrapSidePolicy, WritingMode,
+        AlphaMaskBitGrid, ArrowheadKind, BezierPath, CalcValue, CancelToken, CanvasPageSpec,
+        CellAlign, CellBorderBox, CellCoord, CellDataFormat, CellValue, ChartAxisRole,
+        ChartBuilder, ChartInspectionItem, ChartInspectionReport, ChartKind, ChartPalette,
+        ChartSeries, ChartSpec, ColorRgba8, ColumnLayoutSpec, ComboSeriesGlyph,
+        ConditionalFormatRuleSet, ConnectorCurveKind, ConnectorEndpoint, ContainerFormatKind,
+        ContourWrapBitGrid, CurveInterpolation, DecryptionStats, DiagnosticStage, DocumentBuilder,
+        DocumentMode, Dpi, DrawableContent, DrawableFill, DrawableGraphicStyle, DrawableNode,
+        DrawableSceneLayer, DrawableStroke, DrawableTransformSpec, DrawableWrapSpec, Editor,
+        EmbeddedMediaAsset, EncryptedArchiveSummary, EncryptedQueryError, EngineCapabilityManifest,
+        EquationInspectionItem, EquationInspectionReport, ErrorBarSpec, ExifOrientation,
+        ExplainAnalyzeReport, FacingPagesSpec, FacingSpreadSlot, FillRule, FloatingBoxBuilder,
+        FontFace, FontRegistry, FootnoteLayoutPolicy, FootnoteMarkFormat, FootnoteNumberingRestart,
+        FootnotePlacementKind, FrameColumnSpec, FrameInsetPadding, GlyphRenderMode,
+        HeaderFooterTriad, HitTarget, ImageAdjustments, ImageFormat, ImageHeader, ImageMaskSpec,
+        ImageScaleFit, KoreanWrapMode, LayoutInspectionReport, LegendPlacement, LinkedTextFrame,
+        LinkedTextThreadGraph, MagnetAnchor, MasterBackgroundWatermark, MasterBorderOrnament,
+        MergeRegion, OpenTypeFeatureSet, PageDirtyMask256, PageNumberFormat, PageNumberStartMode,
+        PageOrientation, PageParity, PagesBuilder, PagesChart, PagesEquation, PagesWriteLoss,
+        PagesWriteLossKind, PagesWriteReport, PaperPreset, ParagraphBreakPolicy,
+        ParagraphDirection, ParametricPresetSpec, Pgx2Diagnostic, PgxError, PointF32,
+        PresetShapeKind, RasterImage, RasterMediaSpec, RecalcStats, RectF32, RenderOptions,
+        ResampleFilter, RgbaColor, RichTablePaginatedPlan, SectionMasterSet, SectionPageNumbering,
+        SectionStartKind, SecurityBudget, SfntTag, ShapeAnchor, ShapedLine, ShapingWordCache,
+        SheetCellSpan, Span, SpreadLayoutPlan, TabStopLeaderKind, TabStopSpec, TableBuilder,
+        TableCell, TableInspectionItem, TableInspectionReport, TablePageSlice, TableRichMetadata,
+        TableSheetModel, TextAlignment, TextShaper, TextWrapMode, ThreadColorTag,
+        ThreadParagraphStyle, TiffCompression, TocConvergenceReport, TocDefinition, TocLeaderKind,
+        TocScope, TrendlineKind, Utf16Offset, VectorPathSource, VerticalTextAlign, WrapFitMode,
+        WrapSidePolicy, WritingMode,
     };
 }
 
@@ -1029,6 +1044,75 @@ mod tests {
         assert!(pdf_bytes.starts_with(b"%PDF-1.7\n"));
         assert_eq!(pstats.page_count, scene2.pages.len());
         assert!(pplan.explain(&opt.stats).contains("PdfStreamDedupPlan"));
+    }
+
+    #[test]
+    fn error_source_chains_and_human_display_are_preserved() {
+        use std::error::Error;
+
+        let budget_err = SecurityBudget::strict_default()
+            .check_xml_depth(999)
+            .unwrap_err();
+        let snappy_err = crate::pgx2_snappy::SnappyError::InvalidIwaChunkType(0xFF);
+        assert!(snappy_err.to_string().contains("0xFF"));
+
+        let wire_err = crate::pgx2_wire::WireError::from(snappy_err);
+        assert!(wire_err.source().is_some());
+        assert!(wire_err.to_string().contains("Snappy"));
+
+        let cont_err = crate::pgx2_container::ContainerError::from(wire_err);
+        assert!(cont_err.source().is_some());
+        assert!(cont_err.to_string().contains("wire error"));
+
+        let model_err = crate::pgx2_model::ModelError::from(cont_err);
+        assert!(model_err.source().is_some());
+        assert!(model_err.to_string().contains("container error"));
+
+        let edit_err = crate::pgx2_edit::EditError::Model(model_err.clone());
+        assert!(edit_err.source().is_some());
+        assert!(edit_err.to_string().contains("document model error"));
+
+        let enc_err = crate::EncryptedQueryError::Model(model_err);
+        assert!(enc_err.source().is_some());
+
+        let interop_err = crate::InteropError::Budget(budget_err.clone());
+        assert!(interop_err.source().is_some());
+
+        let pdf_err = crate::PdfError::Budget(budget_err.clone());
+        assert!(pdf_err.source().is_some());
+
+        let raster_err = crate::RasterError::Budget(budget_err.clone());
+        assert!(raster_err.source().is_some());
+
+        let eq_err = crate::EquationError::Budget(budget_err.clone());
+        assert!(eq_err.source().is_some());
+
+        let calc_err = crate::pgx2_calc::FormulaParseError::Budget(budget_err.clone());
+        assert!(calc_err.source().is_some());
+        assert!(calc_err.to_string().contains("budget"));
+
+        let crypto_err = crate::CryptoError::Budget(budget_err.clone());
+        assert!(crypto_err.source().is_some());
+
+        let font_err = crate::FontError::BudgetExceeded(budget_err.clone());
+        assert!(font_err.source().is_some());
+
+        let img_err = crate::ImageError::Budget(budget_err.clone());
+        assert!(img_err.source().is_some());
+
+        let l09_err = crate::Legacy09Error::Budget(budget_err);
+        assert!(l09_err.source().is_some());
+        assert!(l09_err.to_string().contains("security budget"));
+
+        let opts = crate::RenderOptions::default()
+            .with_dpi(144)
+            .with_system_fonts(false)
+            .with_procedural_fallback(true)
+            .with_parallel_workers(2);
+        assert_eq!(opts.dpi, 144);
+        assert!(!opts.use_system_fonts);
+        assert!(opts.force_procedural_glyphs);
+        assert_eq!(opts.parallel_workers, 2);
     }
 }
 

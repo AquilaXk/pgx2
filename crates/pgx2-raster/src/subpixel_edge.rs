@@ -34,7 +34,16 @@ impl fmt::Display for RasterError {
     }
 }
 
-impl std::error::Error for RasterError {}
+impl std::error::Error for RasterError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Budget(b) => Some(b),
+            Self::Image(e) => Some(e),
+            Self::Drawable(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 impl From<BudgetViolation> for RasterError {
     fn from(v: BudgetViolation) -> Self {

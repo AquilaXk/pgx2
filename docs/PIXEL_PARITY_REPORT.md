@@ -1,6 +1,6 @@
 # Pixel Parity & Determinism Report (`pgx2`)
 
-This report documents the visual parity gates, deterministic rendering architecture, bundled OFL font baseline, and measured metrics for `pgx2-raster`, `pgx2-pdf`, and `@aquilaxk/pgx2-wasm`.
+This report documents the visual parity gates, deterministic rendering architecture, bundled OFL font baseline, and measured metrics for `pgx2-raster`, `pgx2-pdf`, and `pgx2-wasm` (`web/`).
 
 ## 1. Deterministic Rendering & Bundled OFL Font Baseline
 

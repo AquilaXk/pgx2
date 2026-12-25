@@ -25,10 +25,10 @@ impl fmt::Display for InteropError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Budget(b) => write!(f, "{}", b),
-            Self::Container(e) => write!(f, "container error: {:?}", e),
-            Self::Model(e) => write!(f, "model error: {:?}", e),
+            Self::Container(e) => write!(f, "container error: {}", e),
+            Self::Model(e) => write!(f, "model error: {}", e),
             Self::Equation(e) => write!(f, "equation error: {}", e),
-            Self::Image(e) => write!(f, "image error: {:?}", e),
+            Self::Image(e) => write!(f, "image error: {}", e),
             Self::MalformedXml(msg) => write!(f, "malformed XML/HTML: {}", msg),
             Self::MissingArchivePart(part) => write!(f, "missing required package part: {}", part),
             Self::InvalidEpubContainer(msg) => write!(f, "invalid EPUB 3.3 OCF package: {}", msg),
@@ -36,7 +36,18 @@ impl fmt::Display for InteropError {
     }
 }
 
-impl std::error::Error for InteropError {}
+impl std::error::Error for InteropError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Budget(b) => Some(b),
+            Self::Container(e) => Some(e),
+            Self::Model(e) => Some(e),
+            Self::Equation(e) => Some(e),
+            Self::Image(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 impl From<BudgetViolation> for InteropError {
     fn from(b: BudgetViolation) -> Self {

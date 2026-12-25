@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/pgx2-shaping"
+readme.workspace = true
+keywords = ["shaping", "opentype", "bidi", "cjk", "typography"]
+categories = ["text-processing", "rendering"]
 [dependencies]
 pgx2-contracts.workspace = true
 pgx2-font.workspace = true

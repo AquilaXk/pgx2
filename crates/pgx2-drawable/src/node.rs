@@ -13,15 +13,15 @@ use pgx2_wire::{
 };
 use std::collections::BTreeMap;
 
-/// Apple `TSD.ShapeArchive` IWA message identifier.
+/// `TSD.ShapeArchive` IWA message identifier.
 pub const MSG_TSD_SHAPE: u32 = 3004;
-/// Apple `TSD.ImageArchive` IWA message identifier (extensions 100..=103 carry `TSWP.EquationInfo`).
+/// `TSD.ImageArchive` IWA message identifier (extensions 100..=103 carry `TSWP.EquationInfo`).
 pub const MSG_TSD_IMAGE: u32 = 3005;
-/// Apple `TSD.MaskArchive` IWA message identifier.
+/// `TSD.MaskArchive` IWA message identifier.
 pub const MSG_TSD_MASK: u32 = 3006;
-/// Apple `TSD.GroupArchive` IWA message identifier.
+/// `TSD.GroupArchive` IWA message identifier.
 pub const MSG_TSD_GROUP: u32 = 3008;
-/// Apple `TSD.ConnectionLineArchive` IWA message identifier (`3009`).
+/// `TSD.ConnectionLineArchive` IWA message identifier (`3009`).
 pub const MSG_TSD_CONNECTION_LINE: u32 = 3009;
 pub const MSG_TSD_CONNECTION_LINE_LEGACY: u32 = 3014;
 

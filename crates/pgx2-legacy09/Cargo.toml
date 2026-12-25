@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/pgx2-legacy09"
+readme.workspace = true
+keywords = ["pages", "iwa", "xml", "gzip", "migration"]
+categories = ["parsing", "encoding"]
 [dependencies]
 pgx2-contracts.workspace = true
 pgx2-container.workspace = true

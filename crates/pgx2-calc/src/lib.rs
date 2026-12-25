@@ -1,6 +1,17 @@
 #![forbid(unsafe_code)]
 
 //! Spreadsheet formula parser, AST evaluator, dependency DAG, and 250+ built-in functions.
+//!
+//! ```
+//! use pgx2_calc::{CalcValue, CalcWorkbook, CellCoord};
+//!
+//! let mut wb = CalcWorkbook::default();
+//! let sheet = wb.add_sheet("Summary", 4, 4).expect("add sheet");
+//! wb.set_value(sheet, CellCoord::new(0, 0), CalcValue::Number(21.0));
+//! wb.set_formula(sheet, CellCoord::new(0, 1), "=A1 * 2").expect("set formula");
+//! wb.recalc_all().expect("recalc");
+//! assert_eq!(wb.get_value(sheet, CellCoord::new(0, 1)), CalcValue::Number(42.0));
+//! ```
 
 pub mod address;
 pub mod bytecode;

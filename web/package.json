@@ -1,9 +1,10 @@
 {
-  "name": "@aquilaxk/pgx2-wasm",
+  "name": "pgx2-web",
   "version": "1.0.0",
+  "private": true,
   "type": "module",
   "license": "MIT",
-  "description": "Pure-Rust IWA (.pages) archive WASM engine, Zero-Copy RGBA8/PGXW Canvas2D/WebGPU renderer, and host office shell embed contract",
+  "description": "Local WebAssembly studio, Zero-Copy RGBA8/PGXW Canvas2D/WebGPU renderer, and host office shell embed contract for pgx2",
   "main": "./src/index.js",
   "types": "./src/index.d.ts",
   "exports": {
@@ -37,53 +38,13 @@
     },
     "./wasm": "./dist/pgx2_wasm.wasm"
   },
-  "files": [
-    "src/**/*.js",
-    "src/**/*.d.ts",
-    "embed/**/*.ts",
-    "embed/**/*.js",
-    "embed/**/*.d.ts",
-    "dist/pgx2_wasm.wasm",
-    "index.html",
-    "studio.css",
-    "studio.js",
-    "dev-server.mjs",
-    "PROVENANCE.json",
-    "verify-provenance.mjs",
-    "README.md",
-    "LICENSE"
-  ],
   "scripts": {
     "dev": "node dev-server.mjs",
     "build": "node scripts/build-wasm.mjs",
     "verify:provenance": "node verify-provenance.mjs",
-    "test": "node --test tests/*.test.mjs",
-    "pack:check": "npm pack --dry-run"
+    "test": "node --test tests/*.test.mjs"
   },
   "engines": {
     "node": ">=24.0.0"
-  },
-  "keywords": [
-    "pages",
-    "iwa",
-    "wasm",
-    "webassembly",
-    "document-engine",
-    "renderer"
-  ],
-  "author": "AquilaXk",
-  "homepage": "https://github.com/AquilaXk/pgx2#readme",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/AquilaXk/pgx2.git",
-    "directory": "web"
-  },
-  "bugs": {
-    "url": "https://github.com/AquilaXk/pgx2/issues"
-  },
-  "publishConfig": {
-    "access": "public",
-    "provenance": true,
-    "registry": "https://registry.npmjs.org/"
   }
 }

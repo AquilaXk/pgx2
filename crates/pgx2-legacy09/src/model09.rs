@@ -6,7 +6,12 @@ use crate::model09_parse::{
     parse_body_text_storage, parse_chart_info_node, parse_image_attachment, parse_paragraph,
     parse_tabular_attachment,
 };
-pub use crate::model09_types::*;
+pub use crate::model09_types::{
+    Pages09Cell, Pages09CharStyle, Pages09Chart, Pages09Document, Pages09Equation,
+    Pages09FloatingShape, Pages09Footnote, Pages09GraphicStyle, Pages09Inline, Pages09InlineImage,
+    Pages09LayoutBlock, Pages09LayoutStyle, Pages09ListStyle, Pages09Metadata, Pages09ParaStyle,
+    Pages09Paragraph, Pages09PrintInfo, Pages09Section, Pages09Table,
+};
 
 use crate::gzip::gunzip_bytes;
 use crate::xml_arena::{NodeId, XmlArena};

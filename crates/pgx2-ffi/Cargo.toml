@@ -1,11 +1,13 @@
 [package]
 name = "pgx2-ffi"
 description = "Handle-arena FFI boundary and C11 header generator for native pgx2 integration"
+publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 [dependencies]
 pgx2-contracts.workspace = true
 pgx2.workspace = true

@@ -62,11 +62,46 @@ impl Legacy09Error {
 
 impl fmt::Display for Legacy09Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[{}] {:?}", self.code(), self)
+        match self {
+            Self::MissingIndexXml => {
+                write!(
+                    f,
+                    "[{}] missing index.xml / index.xml.gz in legacy '09 package",
+                    self.code()
+                )
+            }
+            Self::InvalidUtf8Xml => {
+                write!(f, "[{}] invalid UTF-8 in legacy '09 XML", self.code())
+            }
+            Self::NotPages09Document => {
+                write!(
+                    f,
+                    "[{}] XML root is not a legacy '09 .pages document",
+                    self.code()
+                )
+            }
+            Self::Gzip(e) => write!(f, "[{}] gzip error: {}", self.code(), e),
+            Self::Xml(e) => write!(f, "[{}] XML parse error: {}", self.code(), e),
+            Self::Container(e) => write!(f, "[{}] container error: {}", self.code(), e),
+            Self::Model(e) => write!(f, "[{}] model error: {}", self.code(), e),
+            Self::Budget(b) => write!(f, "[{}] security budget violation: {}", self.code(), b),
+            Self::Io(msg) => write!(f, "[{}] I/O error: {}", self.code(), msg),
+        }
     }
 }
 
-impl std::error::Error for Legacy09Error {}
+impl std::error::Error for Legacy09Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Gzip(e) => Some(e),
+            Self::Xml(e) => Some(e),
+            Self::Container(e) => Some(e),
+            Self::Model(e) => Some(e),
+            Self::Budget(b) => Some(b),
+            _ => None,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

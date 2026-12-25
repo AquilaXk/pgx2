@@ -20,7 +20,7 @@ body:
         - Interop (DOCX / HTML5 / EPUB 3.3)
         - Query / Search (pgx2-query)
         - CLI (pgx2-cli)
-        - FFI / WASM / npm SDK (@aquilaxk/pgx2-wasm)
+        - FFI / WASM / Web Studio (web/)
     validations:
       required: true
 

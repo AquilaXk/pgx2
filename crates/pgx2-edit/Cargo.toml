@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/pgx2-edit"
+readme.workspace = true
+keywords = ["pages", "iwa", "editor", "utf16", "undo"]
+categories = ["text-processing", "data-structures"]
 [dependencies]
 pgx2-wire.workspace = true
 pgx2-model.workspace = true

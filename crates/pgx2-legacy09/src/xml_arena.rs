@@ -61,7 +61,14 @@ impl std::fmt::Display for XmlParseError {
     }
 }
 
-impl std::error::Error for XmlParseError {}
+impl std::error::Error for XmlParseError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            XmlParseError::Budget(b) => Some(b),
+            _ => None,
+        }
+    }
+}
 
 pub struct XmlArena {
     pub nodes: Vec<XmlNode>,

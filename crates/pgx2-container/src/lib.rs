@@ -2,7 +2,7 @@
 
 //! IWA (`.pages`) ZIP/directory container topology, CRC32, and bounded DEFLATE codecs.
 
-pub mod crc32_fast;
+pub(crate) mod crc32_fast;
 pub mod deflate;
 
 pub use crc32_fast::{crc32_ieee_fast as crc32_ieee, fnv1a_64};
@@ -81,11 +81,61 @@ impl From<BudgetViolation> for ContainerError {
 
 impl fmt::Display for ContainerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}", self)
+        match self {
+            Self::MacOsAliasPlaceholder => {
+                write!(f, "input is a macOS alias or un-downloaded placeholder")
+            }
+            Self::EncryptedIwpv2 { pbkdf2_iterations } => write!(
+                f,
+                "password-encrypted .iwpv2 archive ({} PBKDF2 iterations)",
+                pbkdf2_iterations
+            ),
+            Self::LegacyIwork09Unsupported => {
+                write!(f, "legacy '09 XML .pages container requires migration")
+            }
+            Self::InvalidZipSignature => write!(f, "invalid ZIP archive signature"),
+            Self::UnsupportedZipCompression { entry, method } => {
+                write!(
+                    f,
+                    "unsupported ZIP compression method {} in entry '{}'",
+                    method, entry
+                )
+            }
+            Self::DeflateCorrupt { entry, detail } => {
+                write!(f, "corrupt DEFLATE stream in entry '{}': {}", entry, detail)
+            }
+            Self::Crc32Mismatch {
+                entry,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "CRC-32 mismatch in entry '{}': expected {:#010X}, got {:#010X}",
+                entry, expected, actual
+            ),
+            Self::UnsafeEntryPath(path) => write!(f, "unsafe archive entry path '{}'", path),
+            Self::ZipLimitExceeded(limit) => write!(f, "ZIP security limit exceeded: {}", limit),
+            Self::MissingRequiredComponent(name) => {
+                write!(f, "missing required .pages component '{}'", name)
+            }
+            Self::Budget(b) => write!(f, "container security budget violation: {}", b),
+            Self::Cancelled => write!(f, "container operation cancelled"),
+            Self::IoError(msg) => write!(f, "container I/O error: {}", msg),
+            Self::Wire(e) => write!(f, "container wire error: {}", e),
+        }
     }
 }
 
-impl std::error::Error for ContainerError {}
+impl std::error::Error for ContainerError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::DeflateCorrupt { detail, .. } => Some(detail),
+            Self::Budget(b) => Some(b),
+            Self::Wire(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 fn validate_safe_path(name: &str) -> Result<(), ContainerError> {
     if name.is_empty()

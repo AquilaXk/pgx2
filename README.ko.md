@@ -5,14 +5,13 @@
 <h1 align="center">pgx2</h1>
 
 <p align="center">
-  외부 의존성 없는 순수 Rust IWA(<code>.pages</code>) 문서 엔진과 WebAssembly 브라우저 SDK입니다.
+  외부 의존성 없는 순수 Rust IWA(<code>.pages</code>) 문서 엔진과 로컬 WebAssembly 브라우저 스튜디오입니다.
 </p>
 
 <p align="center">
   <a href="https://github.com/AquilaXk/pgx2/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/AquilaXk/pgx2/actions/workflows/ci.yml/badge.svg?branch=main&style=flat-square"></a>
   <a href="https://github.com/AquilaXk/pgx2/actions/workflows/security.yml"><img alt="Security" src="https://github.com/AquilaXk/pgx2/actions/workflows/security.yml/badge.svg?branch=main&style=flat-square"></a>
   <a href="https://github.com/AquilaXk/pgx2/releases"><img alt="Release" src="https://img.shields.io/github/v/release/AquilaXk/pgx2?include_prereleases&style=flat-square"></a>
-  <a href="https://www.npmjs.com/package/@aquilaxk/pgx2-wasm"><img alt="npm" src="https://img.shields.io/npm/v/%40aquilaxk%2Fpgx2-wasm?style=flat-square&logo=npm"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
   <a href="https://github.com/sponsors/AquilaXk"><img alt="GitHub Sponsors" src="https://img.shields.io/github/sponsors/AquilaXk?style=flat-square&logo=githubsponsors&label=Sponsors"></a>
 </p>
@@ -26,15 +25,15 @@
   <a href="README.md">English</a> | <b>한국어</b>
 </p>
 
-`pgx2`(`v1.0.0`, ABI `0x0100_0000`)는 **27개 크레이트**로 구성된 순수 Rust 헤드리스 IWA(`.pages` / `.template`) 문서 엔진과 `wasm32-unknown-unknown` 브라우저 SDK(`@aquilaxk/pgx2-wasm`)입니다. 모든 크레이트는 외부 의존성 없이 Rust `std`만으로 빌드되며 `unsafe` 블록이 `0`개입니다.
+`pgx2`(`v1.0.0`, ABI `0x0100_0000`)는 **27개 크레이트**로 구성된 순수 Rust 헤드리스 IWA(`.pages` / `.template`) 문서 엔진과 `wasm32-unknown-unknown` 로컬 브라우저 스튜디오·임베드 브리지(`web/`)입니다. 모든 크레이트는 외부 의존성 없이 Rust `std`만으로 빌드되며 `unsafe` 블록이 `0`개입니다.
 
 ## 주요 특징
 
-- **외부 의존성 0개 (`Zero-3P`).** 27개 워크스페이스 크레이트 전체의 `Cargo.toml`·`Cargo.lock`에 서드파티 크레이트가 `0`개(MSRV `1.88`)이며, `@aquilaxk/pgx2-wasm` 역시 런타임 서드파티 npm 의존성이 `0`개입니다.
+- **외부 의존성 0개 (`Zero-3P`).** 27개 워크스페이스 크레이트 전체의 `Cargo.toml`·`Cargo.lock`에 서드파티 크레이트가 `0`개(MSRV `1.88`)이며, `web/` 역시 JavaScript 런타임 서드파티 의존성이 `0`개입니다.
 - **메모리·스레드 안전성.** 워크스페이스 전체 `unsafe` 블록·`unsafe fn` `0`개(순수 Rust 26개 크레이트 `#![forbid(unsafe_code)]`, `pgx2-wasm` `Mutex` 스테이징), `Rc`/`RefCell` `0`개, 프로덕션 `.unwrap()`/`.expect()`/`todo!()` `0`개, `27/27` `#[non_exhaustive]` `std::error::Error` 타입을 유지합니다.
 - **스키마 없는 와이어 무손실 보존.** `.proto` 코드 생성 없이 Protocol Buffers v2 TLV 와이어를 직접 처리(`ComponentSlot::Clean`, `ArchiveObject::untouched_frame`, `RawField::original_wire_bytes`)해 알 수 없는 IWA 필드를 저장 시 그대로 보존합니다.
 - **헤드리스 조판·래스터라이저·내보내기.** TrueType/TTC/OpenType 폰트(`fvar`/`avar`/`gvar`/`hvar` 가변 폰트, `GSUB`/`GPOS`/BiDi 셰이핑, `COLR`/`CPAL`/`sbix` 컬러 이모지, SIL OFL 번들 `Carlito` 기준 폰트), 워드프로세서·페이지 레이아웃 이중 모드 페이지네이션, `64x64` 타일 4x4 POPCNT 서브픽셀 래스터라이저, `/FontFile2` 서브셋 기반 결정적 PDF 1.7, OOXML `.docx`·HTML5/MathML·EPUB 3.3 상호운용성을 지원합니다.
-- **WebAssembly SDK와 호스트 임베드 계약.** `@aquilaxk/pgx2-wasm`은 `wasm32-unknown-unknown` `cdylib`(`pgx2_create_sample` 포함 `34`개 함수 export, `0`개 import, `64 MiB` 상한), 제로카피 Canvas2D, `WebGpuPageRenderer`(WGSL + Canvas2D 폴백), `PGXW` 바이너리 커맨드 스트림, React/Vue 3/Web Component 어댑터, `19/19` 호스트 셸 `MessagePort` RPC, `host-fonts-v1`을 제공합니다.
+- **WebAssembly 스튜디오와 호스트 임베드 계약.** `web/`은 `wasm32-unknown-unknown` `cdylib`(`pgx2_create_sample` 포함 `34`개 함수 export, `0`개 import, `64 MiB` 상한), 제로카피 Canvas2D, `WebGpuPageRenderer`(WGSL + Canvas2D 폴백), `PGXW` 바이너리 커맨드 스트림, React/Vue 3/Web Component 어댑터, `19/19` 호스트 셸 `MessagePort` RPC, `host-fonts-v1`을 제공합니다.
 - **비신뢰 입력 Fail-Closed 차단.** `SecurityBudget`이 ZIP 엔트리 수, 압축 팽창 비율, Snappy 해제 크기, 와이어 중첩 깊이, 이미지 크기, 전송 페이로드를 엄격하게 제한합니다. `.iwpv2` 암호화·복호화는 PBKDF2-HMAC-SHA1, AES-128-CBC, 상수 시간 HMAC-SHA1 검증을 사용합니다.
 - **검증된 픽셀 정합성과 핫 패스 성능.** 네이티브 CLI PNG와 브라우저 WASM RGBA8 간 `100.000%` `0-LSB` 픽셀 일치를 달성하며, 20종 참조 미리보기 코퍼스 평균 SSIM8 `0.7805`, JPEG 지연 헤더 프로브 `10,402x`, 4x4 POPCNT 서브픽셀 래스터라이저 `2,639x` 가속을 제공합니다.
 
@@ -53,7 +52,7 @@
 
 ## 빠른 시작
 
-요구 사양: 네이티브 빌드는 Rust `1.88` 이상, WebAssembly 패키지와 브라우저 스튜디오는 Node.js `24` 이상이 필요합니다.
+요구 사양: 네이티브 빌드는 Rust `1.88` 이상, 로컬 WebAssembly 스튜디오는 Node.js `24` 이상이 필요합니다.
 
 ### Rust CLI
 
@@ -74,9 +73,15 @@ cargo build --release --locked -p pgx2-cli
 
 ### Rust 라이브러리
 
+`Cargo.toml`에 `pgx2`를 추가합니다.
+
+```toml
+[dependencies]
+pgx2 = "1.0"
+```
+
 ```rust
 use pgx2::prelude::*;
-use pgx2::{PagesBuilder, RenderOptions};
 
 let mut editor = PagesBuilder::a4_korean()
     .heading1("분기별 아키텍처 보고서")
@@ -87,11 +92,7 @@ let png_pages = editor.render_pages_png(&RenderOptions::default().with_dpi(96))?
 let (pdf_bytes, _, _) = editor.export_pdf_bytes(Some("분기별 보고서"))?;
 ```
 
-### npm 패키지 및 브라우저 스튜디오
-
-```bash
-npm install @aquilaxk/pgx2-wasm
-```
+### 로컬 브라우저 스튜디오
 
 로컬 CSP 안전 브라우저 스튜디오(COOP/COEP 헤더, `default-src 'self'`, 외부 CDN·인라인 스크립트 없음)를 실행합니다.
 
@@ -101,13 +102,13 @@ npm run dev
 
 ## API & CLI
 
-[`@aquilaxk/pgx2-wasm`](web/README.md)은 `web/dist/pgx2_wasm.wasm`을 감싸는 타입 지원 ESM 진입점, `WebAssembly.Memory` 제로카피 RGBA8 뷰, `PGXW` 바이너리 벡터 스트림, `createSample()` 합성 문서 생성, 프레임워크 어댑터, 호스트 셸 `MessagePort` 브리지를 제공합니다.
+[`web/`](web/README.md)은 `web/dist/pgx2_wasm.wasm`을 감싸는 타입 지원 ESM 진입점, `WebAssembly.Memory` 제로카피 RGBA8 뷰, `PGXW` 바이너리 벡터 스트림, `createSample()` 합성 문서 생성, 프레임워크 어댑터, 호스트 셸 `MessagePort` 브리지를 제공합니다.
 
 ```ts
 import {
   loadPgx2Wasm,
   WebGpuPageRenderer,
-} from '@aquilaxk/pgx2-wasm';
+} from './web/src/index.js';
 
 const mod = await loadPgx2Wasm();
 const session = mod.createSample();
@@ -126,7 +127,7 @@ try {
 }
 ```
 
-하위 경로 export는 `@aquilaxk/pgx2-wasm`, `@aquilaxk/pgx2-wasm/renderer`, `@aquilaxk/pgx2-wasm/embed/protocol`, `@aquilaxk/pgx2-wasm/embed/host-fonts`, `@aquilaxk/pgx2-wasm/adapters/react`, `@aquilaxk/pgx2-wasm/adapters/vue`, `@aquilaxk/pgx2-wasm/adapters/web-component`, `@aquilaxk/pgx2-wasm/wasm`의 8개를 제공합니다.
+로컬 ESM 진입점은 `web/src/index.js`, `web/src/renderer.js`, `web/embed/protocol.js`, `web/embed/host-fonts.js`, `web/src/adapters/react.js`, `web/src/adapters/vue.js`, `web/src/adapters/web-component.js`, `web/dist/pgx2_wasm.wasm`의 8개를 제공합니다.
 
 <details>
 <summary>CLI 서브커맨드 요약</summary>
@@ -219,15 +220,15 @@ pgx2/
 ├── fixtures/samples/        # SHA-256 검증 매니페스트 76항목 (33종 .pages + 43개 번들 파일)
 ├── specs/                   # 순수 Rust 와이어·아키텍처 명세 (01..14)
 ├── scripts/                 # build_all.sh, visual_diff_corpus.sh, visual_parity_apple_pages.py
-├── web/                     # @aquilaxk/pgx2-wasm npm 패키지, 임베드 RPC, 어댑터, CSP 안전 스튜디오
-└── .github/workflows/       # SHA 고정 CI, Security(Trivy+Semgrep), Regression, Release(npm OIDC)
+├── web/                     # 로컬 WASM 스튜디오, 임베드 RPC, 어댑터, PROVENANCE.json
+└── .github/workflows/       # SHA 고정 CI, Security(Trivy+Semgrep), Regression, Release
 ```
 
 </details>
 
 ## 개발
 
-전체 빌드, 위생 감사, 시각 정합성 게이트, WASM 빌드, npm 검증을 한 번에 실행합니다.
+전체 빌드, 위생 감사, 시각 정합성 게이트, WASM 빌드, 로컬 스튜디오 검증을 한 번에 실행합니다.
 
 ```bash
 ./scripts/build_all.sh
@@ -249,12 +250,11 @@ cargo build --release --locked -p pgx2-cli
 ./target/release/pgx2-cli audit-host-readiness
 ./scripts/visual_diff_corpus.sh
 
-# 브라우저 WASM 빌드, 프로비넌스 검증, E2E + 0-LSB 정합성, 스튜디오 자가 점검, 타볼 검증
+# 브라우저 WASM 빌드, 프로비넌스 검증, E2E + 0-LSB 정합성, 스튜디오 자가 점검
 npm run build
 npm run verify:provenance
 npm test
 node web/dev-server.mjs --check
-npm run pack:check
 ```
 
 ## 문서
@@ -262,7 +262,7 @@ npm run pack:check
 - [docs/ARCHITECTURE_SPEC.md](docs/ARCHITECTURE_SPEC.md): 핵심 아키텍처 불변량과 `specs/` 14개 명세 색인
 - [docs/PIXEL_PARITY_REPORT.md](docs/PIXEL_PARITY_REPORT.md): 시각 정합성 지표, `0-LSB` Native==WASM 검증, 번들 Carlito 기준 폰트, 핫 패스 벤치마크
 - [docs/policy-decisions.md](docs/policy-decisions.md): Zero-3P, 메모리 안전성, 번들 OFL 폰트, SHA 고정 공급망 정책
-- [web/README.md](web/README.md): `@aquilaxk/pgx2-wasm` API, 호스트 셸 `MessagePort` RPC, `host-fonts-v1`, 프로비넌스 검증
+- [web/README.md](web/README.md): 로컬 WebAssembly 스튜디오, 호스트 셸 `MessagePort` RPC, `host-fonts-v1`, 프로비넌스 검증
 - [PROVENANCE.md](PROVENANCE.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) · [SECURITY.md](SECURITY.md) · [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
 ## 피드백

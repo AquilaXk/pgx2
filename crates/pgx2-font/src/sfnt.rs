@@ -100,7 +100,14 @@ impl fmt::Display for FontError {
     }
 }
 
-impl std::error::Error for FontError {}
+impl std::error::Error for FontError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            FontError::BudgetExceeded(b) => Some(b),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SfntTag(pub u32);

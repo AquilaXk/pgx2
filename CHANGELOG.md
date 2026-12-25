@@ -15,7 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Aligned `web/embed/host-fonts.ts` and `host-fonts.js` to the canonical `host-fonts-v1` wire schema (`{ schemaVersion: 1, reason: 'shell_fonts', requestId, op: 'list' | 'read', list, data }`) while preserving backward compatibility for legacy `faces`/`bytes` responses.
 - Expanded `crates/pgx2-ffi` with a global `Send + Sync` arena registry and zero-`unsafe` `pub extern "C" fn` handle-table C-ABI entrypoints synchronized with generated `pgx2.h`.
 - Replaced auto-generated boilerplate rustdoc comments across workspace crates with concise technical documentation on key public APIs.
-- Added SonarCloud LCOV analysis to CI (`sonar-project.properties`, `.github/workflows/ci.yml`), CycloneDX 1.5 SBOM generation, and provenance-attested npm release publishing to `.github/workflows/release.yml`.
+- Added SonarCloud LCOV analysis to CI (`sonar-project.properties`, `.github/workflows/ci.yml`), CycloneDX 1.5 SBOM generation, and GitHub Release packaging in `.github/workflows/release.yml`.
+- Removed npm registry publishing (`publish-npm` workflow job, `publishConfig`, `npm pack`/`pack:check`) while keeping the private local WebAssembly studio and embed bridge intact.
+- Stabilized workspace `Cargo.toml` crates.io metadata, pinned internal crate versions, marked non-library internal/runtime crates `publish = false`, implemented `std::error::Error::source()` across wrapped error types, and added `#[non_exhaustive]` on extensible public enums and options.
 - Standardized repository community and hygiene files (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, `.editorconfig`, `.gitattributes`, `.github/PULL_REQUEST_TEMPLATE.md`).
 
 ## [1.0.0] - 2026-12-25

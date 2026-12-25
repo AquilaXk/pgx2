@@ -2,7 +2,7 @@
 
 //! Incremental UTF-16 piece-table editor, `BitRankUtfIndex`, undo/redo history, and batch TX.
 
-pub mod bit_rank;
+pub(crate) mod bit_rank;
 
 pub use bit_rank::BitRankUtfIndex;
 
@@ -124,11 +124,37 @@ impl From<ModelError> for EditError {
 
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}", self)
+        match self {
+            Self::Model(e) => write!(f, "document model error: {}", e),
+            Self::InvalidUtf16Boundary(off) => {
+                write!(f, "UTF-16 offset {} splits a surrogate pair", off)
+            }
+            Self::InvalidUtf8Boundary(off) => {
+                write!(f, "UTF-8 byte offset {} is not a char boundary", off)
+            }
+            Self::InvertedRange { start, end } => {
+                write!(f, "inverted edit range [{}, {})", start, end)
+            }
+            Self::ProtectedFootnoteInRange { anchor_utf16 } => write!(
+                f,
+                "cannot implicitly delete protected footnote anchor at UTF-16 offset {}",
+                anchor_utf16
+            ),
+            Self::TableIndexOutOfBounds(idx) => {
+                write!(f, "table index {} out of bounds", idx)
+            }
+        }
     }
 }
 
-impl std::error::Error for EditError {}
+impl std::error::Error for EditError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Model(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 fn shift_style_runs(
     runs: &[StyleRun],

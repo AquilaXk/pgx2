@@ -1,11 +1,14 @@
 # Rust / Cargo (Cargo.lock is intentionally tracked for zero-3P verification)
 /target/
+/target*/
+**/target/
 *.profraw
 *.profdata
 lcov.info
 /coverage/
+coverage/
 
-# Node / TypeScript / WASM packaging (web/dist/pgx2_wasm.wasm is tracked with PROVENANCE.json)
+# Node / TypeScript / WASM local workspace (web/dist/pgx2_wasm.wasm is tracked with PROVENANCE.json)
 node_modules/
 pkg/
 *.tsbuildinfo
@@ -37,7 +40,7 @@ __pycache__/
 *.pyc
 *.pyo
 
-# OS, IDE & worktrees
+# OS & IDE
 .DS_Store
 .AppleDouble
 .LSOverride
@@ -47,16 +50,3 @@ Thumbs.db
 *.swp
 *.swo
 *~
-.worktrees/
-
-# Local agent & scratch docs
-AGENTS.md
-CLAUDE.md
-CLAUDE.local.md
-GEMINI.md
-.agents/
-.claude/
-.gemini/
-TODO.md
-implementation_plan.md
-walkthrough.md

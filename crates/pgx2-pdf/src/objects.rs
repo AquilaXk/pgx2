@@ -28,7 +28,16 @@ impl fmt::Display for PdfError {
     }
 }
 
-impl std::error::Error for PdfError {}
+impl std::error::Error for PdfError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Budget(b) => Some(b),
+            Self::Image(e) => Some(e),
+            Self::Drawable(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 impl From<BudgetViolation> for PdfError {
     fn from(v: BudgetViolation) -> Self {

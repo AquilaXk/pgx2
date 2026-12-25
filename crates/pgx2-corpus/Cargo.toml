@@ -1,11 +1,13 @@
 [package]
 name = "pgx2-corpus"
 description = "SHA-256 fixture corpus verifier and host integration contract auditor for pgx2"
+publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 [dependencies]
 pgx2-contracts.workspace = true
 pgx2-snappy.workspace = true

@@ -6,7 +6,7 @@ pub mod docx;
 pub mod epub3;
 pub mod html5;
 pub mod ir;
-pub mod xml_pull;
+pub(crate) mod xml_pull;
 
 pub use docx::{
     export_ir_to_docx, export_pages_to_docx, import_docx_to_pages, omml_node_to_latex,
