@@ -457,10 +457,8 @@ impl ContourWrapBitGrid {
             if (self.words[w0] & first_mask) != 0 {
                 return true;
             }
-            for w in (w0 + 1)..w1 {
-                if self.words[w] != 0 {
-                    return true;
-                }
+            if self.words[(w0 + 1)..w1].iter().any(|&w| w != 0) {
+                return true;
             }
             let last_bits = ((b1 & 63) + 1) as u32;
             let last_mask = if last_bits >= 64 {

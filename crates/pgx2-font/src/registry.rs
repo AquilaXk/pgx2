@@ -906,8 +906,8 @@ impl FontRegistry {
             let mut bold_id = None;
             let mut italic_id = None;
             let mut bold_italic_id = None;
-            for id in before..self.faces.len() {
-                let f = &self.faces[id];
+            for (offset, f) in self.faces[before..].iter().enumerate() {
+                let id = before + offset;
                 match (f.is_bold(), f.is_italic()) {
                     (false, false) => {
                         if reg_id.is_none() {
