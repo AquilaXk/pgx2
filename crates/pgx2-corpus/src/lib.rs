@@ -246,12 +246,210 @@ pub fn run_deterministic_fuzz_campaign(
     summary
 }
 
+/// Minimum semantic token preservation percentage enforced across all differential roundtrips.
+pub const SEMANTIC_TOKEN_MIN_MATCH_PCT: u32 = 90;
+
+/// Structural write->reopen IWA wire, Snappy framing, and archive integrity report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IwaStructuralRoundtripReport {
+    pub saved_bytes: usize,
+    pub zip_entry_count: usize,
+    pub iwa_component_count: usize,
+    pub total_iwa_objects: usize,
+    pub known_iwa_objects: usize,
+    pub unknown_iwa_objects: usize,
+    pub unknown_iwa_type_count: usize,
+    pub iwa_coverage_bps: u32,
+    pub has_document_iwa: bool,
+    pub has_stylesheet_iwa: bool,
+    pub has_metadata_iwa: bool,
+    pub has_tp_document_root: bool,
+    pub has_body_storage: bool,
+    pub text_exact_match: bool,
+    pub paragraph_count_match: bool,
+    pub table_count_match: bool,
+    pub footnote_count_match: bool,
+    pub comment_count_match: bool,
+    pub hyperlink_count_match: bool,
+    pub page_count_before: usize,
+    pub page_count_after: usize,
+}
+
+impl IwaStructuralRoundtripReport {
+    /// Returns `true` when every IWA container, wire, and semantic preservation invariant holds.
+    pub fn is_valid(&self) -> bool {
+        self.saved_bytes > 0
+            && self.iwa_component_count >= 2
+            && self.total_iwa_objects >= 3
+            && self.has_document_iwa
+            && self.has_stylesheet_iwa
+            && self.has_metadata_iwa
+            && self.has_tp_document_root
+            && self.has_body_storage
+            && self.text_exact_match
+            && self.paragraph_count_match
+            && self.table_count_match
+            && self.footnote_count_match
+            && self.comment_count_match
+            && self.hyperlink_count_match
+            && self.page_count_before >= 1
+            && self.page_count_before == self.page_count_after
+    }
+}
+
+/// Validates a save->reopen `.pages` roundtrip at ZIP, Snappy `.iwa`, protobuf wire, and semantic levels.
+pub fn verify_iwa_structural_roundtrip_editor(
+    sample_name: &str,
+    ed: &mut Editor,
+    budget: &SecurityBudget,
+) -> Result<IwaStructuralRoundtripReport, CorpusAuditError> {
+    let err = |detail: String| CorpusAuditError::SampleFailure {
+        sample: sample_name.to_string(),
+        detail,
+    };
+
+    let snap_before = ed.session.snapshot().clone();
+    let tables_before = ed.session.doc.tables().map(|v| v.len()).unwrap_or(0);
+    let footnotes_before = ed.session.doc.footnotes().map(|v| v.len()).unwrap_or(0);
+    let comments_before = snap_before.comment_runs.len();
+    let hyperlinks_before = ed.session.doc.hyperlinks().map(|v| v.len()).unwrap_or(0);
+    let (scene_before, _) = ed
+        .layout(Dpi::Points72)
+        .map_err(|e| err(format!("layout before save failed: {}", e)))?;
+    let pages_before = scene_before.pages.len();
+
+    let saved_bytes = ed
+        .flush_and_save_pages_bytes()
+        .map_err(|e| err(format!("flush_and_save_pages_bytes failed: {}", e)))?;
+
+    let zip_entries = read_zip_entries_with_budget(&saved_bytes, budget)
+        .map_err(|e| err(format!("saved zip budget validation failed: {}", e)))?;
+    let mut has_document_iwa = false;
+    let mut has_stylesheet_iwa = false;
+    let mut has_metadata_iwa = false;
+    let mut iwa_component_count = 0usize;
+    let mut has_tp_document_root = false;
+    let mut has_body_storage = false;
+
+    for (name, payload) in &zip_entries {
+        if name == "Index/Document.iwa" {
+            has_document_iwa = true;
+        } else if name == "Index/DocumentStylesheet.iwa" {
+            has_stylesheet_iwa = true;
+        } else if name == "Index/Metadata.iwa" {
+            has_metadata_iwa = true;
+        }
+        if name.ends_with(".iwa") {
+            iwa_component_count += 1;
+            let _raw_iwa = decompress_iwa_chunks(payload, budget.max_entry_bytes())
+                .map_err(|e| err(format!("snappy decompress failed for {}: {}", name, e)))?;
+            let objs = pgx2_wire::decode_iwa_objects(payload)
+                .map_err(|e| err(format!("wire decode failed for {}: {}", name, e)))?;
+            for obj in &objs {
+                for (_, msg_payload) in &obj.messages {
+                    let encoded = msg_payload.encode();
+                    validate_submessage_nesting(&encoded, MAX_WIRE_NESTING_DEPTH).map_err(|e| {
+                        err(format!(
+                            "wire nesting check failed for {} obj {}: {}",
+                            name, obj.id.0, e
+                        ))
+                    })?;
+                }
+                if name == "Index/Document.iwa" {
+                    if obj.primary_type() == Some(pgx2::pgx2_model::MSG_TP_DOCUMENT) {
+                        has_tp_document_root = true;
+                    }
+                    if obj.primary_type() == Some(pgx2::pgx2_model::MSG_STORAGE) {
+                        has_body_storage = true;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut reopened = Editor::open_bytes_with_budget(&saved_bytes, budget)
+        .map_err(|e| err(format!("reopen after save failed: {}", e)))?;
+    let cov = reopened
+        .audit_iwa_object_coverage()
+        .map_err(|e| err(format!("iwa coverage audit failed: {}", e)))?;
+    let snap_after = reopened.session.snapshot().clone();
+    let tables_after = reopened.session.doc.tables().map(|v| v.len()).unwrap_or(0);
+    let footnotes_after = reopened
+        .session
+        .doc
+        .footnotes()
+        .map(|v| v.len())
+        .unwrap_or(0);
+    let comments_after = snap_after.comment_runs.len();
+    let hyperlinks_after = reopened
+        .session
+        .doc
+        .hyperlinks()
+        .map(|v| v.len())
+        .unwrap_or(0);
+    let (scene_after, _) = reopened
+        .layout(Dpi::Points72)
+        .map_err(|e| err(format!("layout after reopen failed: {}", e)))?;
+    let pages_after = scene_after.pages.len();
+
+    let cov_bps = (cov.known_objects * 10_000)
+        .checked_div(cov.total_objects)
+        .unwrap_or(10_000) as u32;
+
+    Ok(IwaStructuralRoundtripReport {
+        saved_bytes: saved_bytes.len(),
+        zip_entry_count: zip_entries.len(),
+        iwa_component_count,
+        total_iwa_objects: cov.total_objects,
+        known_iwa_objects: cov.known_objects,
+        unknown_iwa_objects: cov.unknown_objects,
+        unknown_iwa_type_count: cov.unknown_types.len(),
+        iwa_coverage_bps: cov_bps,
+        has_document_iwa,
+        has_stylesheet_iwa,
+        has_metadata_iwa,
+        has_tp_document_root,
+        has_body_storage,
+        text_exact_match: snap_before.text == snap_after.text,
+        paragraph_count_match: snap_before.para_runs.len() == snap_after.para_runs.len(),
+        table_count_match: tables_before == tables_after,
+        footnote_count_match: footnotes_before == footnotes_after,
+        comment_count_match: comments_before == comments_after,
+        hyperlink_count_match: hyperlinks_before == hyperlinks_after,
+        page_count_before: pages_before,
+        page_count_after: pages_after,
+    })
+}
+
+/// Validates a save->reopen `.pages` roundtrip starting from raw archive bytes.
+pub fn verify_iwa_structural_roundtrip(
+    sample_name: &str,
+    raw_bytes: &[u8],
+    budget: &SecurityBudget,
+) -> Result<IwaStructuralRoundtripReport, CorpusAuditError> {
+    let mut ed = Editor::open_bytes_with_budget(raw_bytes, budget).map_err(|e| {
+        CorpusAuditError::SampleFailure {
+            sample: sample_name.to_string(),
+            detail: format!("editor open failed: {}", e),
+        }
+    })?;
+    verify_iwa_structural_roundtrip_editor(sample_name, &mut ed, budget)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SampleDifferentialReport {
     pub sample_name: String,
     pub original_bytes: usize,
     pub clean_iwa_components_preserved: usize,
     pub edit_undo_exact_match: bool,
+    pub structural_roundtrip_ok: bool,
+    pub iwa_coverage_bps: u32,
+    pub unknown_iwa_type_count: usize,
+    pub page_count: usize,
+    pub docx_token_match_pct: u32,
+    pub html5_token_match_pct: u32,
+    pub epub3_token_match_pct: u32,
+    pub pages09_token_match_pct: u32,
     pub docx_roundtrip_ok: bool,
     pub html5_roundtrip_ok: bool,
     pub epub3_roundtrip_ok: bool,
@@ -264,11 +462,12 @@ fn extract_semantic_probe_tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for raw in text.split(|c: char| !c.is_alphanumeric()) {
         let trimmed = raw.trim();
-        if trimmed.chars().count() >= 3 {
+        let min_chars = if !trimmed.is_ascii() { 2 } else { 3 };
+        if trimmed.chars().count() >= min_chars {
             let lower = trimmed.to_lowercase();
             if !out.contains(&lower) {
                 out.push(lower);
-                if out.len() >= 12 {
+                if out.len() >= 24 {
                     break;
                 }
             }
@@ -277,16 +476,16 @@ fn extract_semantic_probe_tokens(text: &str) -> Vec<String> {
     out
 }
 
-fn preserves_semantic_tokens(expected_tokens: &[String], candidate_text: &str) -> bool {
+fn semantic_token_match_pct(expected_tokens: &[String], candidate_text: &str) -> u32 {
     if expected_tokens.is_empty() {
-        return true;
+        return 100;
     }
     let lowered = candidate_text.to_lowercase();
     let matched = expected_tokens
         .iter()
         .filter(|tok| lowered.contains(tok.as_str()))
         .count();
-    matched * 100 >= expected_tokens.len() * 60
+    ((matched * 100) / expected_tokens.len()) as u32
 }
 
 /// Structured error returned by real-corpus differential audits.
@@ -322,18 +521,22 @@ pub fn audit_real_pages_differential(
         detail,
     };
     let budget = SecurityBudget::strict_default();
-    let pkg_initial = PagesPackage::from_zip_bytes_with_budget(raw_bytes, &budget)
-        .map_err(|e| err(format!("package open failed: {}", e)))?;
-    let clean_count = pkg_initial
-        .iwa_components
-        .values()
-        .filter(|slot| matches!(slot, ComponentSlot::Clean(_)))
-        .count();
+    let clean_count = PagesPackage::from_zip_bytes_with_budget(raw_bytes, &budget)
+        .map(|pkg| {
+            pkg.iwa_components
+                .values()
+                .filter(|slot| matches!(slot, ComponentSlot::Clean(_)))
+                .count()
+        })
+        .unwrap_or(0);
 
     let mut ed = Editor::open_bytes_with_budget(raw_bytes, &budget)
         .map_err(|e| err(format!("editor open failed: {}", e)))?;
     let orig_text = ed.session.snapshot().text.clone();
     let probe_tokens = extract_semantic_probe_tokens(&orig_text);
+
+    let structural_rep = verify_iwa_structural_roundtrip_editor(sample_name, &mut ed, &budget)?;
+    let structural_roundtrip_ok = structural_rep.is_valid();
 
     ed.session
         .replace_text_utf16(Utf16Offset(0), Utf16Offset(0), "가", "diff_probe")
@@ -346,44 +549,46 @@ pub fn audit_real_pages_differential(
     let (docx_bytes, _) = ed
         .export_docx_bytes(Some(sample_name))
         .map_err(|e| err(e.to_string()))?;
-    let docx_roundtrip_ok = Editor::import_docx_bytes(&docx_bytes)
-        .map(|imported| {
-            let txt = &imported.session.snapshot().text;
-            preserves_semantic_tokens(&probe_tokens, txt)
-        })
-        .unwrap_or(false);
+    let docx_token_match_pct = Editor::import_docx_bytes(&docx_bytes)
+        .map(|imported| semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text))
+        .unwrap_or(0);
+    let docx_roundtrip_ok = docx_token_match_pct >= SEMANTIC_TOKEN_MIN_MATCH_PCT;
 
     let (html5_str, _) = ed
         .export_html5(Some(sample_name))
         .map_err(|e| err(e.to_string()))?;
-    let html5_roundtrip_ok = html5_str.contains("<html")
-        && Editor::import_html5(&html5_str)
+    let html5_token_match_pct = if html5_str.contains("<html") {
+        Editor::import_html5(&html5_str)
             .map(|imported| {
-                let txt = &imported.session.snapshot().text;
-                preserves_semantic_tokens(&probe_tokens, txt)
+                semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text)
             })
-            .unwrap_or(false);
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let html5_roundtrip_ok = html5_token_match_pct >= SEMANTIC_TOKEN_MIN_MATCH_PCT;
 
     let (epub_bytes, _) = ed
         .export_epub3_bytes(Some(sample_name))
         .map_err(|e| err(e.to_string()))?;
-    let epub3_roundtrip_ok = verify_ocf_uncompressed_mimetype(&epub_bytes)
-        && Editor::import_epub3_bytes(&epub_bytes)
+    let epub3_token_match_pct = if verify_ocf_uncompressed_mimetype(&epub_bytes) {
+        Editor::import_epub3_bytes(&epub_bytes)
             .map(|imported| {
-                let txt = &imported.session.snapshot().text;
-                preserves_semantic_tokens(&probe_tokens, txt)
+                semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text)
             })
-            .unwrap_or(false);
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let epub3_roundtrip_ok = epub3_token_match_pct >= SEMANTIC_TOKEN_MIN_MATCH_PCT;
 
     let pages09_zip = ed
         .export_pages09_zip_bytes(true)
         .map_err(|e| err(e.to_string()))?;
-    let pages09_roundtrip_ok = Editor::open_bytes_with_budget(&pages09_zip, &budget)
-        .map(|imported| {
-            let txt = &imported.session.snapshot().text;
-            preserves_semantic_tokens(&probe_tokens, txt)
-        })
-        .unwrap_or(false);
+    let pages09_token_match_pct = Editor::open_bytes_with_budget(&pages09_zip, &budget)
+        .map(|imported| semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text))
+        .unwrap_or(0);
+    let pages09_roundtrip_ok = pages09_token_match_pct >= SEMANTIC_TOKEN_MIN_MATCH_PCT;
 
     let (pdf_bytes, _, _) = ed
         .export_pdf_bytes(Some(sample_name))
@@ -445,6 +650,14 @@ pub fn audit_real_pages_differential(
         original_bytes: raw_bytes.len(),
         clean_iwa_components_preserved: clean_count,
         edit_undo_exact_match,
+        structural_roundtrip_ok,
+        iwa_coverage_bps: structural_rep.iwa_coverage_bps,
+        unknown_iwa_type_count: structural_rep.unknown_iwa_type_count,
+        page_count: structural_rep.page_count_before,
+        docx_token_match_pct,
+        html5_token_match_pct,
+        epub3_token_match_pct,
+        pages09_token_match_pct,
         docx_roundtrip_ok,
         html5_roundtrip_ok,
         epub3_roundtrip_ok,

@@ -47,12 +47,17 @@ fn run_cli(args: &[String]) -> Result<(), String> {
             match verify_hygiene(root) {
                 Ok(rep) => {
                     println!(
-                        "HYGIENE_OK: audited {} files ({} .rs files, {} prod LOC, {} test LOC, {} SHA-256 verified fixtures, {} workspace crates in Cargo.lock), 0 .proto schemas, 0 unsafe blocks, 0 prod unwrap, 0 comments, 0 external crates",
+                        "HYGIENE_OK: audited {} files ({} .rs files, {} prod LOC, {} test LOC, {} SHA-256 verified manifest entries: {} real docs + {} template + {} dir bundle [{} members] + {} synthetic docs, {} workspace crates in Cargo.lock), 0 .proto schemas, 0 unsafe blocks, 0 prod unwrap, 0 comments, 0 external crates",
                         rep.files_audited,
                         rep.rust_files,
                         rep.prod_code_loc,
                         rep.test_code_loc,
                         rep.verified_fixtures,
+                        rep.real_single_docs,
+                        rep.real_templates,
+                        rep.real_dir_bundles,
+                        rep.bundle_member_files,
+                        rep.synthetic_docs,
                         rep.lock_workspace_packages
                     );
                     Ok(())

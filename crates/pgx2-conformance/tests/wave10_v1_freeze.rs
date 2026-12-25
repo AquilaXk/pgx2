@@ -2,9 +2,13 @@
 
 use pgx2::prelude::*;
 use pgx2::WaveStatus;
-use pgx2_conformance::{sample_pages_path, workspace_root, REAL_SAMPLE_CORPUS};
+use pgx2_conformance::{
+    sample_pages_path, workspace_root, ENCRYPTED_REAL_CORPUS, EXTENDED_REAL_CORPUS,
+    REAL_DIR_BUNDLE_FIXTURE, REAL_SAMPLE_CORPUS,
+};
 use pgx2_corpus::{
     audit_real_pages_differential, run_deterministic_fuzz_campaign, run_host_integration_audit,
+    verify_iwa_structural_roundtrip_editor, SEMANTIC_TOKEN_MIN_MATCH_PCT,
 };
 use std::fs;
 
@@ -141,4 +145,95 @@ fn suite_154_wave10_v100_production_freeze_27_crates_mit_and_specs_audit() {
 
     let readme = fs::read_to_string(root.join("README.md")).unwrap();
     assert!(readme.contains("v1.0.0"));
+}
+
+#[test]
+fn suite_155_expanded_real_corpus_differential_and_structural_roundtrip() {
+    assert_eq!(EXTENDED_REAL_CORPUS.len(), 20);
+    for &(sample_name, expected_bytes) in EXTENDED_REAL_CORPUS {
+        let raw = fs::read(sample_pages_path(sample_name)).unwrap();
+        assert_eq!(raw.len(), expected_bytes, "{} byte length", sample_name);
+        let rep = audit_real_pages_differential(sample_name, &raw).unwrap();
+        assert!(
+            rep.structural_roundtrip_ok,
+            "{} structural IWA roundtrip failed",
+            sample_name
+        );
+        assert!(
+            rep.edit_undo_exact_match,
+            "{} edit/undo mismatch",
+            sample_name
+        );
+        assert!(
+            rep.docx_roundtrip_ok,
+            "{} docx roundtrip below {}% ({}%)",
+            sample_name, SEMANTIC_TOKEN_MIN_MATCH_PCT, rep.docx_token_match_pct
+        );
+        assert!(
+            rep.html5_roundtrip_ok,
+            "{} html5 roundtrip below {}% ({}%)",
+            sample_name, SEMANTIC_TOKEN_MIN_MATCH_PCT, rep.html5_token_match_pct
+        );
+        assert!(
+            rep.epub3_roundtrip_ok,
+            "{} epub3 roundtrip below {}% ({}%)",
+            sample_name, SEMANTIC_TOKEN_MIN_MATCH_PCT, rep.epub3_token_match_pct
+        );
+        assert!(
+            rep.pages09_roundtrip_ok,
+            "{} pages09 roundtrip below {}% ({}%)",
+            sample_name, SEMANTIC_TOKEN_MIN_MATCH_PCT, rep.pages09_token_match_pct
+        );
+        assert!(
+            rep.pdf17_embedded_font_ok,
+            "{} pdf17 check failed",
+            sample_name
+        );
+        assert!(rep.ffi_and_wasm_ok, "{} ffi/wasm check failed", sample_name);
+        assert!(rep.page_count >= 1, "{} produced 0 pages", sample_name);
+    }
+
+    let dir_path = sample_pages_path(REAL_DIR_BUNDLE_FIXTURE);
+    assert!(dir_path.is_dir(), "directory bundle fixture missing");
+    let mut dir_ed = Editor::open_path(&dir_path).unwrap();
+    let dir_rep = verify_iwa_structural_roundtrip_editor(
+        REAL_DIR_BUNDLE_FIXTURE,
+        &mut dir_ed,
+        &SecurityBudget::strict_default(),
+    )
+    .unwrap();
+    assert!(
+        dir_rep.is_valid(),
+        "directory bundle structural IWA roundtrip failed: {:?}",
+        dir_rep
+    );
+}
+
+#[test]
+fn suite_156_encrypted_and_malformed_corpus_fail_closed() {
+    let budget = SecurityBudget::strict_default();
+    for &(sample_name, expected_bytes) in ENCRYPTED_REAL_CORPUS {
+        let raw = fs::read(sample_pages_path(sample_name)).unwrap();
+        assert_eq!(raw.len(), expected_bytes, "{} byte length", sample_name);
+        assert!(
+            Editor::open_bytes_with_budget(&raw, &budget).is_err(),
+            "{} must fail closed without password",
+            sample_name
+        );
+        assert!(
+            Editor::open_bytes_with_password(&raw, "definitely-wrong-password").is_err(),
+            "{} must fail closed with wrong password",
+            sample_name
+        );
+    }
+
+    let malformed_cases: &[&[u8]] = &[
+        b"",
+        b"PK\x03\x04",
+        b"not a zip archive at all",
+        b"PK\x03\x04\x14\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x05\x00\x00\x00a.iwa",
+    ];
+    for case in malformed_cases {
+        assert!(Editor::open_bytes_with_budget(case, &budget).is_err());
+    }
 }

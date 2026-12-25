@@ -60,6 +60,9 @@ jobs:
       - name: Build Release pgx2-cli
         run: cargo build --release -p pgx2-cli --locked
 
+      - name: Verify Feature x Sample Matrix Over Real Corpus
+        run: python3 scripts/feature_sample_matrix.py --cli ./target/release/pgx2-cli --check
+
       - name: Run Workspace Benchmarks
         run: cargo bench --workspace --locked
 

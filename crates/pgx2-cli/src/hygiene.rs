@@ -43,6 +43,11 @@ pub(crate) struct HygieneAuditReport {
     pub(crate) prod_code_loc: usize,
     pub(crate) test_code_loc: usize,
     pub(crate) verified_fixtures: usize,
+    pub(crate) real_single_docs: usize,
+    pub(crate) real_templates: usize,
+    pub(crate) real_dir_bundles: usize,
+    pub(crate) bundle_member_files: usize,
+    pub(crate) synthetic_docs: usize,
     pub(crate) lock_workspace_packages: usize,
 }
 
@@ -264,6 +269,12 @@ pub(crate) fn verify_hygiene(root: &Path) -> Result<HygieneAuditReport, String> 
     let manifest_src = fs::read_to_string(root.join("fixtures/samples/MANIFEST.sha256.tsv"))
         .map_err(|e| format!("failed reading fixtures/samples/MANIFEST.sha256.tsv: {}", e))?;
     let mut verified_fixtures = 0usize;
+    let mut real_single_docs = 0usize;
+    let mut real_templates = 0usize;
+    let mut bundle_member_files = 0usize;
+    let mut synthetic_docs = 0usize;
+    let mut dir_bundle_roots: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
     for (idx, line) in manifest_src.lines().enumerate() {
         let t = line.trim();
         if t.is_empty() || t.starts_with('#') || (idx == 0 && t.starts_with("sha256\t")) {
@@ -297,12 +308,43 @@ pub(crate) fn verify_hygiene(root: &Path) -> Result<HygieneAuditReport, String> 
                 rel_path, actual_sha, expected_sha
             ));
         }
+        let kind = cols.get(5).map(|s| s.trim()).unwrap_or_else(|| {
+            if rel_path.starts_with("fixtures/samples/synthetic/") {
+                "synthetic-doc"
+            } else if rel_path.contains(".pages/") {
+                "real-bundle-member"
+            } else if rel_path.ends_with(".template") {
+                "real-template"
+            } else {
+                "real-doc"
+            }
+        });
+        match kind {
+            "real-doc" => real_single_docs += 1,
+            "real-template" => real_templates += 1,
+            "real-bundle-member" => {
+                bundle_member_files += 1;
+                if let Some(pos) = rel_path.find(".pages/") {
+                    dir_bundle_roots.insert(rel_path[..pos + 6].to_string());
+                }
+            }
+            "synthetic-doc" => synthetic_docs += 1,
+            other => {
+                return Err(format!(
+                    "unknown manifest kind '{}' on row {}",
+                    other,
+                    idx + 1
+                ));
+            }
+        }
         verified_fixtures += 1;
     }
-    if verified_fixtures < 15 {
+    let real_dir_bundles = dir_bundle_roots.len();
+    let total_real_documents = real_single_docs + real_dir_bundles + real_templates;
+    if total_real_documents < 20 {
         return Err(format!(
-            "expected >= 15 SHA-256 verified real fixtures, found {}",
-            verified_fixtures
+            "expected >= 20 SHA-256 verified real documents, found {}",
+            total_real_documents
         ));
     }
 
@@ -389,6 +431,11 @@ pub(crate) fn verify_hygiene(root: &Path) -> Result<HygieneAuditReport, String> 
         prod_code_loc,
         test_code_loc,
         verified_fixtures,
+        real_single_docs,
+        real_templates,
+        real_dir_bundles,
+        bundle_member_files,
+        synthetic_docs,
         lock_workspace_packages,
     })
 }
