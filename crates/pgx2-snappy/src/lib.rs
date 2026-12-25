@@ -5,7 +5,7 @@
 //! ```
 //! use pgx2_snappy::{compress_iwa_chunks, decompress_iwa_chunks, DEFAULT_MAX_STREAM_BYTES};
 //!
-//! let payload = b"clean-room IWA snappy chunk roundtrip".repeat(32);
+//! let payload = b"pure-Rust IWA snappy chunk roundtrip".repeat(32);
 //! let framed = compress_iwa_chunks(&payload);
 //! let restored = decompress_iwa_chunks(&framed, DEFAULT_MAX_STREAM_BYTES).expect("decompress");
 //! assert_eq!(restored, payload);
