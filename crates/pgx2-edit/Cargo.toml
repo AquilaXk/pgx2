@@ -1,9 +1,14 @@
 [package]
 name = "pgx2-edit"
-version = "1.0.0"
-edition = "2021"
-license = "MIT"
-
+description = "UTF-16/UTF-8 rank-select text buffer, undo/redo transactions, and dirty tracking"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 [dependencies]
-pgx2-wire = { path = "../pgx2-wire" }
-pgx2-model = { path = "../pgx2-model" }
+pgx2-wire.workspace = true
+pgx2-model.workspace = true
+
+[lints]
+workspace = true

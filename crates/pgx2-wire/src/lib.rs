@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Schema-free IWA Protobuf wire codec, ZigZag varints, `ColumnMask` projection, and `DirtyBitSet`.
+
 pub mod projector;
 
 pub use projector::{

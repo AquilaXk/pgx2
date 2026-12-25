@@ -1,8 +1,12 @@
 #![forbid(unsafe_code)]
 
+//! Apple Pages '09 XML (`index.xml.gz`) parser, GZIP codec, and bidirectional IWA bridge.
+
 pub mod bridge;
 pub mod gzip;
 pub mod model09;
+mod model09_parse;
+mod model09_types;
 pub mod writer09;
 pub mod xml_arena;
 

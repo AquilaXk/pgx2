@@ -266,6 +266,43 @@ impl FloatingWrapBitGrid {
         }
     }
 
+    /// Advances `y_top_q26` below any wrapping obstacle that intersects a full-block
+    /// rectangle `[x_left_q26, x_left_q26 + width_q26] × [y_top_q26, y_top_q26 + height_q26]`.
+    pub fn clear_y_below_obstacles(
+        &self,
+        x_left_q26: i32,
+        width_q26: i32,
+        mut y_top_q26: i32,
+        height_q26: i32,
+    ) -> i32 {
+        if self.obstacles.is_empty() {
+            return y_top_q26;
+        }
+        let x_right_q26 = x_left_q26 + width_q26;
+        for _ in 0..self.obstacles.len() {
+            let y_bot_q26 = y_top_q26 + height_q26.max(64);
+            let mut pushed = false;
+            for obs in &self.obstacles {
+                if obs.y_bottom_q26 <= y_top_q26 || obs.y_top_q26 >= y_bot_q26 {
+                    continue;
+                }
+                if !obs.full_width_barrier
+                    && (obs.x_right_q26 <= x_left_q26 || obs.x_left_q26 >= x_right_q26)
+                {
+                    continue;
+                }
+                if obs.y_bottom_q26 > y_top_q26 {
+                    y_top_q26 = obs.y_bottom_q26;
+                    pushed = true;
+                }
+            }
+            if !pushed {
+                break;
+            }
+        }
+        y_top_q26
+    }
+
     pub fn resolve_band(
         &self,
         col_x_q26: i32,

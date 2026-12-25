@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Pure-Rust SFNT/TrueType/OpenType/TTC font parser, outline decoder, `sbix` bitmap cache, and registry.
+
 pub mod aat;
 pub mod cff;
 pub mod cmap;

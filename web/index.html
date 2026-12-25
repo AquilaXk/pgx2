@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PGX2 Studio — Clean-Room Apple Pages WASM Engine</title>
+  <link rel="stylesheet" href="./studio.css" />
+</head>
+<body>
+  <header class="toolbar" id="toolbar">
+    <div class="brand">PGX2 Studio</div>
+    <label class="btn" for="file-input">Open .pages</label>
+    <input id="file-input" type="file" accept=".pages,.template" hidden />
+    <button id="btn-blank" class="btn" type="button">New Blank</button>
+    <button id="btn-undo" class="btn" type="button">Undo</button>
+    <button id="btn-redo" class="btn" type="button">Redo</button>
+    <button id="btn-export-pdf" class="btn" type="button">Export PDF</button>
+    <button id="btn-export-pages" class="btn" type="button">Save .pages</button>
+    <select id="render-mode" class="select" aria-label="Renderer mode">
+      <option value="rgba8">Zero-Copy RGBA8</option>
+      <option value="pgxw">PGXW Canvas2D</option>
+    </select>
+    <span id="status" class="status">Initializing WASM...</span>
+  </header>
+  <main class="workspace">
+    <aside class="editor-pane">
+      <label class="pane-label" for="edit-input">Quick Text Insert (UTF-16 @ 0)</label>
+      <textarea id="edit-input" rows="4" placeholder="Type text to insert into the document..."></textarea>
+      <button id="btn-insert" class="btn primary" type="button">Insert Text</button>
+      <div class="pager">
+        <button id="btn-prev" class="btn" type="button">Prev Page</button>
+        <span id="page-label">Page 1 / 1</span>
+        <button id="btn-next" class="btn" type="button">Next Page</button>
+      </div>
+    </aside>
+    <section class="canvas-stage">
+      <canvas id="page-canvas" width="794" height="1123"></canvas>
+    </section>
+  </main>
+  <script type="module" src="./studio.js"></script>
+</body>
+</html>

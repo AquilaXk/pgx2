@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeflateError {
     UnexpectedEof,
@@ -10,6 +11,34 @@ pub enum DeflateError {
     InvalidBackReference { dist: usize, out_len: usize },
     OutputLimitExceeded,
 }
+
+impl std::fmt::Display for DeflateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DeflateError::UnexpectedEof => write!(f, "unexpected EOF in deflate stream"),
+            DeflateError::InvalidBlockType(t) => write!(f, "invalid deflate block type {}", t),
+            DeflateError::StoredLenComplementMismatch => {
+                write!(f, "deflate stored block length complement mismatch")
+            }
+            DeflateError::OversubscribedHuffmanTree => {
+                write!(f, "oversubscribed deflate Huffman tree")
+            }
+            DeflateError::InvalidHuffmanSymbol => write!(f, "invalid deflate Huffman symbol"),
+            DeflateError::InvalidBackReference { dist, out_len } => {
+                write!(
+                    f,
+                    "invalid deflate back-reference distance {} (output len {})",
+                    dist, out_len
+                )
+            }
+            DeflateError::OutputLimitExceeded => {
+                write!(f, "deflate decompressed output limit exceeded")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DeflateError {}
 
 const LEN_BASE: [u16; 29] = [
     3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,

@@ -58,6 +58,7 @@ pub enum MergeCellRole {
     CoveredBy { origin: CellCoord },
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeConflictError {
     OutOfBounds {
@@ -70,6 +71,32 @@ pub enum MergeConflictError {
         conflict_at: CellCoord,
     },
 }
+
+impl std::fmt::Display for MergeConflictError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MergeConflictError::OutOfBounds {
+                region,
+                sheet_rows,
+                sheet_cols,
+            } => write!(
+                f,
+                "merge region {:?} exceeds sheet bounds {}x{}",
+                region, sheet_rows, sheet_cols
+            ),
+            MergeConflictError::OverlappingRegion {
+                requested,
+                conflict_at,
+            } => write!(
+                f,
+                "merge region {:?} overlaps existing merge at {:?}",
+                requested, conflict_at
+            ),
+        }
+    }
+}
+
+impl std::error::Error for MergeConflictError {}
 
 #[derive(Debug, Clone)]
 pub struct MergeOccupancyMap {

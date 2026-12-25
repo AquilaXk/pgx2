@@ -220,6 +220,13 @@ impl From<EncryptedQueryError> for Pgx2Diagnostic {
         match e {
             EncryptedQueryError::Crypto(c) => Self::from(c),
             EncryptedQueryError::Model(m) => Self::from(m),
+            other => Self {
+                code: "PGX2-E499",
+                stage: DiagnosticStage::Crypto,
+                message: other.to_string(),
+                hint: "Verify encrypted archive password and document integrity.",
+                utf16_offset: None,
+            },
         }
     }
 }

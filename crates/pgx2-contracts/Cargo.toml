@@ -1,7 +1,12 @@
 [package]
 name = "pgx2-contracts"
-version = "1.0.0"
-edition = "2021"
-license = "MIT"
-
+description = "Shared fixed-point geometry, security budgets, and hashing primitives for pgx2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 [dependencies]
+
+[lints]
+workspace = true

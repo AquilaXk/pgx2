@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Pure-Rust PDF 1.7 document writer, ToUnicode CMap/CID font embedding, and xref inspector.
+
 pub mod content_stream;
 pub mod font_cmap;
 pub mod objects;

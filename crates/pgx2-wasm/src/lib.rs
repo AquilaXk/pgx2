@@ -1,4 +1,13 @@
-#![forbid(unsafe_code)]
+#![cfg_attr(not(target_arch = "wasm32"), forbid(unsafe_code))]
+
+//! WebAssembly `cdylib` C-ABI exports, multi-session document runtime, and `PGXW`
+//! incremental Canvas2D command buffer encoder/decoder for `pgx2`.
+
+pub mod session;
+#[cfg(target_arch = "wasm32")]
+mod wasm_abi;
+
+pub use session::{verify_pages_bytes, WasmDocSession, WasmSessionStore, MAX_WASM_DOCUMENT_BYTES};
 
 use pgx2::{Dpi, Editor, PagePrimitive, PageScene, Utf16Offset};
 use pgx2_contracts::{fnv1a64_fingerprint, SecurityBudget};
@@ -820,6 +829,27 @@ impl WasmRpcSession {
                 };
                 match ed.save_pages_bytes() {
                     Ok(bytes) => Self::pack_reply(0, req_id, &bytes),
+                    Err(d) => Self::pack_reply(5, req_id, d.code.as_bytes()),
+                }
+            }
+            0x0A => {
+                if payload.len() < 4 {
+                    return Self::pack_reply(2, req_id, b"PGX2-WASM-FONT-SHORT");
+                }
+                let name_len =
+                    u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
+                if payload.len() < 4usize.saturating_add(name_len) {
+                    return Self::pack_reply(2, req_id, b"PGX2-WASM-FONT-TRUNC");
+                }
+                let font_bytes = payload[4 + name_len..].to_vec();
+                let Some(ed) = self.editor.take() else {
+                    return Self::pack_reply(4, req_id, b"PGX2-WASM-NO-DOC");
+                };
+                match ed.with_font_bytes(font_bytes) {
+                    Ok(updated) => {
+                        self.editor = Some(updated);
+                        Self::pack_reply(0, req_id, b"OK")
+                    }
                     Err(d) => Self::pack_reply(5, req_id, d.code.as_bytes()),
                 }
             }

@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-use crate::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2::prelude::*;
 use pgx2::{
     expand_smart_field_template, export_iwa_to_pages09, migrate_pages09_to_iwa, parse_pages09_xml,
@@ -8,6 +7,7 @@ use pgx2::{
     BudgetViolation, FpPt, LogicalPlan, ObjectId, PagesDocument, ParagraphBreakFlags64,
     ParagraphSplitDecision, PhysicalScanStrategy, SmartFieldContext, StyleRun, TocNumberPosition,
 };
+use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2_layout::ParagraphMetricDescriptor;
 use std::fs;
 

@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Vector drawable scene graph, Bezier paths, arrowheads, gradients, shadows, and contour wrap.
+
 pub mod bezier;
 pub mod connector;
 pub mod contour_wrap;

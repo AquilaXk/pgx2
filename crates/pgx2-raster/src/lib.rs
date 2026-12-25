@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Subpixel 4x4 POPCNT anti-aliased rasterizer, Porter-Duff blending, dirty tiles, and SSIM metrics.
+
 pub mod glyph_scene;
 pub mod paint_blend;
 pub mod subpixel_edge;

@@ -183,6 +183,7 @@ pub struct TableRichMetadata {
     pub hidden_rows: Vec<u32>,
     pub extra_tile_ids: Vec<ObjectId>,
     pub floating_pos_pt: Option<(u32, f32, f32)>,
+    pub legacy_style: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -790,6 +791,9 @@ pub fn encode_table_archive_objects(table: &PagesTable) -> Vec<ArchiveObject> {
     model_msg.set_f64(16, table.default_row_height_pt as f64);
     model_msg.set_f64(17, avg_col_w);
     model_msg.set_bytes(18, encode_reference(cell_style_id));
+    if table.ext.legacy_style {
+        model_msg.set_bool(95, true);
+    }
 
     let mut model_obj = ArchiveObject::new_single(
         table.table_model_id,
@@ -1407,6 +1411,7 @@ pub fn decode_table_from_info_object(
         hidden_rows,
         extra_tile_ids,
         floating_pos_pt,
+        legacy_style: model_msg.get_bool(95).unwrap_or(false),
     };
 
     for (row_base, tid) in &tile_refs {

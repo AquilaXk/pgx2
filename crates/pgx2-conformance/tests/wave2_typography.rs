@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-use crate::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2::prelude::*;
 use pgx2::{
     analyze_line_break_opportunities, compose_hangul_nfd_preserving_utf16,
@@ -8,6 +7,7 @@ use pgx2::{
     BidiParagraph, BreakKind, CjkLineWrapPolicy, DiagnosticStage, FpPt, OutlineCommand,
     PhysicalScanStrategy, PointQ26, Q26Pt, ShapedGlyph, TrakTable, UvsLookup,
 };
+use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2_font::compute_sfnt_table_checksum;
 
 fn push_be_u16(buf: &mut Vec<u8>, v: u16) {

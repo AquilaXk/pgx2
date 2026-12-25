@@ -1,0 +1,1059 @@
+#![forbid(unsafe_code)]
+
+//! Interactive `Editor` and `BatchTx` document editing, layout, and export API.
+
+use crate::*;
+
+pub struct BatchTx {
+    staged: Vec<FusedReplaceInterval>,
+}
+
+impl BatchTx {
+    pub fn replace(&mut self, start_u16: u32, end_u16: u32, text: &str) -> &mut Self {
+        self.staged.push(FusedReplaceInterval {
+            start_utf16: start_u16,
+            end_utf16: end_u16,
+            replacement: text.to_string(),
+        });
+        self
+    }
+
+    pub fn insert(&mut self, pos_u16: u32, text: &str) -> &mut Self {
+        self.replace(pos_u16, pos_u16, text)
+    }
+}
+
+pub struct Editor {
+    pub session: EditorSession,
+    pub optimizer: QueryOptimizer,
+    pub layout_cfg: LayoutConfig,
+}
+
+impl Editor {
+    pub fn from_session(session: EditorSession, layout_cfg: LayoutConfig) -> Self {
+        Self {
+            session,
+            optimizer: QueryOptimizer::new(),
+            layout_cfg,
+        }
+    }
+
+    pub fn inspect_font_path(path: &Path, face_index: usize) -> Result<FontFace, Pgx2Diagnostic> {
+        let budget = SecurityBudget::strict_default();
+        Ok(FontFace::load_path(path, face_index, &budget)?)
+    }
+
+    pub fn inspect_bytes(
+        bytes: &[u8],
+    ) -> Result<(ContainerFormatKind, Option<EncryptedArchiveSummary>), Pgx2Diagnostic> {
+        let kind = classify_container_bytes(bytes)?;
+        let enc = if kind.is_encrypted() {
+            let entries = read_zip_entries(bytes)?;
+            inspect_encrypted_zip_entries(&entries)?
+        } else {
+            None
+        };
+        Ok((kind, enc))
+    }
+
+    pub fn inspect_path(
+        path: &Path,
+    ) -> Result<(ContainerFormatKind, Option<EncryptedArchiveSummary>), Pgx2Diagnostic> {
+        if path.is_dir() {
+            let kind = classify_container_path(path)?;
+            return Ok((kind, None));
+        }
+        let bytes = std::fs::read(path).map_err(|e| ContainerError::IoError(e.to_string()))?;
+        Self::inspect_bytes(&bytes)
+    }
+
+    pub fn open_bytes(bytes: &[u8]) -> Result<Self, Pgx2Diagnostic> {
+        let doc = match PagesDocument::open_zip_bytes(bytes) {
+            Ok(d) => d,
+            Err(ModelError::Container(ContainerError::LegacyIwork09Unsupported)) => {
+                let budget = SecurityBudget::strict_default();
+                let doc09 = open_pages09_zip_bytes(bytes, &budget)?;
+                migrate_pages09_to_iwa(&doc09)?
+            }
+            Err(e) => return Err(Pgx2Diagnostic::from(e)),
+        };
+        Ok(Self::from_session(
+            EditorSession::new(doc),
+            LayoutConfig::with_system_fonts(),
+        ))
+    }
+
+    pub fn open_path(path: &Path) -> Result<Self, Pgx2Diagnostic> {
+        let doc = match PagesDocument::open_path(path) {
+            Ok(d) => d,
+            Err(ModelError::Container(ContainerError::LegacyIwork09Unsupported)) => {
+                let budget = SecurityBudget::strict_default();
+                let doc09 = if path.is_dir() {
+                    open_pages09_dir(path, &budget)?
+                } else {
+                    let bytes =
+                        std::fs::read(path).map_err(|e| ContainerError::IoError(e.to_string()))?;
+                    open_pages09_zip_bytes(&bytes, &budget)?
+                };
+                migrate_pages09_to_iwa(&doc09)?
+            }
+            Err(e) => return Err(Pgx2Diagnostic::from(e)),
+        };
+        Ok(Self::from_session(
+            EditorSession::new(doc),
+            LayoutConfig::with_system_fonts(),
+        ))
+    }
+
+    pub fn open_bytes_with_password(bytes: &[u8], password: &str) -> Result<Self, Pgx2Diagnostic> {
+        let entries = read_zip_entries(bytes)?;
+        let budget = SecurityBudget::strict_default();
+        let (decrypted_entries, _) = decrypt_zip_entries_all(&entries, password, &budget)?;
+        let pkg = PagesPackage::from_outer_entries(decrypted_entries)?;
+        let doc = PagesDocument::from_package(pkg)?;
+        Ok(Self::from_session(
+            EditorSession::new(doc),
+            LayoutConfig::with_system_fonts(),
+        ))
+    }
+
+    pub fn open_path_with_password(path: &Path, password: &str) -> Result<Self, Pgx2Diagnostic> {
+        let bytes = std::fs::read(path).map_err(|e| ContainerError::IoError(e.to_string()))?;
+        Self::open_bytes_with_password(&bytes, password)
+    }
+
+    pub fn open_encrypted_projected(
+        bytes: &[u8],
+        password: &str,
+        include_tables: bool,
+        include_media: bool,
+    ) -> Result<(Self, PhysicalPlan, DecryptionStats), Pgx2Diagnostic> {
+        let mut opt = QueryOptimizer::new();
+        let budget = SecurityBudget::strict_default();
+        let (doc, plan, stats) =
+            opt.open_encrypted_selective(bytes, password, &budget, include_tables, include_media)?;
+        let ed = Self {
+            session: EditorSession::new(doc),
+            optimizer: opt,
+            layout_cfg: LayoutConfig::default(),
+        };
+        Ok((ed, plan, stats))
+    }
+
+    pub fn with_korean_system_fonts(mut self, regular_ttc: &Path, bold_ttc: &Path) -> Self {
+        if let Ok(r) = OpenTypeMetrics::load_path(regular_ttc, "KR") {
+            self.layout_cfg.regular_font = Some(r);
+        }
+        if let Ok(b) = OpenTypeMetrics::load_path(bold_ttc, "KR") {
+            self.layout_cfg.bold_font = Some(b);
+        }
+        let budget = SecurityBudget::strict_default();
+        if let Ok(sf) = FontFace::load_preferred_face(regular_ttc, "Regular", &budget) {
+            self.layout_cfg.shaping_face = Some(sf);
+        }
+        if let Ok(bf) = FontFace::load_preferred_face(bold_ttc, "Bold", &budget) {
+            self.layout_cfg.bold_shaping_face = Some(bf);
+        }
+        self
+    }
+
+    pub fn with_shaping_font(mut self, face: FontFace) -> Self {
+        self.layout_cfg.shaping_face = Some(face);
+        self
+    }
+
+    pub fn with_shaping_font_pair(mut self, regular: FontFace, bold: FontFace) -> Self {
+        self.layout_cfg.shaping_face = Some(regular);
+        self.layout_cfg.bold_shaping_face = Some(bold);
+        self
+    }
+
+    pub fn with_system_font_registry(mut self) -> Self {
+        let reg = FontRegistry::shared_system_defaults();
+        if let Some((rid, f0)) = reg.resolve_font_style("HelveticaNeue", false, false, false) {
+            self.layout_cfg.primary_registry_face_id = rid;
+            if self.layout_cfg.shaping_face.is_none() {
+                self.layout_cfg.shaping_face = Some(f0.clone());
+            }
+        } else if let Some(f0) = reg.face(0).cloned() {
+            if self.layout_cfg.shaping_face.is_none() {
+                self.layout_cfg.shaping_face = Some(f0);
+            }
+        }
+        if let Some((_, fb)) = reg.resolve_font_style("HelveticaNeue", true, false, false) {
+            if self.layout_cfg.bold_shaping_face.is_none() {
+                self.layout_cfg.bold_shaping_face = Some(fb.clone());
+            }
+        }
+        self.layout_cfg.font_registry = Some((*reg).clone());
+        self
+    }
+
+    pub fn with_font_dir(mut self, dir: &Path) -> Self {
+        let budget = SecurityBudget::strict_default();
+        let mut reg = self
+            .layout_cfg
+            .font_registry
+            .take()
+            .unwrap_or_else(|| (*FontRegistry::shared_system_defaults()).clone());
+        let _ = reg.load_font_dir(dir, &budget);
+        if let Some(f0) = reg.face(0).cloned() {
+            if self.layout_cfg.shaping_face.is_none() {
+                self.layout_cfg.shaping_face = Some(f0);
+            }
+        }
+        self.layout_cfg.font_registry = Some(reg);
+        self
+    }
+
+    pub fn with_font_bytes(mut self, bytes: Vec<u8>) -> Result<Self, Pgx2Diagnostic> {
+        let budget = SecurityBudget::strict_default();
+        let mut reg = self
+            .layout_cfg
+            .font_registry
+            .take()
+            .unwrap_or_else(|| (*FontRegistry::shared_system_defaults()).clone());
+        let ids = reg.register_font_collection_bytes(bytes, &budget)?;
+        if let Some(&first_id) = ids.first() {
+            if let Some(f) = reg.face(first_id).cloned() {
+                self.layout_cfg.primary_registry_face_id = first_id;
+                self.layout_cfg.shaping_face = Some(f);
+            }
+        }
+        self.layout_cfg.font_registry = Some(reg);
+        Ok(self)
+    }
+
+    pub fn without_system_fonts(mut self) -> Self {
+        self.layout_cfg.shaping_face = None;
+        self.layout_cfg.bold_shaping_face = None;
+        self.layout_cfg.font_registry = None;
+        self
+    }
+
+    pub fn with_vector_glyph_outlines(mut self, enabled: bool) -> Self {
+        self.layout_cfg.glyph_render_mode = if enabled {
+            GlyphRenderMode::VectorOutlinePaths
+        } else {
+            GlyphRenderMode::NativeSvgText
+        };
+        self
+    }
+
+    pub fn with_writing_mode(mut self, mode: WritingMode) -> Self {
+        self.layout_cfg.writing_mode = mode;
+        if mode.is_vertical() {
+            self.layout_cfg.opentype_features = OpenTypeFeatureSet::standard_vertical();
+        }
+        self
+    }
+
+    pub fn with_knuth_plass(mut self, enabled: bool) -> Self {
+        self.layout_cfg.use_knuth_plass = enabled;
+        self
+    }
+
+    pub fn shape_text(&mut self, text: &str, font_size_pt: f32) -> Option<ShapedLine> {
+        let q_size = Q26Pt::from_pt_f32(font_size_pt);
+        if let Some(reg) = &self.layout_cfg.font_registry {
+            return TextShaper::shape_line_with_registry(
+                text,
+                0,
+                reg,
+                self.layout_cfg.primary_registry_face_id,
+                q_size,
+                &self.layout_cfg.opentype_features,
+                ParagraphDirection::Auto,
+                &mut self.optimizer.memo_cache.word_cache,
+            );
+        }
+        let face = self.layout_cfg.active_shaping_face(false)?;
+        Some(TextShaper::shape_line_single_face(
+            text,
+            0,
+            face,
+            q_size,
+            &self.layout_cfg.opentype_features,
+            ParagraphDirection::Auto,
+            &mut self.optimizer.memo_cache.word_cache,
+        ))
+    }
+
+    pub fn explain_typography_shaping(&mut self) -> PhysicalPlan {
+        let snap = self.session.snapshot();
+        let para_count = snap.text.split('\n').count().max(1);
+        let u16_len = snap.text.encode_utf16().count();
+        let mask = self
+            .layout_cfg
+            .active_shaping_face(false)
+            .map(|f| f.table_mask())
+            .unwrap_or_default();
+        let has_cascade = self
+            .layout_cfg
+            .font_registry
+            .as_ref()
+            .is_some_and(|r| r.face_count() > 1);
+        let vec_mode = self.layout_cfg.glyph_render_mode == GlyphRenderMode::VectorOutlinePaths;
+        self.optimizer.optimize(
+            &self.session.doc,
+            &self.session.dirty_paragraphs,
+            &LogicalPlan::TypographyShapingQuery {
+                paragraph_count: para_count,
+                utf16_code_units: u16_len,
+                font_table_mask: mask,
+                has_fallback_cascade: has_cascade,
+                vector_outline_mode: vec_mode,
+            },
+        )
+    }
+
+    pub fn batch<F>(&mut self, label: &str, f: F) -> Result<PhysicalPlan, Pgx2Diagnostic>
+    where
+        F: FnOnce(&mut BatchTx),
+    {
+        let mut tx = BatchTx { staged: Vec::new() };
+        f(&mut tx);
+        let plan = self.optimizer.optimize(
+            &self.session.doc,
+            &self.session.dirty_paragraphs,
+            &LogicalPlan::FuseEditBatch {
+                raw_edits: tx.staged,
+            },
+        );
+        self.session
+            .apply_fused_intervals(&plan.fused_intervals, label)?;
+        Ok(plan)
+    }
+
+    pub fn layout(&mut self, dpi: Dpi) -> Result<(SceneGraph, PhysicalPlan), Pgx2Diagnostic> {
+        let res =
+            self.optimizer
+                .execute_incremental_layout(&mut self.session, &self.layout_cfg, dpi)?;
+        Ok(res)
+    }
+
+    pub fn explain_analyze_layout(
+        &mut self,
+        dpi: Dpi,
+    ) -> Result<(SceneGraph, ExplainAnalyzeReport), Pgx2Diagnostic> {
+        let res = self.optimizer.explain_analyze_incremental_layout(
+            &mut self.session,
+            &self.layout_cfg,
+            dpi,
+        )?;
+        Ok(res)
+    }
+
+    pub fn explain_viewport(&mut self, dpi: Dpi, y_min_px: i32, y_max_px: i32) -> String {
+        let plan = self.optimizer.optimize(
+            &self.session.doc,
+            &self.session.dirty_paragraphs,
+            &LogicalPlan::ViewportRender {
+                dpi,
+                y_min_px,
+                y_max_px,
+                projected_fields: ColumnMask::from_fields(&[3, 5, 8, 9, 12, 16, 17]),
+            },
+        );
+        plan.explain(&self.optimizer.stats)
+    }
+
+    pub fn explain_spatial_region(
+        &mut self,
+        dpi: Dpi,
+        page_index: usize,
+        x_min_px: i32,
+        y_min_px: i32,
+        x_max_px: i32,
+        y_max_px: i32,
+    ) -> PhysicalPlan {
+        self.optimizer.optimize(
+            &self.session.doc,
+            &self.session.dirty_paragraphs,
+            &LogicalPlan::SpatialRegionQuery {
+                dpi,
+                page_index,
+                x_min_px,
+                y_min_px,
+                x_max_px,
+                y_max_px,
+                projected_fields: ColumnMask::from_fields(&[3, 5, 8, 9, 12, 16, 17]),
+            },
+        )
+    }
+
+    pub fn to_markdown(&mut self) -> Result<String, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        Ok(self.session.doc.to_markdown()?)
+    }
+
+    pub fn undo(&mut self) -> Result<Option<String>, Pgx2Diagnostic> {
+        Ok(self.session.undo()?)
+    }
+
+    pub fn redo(&mut self) -> Result<Option<String>, Pgx2Diagnostic> {
+        Ok(self.session.redo()?)
+    }
+
+    pub fn save_pages_bytes(&self) -> Result<Vec<u8>, Pgx2Diagnostic> {
+        Ok(self.session.serialize_pages_bytes()?)
+    }
+
+    pub fn flush_and_save_pages_bytes(&mut self) -> Result<Vec<u8>, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        Ok(self.session.doc.package.to_zip_bytes()?)
+    }
+
+    pub fn save_encrypted_pages_bytes(
+        &mut self,
+        password: &str,
+        password_hint: Option<&str>,
+    ) -> Result<Vec<u8>, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let entries = self.session.doc.package.to_zip_entries()?;
+        let budget = SecurityBudget::strict_default();
+        let enc_entries = encrypt_zip_entries_os_random(
+            &entries,
+            password,
+            password_hint,
+            IWPV2_DEFAULT_ITERATIONS,
+            &budget,
+        )?;
+        Ok(write_stored_zip(&enc_entries)?)
+    }
+
+    pub fn save_encrypted_pages_bytes_with_options(
+        &mut self,
+        password: &str,
+        password_hint: Option<&str>,
+        iterations: u32,
+        seed_entropy: &[u8; 32],
+    ) -> Result<Vec<u8>, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let entries = self.session.doc.package.to_zip_entries()?;
+        let budget = SecurityBudget::strict_default();
+        let enc_entries = encrypt_zip_entries_seeded(
+            &entries,
+            password,
+            password_hint,
+            iterations,
+            seed_entropy,
+            &budget,
+        )?;
+        Ok(write_stored_zip(&enc_entries)?)
+    }
+
+    pub fn export_pages09_xml(&mut self) -> Result<String, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let doc09 = export_iwa_to_pages09(&mut self.session.doc)?;
+        Ok(write_pages09_xml(&doc09))
+    }
+
+    pub fn export_pages09_zip_bytes(
+        &mut self,
+        compress_xml_gz: bool,
+    ) -> Result<Vec<u8>, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let doc09 = export_iwa_to_pages09(&mut self.session.doc)?;
+        Ok(write_pages09_zip_bytes(&doc09, compress_xml_gz)?)
+    }
+
+    pub fn inspect_image_bytes(bytes: &[u8]) -> Result<ImageHeader, Pgx2Diagnostic> {
+        let budget = SecurityBudget::strict_default();
+        Ok(probe_image_header(bytes, &budget)?)
+    }
+
+    pub fn inspect_image_path(path: &Path) -> Result<ImageHeader, Pgx2Diagnostic> {
+        let bytes = std::fs::read(path).map_err(|e| ContainerError::IoError(e.to_string()))?;
+        Self::inspect_image_bytes(&bytes)
+    }
+
+    pub fn inspect_document_media(
+        &mut self,
+        include_previews: bool,
+    ) -> Result<Vec<EmbeddedMediaAsset>, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let budget = SecurityBudget::strict_default();
+        Ok(self
+            .session
+            .doc
+            .probe_all_media_headers(include_previews, &budget)?)
+    }
+
+    pub fn inspect_drawables(&mut self) -> Result<DrawableSceneLayer, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let scene = self.session.doc.combined_drawable_scene()?;
+        let budget = SecurityBudget::strict_default();
+        scene.validate_budget(&budget)?;
+        Ok(scene)
+    }
+
+    pub fn insert_drawable(&mut self, mut node: DrawableNode) -> Result<ObjectId, Pgx2Diagnostic> {
+        if node.id.0 == 0 {
+            node.id = self.session.doc.allocate_object_id()?;
+        }
+        let id = node.id;
+        self.session.doc.upsert_drawable_node(node)?;
+        Ok(id)
+    }
+
+    pub fn explain_media_lazy_scan(
+        &mut self,
+        include_previews: bool,
+        visible_assets: Vec<String>,
+    ) -> PhysicalPlan {
+        self.optimizer.optimize(
+            &self.session.doc,
+            &self.session.dirty_paragraphs,
+            &LogicalPlan::MediaAssetMetadataQuery {
+                include_previews,
+                decode_visible_only: true,
+                visible_assets,
+            },
+        )
+    }
+
+    pub fn explain_contour_wrap_plan(
+        &mut self,
+        page_index: usize,
+        line_queries: usize,
+    ) -> Result<PhysicalPlan, Pgx2Diagnostic> {
+        let scene = self.session.doc.combined_drawable_scene()?;
+        let grid = scene.build_page_contour_wrap_grid(page_index as u32, &BTreeMap::new());
+        Ok(self.optimizer.optimize(
+            &self.session.doc,
+            &self.session.dirty_paragraphs,
+            &LogicalPlan::ContourWrapLayoutQuery {
+                page_index,
+                obstacle_count: grid.obstacle_count(),
+                occupied_bands: grid.occupied_band_count(),
+                pre_sliced_chords: grid.chord_entry_count(),
+                line_queries,
+            },
+        ))
+    }
+
+    pub fn new_page_layout_a4(canvas_page_count: usize) -> Result<Self, Pgx2Diagnostic> {
+        let doc = PagesDocument::new_page_layout_a4(canvas_page_count)?;
+        Ok(Self::from_session(
+            EditorSession::new(doc),
+            LayoutConfig::default(),
+        ))
+    }
+
+    pub fn document_mode(&mut self) -> Result<DocumentMode, Pgx2Diagnostic> {
+        Ok(self.session.doc.document_mode()?)
+    }
+
+    pub fn set_document_mode(&mut self, mode: DocumentMode) -> Result<(), Pgx2Diagnostic> {
+        self.session.doc.set_document_mode(mode)?;
+        Ok(())
+    }
+
+    pub fn facing_pages(&mut self) -> Result<FacingPagesSpec, Pgx2Diagnostic> {
+        Ok(self.session.doc.facing_pages_spec()?)
+    }
+
+    pub fn set_facing_pages(&mut self, spec: FacingPagesSpec) -> Result<(), Pgx2Diagnostic> {
+        self.session.doc.set_facing_pages_spec(&spec)?;
+        Ok(())
+    }
+
+    pub fn configure_section_master<F: FnOnce(&mut SectionMasterSet)>(
+        &mut self,
+        section_index: usize,
+        configure: F,
+    ) -> Result<ObjectId, Pgx2Diagnostic> {
+        let sections = self.session.doc.sections()?;
+        let sec_id = sections
+            .get(section_index)
+            .map(|s| s.section_id)
+            .unwrap_or(ObjectId(4));
+        let mut masters = self.session.doc.section_masters()?;
+        let mut master = masters.remove(&sec_id).unwrap_or_else(|| SectionMasterSet {
+            section_id: sec_id,
+            ..SectionMasterSet::default()
+        });
+        master.section_id = sec_id;
+        configure(&mut master);
+        Ok(self.session.doc.upsert_section_master(&master)?)
+    }
+
+    pub fn set_three_slot_header_footer(
+        &mut self,
+        section_index: usize,
+        header: (&str, &str, &str),
+        footer: (&str, &str, &str),
+    ) -> Result<ObjectId, Pgx2Diagnostic> {
+        self.configure_section_master(section_index, |m| {
+            m.odd_recto_header =
+                HeaderFooterTriad::from_three_strings(header.0, header.1, header.2);
+            m.odd_recto_footer =
+                HeaderFooterTriad::from_three_strings(footer.0, footer.1, footer.2);
+        })
+    }
+
+    pub fn create_linked_text_thread(
+        &mut self,
+        color_tag: ThreadColorTag,
+        story_text: &str,
+        frame_specs: Vec<(u32, f32, f32, f32, f32)>,
+    ) -> Result<u32, Pgx2Diagnostic> {
+        let mut graph = self.session.doc.linked_thread_graph()?;
+        if graph.archive_id.0 == 0 {
+            graph.archive_id = self.session.doc.allocate_object_id()?;
+        }
+        let mut frames = Vec::with_capacity(frame_specs.len());
+        for (ord, (page_idx, x, y, w, h)) in frame_specs.into_iter().enumerate() {
+            let fid = self.session.doc.allocate_object_id()?;
+            frames.push(LinkedTextFrame::new_box(
+                fid, 0, ord as u32, color_tag, page_idx, x, y, w, h,
+            ));
+        }
+        let st_id = self.session.doc.allocate_object_id()?;
+        let tid = graph.create_thread(st_id, color_tag, story_text, frames);
+        self.session.doc.set_linked_thread_graph(&graph)?;
+        Ok(tid)
+    }
+
+    pub fn append_linked_frame(
+        &mut self,
+        thread_id: u32,
+        page_index: u32,
+        x_pt: f32,
+        y_pt: f32,
+        width_pt: f32,
+        height_pt: f32,
+    ) -> Result<ObjectId, Pgx2Diagnostic> {
+        let mut graph = self.session.doc.linked_thread_graph()?;
+        let fid = self.session.doc.allocate_object_id()?;
+        let tag = graph
+            .stories
+            .get(&thread_id)
+            .and_then(|_| {
+                graph
+                    .ordered_frames_for_thread(thread_id)
+                    .first()
+                    .map(|f| f.color_tag)
+            })
+            .unwrap_or(ThreadColorTag::Blue);
+        let frame = LinkedTextFrame::new_box(
+            fid, thread_id, 0, tag, page_index, x_pt, y_pt, width_pt, height_pt,
+        );
+        let _ = graph.append_frame_to_thread(thread_id, frame);
+        self.session.doc.set_linked_thread_graph(&graph)?;
+        Ok(fid)
+    }
+
+    pub fn insert_table_of_contents(
+        &mut self,
+        title: &str,
+        scope: TocScope,
+        canvas_box: Option<(u32, f32, f32, f32, f32)>,
+    ) -> Result<ObjectId, Pgx2Diagnostic> {
+        let tid = self.session.doc.allocate_object_id()?;
+        let mut toc = match canvas_box {
+            Some((page_idx, x, y, w, h)) => {
+                TocDefinition::canvas_framed_toc(tid, title, page_idx, x, y, w, h)
+            }
+            None => TocDefinition::standard_document_toc(tid, title, 0),
+        };
+        toc.scope = scope;
+        Ok(self.session.doc.upsert_toc_definition(&toc)?)
+    }
+
+    pub fn set_footnote_policy(
+        &mut self,
+        policy: FootnoteLayoutPolicy,
+    ) -> Result<ObjectId, Pgx2Diagnostic> {
+        Ok(self.session.doc.set_footnote_layout_policy(&policy)?)
+    }
+
+    pub fn set_paragraph_break_policy(
+        &mut self,
+        style_id: ObjectId,
+        policy: ParagraphBreakPolicy,
+    ) -> Result<bool, Pgx2Diagnostic> {
+        Ok(self
+            .session
+            .doc
+            .set_paragraph_break_policy(style_id, policy)?)
+    }
+
+    pub fn render_facing_spreads_svg(&mut self, dpi: Dpi) -> Result<String, Pgx2Diagnostic> {
+        let (scene, _) = self.layout(dpi)?;
+        Ok(scene.render_facing_spreads_svg(dpi))
+    }
+
+    pub fn incremental_page_svgs(
+        &mut self,
+        prev_page_svgs: &[String],
+        prev_digests: &[u64],
+        dpi: Dpi,
+    ) -> Result<(Vec<String>, PageDirtyMask256, PhysicalPlan), Pgx2Diagnostic> {
+        let (scene, _) = self.layout(dpi)?;
+        let res = self.optimizer.execute_incremental_page_svgs(
+            &self.session.doc,
+            &self.session.dirty_paragraphs,
+            prev_page_svgs,
+            prev_digests,
+            &scene,
+            dpi,
+        );
+        Ok(res)
+    }
+
+    pub fn inspect_layout(&mut self, dpi: Dpi) -> Result<LayoutInspectionReport, Pgx2Diagnostic> {
+        let mode = self.session.doc.document_mode()?;
+        let facing = self.session.doc.facing_pages_spec()?;
+        let sections = self.session.doc.sections()?;
+        let graph = self.session.doc.linked_thread_graph()?;
+        let tocs = self.session.doc.toc_definitions()?;
+        let fn_policy = self.session.doc.footnote_layout_policy()?;
+        let footnotes = self.session.doc.footnotes()?;
+        let (scene, _) = self.layout(dpi)?;
+        let spread_plan = SpreadLayoutPlan::build(scene.pages.len(), &facing);
+        let overflowing = scene
+            .thread_layout
+            .summaries
+            .values()
+            .filter(|s| s.is_overflowing)
+            .count();
+
+        Ok(LayoutInspectionReport {
+            document_mode: mode,
+            page_count: scene.pages.len(),
+            section_count: sections.len(),
+            facing_pages_enabled: facing.enabled,
+            spread_count: spread_plan.slots.len(),
+            linked_thread_count: graph.stories.len(),
+            linked_frame_count: graph.frames.len(),
+            overflowing_thread_count: overflowing,
+            toc_count: tocs.len(),
+            toc_entry_count: scene.toc_entries.len(),
+            toc_passes_executed: scene.toc_report.passes_executed,
+            toc_converged: scene.toc_report.converged,
+            footnote_count: footnotes.len(),
+            footnote_placement: fn_policy.placement,
+            page_digests_fnv64: scene.page_digests_fnv64,
+        })
+    }
+
+    pub fn evaluate_tables(&mut self) -> Result<(Vec<PagesTable>, RecalcStats), Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let budget = SecurityBudget::strict_default();
+        Ok(self.session.doc.evaluate_all_tables(&budget)?)
+    }
+
+    pub fn inspect_tables(
+        &mut self,
+        evaluate: bool,
+    ) -> Result<TableInspectionReport, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let budget = SecurityBudget::strict_default();
+        let (tables, recalc_stats) = if evaluate {
+            self.session.doc.evaluate_all_tables(&budget)?
+        } else {
+            (self.session.doc.tables()?, RecalcStats::default())
+        };
+        let setup = self.session.doc.page_setup()?;
+        let mut items = Vec::with_capacity(tables.len());
+        for tbl in &tables {
+            let plan = RichTablePaginatedPlan::build(tbl, &setup, 0.0, &budget)?;
+            let packed = plan.sheet.pack_bnc_v5_tiles();
+            let merge_count = tbl
+                .cells
+                .values()
+                .filter(|c| c.row_span > 1 || c.col_span > 1)
+                .count();
+            items.push(TableInspectionItem {
+                name: tbl.name.clone(),
+                rows: tbl.rows,
+                cols: tbl.cols,
+                header_rows: tbl.header_rows,
+                header_cols: tbl.ext.header_cols,
+                footer_rows: tbl.ext.footer_rows,
+                populated_cells: tbl.cells.len(),
+                formula_cells: tbl.ext.formulas.len(),
+                formatted_cells: tbl.ext.formats.len(),
+                conditional_cells: tbl.ext.cond_rules.len(),
+                merge_origins: merge_count,
+                hidden_rows: tbl.ext.hidden_rows.len(),
+                bnc_tile_count: packed.tiles.len(),
+                page_slice_count: plan.slices.len(),
+            });
+        }
+        Ok(TableInspectionReport {
+            table_count: items.len(),
+            builtin_function_count: pgx2_calc::builtin_function_count(),
+            evaluated_formula_cells: recalc_stats.evaluated_cells,
+            cycle_cells: recalc_stats.cycle_cells_detected,
+            tables: items,
+        })
+    }
+
+    pub fn render_rich_table_pages_svg(
+        &mut self,
+        dpi: Dpi,
+        evaluate: bool,
+    ) -> Result<Vec<(String, Vec<String>)>, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let budget = SecurityBudget::strict_default();
+        let tables = if evaluate {
+            self.session.doc.evaluate_all_tables(&budget)?.0
+        } else {
+            self.session.doc.tables()?
+        };
+        let setup = self.session.doc.page_setup()?;
+        let mut out = Vec::with_capacity(tables.len());
+        for tbl in &tables {
+            let plan = RichTablePaginatedPlan::build(tbl, &setup, 0.0, &budget)?;
+            out.push((tbl.name.clone(), plan.render_all_pages_svg(dpi)));
+        }
+        Ok(out)
+    }
+
+    pub fn evaluate_charts(&mut self) -> Result<(Vec<PagesChart>, RecalcStats), Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let budget = SecurityBudget::strict_default();
+        Ok(self.session.doc.evaluate_all_charts(&budget)?)
+    }
+
+    pub fn inspect_charts(
+        &mut self,
+        evaluate: bool,
+    ) -> Result<ChartInspectionReport, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let budget = SecurityBudget::strict_default();
+        let (charts, stats) = if evaluate {
+            self.session.doc.evaluate_all_charts(&budget)?
+        } else {
+            (self.session.doc.charts()?, RecalcStats::default())
+        };
+        let mut items = Vec::with_capacity(charts.len());
+        for ch in &charts {
+            let (plan, _) = self.optimizer.execute_memoized_chart_layout(
+                &self.session.doc,
+                &self.session.dirty_paragraphs,
+                &ch.spec,
+                &budget,
+            )?;
+            let data_pts: usize = ch.spec.series.iter().map(|s| s.values.len()).sum();
+            items.push(ChartInspectionItem {
+                title: ch.spec.title.clone(),
+                kind: ch.spec.kind,
+                series_count: ch.spec.series.len(),
+                category_count: ch.spec.categories.len(),
+                total_data_points: data_pts,
+                has_table_bindings: ch.spec.has_table_bindings(),
+                primary_ticks: plan.primary_y_ticks.len(),
+                secondary_ticks: plan.secondary_y_ticks.len(),
+                trendline_count: plan.trendlines.len(),
+                placed_label_count: plan.data_labels.len(),
+                digest64: ch.spec.compute_digest().0,
+            });
+        }
+        Ok(ChartInspectionReport {
+            chart_count: items.len(),
+            evaluated_formula_cells: stats.evaluated_cells,
+            charts: items,
+        })
+    }
+
+    pub fn render_charts_svg(
+        &mut self,
+        dpi: Dpi,
+        evaluate: bool,
+    ) -> Result<Vec<(String, String)>, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let budget = SecurityBudget::strict_default();
+        let charts = if evaluate {
+            self.session.doc.evaluate_all_charts(&budget)?.0
+        } else {
+            self.session.doc.charts()?
+        };
+        let mut out = Vec::with_capacity(charts.len());
+        for ch in &charts {
+            let (plan, _) = self.optimizer.execute_memoized_chart_layout(
+                &self.session.doc,
+                &self.session.dirty_paragraphs,
+                &ch.spec,
+                &budget,
+            )?;
+            let svg = render_chart_standalone_svg(&plan, dpi.ppi() as u32);
+            out.push((ch.spec.title.clone(), svg));
+        }
+        Ok(out)
+    }
+
+    pub fn inspect_equations(&mut self) -> Result<EquationInspectionReport, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let eqs = self.session.doc.equations()?;
+        let mut items = Vec::with_capacity(eqs.len());
+        for eq in &eqs {
+            items.push(EquationInspectionItem {
+                latex_source: eq.latex_source.clone(),
+                display_mode: eq.display_mode,
+                font_size_pt: eq.font_size_pt,
+                width_pt: eq.width_pt,
+                ascent_pt: eq.ascent_pt,
+                descent_pt: eq.descent_pt,
+                baseline_shift_pt: eq.baseline_shift_pt,
+                has_mathml: !eq.mathml.is_empty(),
+            });
+        }
+        Ok(EquationInspectionReport {
+            equation_count: items.len(),
+            symbol_table_entries: TEX_SYMBOL_TABLE.len(),
+            equations: items,
+        })
+    }
+
+    pub fn render_equation_latex_svg(
+        latex: &str,
+        font_size_pt: f32,
+        display_mode: bool,
+        dpi: Dpi,
+    ) -> Result<(CompiledEquationBundle, String), Pgx2Diagnostic> {
+        let budget = SecurityBudget::strict_default();
+        let bundle =
+            compile_latex_equation(latex, font_size_pt, display_mode, 0x0F17_2AFF, &budget)?;
+        let svg = render_equation_standalone_svg(
+            &bundle.typeset,
+            Some(&bundle.latex_source),
+            dpi.ppi() as u32,
+        );
+        Ok((bundle, svg))
+    }
+
+    pub fn render_page_rgba(
+        &mut self,
+        page_index: usize,
+        dpi: Dpi,
+    ) -> Result<(RasterImage, PageRasterStats), Pgx2Diagnostic> {
+        let (scene, _) = self.layout(dpi)?;
+        let page = scene
+            .pages
+            .get(page_index)
+            .ok_or(RasterError::PageOutOfRange {
+                requested: page_index,
+                total: scene.pages.len(),
+            })?;
+        let cfg = RasterConfig {
+            dpi: dpi.ppi().max(36) as u32,
+            ..RasterConfig::default()
+        };
+        let budget = SecurityBudget::strict_default();
+        Ok(render_page_scene_rgba(page, &cfg, &budget)?)
+    }
+
+    pub fn render_page_incremental_rgba(
+        &mut self,
+        page_index: usize,
+        dpi: Dpi,
+    ) -> Result<(RasterImage, PageRasterStats, PhysicalPlan), Pgx2Diagnostic> {
+        let (scene, _) = self.layout(dpi)?;
+        let page = scene
+            .pages
+            .get(page_index)
+            .ok_or(RasterError::PageOutOfRange {
+                requested: page_index,
+                total: scene.pages.len(),
+            })?;
+        let cfg = RasterConfig {
+            dpi: dpi.ppi().max(36) as u32,
+            ..RasterConfig::default()
+        };
+        let budget = SecurityBudget::strict_default();
+        Ok(self.optimizer.execute_incremental_page_raster(
+            &self.session.doc,
+            &self.session.dirty_paragraphs,
+            page,
+            &cfg,
+            &budget,
+        )?)
+    }
+
+    pub fn render_page_png_bytes(
+        &mut self,
+        page_index: usize,
+        dpi: Dpi,
+    ) -> Result<(Vec<u8>, PageRasterStats), Pgx2Diagnostic> {
+        let (img, stats) = self.render_page_rgba(page_index, dpi)?;
+        let ppi = dpi.ppi().max(36) as f32;
+        let png = encode_png_rgba(
+            img.width,
+            img.height,
+            &img.rgba,
+            Some(PhysicalDpi::sanitized(ppi, ppi)),
+        )?;
+        Ok((png, stats))
+    }
+
+    pub fn render_all_pages_png_parallel(
+        &mut self,
+        dpi: Dpi,
+    ) -> Result<Vec<(Vec<u8>, PageRasterStats)>, Pgx2Diagnostic> {
+        let (scene, _) = self.layout(dpi)?;
+        let cfg = RasterConfig {
+            dpi: dpi.ppi().max(36) as u32,
+            ..RasterConfig::default()
+        };
+        let budget = SecurityBudget::strict_default();
+        Ok(render_scene_pages_png_parallel(&scene, &cfg, &budget)?)
+    }
+
+    pub fn render_pages_png(
+        &mut self,
+        opts: &RenderOptions,
+    ) -> Result<Vec<Vec<u8>>, Pgx2Diagnostic> {
+        let budget = SecurityBudget::strict_default();
+        if let Some(ref dir) = opts.font_dir {
+            let mut reg = self.layout_cfg.font_registry.clone().unwrap_or_default();
+            let _ = reg.load_font_dir(dir, &budget);
+            self.layout_cfg.font_registry = Some(reg);
+        } else if !opts.use_system_fonts {
+            self.layout_cfg.font_registry = None;
+            self.layout_cfg.shaping_face = None;
+            self.layout_cfg.bold_shaping_face = None;
+        }
+        let dpi = match opts.dpi {
+            0..=83 => Dpi::Points72,
+            84..=119 => Dpi::Css96,
+            120..=215 => Dpi::Retina144,
+            _ => Dpi::Print300,
+        };
+        let (scene, _) = self.layout(dpi)?;
+        let cfg = opts.to_raster_config();
+        let rendered = render_scene_pages_png_parallel(&scene, &cfg, &budget)?;
+        Ok(rendered.into_iter().map(|(png, _)| png).collect())
+    }
+
+    pub fn export_pdf_bytes(
+        &mut self,
+        title_override: Option<&str>,
+    ) -> Result<(Vec<u8>, PdfExportStats, PhysicalPlan), Pgx2Diagnostic> {
+        let (scene, _) = self.layout(Dpi::Points72)?;
+        let links = self.session.doc.hyperlinks().unwrap_or_default();
+        let mut cfg = PdfExportConfig::default();
+        if let Some(title) = title_override {
+            if !title.trim().is_empty() {
+                cfg.title = title.trim().to_string();
+            }
+        }
+        let budget = SecurityBudget::strict_default();
+        Ok(self.optimizer.execute_pdf_export_with_dedup(
+            &self.session.doc,
+            &self.session.dirty_paragraphs,
+            &scene,
+            &links,
+            &cfg,
+            &budget,
+        )?)
+    }
+
+    pub fn inspect_pdf_bytes(pdf_bytes: &[u8]) -> Result<Pdf17InspectionReport, Pgx2Diagnostic> {
+        let budget = SecurityBudget::strict_default();
+        Ok(Pdf17Inspector::inspect(pdf_bytes, &budget)?)
+    }
+}

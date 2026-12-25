@@ -1,0 +1,856 @@
+#![forbid(unsafe_code)]
+
+//! Body text, table, chart, equation, image, and footnote XML parsers for Pages '09.
+
+use crate::xml_arena::{NodeId, XmlArena, XmlNodeKind};
+use crate::Legacy09Error;
+use pgx2_contracts::SecurityBudget;
+use pgx2_model::{CellAlign, CellValue, SectionStartKind};
+use std::collections::BTreeMap;
+
+use crate::model09::{
+    parse_single_drawable_shape, Pages09Cell, Pages09Chart, Pages09Document, Pages09Equation,
+    Pages09Footnote, Pages09Inline, Pages09InlineImage, Pages09LayoutBlock, Pages09Paragraph,
+    Pages09Section, Pages09Table,
+};
+
+pub(crate) fn parse_body_text_storage(
+    arena: &XmlArena,
+    ts_node: NodeId,
+    doc: &mut Pages09Document,
+    z_counter: &mut u32,
+    budget: &SecurityBudget,
+) -> Result<(), Legacy09Error> {
+    for c in arena.children(ts_node) {
+        let local = match arena.element_names(c) {
+            Some((_, l)) => l,
+            None => continue,
+        };
+        match local {
+            "attachments" => parse_attachments(arena, c, doc, z_counter, budget)?,
+            "footnotes" => parse_footnotes(arena, c, doc),
+            "text-body" => parse_text_body(arena, c, doc),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_attachments(
+    arena: &XmlArena,
+    att_container: NodeId,
+    doc: &mut Pages09Document,
+    z_counter: &mut u32,
+    budget: &SecurityBudget,
+) -> Result<(), Legacy09Error> {
+    for att in arena.children(att_container) {
+        if !arena.is_element(att, "attachment") {
+            continue;
+        }
+        let att_id = arena.attr(att, "ID").unwrap_or("").to_string();
+        if att_id.is_empty() {
+            continue;
+        }
+        for child in arena.children(att) {
+            let resolved = arena
+                .resolve_ref_node(child, budget)
+                .map_err(Legacy09Error::Xml)?;
+            let clocal = match arena.element_names(resolved) {
+                Some((_, l)) => l,
+                None => continue,
+            };
+            match clocal {
+                "tabular-info" | "tabular-model" => {
+                    if let Some(tbl) = parse_tabular_attachment(arena, resolved, &att_id, budget)? {
+                        doc.tables.insert(att_id.clone(), tbl);
+                    }
+                }
+                "image" | "media" => {
+                    if let Some(img) = parse_image_attachment(arena, resolved, &att_id, budget)? {
+                        doc.inline_images.insert(att_id.clone(), img);
+                    }
+                }
+                "drawable-shape" | "shape" => {
+                    if let Some(sh) = parse_single_drawable_shape(
+                        arena,
+                        resolved,
+                        0,
+                        Some(att_id.clone()),
+                        z_counter,
+                        budget,
+                    )? {
+                        doc.floating_shapes.push(sh);
+                    }
+                }
+                "chart-info" => {
+                    if let Some(ch) =
+                        parse_chart_info_node(arena, resolved, &att_id, None, z_counter, budget)?
+                    {
+                        doc.charts.insert(att_id.clone(), ch);
+                    }
+                }
+                "equation" => {
+                    if let Some(eq) = parse_equation_node(arena, resolved, &att_id, None) {
+                        doc.equations.insert(att_id.clone(), eq);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn parse_csv_f64_list(raw: &str) -> Vec<f64> {
+    if raw.trim().is_empty() {
+        return Vec::new();
+    }
+    raw.split(',')
+        .filter_map(|t| t.trim().parse::<f64>().ok())
+        .collect()
+}
+
+pub(crate) fn parse_chart_info_node(
+    arena: &XmlArena,
+    node: NodeId,
+    att_id: &str,
+    page_index: Option<u32>,
+    z_counter: &mut u32,
+    budget: &SecurityBudget,
+) -> Result<Option<Pages09Chart>, Legacy09Error> {
+    let resolved = arena
+        .resolve_ref_node(node, budget)
+        .map_err(Legacy09Error::Xml)?;
+    if !arena.is_element(resolved, "chart-info") {
+        return Ok(None);
+    }
+    let id_str = if att_id.is_empty() {
+        arena
+            .attr(resolved, "ID")
+            .unwrap_or("SLChart-0")
+            .to_string()
+    } else {
+        att_id.to_string()
+    };
+    let title = arena.attr(resolved, "title").unwrap_or("").to_string();
+    let subtitle = arena.attr(resolved, "subtitle").unwrap_or("").to_string();
+    let kind_code = arena.attr_u32(resolved, "kind-code").unwrap_or(0);
+    let kind = pgx2_chart::ChartKind::from_code(kind_code);
+    let mut x_pt = arena.attr_f32(resolved, "x").unwrap_or(0.0);
+    let mut y_pt = arena.attr_f32(resolved, "y").unwrap_or(0.0);
+    let mut w_pt = arena.attr_f32(resolved, "w").unwrap_or(440.0);
+    let mut h_pt = arena.attr_f32(resolved, "h").unwrap_or(270.0);
+    if let Some(geom) = arena.first_child_element(resolved, "geometry") {
+        if let Some(sz) = arena
+            .first_child_element(geom, "size")
+            .or_else(|| arena.first_child_element(geom, "naturalSize"))
+        {
+            w_pt = arena.attr_f32(sz, "w").unwrap_or(w_pt);
+            h_pt = arena.attr_f32(sz, "h").unwrap_or(h_pt);
+        }
+        if let Some(pos) = arena.first_child_element(geom, "position") {
+            x_pt = arena.attr_f32(pos, "x").unwrap_or(x_pt);
+            y_pt = arena.attr_f32(pos, "y").unwrap_or(y_pt);
+        }
+    }
+    let mut spec = pgx2_chart::ChartSpec::new(&title, kind, w_pt, h_pt);
+    spec.subtitle = subtitle;
+    spec.palette =
+        pgx2_chart::ChartPalette::from_code(arena.attr_u32(resolved, "palette").unwrap_or(0));
+    spec.legend =
+        pgx2_chart::LegendPlacement::from_code(arena.attr_u32(resolved, "legend").unwrap_or(1));
+    spec.category_binding = arena
+        .attr(resolved, "category-binding")
+        .and_then(pgx2_chart::SheetCellSpan::parse_qualified_a1);
+    spec.primary_y_axis.value_prefix = arena.attr(resolved, "y1-prefix").unwrap_or("").to_string();
+    spec.primary_y_axis.value_suffix = arena.attr(resolved, "y1-suffix").unwrap_or("").to_string();
+    spec.secondary_y_axis.value_prefix =
+        arena.attr(resolved, "y2-prefix").unwrap_or("").to_string();
+    spec.secondary_y_axis.value_suffix =
+        arena.attr(resolved, "y2-suffix").unwrap_or("").to_string();
+
+    for c in arena.children(resolved) {
+        if arena.is_element(c, "categories") {
+            for cat_el in arena.children(c) {
+                if arena.is_element(cat_el, "cat") {
+                    if let Some(v) = arena.attr(cat_el, "v") {
+                        spec.categories.push(v.to_string());
+                    }
+                }
+            }
+        } else if arena.is_element(c, "series") {
+            let sname = arena.attr(c, "name").unwrap_or("Series");
+            let vals = arena
+                .attr(c, "values")
+                .map(parse_csv_f64_list)
+                .unwrap_or_default();
+            let mut ser = pgx2_chart::ChartSeries::new(sname, vals);
+            if let Some(xv) = arena.attr(c, "x-values") {
+                ser.x_values = parse_csv_f64_list(xv);
+            }
+            if let Some(sv) = arena.attr(c, "sizes") {
+                ser.bubble_sizes = parse_csv_f64_list(sv);
+            }
+            ser.axis_role =
+                pgx2_chart::ChartAxisRole::from_code(arena.attr_u32(c, "axis-role").unwrap_or(0));
+            ser.combo_glyph =
+                pgx2_chart::ComboSeriesGlyph::from_code(arena.attr_u32(c, "glyph").unwrap_or(0));
+            ser.curve =
+                pgx2_chart::CurveInterpolation::from_code(arena.attr_u32(c, "curve").unwrap_or(0));
+            ser.show_data_labels = arena.attr_bool(c, "labels").unwrap_or(false);
+            ser.trendline = pgx2_chart::TrendlineKind::from_wire_pair(
+                arena.attr_u32(c, "trend-kind").unwrap_or(0),
+                arena.attr_u32(c, "trend-param").unwrap_or(0),
+            );
+            ser.value_binding = arena
+                .attr(c, "value-binding")
+                .and_then(pgx2_chart::SheetCellSpan::parse_qualified_a1);
+            spec.series.push(ser);
+        }
+    }
+    let z = arena.attr_u32(resolved, "z").unwrap_or_else(|| {
+        let cur = *z_counter;
+        *z_counter += 1;
+        cur
+    });
+    Ok(Some(Pages09Chart {
+        attachment_id: id_str,
+        page_index,
+        x_pt,
+        y_pt,
+        z_order: z,
+        spec,
+    }))
+}
+
+pub(crate) fn parse_equation_node(
+    arena: &XmlArena,
+    node: NodeId,
+    att_id: &str,
+    page_index: Option<u32>,
+) -> Option<Pages09Equation> {
+    if !arena.is_element(node, "equation") {
+        return None;
+    }
+    let latex_source = arena.attr(node, "latex").unwrap_or("").to_string();
+    let mathml_attr = arena.attr(node, "mathml").unwrap_or("").to_string();
+    let mathml = if !mathml_attr.is_empty() {
+        mathml_attr
+    } else {
+        arena.collect_text_deep(node).trim().to_string()
+    };
+    let display_mode = arena.attr_bool(node, "display").unwrap_or(false);
+    let font_size_pt = arena.attr_f32(node, "font-size").unwrap_or(12.0);
+    let color_rgba = arena.attr_u32(node, "color").unwrap_or(0x0F17_2AFF);
+    let x_pt = arena.attr_f32(node, "x").unwrap_or(0.0);
+    let y_pt = arena.attr_f32(node, "y").unwrap_or(0.0);
+    Some(Pages09Equation {
+        attachment_id: att_id.to_string(),
+        page_index,
+        x_pt,
+        y_pt,
+        latex_source,
+        mathml,
+        display_mode,
+        font_size_pt,
+        color_rgba,
+    })
+}
+
+pub(crate) fn parse_tabular_attachment(
+    arena: &XmlArena,
+    node: NodeId,
+    att_id: &str,
+    budget: &SecurityBudget,
+) -> Result<Option<Pages09Table>, Legacy09Error> {
+    let mut floating_pos_pt = None;
+    if let Some(geom) = arena.first_child_element(node, "geometry") {
+        if let Some(pos) = arena.first_child_element(geom, "position") {
+            if let (Some(px), Some(py)) = (arena.attr_f32(pos, "x"), arena.attr_f32(pos, "y")) {
+                floating_pos_pt = Some((0u32, px, py));
+            }
+        }
+    }
+
+    let model_node = if arena.is_element(node, "tabular-model") {
+        node
+    } else if let Some(m) = arena.first_child_element(node, "tabular-model") {
+        arena
+            .resolve_ref_node(m, budget)
+            .map_err(Legacy09Error::Xml)?
+    } else if let Some(mref) = arena.first_child_element(node, "tabular-model-ref") {
+        arena
+            .resolve_ref_node(mref, budget)
+            .map_err(Legacy09Error::Xml)?
+    } else {
+        return Ok(None);
+    };
+
+    let name = arena
+        .attr(model_node, "name")
+        .unwrap_or("Table 1")
+        .to_string();
+    let header_rows = arena.attr_u32(model_node, "num-header-rows").unwrap_or(1);
+
+    let grid_node = match arena.first_child_element(model_node, "grid") {
+        Some(g) => g,
+        None => return Ok(None),
+    };
+    let mut cols = arena.attr_u32(grid_node, "numcols").unwrap_or(0);
+    let mut rows = arena.attr_u32(grid_node, "numrows").unwrap_or(0);
+
+    let mut col_widths_pt = Vec::new();
+    if let Some(cols_el) = arena.first_child_element(grid_node, "columns") {
+        for gc in arena.children(cols_el) {
+            if arena.is_element(gc, "grid-column") {
+                col_widths_pt.push(arena.attr_f32(gc, "width").unwrap_or(120.0));
+            }
+        }
+    }
+    if cols == 0 {
+        cols = col_widths_pt.len().max(1) as u32;
+    }
+
+    let mut default_row_height_pt = 24.0f32;
+    let mut row_count_seen = 0u32;
+    if let Some(rows_el) = arena.first_child_element(grid_node, "rows") {
+        for gr in arena.children(rows_el) {
+            if arena.is_element(gr, "grid-row") {
+                if row_count_seen == 0 {
+                    default_row_height_pt = arena.attr_f32(gr, "height").unwrap_or(24.0);
+                }
+                row_count_seen += 1;
+            }
+        }
+    }
+    if rows == 0 {
+        rows = row_count_seen.max(1);
+    }
+
+    let mut cells = BTreeMap::new();
+    if let Some(ds) = arena.first_child_element(grid_node, "datasource") {
+        let mut grid_pos: Option<u32> = None;
+        for cell_el in arena.children(ds) {
+            let clocal = match arena.element_names(cell_el) {
+                Some((_, l)) => l,
+                None => continue,
+            };
+            if clocal == "cell"
+                || clocal == "t"
+                || clocal == "n"
+                || clocal == "f"
+                || clocal == "g"
+                || clocal == "o"
+                || clocal == "d"
+                || clocal == "b"
+                || clocal == "text-cell"
+                || clocal == "number-cell"
+            {
+                let explicit_c = arena.attr_u32(cell_el, "col");
+                let explicit_r = arena.attr_u32(cell_el, "row");
+                let (r, c) = if let (Some(er), Some(ec)) = (explicit_r, explicit_c) {
+                    (er, ec)
+                } else {
+                    let next_pos = if let Some(ct_delta) = arena.attr_u32(cell_el, "ct") {
+                        match grid_pos {
+                            None => ct_delta,
+                            Some(prev) => prev.saturating_add(ct_delta),
+                        }
+                    } else {
+                        match grid_pos {
+                            None => 0,
+                            Some(prev) => prev.saturating_add(1),
+                        }
+                    };
+                    grid_pos = Some(next_pos);
+                    (next_pos / 256, next_pos % 256)
+                };
+                if clocal == "g" || clocal == "o" {
+                    continue;
+                }
+                rows = rows.max(r + 1);
+                cols = cols.max(c + 1);
+
+                let is_hdr = r < header_rows;
+                let (val, align) = if clocal == "n"
+                    || clocal == "number-cell"
+                    || arena.attr(cell_el, "value-type") == Some("number")
+                {
+                    let num = arena
+                        .attr(cell_el, "v")
+                        .or_else(|| arena.attr(cell_el, "value"))
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .unwrap_or_else(|| {
+                            arena
+                                .collect_text_deep(cell_el)
+                                .trim()
+                                .parse::<f64>()
+                                .unwrap_or(0.0)
+                        });
+                    (CellValue::Number(num), CellAlign::Right)
+                } else if clocal == "f" {
+                    let mut formula_val: Option<(CellValue, CellAlign)> = None;
+                    if let Some(res_el) = arena.first_child_element(cell_el, "r") {
+                        if let Some(rn) = arena.first_child_element(res_el, "rn") {
+                            if let Some(n) = arena.attr(rn, "v").and_then(|s| s.parse::<f64>().ok())
+                            {
+                                formula_val = Some((CellValue::Number(n), CellAlign::Right));
+                            }
+                        } else if let Some(rt) = arena.first_child_element(res_el, "rt") {
+                            if let Some(s) = arena.attr(rt, "s") {
+                                formula_val =
+                                    Some((CellValue::Text(s.to_string()), CellAlign::Auto));
+                            }
+                        } else if let Some(rb) = arena.first_child_element(res_el, "rb") {
+                            if let Some(b) = arena.attr_bool(rb, "v") {
+                                formula_val = Some((CellValue::Bool(b), CellAlign::Center));
+                            }
+                        }
+                    }
+                    formula_val.unwrap_or_else(|| {
+                        let fallback = arena.collect_text_deep(cell_el).trim().to_string();
+                        (CellValue::Text(fallback), CellAlign::Auto)
+                    })
+                } else {
+                    let ct_child_str = arena
+                        .first_child_element(cell_el, "ct")
+                        .and_then(|ct| arena.attr(ct, "s"))
+                        .map(|s| s.to_string());
+                    let txt = ct_child_str
+                        .or_else(|| arena.attr(cell_el, "v").map(|s| s.to_string()))
+                        .unwrap_or_else(|| arena.collect_text_deep(cell_el).trim().to_string());
+                    (CellValue::Text(txt), CellAlign::Auto)
+                };
+
+                cells.insert(
+                    (r, c),
+                    Pages09Cell {
+                        value: val,
+                        align,
+                        is_header: is_hdr,
+                        bold: is_hdr,
+                    },
+                );
+            }
+        }
+    }
+
+    while col_widths_pt.len() < cols as usize {
+        col_widths_pt.push(120.0);
+    }
+
+    Ok(Some(Pages09Table {
+        attachment_id: att_id.to_string(),
+        name,
+        rows,
+        cols,
+        header_rows,
+        col_widths_pt,
+        default_row_height_pt,
+        cells,
+        floating_pos_pt,
+    }))
+}
+
+fn find_first_data_node(arena: &XmlArena, node: NodeId, depth: usize) -> Option<NodeId> {
+    if depth > 12 {
+        return None;
+    }
+    if arena.is_element(node, "data") && arena.attr(node, "path").is_some() {
+        return Some(node);
+    }
+    for c in arena.children(node) {
+        if let Some(found) = find_first_data_node(arena, c, depth + 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+pub(crate) fn parse_image_attachment(
+    arena: &XmlArena,
+    img_node: NodeId,
+    att_id: &str,
+    budget: &SecurityBudget,
+) -> Result<Option<Pages09InlineImage>, Legacy09Error> {
+    let mut width_pt = 160.0f32;
+    let mut height_pt = 100.0f32;
+    let mut floating_pos_pt = None;
+    if let Some(geom) = arena.first_child_element(img_node, "geometry") {
+        if let Some(sz) = arena
+            .first_child_element(geom, "size")
+            .or_else(|| arena.first_child_element(geom, "naturalSize"))
+        {
+            width_pt = arena.attr_f32(sz, "w").unwrap_or(width_pt);
+            height_pt = arena.attr_f32(sz, "h").unwrap_or(height_pt);
+        }
+        if let Some(pos) = arena.first_child_element(geom, "position") {
+            if let (Some(px), Some(py)) = (arena.attr_f32(pos, "x"), arena.attr_f32(pos, "y")) {
+                floating_pos_pt = Some((0u32, px, py));
+            }
+        }
+    }
+    let mut file_path = String::new();
+    let mut display_name = String::new();
+    for c in arena.children(img_node) {
+        let res = arena
+            .resolve_ref_node(c, budget)
+            .map_err(Legacy09Error::Xml)?;
+        if arena.is_element(res, "binary") {
+            if let Some(sz) = arena.first_child_element(res, "size") {
+                if width_pt <= 0.0 {
+                    width_pt = arena.attr_f32(sz, "w").unwrap_or(160.0);
+                }
+                if height_pt <= 0.0 {
+                    height_pt = arena.attr_f32(sz, "h").unwrap_or(100.0);
+                }
+            }
+            if let Some(dnode) = arena.first_child_element(res, "data") {
+                file_path = arena.attr(dnode, "path").unwrap_or("image.png").to_string();
+                display_name = arena
+                    .attr(dnode, "displayname")
+                    .unwrap_or(&file_path)
+                    .to_string();
+            }
+        }
+    }
+    if file_path.is_empty() {
+        if let Some(dnode) = find_first_data_node(arena, img_node, 0) {
+            file_path = arena.attr(dnode, "path").unwrap_or("").to_string();
+            display_name = arena
+                .attr(dnode, "displayname")
+                .unwrap_or(&file_path)
+                .to_string();
+        }
+    }
+    if file_path.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Pages09InlineImage {
+        attachment_id: att_id.to_string(),
+        file_path,
+        display_name,
+        width_pt,
+        height_pt,
+        floating_pos_pt,
+    }))
+}
+
+pub(crate) fn parse_footnotes(arena: &XmlArena, fn_container: NodeId, doc: &mut Pages09Document) {
+    let mut idx = 0u32;
+    for ts in arena.children(fn_container) {
+        if !arena.is_element(ts, "text-storage") {
+            continue;
+        }
+        if let Some(tb) = arena.first_child_element(ts, "text-body") {
+            let mut cur_mark = String::new();
+            let mut cur_text = String::new();
+            let mut has_content = false;
+
+            for p in arena.children(tb) {
+                if !arena.is_element(p, "p") {
+                    continue;
+                }
+                let mut hit_fn_break = false;
+                collect_footnote_tokens(arena, p, &mut cur_mark, &mut cur_text, &mut hit_fn_break);
+                if !cur_text.trim().is_empty() || !cur_mark.is_empty() {
+                    has_content = true;
+                }
+                if hit_fn_break && has_content {
+                    let mark = if cur_mark.is_empty() {
+                        format!("{}", idx + 1)
+                    } else {
+                        cur_mark.clone()
+                    };
+                    doc.footnotes.push(Pages09Footnote {
+                        index: idx,
+                        mark,
+                        text: cur_text.trim().to_string(),
+                    });
+                    idx += 1;
+                    cur_mark.clear();
+                    cur_text.clear();
+                    has_content = false;
+                }
+            }
+            if has_content && !cur_text.trim().is_empty() {
+                let mark = if cur_mark.is_empty() {
+                    format!("{}", idx + 1)
+                } else {
+                    cur_mark
+                };
+                doc.footnotes.push(Pages09Footnote {
+                    index: idx,
+                    mark,
+                    text: cur_text.trim().to_string(),
+                });
+                idx += 1;
+            }
+        }
+    }
+}
+
+fn collect_footnote_tokens(
+    arena: &XmlArena,
+    node: NodeId,
+    mark: &mut String,
+    text: &mut String,
+    hit_break: &mut bool,
+) {
+    for c in arena.children(node) {
+        match &arena.node(c).kind {
+            XmlNodeKind::Text(t) => text.push_str(t),
+            XmlNodeKind::Element { local, .. } => match local.as_str() {
+                "footnote-mark" => {
+                    if let Some(m) = arena.attr(c, "mark") {
+                        *mark = m.to_string();
+                    }
+                }
+                "footnotebr" => {
+                    *hit_break = true;
+                }
+                "br" | "lnbr" => {
+                    if !text.is_empty() && !text.ends_with(' ') {
+                        text.push(' ');
+                    }
+                }
+                _ => collect_footnote_tokens(arena, c, mark, text, hit_break),
+            },
+        }
+    }
+}
+
+fn parse_text_body(arena: &XmlArena, tb_node: NodeId, doc: &mut Pages09Document) {
+    let mut sec_idx = 0usize;
+    for child in arena.children(tb_node) {
+        let local = match arena.element_names(child) {
+            Some((_, l)) => l,
+            None => continue,
+        };
+        if local == "section" {
+            let name = arena
+                .attr(child, "name")
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("Section {}", sec_idx + 1));
+            let style_ref = arena.attr(child, "style").unwrap_or("").to_string();
+            let start_kind = if sec_idx == 0 {
+                SectionStartKind::NextPage
+            } else if arena.attr(child, "start") == Some("continuous") {
+                SectionStartKind::ContinuousSamePage
+            } else {
+                SectionStartKind::NextPage
+            };
+            let mut layouts = Vec::new();
+            for lnode in arena.children(child) {
+                if arena.is_element(lnode, "layout") {
+                    layouts.push(parse_layout_block(arena, lnode));
+                } else if arena.is_element(lnode, "p") {
+                    if layouts.is_empty() {
+                        layouts.push(Pages09LayoutBlock::default());
+                    }
+                    if let Some(last_layout) = layouts.last_mut() {
+                        last_layout.paragraphs.push(parse_paragraph(arena, lnode));
+                    }
+                }
+            }
+            doc.sections.push(Pages09Section {
+                name,
+                style_ref,
+                start_kind,
+                layouts,
+            });
+            sec_idx += 1;
+        } else if local == "layout" {
+            if doc.sections.is_empty() {
+                doc.sections.push(Pages09Section {
+                    name: "Section 1".to_string(),
+                    style_ref: String::new(),
+                    start_kind: SectionStartKind::NextPage,
+                    layouts: Vec::new(),
+                });
+            }
+            if let Some(last_sec) = doc.sections.last_mut() {
+                last_sec.layouts.push(parse_layout_block(arena, child));
+            }
+        }
+    }
+}
+
+fn parse_layout_block(arena: &XmlArena, lnode: NodeId) -> Pages09LayoutBlock {
+    let style_ref = arena.attr(lnode, "style").unwrap_or("").to_string();
+    let mut paragraphs = Vec::new();
+    let mut pending_page_break = false;
+    for pnode in arena.children(lnode) {
+        if arena.is_element(pnode, "page-start") {
+            let pidx = arena.attr_u32(pnode, "page-index").unwrap_or(0);
+            if pidx > 0 {
+                pending_page_break = true;
+            }
+        } else if arena.is_element(pnode, "p") {
+            let mut para = parse_paragraph(arena, pnode);
+            if pending_page_break {
+                para.inlines.insert(0, Pages09Inline::PageBreak);
+                pending_page_break = false;
+            }
+            paragraphs.push(para);
+        }
+    }
+    Pages09LayoutBlock {
+        style_ref,
+        paragraphs,
+    }
+}
+
+pub(crate) fn parse_paragraph(arena: &XmlArena, pnode: NodeId) -> Pages09Paragraph {
+    let style_ref = arena.attr(pnode, "style").unwrap_or("").to_string();
+    let list_level = arena.attr_u32(pnode, "list-level");
+    let restart_list = arena.attr_bool(pnode, "restart-list").unwrap_or(false);
+    let mut inlines = Vec::new();
+
+    for c in arena.children(pnode) {
+        parse_inline_node(arena, c, &mut inlines);
+    }
+
+    Pages09Paragraph {
+        style_ref,
+        list_level,
+        restart_list,
+        inlines,
+    }
+}
+
+fn parse_inline_node(arena: &XmlArena, node: NodeId, out: &mut Vec<Pages09Inline>) {
+    match &arena.node(node).kind {
+        XmlNodeKind::Text(t) => {
+            let cleaned = normalize_xml_inline_whitespace(t);
+            if !cleaned.is_empty() {
+                out.push(Pages09Inline::Text(cleaned));
+            }
+        }
+        XmlNodeKind::Element { local, .. } => match local.as_str() {
+            "br" => {}
+            "lnbr" | "contbr" => out.push(Pages09Inline::SoftLineBreak),
+            "pgbr" => out.push(Pages09Inline::PageBreak),
+            "sectbr" | "sectbrbr" => out.push(Pages09Inline::SectionBreak),
+            "layoutbr" => out.push(Pages09Inline::LayoutBreak),
+            "tab" => out.push(Pages09Inline::Tab),
+            "span" => {
+                let sref = arena.attr(node, "style").unwrap_or("").to_string();
+                let mut had_footnote = false;
+                for sc in arena.children(node) {
+                    if arena.is_element(sc, "footnote") {
+                        let fidx = arena.attr_u32(sc, "index").unwrap_or(0);
+                        let auto = arena
+                            .attr(sc, "autonumber")
+                            .map(|v| v != "NO" && v != "false" && v != "0")
+                            .unwrap_or(true);
+                        out.push(Pages09Inline::FootnoteRef {
+                            index: fidx,
+                            autonumber: auto,
+                        });
+                        had_footnote = true;
+                    }
+                }
+                if !had_footnote {
+                    let txt = normalize_xml_inline_whitespace(&arena.collect_text_deep(node));
+                    if !txt.is_empty() {
+                        out.push(Pages09Inline::Span {
+                            style_ref: sref,
+                            text: txt,
+                        });
+                    }
+                }
+            }
+            "link" => {
+                let href = arena.attr(node, "href").unwrap_or("").to_string();
+                let mut sref = None;
+                for lc in arena.children(node) {
+                    if arena.is_element(lc, "span") {
+                        sref = arena.attr(lc, "style").map(|s| s.to_string());
+                    }
+                }
+                let txt = normalize_xml_inline_whitespace(&arena.collect_text_deep(node));
+                if !txt.is_empty() {
+                    out.push(Pages09Inline::Hyperlink {
+                        href,
+                        style_ref: sref,
+                        text: txt,
+                    });
+                }
+            }
+            "footnote" => {
+                let fidx = arena.attr_u32(node, "index").unwrap_or(0);
+                let auto = arena
+                    .attr(node, "autonumber")
+                    .map(|v| v != "NO" && v != "false" && v != "0")
+                    .unwrap_or(true);
+                out.push(Pages09Inline::FootnoteRef {
+                    index: fidx,
+                    autonumber: auto,
+                });
+            }
+            "date-time" => {
+                let fmt = arena.attr(node, "format").unwrap_or("").to_string();
+                let txt = normalize_xml_inline_whitespace(&arena.collect_text_deep(node));
+                out.push(Pages09Inline::DateTimeField {
+                    format: fmt,
+                    display_text: txt,
+                });
+            }
+            "page-number" => {
+                let v = arena.attr_u32(node, "value").unwrap_or(1);
+                out.push(Pages09Inline::PageNumberField { cached_value: v });
+            }
+            "page-count" => {
+                let v = arena.attr_u32(node, "value").unwrap_or(1);
+                out.push(Pages09Inline::PageCountField { cached_value: v });
+            }
+            "bookmark" | "bookmark-ref" | "ghost-text" | "ghost-text-ref" => {
+                let bname = arena
+                    .attr(node, "name")
+                    .or_else(|| arena.attr(node, "IDREF"))
+                    .unwrap_or("")
+                    .to_string();
+                let txt = normalize_xml_inline_whitespace(&arena.collect_text_deep(node));
+                if !txt.is_empty() {
+                    out.push(Pages09Inline::Bookmark {
+                        name: bname,
+                        text: txt,
+                    });
+                }
+            }
+            "attachment-ref" => {
+                if let Some(idref) = arena.attr(node, "IDREF") {
+                    out.push(Pages09Inline::AttachmentRef {
+                        attachment_id: idref.to_string(),
+                    });
+                }
+            }
+            _ => {
+                for sub in arena.children(node) {
+                    parse_inline_node(arena, sub, out);
+                }
+            }
+        },
+    }
+}
+
+fn normalize_xml_inline_whitespace(s: &str) -> String {
+    if !s.contains('\n') && !s.contains('\r') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut prev_ws = false;
+    for ch in s.chars() {
+        if ch == '\n' || ch == '\r' {
+            if !out.is_empty() && !prev_ws {
+                out.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            prev_ws = ch == ' ';
+            out.push(ch);
+        }
+    }
+    out
+}

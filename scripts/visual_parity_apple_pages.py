@@ -397,6 +397,10 @@ def main() -> int:
     parser.add_argument("--out-dir", required=True, help="Output directory for renders, triptychs, and JSON report")
     parser.add_argument("--dpi", type=int, default=96, help="Render DPI (default: 96)")
     parser.add_argument("--min-ssim", type=float, default=0.0, help="Optional minimum mean 8x8 SSIM gate")
+    parser.add_argument("--min-fg-ssim", type=float, default=0.0, help="Optional minimum mean foreground 8x8 SSIM gate")
+    parser.add_argument("--min-ink-iou", type=float, default=0.0, help="Optional minimum mean InkIoU gate")
+    parser.add_argument("--min-w16", type=float, default=0.0, help="Optional minimum mean within16_pct gate")
+    parser.add_argument("--min-fg-w16", type=float, default=0.0, help="Optional minimum mean fg_within16_pct gate")
     args = parser.parse_args()
 
     cli = pathlib.Path(args.cli)
@@ -482,10 +486,23 @@ def main() -> int:
         f"mean_MAE={summary['mean_mae_rgb']:.2f} "
         f"mean_InkIoU={summary['mean_ink_iou']:.4f}"
     )
+    failed = False
     if args.min_ssim > 0.0 and summary["mean_window_ssim_8x8"] < args.min_ssim:
         print(f"FAIL: mean_window_ssim_8x8 {summary['mean_window_ssim_8x8']} < {args.min_ssim}", file=sys.stderr)
-        return 1
-    return 0
+        failed = True
+    if args.min_fg_ssim > 0.0 and summary["mean_fg_window_ssim_8x8"] < args.min_fg_ssim:
+        print(f"FAIL: mean_fg_window_ssim_8x8 {summary['mean_fg_window_ssim_8x8']} < {args.min_fg_ssim}", file=sys.stderr)
+        failed = True
+    if args.min_ink_iou > 0.0 and summary["mean_ink_iou"] < args.min_ink_iou:
+        print(f"FAIL: mean_ink_iou {summary['mean_ink_iou']} < {args.min_ink_iou}", file=sys.stderr)
+        failed = True
+    if args.min_w16 > 0.0 and summary["mean_within16_pct"] < args.min_w16:
+        print(f"FAIL: mean_within16_pct {summary['mean_within16_pct']} < {args.min_w16}", file=sys.stderr)
+        failed = True
+    if args.min_fg_w16 > 0.0 and summary["mean_fg_within16_pct"] < args.min_fg_w16:
+        print(f"FAIL: mean_fg_within16_pct {summary['mean_fg_within16_pct']} < {args.min_fg_w16}", file=sys.stderr)
+        failed = True
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-use crate::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2::prelude::*;
 use pgx2::{
     adler32_fast, apply_exif_orientation_rgba, apply_image_adjustments,
@@ -17,6 +16,7 @@ use pgx2::{
     LineJoin, OffsetJoinStyle, PhysicalDpi, PhysicalScanStrategy, PointQ26, Q26Pt, RectQ26,
     ReflectionSpec,
 };
+use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2_container::read_zip_entries;
 use std::collections::BTreeMap;
 use std::fs;

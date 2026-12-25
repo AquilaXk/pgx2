@@ -1,19 +1,24 @@
 [package]
 name = "pgx2-layout"
-version = "1.0.0"
-edition = "2021"
-license = "MIT"
-
+description = "Fixed-point pagination, Knuth-Plass line breaking, tables, floats, and SVG output"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 [dependencies]
-pgx2-contracts = { path = "../pgx2-contracts" }
-pgx2-font = { path = "../pgx2-font" }
-pgx2-shaping = { path = "../pgx2-shaping" }
-pgx2-image = { path = "../pgx2-image" }
-pgx2-drawable = { path = "../pgx2-drawable" }
-pgx2-calc = { path = "../pgx2-calc" }
-pgx2-table = { path = "../pgx2-table" }
-pgx2-chart = { path = "../pgx2-chart" }
-pgx2-equation = { path = "../pgx2-equation" }
-pgx2-wire = { path = "../pgx2-wire" }
-pgx2-container = { path = "../pgx2-container" }
-pgx2-model = { path = "../pgx2-model" }
+pgx2-contracts.workspace = true
+pgx2-font.workspace = true
+pgx2-shaping.workspace = true
+pgx2-image.workspace = true
+pgx2-drawable.workspace = true
+pgx2-calc.workspace = true
+pgx2-table.workspace = true
+pgx2-chart.workspace = true
+pgx2-equation.workspace = true
+pgx2-wire.workspace = true
+pgx2-container.workspace = true
+pgx2-model.workspace = true
+
+[lints]
+workspace = true

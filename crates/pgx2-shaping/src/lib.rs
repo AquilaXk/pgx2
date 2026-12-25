@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! OpenType GSUB/GPOS/BiDi/CJK shaping engine, vertical writing mode, and word shaping cache.
+
 pub mod bidi;
 pub mod complex_scripts;
 pub mod gpos;

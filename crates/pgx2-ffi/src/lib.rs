@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Safe C-ABI FFI surface and generated `pgx2.h` header definitions.
+
 use pgx2::{BlockMaxWandCorpusIndex, CancelToken, Dpi, Editor, Pgx2Diagnostic, Utf16Offset};
 use pgx2_contracts::{EngineCapabilityManifest, SecurityBudget};
 use std::sync::RwLock;

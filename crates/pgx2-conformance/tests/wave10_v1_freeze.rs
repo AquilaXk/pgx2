@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
-use crate::{sample_pages_path, workspace_root, REAL_SAMPLE_CORPUS};
 use pgx2::prelude::*;
 use pgx2::WaveStatus;
+use pgx2_conformance::{sample_pages_path, workspace_root, REAL_SAMPLE_CORPUS};
 use pgx2_corpus::{
     audit_real_pages_differential, run_deterministic_fuzz_campaign, run_easyoffice_readiness_audit,
 };
@@ -114,6 +114,9 @@ fn suite_154_wave10_v100_production_freeze_27_crates_mit_and_specs_audit() {
     }
 
     let root = workspace_root();
+    let root_toml = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(root_toml.contains("version = \"1.0.0\""));
+    assert!(root_toml.contains("license = \"MIT\""));
     let crates_dir = root.join("crates");
     let mut count = 0usize;
     for ent in fs::read_dir(&crates_dir).unwrap() {
@@ -123,12 +126,12 @@ fn suite_154_wave10_v100_production_freeze_27_crates_mit_and_specs_audit() {
             count += 1;
             let txt = fs::read_to_string(&toml_p).unwrap();
             assert!(
-                txt.contains("version = \"1.0.0\""),
+                txt.contains("version = \"1.0.0\"") || txt.contains("version.workspace = true"),
                 "{} not bumped to 1.0.0",
                 toml_p.display()
             );
             assert!(
-                txt.contains("license = \"MIT\""),
+                txt.contains("license = \"MIT\"") || txt.contains("license.workspace = true"),
                 "{} missing license = \"MIT\"",
                 toml_p.display()
             );

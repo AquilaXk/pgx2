@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Apple Pages ZIP/directory container topology, CRC32, and bounded DEFLATE codecs.
+
 pub mod crc32_fast;
 pub mod deflate;
 

@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "package": "@consorsoffice/pgx2-wasm",
+  "version": "1.0.0",
+  "license": "MIT",
+  "commit": "86c8ae592331ed37c387a658aa9e981ba1c54612",
+  "rustToolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "target": "wasm32-unknown-unknown",
+  "rustflags": "--remap-path-prefix=/Volumes/MACSSD/Projects/gemini/pgx2=/pgx2",
+  "buildCommand": "CARGO_BUILD_JOBS=2 cargo build -p pgx2-wasm --target wasm32-unknown-unknown --release --locked",
+  "artifacts": [
+    {
+      "path": "dist/pgx2_wasm.wasm",
+      "bytes": 3801564,
+      "sha256": "853d3a0f83ddafd02df7846c436d3705736fe5e501aaddc9187a44b48e83be35"
+    },
+    {
+      "path": "src/index.js",
+      "bytes": 480,
+      "sha256": "230739d8f10de70feaa9241ac60d4d093fab11112e5479346c2a4d5da045b548"
+    },
+    {
+      "path": "src/index.d.ts",
+      "bytes": 149,
+      "sha256": "4ca438c453bddc5acebc2ac9271162042eae47579b43b0815fc4b45d2724ef8c"
+    },
+    {
+      "path": "src/pgx2-wasm.js",
+      "bytes": 10675,
+      "sha256": "32238260c058f0ae9e4aaf9f7d2ff38c1ca1fdcf78fa57edbf7cda4403e635cd"
+    },
+    {
+      "path": "src/pgx2-wasm.d.ts",
+      "bytes": 1597,
+      "sha256": "e33a42f86b7ec4a62e3f4804bdf27eac1b69246231568912e235b04a1821a55b"
+    },
+    {
+      "path": "src/renderer.js",
+      "bytes": 8359,
+      "sha256": "a1b6c823f0ddfae17893713bbb3e1be29f307fa9e173c8152b2bd54ae7668309"
+    },
+    {
+      "path": "src/renderer.d.ts",
+      "bytes": 778,
+      "sha256": "85b65b889d9bbfd6033715b0a2c0e7689d2ff688eae518a9db10b21ddc5a7be0"
+    },
+    {
+      "path": "embed/protocol.ts",
+      "bytes": 14301,
+      "sha256": "02a671cd83238d5b3638c6b9ca73bd175d3bc69c7d379fcf71d059f817318b9d"
+    },
+    {
+      "path": "embed/protocol.js",
+      "bytes": 11726,
+      "sha256": "82cb8f40c9a092f075ae2d210eeb3c1b2ce34068b9787d52ed4e12140779cf83"
+    },
+    {
+      "path": "embed/protocol.d.ts",
+      "bytes": 2689,
+      "sha256": "61ae54c827f45ef1067b6ba3d79aadefdb9813d295bd83e0a560e221052430a3"
+    },
+    {
+      "path": "embed/host-fonts.ts",
+      "bytes": 3914,
+      "sha256": "9a740f00db6abe64ee01253c5ea5ce20be130aa1ddd95ecadf0c087fa84011fe"
+    },
+    {
+      "path": "embed/host-fonts.js",
+      "bytes": 2937,
+      "sha256": "055f912f23f4626b659fe65a2bf976f15d7b645ac04e83deafce59489c805270"
+    },
+    {
+      "path": "embed/host-fonts.d.ts",
+      "bytes": 829,
+      "sha256": "7ed2eea060f0f79f5fd58b4ec341c2db52d19287ae50944789978ca143476576"
+    },
+    {
+      "path": "src/adapters/react.js",
+      "bytes": 2427,
+      "sha256": "1bd51b0bea5df3a754eb0801db4c4c90aa6669e1af007eb4f826d14d80acda70"
+    },
+    {
+      "path": "src/adapters/react.d.ts",
+      "bytes": 749,
+      "sha256": "123acd85159520d4fd3ea328c065afcea82cd73a4c213513d101f7fce70356dd"
+    },
+    {
+      "path": "src/adapters/vue.js",
+      "bytes": 2240,
+      "sha256": "1d7f04b39ec0369b4b7ae8e0fe255298e8d1f0fefd8c48f5f9a66e35bac5ad09"
+    },
+    {
+      "path": "src/adapters/vue.d.ts",
+      "bytes": 401,
+      "sha256": "4343e6d43caf5f4bf10345c001cf81b38881ac404dfcb938588f424c5e5df0ba"
+    },
+    {
+      "path": "src/adapters/web-component.js",
+      "bytes": 1874,
+      "sha256": "8fa6a58761438e27780ae0fea60752deb9412948c64d33d41a97d465d9cfc7a2"
+    },
+    {
+      "path": "src/adapters/web-component.d.ts",
+      "bytes": 449,
+      "sha256": "fd342dd97b0daa5362e99cdc355ccc0c79910930523b5f816e4cdd259558d2ee"
+    },
+    {
+      "path": "index.html",
+      "bytes": 1901,
+      "sha256": "d831c3bd02e6e1573fc986808dc49442880d8f421e8761a8807838024df84c20"
+    },
+    {
+      "path": "studio.css",
+      "bytes": 1517,
+      "sha256": "b3e600d11d875f4490404a8e7878b83d41337aca245e880900b1f4857b1bc568"
+    },
+    {
+      "path": "studio.js",
+      "bytes": 4030,
+      "sha256": "fd6c2ac6820acd74909f89cdc2bf76c304ebcc5126540178244aa1b38f00e7f1"
+    },
+    {
+      "path": "dev-server.mjs",
+      "bytes": 2477,
+      "sha256": "71bce1e546d4f9d6d3da9682003526557a6f9979195e4811079b2da114f061cb"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 1074,
+      "sha256": "51bf1eb77d0789737932d5269612d219a9eecc5c3b8dde5197cf269743c464d6"
+    }
+  ]
+}

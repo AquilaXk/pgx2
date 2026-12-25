@@ -1,0 +1,361 @@
+#![forbid(unsafe_code)]
+
+//! Data model types for Apple Pages '09 XML documents.
+
+use pgx2_model::{
+    CellAlign, CellValue, ColumnLayoutSpec, ListKind, RgbaColor, SectionStartKind, TextAlignment,
+    TextWrapMode, VerticalTextAlign,
+};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Pages09Metadata {
+    pub title: String,
+    pub author: String,
+    pub keywords: String,
+    pub comment: String,
+    pub copyright: String,
+    pub creation_date: String,
+    pub modified_date: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09PrintInfo {
+    pub page_width_pt: f32,
+    pub page_height_pt: f32,
+    pub page_scale: f32,
+    pub top_margin_pt: f32,
+    pub bottom_margin_pt: f32,
+    pub left_margin_pt: f32,
+    pub right_margin_pt: f32,
+    pub header_margin_pt: f32,
+    pub footer_margin_pt: f32,
+}
+
+impl Default for Pages09PrintInfo {
+    fn default() -> Self {
+        Self {
+            page_width_pt: 595.28,
+            page_height_pt: 841.89,
+            page_scale: 1.0,
+            top_margin_pt: 56.69,
+            bottom_margin_pt: 56.69,
+            left_margin_pt: 56.69,
+            right_margin_pt: 56.69,
+            header_margin_pt: 28.35,
+            footer_margin_pt: 28.35,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Pages09ParaStyle {
+    pub id: String,
+    pub ident: String,
+    pub name: String,
+    pub parent_ident: Option<String>,
+    pub font_name: Option<String>,
+    pub font_size_pt: Option<f32>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub underline: Option<bool>,
+    pub alignment: Option<TextAlignment>,
+    pub space_before_pt: Option<f32>,
+    pub space_after_pt: Option<f32>,
+    pub first_line_indent_pt: Option<f32>,
+    pub left_indent_pt: Option<f32>,
+    pub keep_with_next: bool,
+    pub page_break_before: bool,
+    pub outline_level: Option<u8>,
+    pub is_callout: bool,
+    pub list_style_ref: Option<String>,
+    pub font_color: Option<RgbaColor>,
+    pub line_spacing: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Pages09CharStyle {
+    pub id: String,
+    pub ident: String,
+    pub name: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikethru: bool,
+    pub superscript: bool,
+    pub font_size_pt: Option<f32>,
+    pub color: Option<RgbaColor>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09LayoutStyle {
+    pub id: String,
+    pub ident: String,
+    pub columns: ColumnLayoutSpec,
+    pub show_column_rule: bool,
+    pub continuous: bool,
+    pub padding_pt: [f32; 4],
+    pub vertical_align: VerticalTextAlign,
+}
+
+impl Default for Pages09LayoutStyle {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            ident: String::new(),
+            columns: ColumnLayoutSpec::single(),
+            show_column_rule: false,
+            continuous: true,
+            padding_pt: [4.0, 4.0, 4.0, 4.0],
+            vertical_align: VerticalTextAlign::Top,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09ListStyle {
+    pub id: String,
+    pub ident: String,
+    pub kind: ListKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09GraphicStyle {
+    pub id: String,
+    pub ident: String,
+    pub parent_ident: Option<String>,
+    pub fill_color: Option<RgbaColor>,
+    pub stroke_color: Option<RgbaColor>,
+    pub stroke_width_pt: f32,
+    pub has_shadow: bool,
+    pub opacity: f32,
+    pub wrap_mode: TextWrapMode,
+    pub has_tail_arrow: bool,
+}
+
+impl Default for Pages09GraphicStyle {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            ident: String::new(),
+            parent_ident: None,
+            fill_color: None,
+            stroke_color: None,
+            stroke_width_pt: 0.0,
+            has_shadow: false,
+            opacity: 1.0,
+            wrap_mode: TextWrapMode::AroundBoundingBox { margin_pt: 12.0 },
+            has_tail_arrow: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09Cell {
+    pub value: CellValue,
+    pub align: CellAlign,
+    pub is_header: bool,
+    pub bold: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09Table {
+    pub attachment_id: String,
+    pub name: String,
+    pub rows: u32,
+    pub cols: u32,
+    pub header_rows: u32,
+    pub col_widths_pt: Vec<f32>,
+    pub default_row_height_pt: f32,
+    pub cells: BTreeMap<(u32, u32), Pages09Cell>,
+    pub floating_pos_pt: Option<(u32, f32, f32)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09InlineImage {
+    pub attachment_id: String,
+    pub file_path: String,
+    pub display_name: String,
+    pub width_pt: f32,
+    pub height_pt: f32,
+    pub floating_pos_pt: Option<(u32, f32, f32)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09Chart {
+    pub attachment_id: String,
+    pub page_index: Option<u32>,
+    pub x_pt: f32,
+    pub y_pt: f32,
+    pub z_order: u32,
+    pub spec: pgx2_chart::ChartSpec,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09Equation {
+    pub attachment_id: String,
+    pub page_index: Option<u32>,
+    pub x_pt: f32,
+    pub y_pt: f32,
+    pub latex_source: String,
+    pub mathml: String,
+    pub display_mode: bool,
+    pub font_size_pt: f32,
+    pub color_rgba: u32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09FloatingShape {
+    pub id: String,
+    pub page_index: u32,
+    pub x_pt: f32,
+    pub y_pt: f32,
+    pub width_pt: f32,
+    pub height_pt: f32,
+    pub angle_deg: f32,
+    pub corner_radius_pt: f32,
+    pub bezier_path: Option<String>,
+    pub graphic_style_ref: Option<String>,
+    pub layout_style_ref: Option<String>,
+    pub paragraphs: Vec<Pages09Paragraph>,
+    pub z_order: u32,
+    pub text_anchored_attachment_id: Option<String>,
+    pub linked_thread_id: Option<u32>,
+    pub linked_order_in_thread: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pages09Footnote {
+    pub index: u32,
+    pub mark: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pages09Inline {
+    Text(String),
+    Span {
+        style_ref: String,
+        text: String,
+    },
+    Tab,
+    SoftLineBreak,
+    PageBreak,
+    SectionBreak,
+    LayoutBreak,
+    Hyperlink {
+        href: String,
+        style_ref: Option<String>,
+        text: String,
+    },
+    FootnoteRef {
+        index: u32,
+        autonumber: bool,
+    },
+    DateTimeField {
+        format: String,
+        display_text: String,
+    },
+    PageNumberField {
+        cached_value: u32,
+    },
+    PageCountField {
+        cached_value: u32,
+    },
+    Bookmark {
+        name: String,
+        text: String,
+    },
+    AttachmentRef {
+        attachment_id: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Pages09Paragraph {
+    pub style_ref: String,
+    pub list_level: Option<u32>,
+    pub restart_list: bool,
+    pub inlines: Vec<Pages09Inline>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Pages09LayoutBlock {
+    pub style_ref: String,
+    pub paragraphs: Vec<Pages09Paragraph>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09Section {
+    pub name: String,
+    pub style_ref: String,
+    pub start_kind: SectionStartKind,
+    pub layouts: Vec<Pages09LayoutBlock>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Pages09Document {
+    pub version: String,
+    pub metadata: Pages09Metadata,
+    pub print_info: Pages09PrintInfo,
+    pub header_text: String,
+    pub footer_text: String,
+    pub para_styles: BTreeMap<String, Pages09ParaStyle>,
+    pub char_styles: BTreeMap<String, Pages09CharStyle>,
+    pub layout_styles: BTreeMap<String, Pages09LayoutStyle>,
+    pub list_styles: BTreeMap<String, Pages09ListStyle>,
+    pub graphic_styles: BTreeMap<String, Pages09GraphicStyle>,
+    pub tables: BTreeMap<String, Pages09Table>,
+    pub floating_tables: Vec<Pages09Table>,
+    pub inline_images: BTreeMap<String, Pages09InlineImage>,
+    pub floating_images: Vec<Pages09InlineImage>,
+    pub charts: BTreeMap<String, Pages09Chart>,
+    pub floating_charts: Vec<Pages09Chart>,
+    pub equations: BTreeMap<String, Pages09Equation>,
+    pub floating_shapes: Vec<Pages09FloatingShape>,
+    pub footnotes: Vec<Pages09Footnote>,
+    pub sections: Vec<Pages09Section>,
+    pub media_assets: BTreeMap<String, Vec<u8>>,
+    pub page_layout_mode: bool,
+    pub canvas_page_count: u32,
+    pub facing_pages: bool,
+    pub facing_inner_margin_pt: Option<f32>,
+    pub facing_outer_margin_pt: Option<f32>,
+    pub binding_gutter_pt: f32,
+}
+
+impl Pages09Document {
+    pub fn resolve_para_style(&self, key: &str) -> Option<&Pages09ParaStyle> {
+        self.para_styles.get(key).or_else(|| {
+            self.para_styles
+                .values()
+                .find(|s| s.ident == key || s.name == key)
+        })
+    }
+
+    pub fn resolve_char_style(&self, key: &str) -> Option<&Pages09CharStyle> {
+        self.char_styles.get(key).or_else(|| {
+            self.char_styles
+                .values()
+                .find(|s| s.ident == key || s.name == key)
+        })
+    }
+
+    pub fn resolve_layout_style(&self, key: &str) -> Option<&Pages09LayoutStyle> {
+        self.layout_styles
+            .get(key)
+            .or_else(|| self.layout_styles.values().find(|s| s.ident == key))
+    }
+
+    pub fn resolve_list_style(&self, key: &str) -> Option<&Pages09ListStyle> {
+        self.list_styles
+            .get(key)
+            .or_else(|| self.list_styles.values().find(|s| s.ident == key))
+    }
+
+    pub fn resolve_graphic_style(&self, key: &str) -> Option<&Pages09GraphicStyle> {
+        self.graphic_styles
+            .get(key)
+            .or_else(|| self.graphic_styles.values().find(|s| s.ident == key))
+    }
+}

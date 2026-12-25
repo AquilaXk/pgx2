@@ -1,8 +1,13 @@
 [package]
 name = "pgx2-calc"
-version = "1.0.0"
-edition = "2021"
-license = "MIT"
-
+description = "IEEE-754 decimal formula parser, evaluator, and dependency graph for pgx2 tables"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 [dependencies]
-pgx2-contracts = { path = "../pgx2-contracts" }
+pgx2-contracts.workspace = true
+
+[lints]
+workspace = true

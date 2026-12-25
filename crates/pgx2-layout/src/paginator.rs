@@ -1,0 +1,1375 @@
+#![forbid(unsafe_code)]
+
+//! Word-processing document paginator (`paginate_snapshot_cached`).
+
+use crate::fast_relayout::emit_column_rules_if_needed;
+use crate::paginator_attachments::{
+    try_paginate_inline_attachment, AttachmentMaps, PaginatorFlowState,
+};
+use crate::paginator_objects::{
+    attach_floating_page_objects, flush_page_scene, measure_footnotes_reserve_q26,
+    paginate_vertical_writing_mode, PageMetricsSpec,
+};
+use crate::shaping_wrap::{
+    build_inline_segments_from_runs, compute_line_metrics, ensure_doc_metadata,
+    fallback_para_style, measure_char_q26, pack_single_line_from_tokens,
+    resolve_sections_for_snapshot, shape_paragraph_memoized, tokenize_line_units,
+};
+use crate::wave4_orchestrator::{enhance_word_processing_scene, paginate_page_layout_mode};
+use crate::*;
+use pgx2_contracts::{Q26Pt, SecurityBudget};
+use pgx2_model::{
+    BodyStorageSnapshot, DocumentMode, FloatingShape, FootnoteEntry, InlineImage, ListKind,
+    ModelError, PagesChart, PagesDocument, PagesEquation, PagesTable, SectionStartKind,
+    ShapeAnchor, TextAlignment, OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
+};
+use pgx2_shaping::ShapingWordCache;
+use pgx2_wire::ObjectId;
+use std::collections::BTreeMap;
+
+pub fn paginate_snapshot_cached(
+    doc: &mut PagesDocument,
+    snap: &BodyStorageSnapshot,
+    cfg: &LayoutConfig,
+    cache: &mut LayoutMemoCache,
+) -> Result<SceneGraph, ModelError> {
+    let _ = ensure_doc_metadata(doc, cache)?;
+    let meta = cache.doc_meta.take().ok_or(ModelError::NotPagesDocument)?;
+    let setup = &meta.setup;
+    let fallback_style = fallback_para_style();
+
+    let page_w = FpPt::from_f32(setup.page_width_pt);
+    let page_h = FpPt::from_f32(setup.page_height_pt);
+    let left_m = FpPt::from_f32(setup.left_margin_pt);
+    let right_m = FpPt::from_f32(setup.right_margin_pt);
+    let top_m = FpPt::from_f32(setup.top_margin_pt);
+    let bot_m = FpPt::from_f32(setup.bottom_margin_pt);
+    let header_y = FpPt::from_f32(setup.header_margin_pt);
+    let footer_y = FpPt(page_h.0 - FpPt::from_f32(setup.footer_margin_pt).0);
+
+    let base_avail_w_init = (page_w.0 - left_m.0 - right_m.0).max(FpPt::SCALE * 40);
+    let base_max_y_init = (page_h.0 - bot_m.0).max(top_m.0 + FpPt::SCALE * 60);
+    let page_spec = PageMetricsSpec {
+        page_w,
+        page_h,
+        left_m,
+        right_m,
+        top_m,
+        bot_m,
+        header_y,
+        footer_y,
+        base_avail_w: base_avail_w_init,
+        base_max_y: base_max_y_init,
+    };
+    if cfg.writing_mode.is_vertical() && cfg.active_shaping_face(false).is_some() {
+        return Ok(paginate_vertical_writing_mode(
+            snap, meta, cfg, cache, &page_spec,
+        ));
+    }
+
+    let sections = resolve_sections_for_snapshot(snap, &meta.column_styles, &meta.section_objects);
+
+    if meta.document_mode == DocumentMode::PageLayout {
+        let res = paginate_page_layout_mode(snap, &sections, &meta, cfg, &mut cache.word_cache);
+        cache.doc_meta = Some(meta);
+        return res;
+    }
+
+    let mut table_by_u16: BTreeMap<u32, &PagesTable> = BTreeMap::new();
+    for t in &meta.tables {
+        if t.ext.floating_pos_pt.is_none() {
+            table_by_u16.insert(t.anchor_utf16, t);
+        }
+    }
+    let mut image_by_u16: BTreeMap<u32, &InlineImage> = BTreeMap::new();
+    for im in &meta.images {
+        image_by_u16.insert(im.anchor_utf16, im);
+    }
+    let mut chart_by_u16: BTreeMap<u32, &PagesChart> = BTreeMap::new();
+    for ch in &meta.charts {
+        if let ShapeAnchor::TextAnchored { anchor_utf16, .. } = ch.anchor {
+            chart_by_u16.insert(anchor_utf16, ch);
+        }
+    }
+    let mut equation_by_u16: BTreeMap<u32, &PagesEquation> = BTreeMap::new();
+    for eq in &meta.equations {
+        if let ShapeAnchor::TextAnchored { anchor_utf16, .. } = eq.anchor {
+            equation_by_u16.insert(anchor_utf16, eq);
+        }
+    }
+    let mut footnote_by_u16: BTreeMap<u32, &FootnoteEntry> = BTreeMap::new();
+    for fn_ent in &meta.footnotes {
+        footnote_by_u16.insert(fn_ent.anchor_utf16, fn_ent);
+    }
+    let mut anchored_shapes_by_u16: BTreeMap<u32, Vec<&FloatingShape>> = BTreeMap::new();
+    for sh in &meta.floating_shapes {
+        if let ShapeAnchor::TextAnchored { anchor_utf16, .. } = sh.anchor {
+            anchored_shapes_by_u16
+                .entry(anchor_utf16)
+                .or_default()
+                .push(sh);
+        }
+    }
+
+    let base_avail_w = (page_w.0 - left_m.0 - right_m.0).max(FpPt::SCALE * 40);
+    let base_max_y = (page_h.0 - bot_m.0).max(top_m.0 + FpPt::SCALE * 60);
+
+    let raw_paras: Vec<&str> = snap.text.split(['\n', '\r']).collect();
+    let mut sec_est_heights: Vec<i32> = vec![0; sections.len()];
+    {
+        let mut scan_u16 = 0u32;
+        for &rp in &raw_paras {
+            let plen = rp.encode_utf16().count() as u32;
+            let s_idx = sections
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, s)| scan_u16 >= s.utf16_start)
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            let n_cols = sections[s_idx].columns.column_count();
+            if n_cols > 1 && rp != "\u{0004}" {
+                let cols_g = sections[s_idx]
+                    .columns
+                    .resolve_columns_q26(base_avail_w, FpPt::SCALE);
+                let col_w = cols_g.first().map(|c| c.1).unwrap_or(base_avail_w);
+                let st = snap
+                    .para_runs
+                    .iter()
+                    .rev()
+                    .find(|r| r.utf16_index <= scan_u16 && r.style_id.is_some())
+                    .and_then(|r| r.style_id)
+                    .and_then(|id| meta.style_map.get(&id))
+                    .unwrap_or(&fallback_style);
+                let font_fp = FpPt::from_f32(st.font_size_pt);
+                let (lh, _) = compute_line_metrics(font_fp, st.bold_heading, cfg);
+                let approx_w: i32 = rp
+                    .chars()
+                    .map(|c| measure_char_q26(c, font_fp, st.bold_heading, cfg))
+                    .sum();
+                let est_lines = ((approx_w.max(1) + col_w - 1) / col_w.max(64)).max(1);
+                sec_est_heights[s_idx] +=
+                    est_lines * lh + FpPt::from_f32(st.space_before_pt + st.space_after_pt).0;
+            }
+            scan_u16 += plen + 1;
+        }
+    }
+
+    let mut pages: Vec<PageScene> = Vec::new();
+    let mut block_metrics: Vec<BlockLayoutMetric> = Vec::new();
+    let mut anchored_shape_pages: BTreeMap<ObjectId, usize> = BTreeMap::new();
+
+    let mut cur_prims: Vec<PagePrimitive> = Vec::new();
+    let mut cur_lines: Vec<PositionedLine> = Vec::new();
+    let mut cur_hits: Vec<HitRect> = Vec::new();
+    let mut cur_footnotes: Vec<FootnoteEntry> = Vec::new();
+    let mut cur_wrap_grid = FloatingWrapBitGrid::from_page_shapes_and_drawables(
+        0,
+        &meta.floating_shapes,
+        &meta.drawable_scene,
+        &meta.alpha_images,
+        FpPt::SCALE,
+    );
+
+    let mut active_sec_idx = 0usize;
+    let mut cols_geom = sections[0]
+        .columns
+        .resolve_columns_q26(base_avail_w, FpPt::SCALE);
+    let mut cur_col = 0usize;
+    let mut sec_band_top_y = top_m.0;
+    let mut cur_y = top_m.0;
+    let mut col_max_y = top_m.0;
+    let mut sec_remaining_h = sec_est_heights[0];
+
+    let measure_footnotes_reserve =
+        |existing: &[FootnoteEntry], pending: &[FootnoteEntry], wc: &mut ShapingWordCache| -> i32 {
+            measure_footnotes_reserve_q26(existing, pending, base_avail_w, cfg, wc)
+        };
+    let flush_page = |pages: &mut Vec<PageScene>,
+                      prims: &mut Vec<PagePrimitive>,
+                      lines: &mut Vec<PositionedLine>,
+                      hits: &mut Vec<HitRect>,
+                      page_fns: &mut Vec<FootnoteEntry>,
+                      wrap_grid: &mut FloatingWrapBitGrid,
+                      wc: &mut ShapingWordCache| {
+        flush_page_scene(
+            pages, prims, lines, hits, page_fns, wrap_grid, wc, &meta, setup, cfg, &page_spec,
+        );
+    };
+    let mut u16_cursor = 0u32;
+    let mut list_counter = 1u32;
+
+    for (b_idx, &raw_para) in raw_paras.iter().enumerate() {
+        let para_u16_len = raw_para.encode_utf16().count() as u32;
+        let para_u16_end = u16_cursor + para_u16_len;
+
+        let target_sec_idx = sections
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, s)| u16_cursor >= s.utf16_start)
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+
+        if target_sec_idx != active_sec_idx {
+            col_max_y = col_max_y.max(cur_y);
+            emit_column_rules_if_needed(
+                &mut cur_prims,
+                sections[active_sec_idx].show_column_rule,
+                left_m.0,
+                &cols_geom,
+                sec_band_top_y,
+                col_max_y,
+            );
+            active_sec_idx = target_sec_idx;
+            cols_geom = sections[active_sec_idx]
+                .columns
+                .resolve_columns_q26(base_avail_w, FpPt::SCALE);
+            sec_remaining_h = sec_est_heights[active_sec_idx];
+            cur_col = 0;
+
+            match sections[active_sec_idx].start_kind {
+                SectionStartKind::ContinuousSamePage => {
+                    let next_top = if !cur_lines.is_empty() || !cur_prims.is_empty() {
+                        col_max_y + FpPt::from_f32(8.0).0
+                    } else {
+                        top_m.0
+                    };
+                    if next_top + FpPt::from_f32(28.0).0 > base_max_y {
+                        flush_page(
+                            &mut pages,
+                            &mut cur_prims,
+                            &mut cur_lines,
+                            &mut cur_hits,
+                            &mut cur_footnotes,
+                            &mut cur_wrap_grid,
+                            &mut cache.word_cache,
+                        );
+                        sec_band_top_y = top_m.0;
+                    } else {
+                        sec_band_top_y = next_top;
+                    }
+                    cur_y = sec_band_top_y;
+                    col_max_y = sec_band_top_y;
+                }
+                SectionStartKind::NextPage
+                | SectionStartKind::OddPage
+                | SectionStartKind::EvenPage => {
+                    if !cur_lines.is_empty() || !cur_prims.is_empty() {
+                        flush_page(
+                            &mut pages,
+                            &mut cur_prims,
+                            &mut cur_lines,
+                            &mut cur_hits,
+                            &mut cur_footnotes,
+                            &mut cur_wrap_grid,
+                            &mut cache.word_cache,
+                        );
+                    }
+                    sec_band_top_y = top_m.0;
+                    cur_y = top_m.0;
+                    col_max_y = top_m.0;
+                }
+            }
+        }
+
+        if raw_para == "\u{0004}" {
+            let (col_rel_x, col_w) = cols_geom[cur_col];
+            block_metrics.push(BlockLayoutMetric {
+                block_index: b_idx,
+                utf16_min: u16_cursor,
+                utf16_max: para_u16_end,
+                page_index: pages.len(),
+                section_index: active_sec_idx,
+                column_index: cur_col,
+                line_start_idx: cur_lines.len(),
+                line_count: 0,
+                x_left: FpPt(left_m.0 + col_rel_x),
+                x_right: FpPt(left_m.0 + col_rel_x + col_w),
+                y_top: FpPt(cur_y),
+                y_bottom: FpPt(cur_y),
+                fingerprint: 0x0004,
+            });
+            u16_cursor = para_u16_end + 1;
+            continue;
+        }
+
+        let trimmed_att = raw_para.trim_matches(|c: char| {
+            c == ' ' || c == '\t' || c == '\u{0005}' || c == SECTION_BREAK_CHAR
+        });
+        if trimmed_att == "\u{FFFC}" {
+            let maps = AttachmentMaps {
+                table_by_u16: table_by_u16.clone(),
+                image_by_u16: image_by_u16.clone(),
+                chart_by_u16: chart_by_u16.clone(),
+                equation_by_u16: equation_by_u16.clone(),
+                anchored_shapes_by_u16: anchored_shapes_by_u16.clone(),
+            };
+            let mut st = PaginatorFlowState {
+                pages: std::mem::take(&mut pages),
+                block_metrics: std::mem::take(&mut block_metrics),
+                anchored_shape_pages: std::mem::take(&mut anchored_shape_pages),
+                cur_prims: std::mem::take(&mut cur_prims),
+                cur_lines: std::mem::take(&mut cur_lines),
+                cur_hits: std::mem::take(&mut cur_hits),
+                cur_footnotes: std::mem::take(&mut cur_footnotes),
+                cur_wrap_grid: std::mem::take(&mut cur_wrap_grid),
+                cur_col,
+                sec_band_top_y,
+                cur_y,
+                col_max_y,
+                u16_cursor,
+            };
+            let handled = try_paginate_inline_attachment(
+                b_idx,
+                raw_para,
+                trimmed_att,
+                para_u16_end,
+                active_sec_idx,
+                &sections,
+                &cols_geom,
+                &maps,
+                &mut st,
+                &meta,
+                setup,
+                cfg,
+                cache,
+                &page_spec,
+            )?;
+            pages = st.pages;
+            block_metrics = st.block_metrics;
+            anchored_shape_pages = st.anchored_shape_pages;
+            cur_prims = st.cur_prims;
+            cur_lines = st.cur_lines;
+            cur_hits = st.cur_hits;
+            cur_footnotes = st.cur_footnotes;
+            cur_wrap_grid = st.cur_wrap_grid;
+            cur_col = st.cur_col;
+            sec_band_top_y = st.sec_band_top_y;
+            cur_y = st.cur_y;
+            col_max_y = st.col_max_y;
+            u16_cursor = st.u16_cursor;
+            if handled {
+                continue;
+            }
+        }
+
+        let leading_page_breaks = raw_para
+            .chars()
+            .take_while(|&c| c == '\u{0005}' || c == '\u{000C}')
+            .count();
+        let has_inline_page_break = leading_page_breaks > 0;
+        let para_content_u16_base = u16_cursor + (leading_page_breaks as u32);
+        let effective_raw_para = if leading_page_breaks > 0 {
+            &raw_para[leading_page_breaks..]
+        } else {
+            raw_para
+        };
+
+        let base_para_style = snap
+            .para_runs
+            .iter()
+            .rev()
+            .find(|r| r.utf16_index <= para_content_u16_base && r.style_id.is_some())
+            .and_then(|r| r.style_id)
+            .and_then(|id| meta.style_map.get(&id))
+            .unwrap_or(&fallback_style);
+        let leading_cs = snap
+            .char_runs
+            .iter()
+            .rev()
+            .find(|r| r.utf16_index <= para_content_u16_base)
+            .and_then(|r| r.style_id)
+            .and_then(|id| meta.char_styles.get(&id));
+        let mut owned_effective_style = base_para_style.clone();
+        if let Some(cs) = leading_cs {
+            if let Some(sz) = cs.font_size_pt {
+                if sz > 1.0 && (sz - owned_effective_style.font_size_pt).abs() > 0.25 {
+                    owned_effective_style.font_size_pt = sz;
+                }
+            }
+            if let Some(fam) = &cs.font_family {
+                if !fam.is_empty() {
+                    owned_effective_style.font_family = fam.clone();
+                }
+            }
+        }
+        let active_style = &owned_effective_style;
+
+        if (active_style.page_break_before || has_inline_page_break)
+            && (!cur_lines.is_empty() || !cur_prims.is_empty())
+        {
+            col_max_y = col_max_y.max(cur_y);
+            emit_column_rules_if_needed(
+                &mut cur_prims,
+                sections[active_sec_idx].show_column_rule,
+                left_m.0,
+                &cols_geom,
+                sec_band_top_y,
+                col_max_y,
+            );
+            flush_page(
+                &mut pages,
+                &mut cur_prims,
+                &mut cur_lines,
+                &mut cur_hits,
+                &mut cur_footnotes,
+                &mut cur_wrap_grid,
+                &mut cache.word_cache,
+            );
+            cur_col = 0;
+            sec_band_top_y = top_m.0;
+            cur_y = top_m.0;
+            col_max_y = top_m.0;
+        }
+
+        if effective_raw_para.is_empty() && has_inline_page_break {
+            u16_cursor = para_u16_end + 1;
+            continue;
+        }
+
+        let active_list_kind = snap
+            .list_runs
+            .iter()
+            .rev()
+            .find(|r| r.utf16_index <= para_content_u16_base)
+            .and_then(|r| r.style_id)
+            .and_then(|id| meta.list_styles.get(&id).copied())
+            .unwrap_or(ListKind::None);
+
+        let list_level = snap
+            .para_data
+            .iter()
+            .rev()
+            .find(|d| d.utf16_index <= para_content_u16_base)
+            .map(|d| d.first)
+            .unwrap_or(0);
+
+        if let Some(restart) = snap
+            .para_starts
+            .iter()
+            .find(|s| s.utf16_index == para_content_u16_base)
+        {
+            if restart.first > 0 {
+                list_counter = restart.first;
+            }
+        }
+
+        let list_marker = match active_list_kind {
+            ListKind::None => {
+                list_counter = 1;
+                None
+            }
+            ListKind::Bullet => Some("•".to_string()),
+            ListKind::Numbered => {
+                let m = format!("{}.", list_counter);
+                list_counter += 1;
+                Some(m)
+            }
+        };
+
+        let mut clean_para = String::with_capacity(effective_raw_para.len() + 4);
+        let mut para_fns: Vec<FootnoteEntry> = Vec::new();
+        let mut footnote_sup_ranges: Vec<(u32, u32)> = Vec::new();
+        let mut para_inline_eqs: Vec<(u32, PagesEquation, pgx2_equation::TypesetEquation, bool)> =
+            Vec::new();
+        let mut clean_u16_cursor = para_content_u16_base;
+        let mut local_u16 = para_content_u16_base;
+        let mut trailing_page_break = false;
+        for ch in effective_raw_para.chars() {
+            if ch == '\u{0005}' || ch == '\u{000C}' {
+                trailing_page_break = true;
+                local_u16 += ch.len_utf16() as u32;
+                continue;
+            }
+            if ch == SECTION_BREAK_CHAR {
+                local_u16 += ch.len_utf16() as u32;
+                continue;
+            }
+            if ch == OBJECT_REPLACEMENT_CHAR || ch == '\u{000E}' {
+                if let Some(&fn_ent) = footnote_by_u16.get(&local_u16) {
+                    let mark = format!("{}", fn_ent.number);
+                    let m_len = mark.encode_utf16().count() as u32;
+                    footnote_sup_ranges.push((clean_u16_cursor, clean_u16_cursor + m_len));
+                    clean_u16_cursor += m_len;
+                    clean_para.push_str(&mark);
+                    para_fns.push(fn_ent.clone());
+                } else if let Some(&eq_item) = equation_by_u16.get(&local_u16) {
+                    let tset = eq_item.typeset(&SecurityBudget::strict_default())?;
+                    let eq_clean_pos = clean_u16_cursor;
+                    let pad_chars = ((tset.width_pt / (active_style.font_size_pt.max(6.0) * 0.55))
+                        .ceil() as usize)
+                        .max(2);
+                    for _ in 0..pad_chars {
+                        clean_para.push('\u{2007}');
+                        clean_u16_cursor += 1;
+                    }
+                    para_inline_eqs.push((eq_clean_pos, eq_item.clone(), tset, false));
+                } else if let Some(sh_list) = anchored_shapes_by_u16.get(&local_u16) {
+                    for &sh in sh_list {
+                        anchored_shape_pages.insert(sh.shape_id, pages.len());
+                        cur_wrap_grid.insert_shape(sh, FpPt::SCALE);
+                    }
+                }
+            } else if ch == '\u{00A0}' {
+                clean_para.push(' ');
+                clean_u16_cursor += 1;
+            } else {
+                clean_para.push(ch);
+                clean_u16_cursor += ch.len_utf16() as u32;
+            }
+            local_u16 += ch.len_utf16() as u32;
+        }
+
+        let list_indent = if active_list_kind != ListKind::None {
+            FpPt::from_f32(14.0 + (list_level as f32) * 14.0).0
+        } else {
+            0
+        };
+        let callout_pad = if active_style.is_callout {
+            FpPt::from_f32(14.0).0
+        } else {
+            0
+        };
+        let left_indent = FpPt::from_f32(active_style.left_indent_pt).0 + list_indent + callout_pad;
+
+        let (_, cur_col_base_w) = cols_geom[cur_col];
+        let base_para_avail_w = (cur_col_base_w - left_indent - callout_pad).max(FpPt::SCALE * 32);
+
+        let (shaped_memo, fp) = shape_paragraph_memoized(
+            &clean_para,
+            para_content_u16_base,
+            base_para_avail_w,
+            active_style,
+            cfg,
+            cache,
+        );
+
+        let space_before = FpPt::from_f32(active_style.space_before_pt).0;
+        let space_after = FpPt::from_f32(active_style.space_after_pt).0;
+        if cur_y > sec_band_top_y {
+            cur_y += space_before;
+        }
+
+        let para_est_h =
+            (shaped_memo.lines.len() as i32) * shaped_memo.line_h + space_before + space_after;
+
+        let n_cols = cols_geom.len();
+        let compute_col_limit =
+            |c_idx: usize, rem_h: i32, band_top: i32, lim: i32, lh: i32| -> i32 {
+                if n_cols <= 1 || c_idx + 1 >= n_cols {
+                    lim
+                } else {
+                    let cols_left = (n_cols - c_idx) as i32;
+                    let target =
+                        band_top + ((rem_h.max(lh) + cols_left - 1) / cols_left) + (lh / 2);
+                    target.min(lim)
+                }
+            };
+
+        let extra_fn_h =
+            measure_footnotes_reserve(&cur_footnotes, &para_fns, &mut cache.word_cache);
+        let cur_fn_h = measure_footnotes_reserve(&cur_footnotes, &[], &mut cache.word_cache);
+        let effective_max_y = base_max_y - extra_fn_h.max(cur_fn_h);
+        let col_lim_pre = compute_col_limit(
+            cur_col,
+            sec_remaining_h,
+            sec_band_top_y,
+            effective_max_y,
+            shaped_memo.line_h,
+        );
+
+        let break_policy = meta
+            .break_policies
+            .get(&active_style.id)
+            .copied()
+            .unwrap_or_default();
+
+        if break_policy.keep_lines_together
+            && !active_style.is_callout
+            && shaped_memo.lines.len() > 1
+        {
+            let full_para_h = (shaped_memo.lines.len() as i32) * shaped_memo.line_h;
+            let page_full_cap = (base_max_y - top_m.0).max(shaped_memo.line_h * 2);
+            if cur_y > sec_band_top_y
+                && full_para_h <= page_full_cap
+                && cur_y + full_para_h > col_lim_pre
+            {
+                col_max_y = col_max_y.max(cur_y);
+                if cur_col + 1 < n_cols {
+                    cur_col += 1;
+                    cur_y = sec_band_top_y;
+                } else {
+                    emit_column_rules_if_needed(
+                        &mut cur_prims,
+                        sections[active_sec_idx].show_column_rule,
+                        left_m.0,
+                        &cols_geom,
+                        sec_band_top_y,
+                        col_max_y,
+                    );
+                    flush_page(
+                        &mut pages,
+                        &mut cur_prims,
+                        &mut cur_lines,
+                        &mut cur_hits,
+                        &mut cur_footnotes,
+                        &mut cur_wrap_grid,
+                        &mut cache.word_cache,
+                    );
+                    cur_col = 0;
+                    sec_band_top_y = top_m.0;
+                    cur_y = top_m.0;
+                    col_max_y = top_m.0;
+                }
+            }
+        }
+
+        if active_style.keep_with_next && b_idx + 1 < raw_paras.len() {
+            let mut chain_extra_h = shaped_memo.line_h * 2;
+            let mut look_u16 = para_u16_end + 1;
+            for &next_rp in raw_paras.iter().skip(b_idx + 1).take(4) {
+                let next_st = snap
+                    .para_runs
+                    .iter()
+                    .rev()
+                    .find(|r| r.utf16_index <= look_u16 && r.style_id.is_some())
+                    .and_then(|r| r.style_id)
+                    .and_then(|id| meta.style_map.get(&id))
+                    .unwrap_or(&fallback_style);
+                let next_fp = FpPt::from_f32(next_st.font_size_pt);
+                let (next_lh, _) = compute_line_metrics(next_fp, next_st.bold_heading, cfg);
+                if next_st.keep_with_next {
+                    chain_extra_h += next_lh
+                        + FpPt::from_f32(next_st.space_before_pt + next_st.space_after_pt).0;
+                    look_u16 += (next_rp.encode_utf16().count() as u32) + 1;
+                } else {
+                    let next_bp = meta
+                        .break_policies
+                        .get(&next_st.id)
+                        .copied()
+                        .unwrap_or_default();
+                    let min_follow_lines = (next_bp.orphan_min_lines.max(1) as i32).min(3);
+                    chain_extra_h = chain_extra_h.max(
+                        FpPt::from_f32(next_st.space_before_pt).0 + next_lh * min_follow_lines,
+                    );
+                    break;
+                }
+            }
+            let needed =
+                (shaped_memo.lines.len() as i32) * shaped_memo.line_h + space_after + chain_extra_h;
+            let page_has_items = !cur_lines.is_empty() || !cur_prims.is_empty();
+            if (cur_y > sec_band_top_y || (cur_col + 1 >= n_cols && page_has_items))
+                && cur_y + needed > col_lim_pre
+            {
+                col_max_y = col_max_y.max(cur_y);
+                if cur_col + 1 < n_cols {
+                    cur_col += 1;
+                    cur_y = sec_band_top_y;
+                } else {
+                    emit_column_rules_if_needed(
+                        &mut cur_prims,
+                        sections[active_sec_idx].show_column_rule,
+                        left_m.0,
+                        &cols_geom,
+                        sec_band_top_y,
+                        col_max_y,
+                    );
+                    flush_page(
+                        &mut pages,
+                        &mut cur_prims,
+                        &mut cur_lines,
+                        &mut cur_hits,
+                        &mut cur_footnotes,
+                        &mut cur_wrap_grid,
+                        &mut cache.word_cache,
+                    );
+                    cur_col = 0;
+                    sec_band_top_y = top_m.0;
+                    cur_y = top_m.0;
+                    col_max_y = top_m.0;
+                }
+            }
+        }
+
+        let callout_box_pad_v = FpPt::from_f32(10.0).0;
+        if active_style.is_callout {
+            let box_h =
+                (shaped_memo.lines.len() as i32) * shaped_memo.line_h + callout_box_pad_v * 2;
+            let col_lim_box = compute_col_limit(
+                cur_col,
+                sec_remaining_h,
+                sec_band_top_y,
+                effective_max_y,
+                shaped_memo.line_h,
+            );
+            let page_has_items = !cur_lines.is_empty() || !cur_prims.is_empty();
+            if (cur_y > sec_band_top_y || (cur_col + 1 >= n_cols && page_has_items))
+                && cur_y + box_h + callout_box_pad_v > col_lim_box
+            {
+                col_max_y = col_max_y.max(cur_y);
+                if cur_col + 1 < n_cols {
+                    cur_col += 1;
+                    cur_y = sec_band_top_y;
+                } else {
+                    emit_column_rules_if_needed(
+                        &mut cur_prims,
+                        sections[active_sec_idx].show_column_rule,
+                        left_m.0,
+                        &cols_geom,
+                        sec_band_top_y,
+                        col_max_y,
+                    );
+                    flush_page(
+                        &mut pages,
+                        &mut cur_prims,
+                        &mut cur_lines,
+                        &mut cur_hits,
+                        &mut cur_footnotes,
+                        &mut cur_wrap_grid,
+                        &mut cache.word_cache,
+                    );
+                    cur_col = 0;
+                    sec_band_top_y = top_m.0;
+                    cur_y = top_m.0;
+                    col_max_y = top_m.0;
+                }
+            }
+            let (c_rx, c_w) = cols_geom[cur_col];
+            cur_prims.push(PagePrimitive::CalloutBox {
+                x: FpPt(left_m.0 + c_rx),
+                y: FpPt(cur_y),
+                width: FpPt(c_w),
+                height: FpPt(box_h),
+            });
+            cur_y += callout_box_pad_v;
+        }
+
+        let mut block_start_page = pages.len();
+        let mut block_start_col = cur_col;
+        let mut block_line_start = cur_lines.len();
+        let mut block_lines_on_start_page = 0usize;
+        let mut block_top_y = cur_y;
+        let mut block_x_min = left_m.0 + cols_geom[cur_col].0;
+        let mut block_x_max = block_x_min + cols_geom[cur_col].1;
+
+        let is_bold = active_style.bold_heading;
+        let font_fp = FpPt::from_f32(active_style.font_size_pt);
+        let color_hex = active_style
+            .text_color
+            .map(|c| c.to_css_hex())
+            .unwrap_or_else(|| "#000000".to_string());
+
+        if (active_style.border_sides & 1) != 0 && !clean_para.trim().is_empty() {
+            let (c_rx, c_w) = cols_geom[cur_col];
+            let rule_gap = FpPt::from_f32(active_style.border_offset_pt.max(3.0)).0;
+            let rule_y = (cur_y - rule_gap).max(top_m.0);
+            let rule_col = active_style
+                .border_color
+                .map(|c| c.to_css_hex())
+                .unwrap_or_else(|| "#6e6e6e".to_string());
+            cur_prims.push(PagePrimitive::HorizontalRule {
+                x: FpPt(left_m.0 + c_rx),
+                y: FpPt(rule_y),
+                width: FpPt(c_w),
+                thickness: FpPt::from_f32(active_style.border_width_pt.max(0.5)),
+                color_hex: rule_col,
+            });
+            cur_y += FpPt::from_f32(2.0).0;
+        }
+
+        let needs_dynamic_wrap = !cur_wrap_grid.is_empty()
+            && (n_cols > 1
+                || cur_wrap_grid.intersects_vertical_span(
+                    cur_y,
+                    ((shaped_memo.lines.len() as i32) + 4) * shaped_memo.line_h,
+                ));
+
+        let mut fns_attached = false;
+
+        if !needs_dynamic_wrap {
+            for (l_idx, (l_text, u_start, u_end, l_w)) in shaped_memo.lines.iter().enumerate() {
+                let fn_res = if !fns_attached && !para_fns.is_empty() {
+                    measure_footnotes_reserve(&cur_footnotes, &para_fns, &mut cache.word_cache)
+                } else {
+                    measure_footnotes_reserve(&cur_footnotes, &[], &mut cache.word_cache)
+                };
+                let page_lim_y = base_max_y - fn_res;
+                let col_lim_y = compute_col_limit(
+                    cur_col,
+                    sec_remaining_h,
+                    sec_band_top_y,
+                    page_lim_y,
+                    shaped_memo.line_h,
+                );
+
+                let orphan_min = if break_policy.widow_orphan_control {
+                    break_policy.orphan_min_lines.max(1) as usize
+                } else {
+                    1
+                };
+                let widow_min = if break_policy.widow_orphan_control {
+                    break_policy.widow_min_lines.max(1) as usize
+                } else {
+                    1
+                };
+                let lines_rem = shaped_memo.lines.len() - l_idx;
+                let orphan_push = !active_style.is_callout
+                    && l_idx == 0
+                    && orphan_min > 1
+                    && shaped_memo.lines.len() >= orphan_min
+                    && cur_y > sec_band_top_y
+                    && cur_y + shaped_memo.line_h * (orphan_min as i32) > col_lim_y;
+                let widow_tail_push = !active_style.is_callout
+                    && l_idx > 0
+                    && widow_min > 1
+                    && lines_rem == widow_min
+                    && l_idx >= orphan_min
+                    && cur_y > sec_band_top_y
+                    && cur_y + shaped_memo.line_h * (widow_min as i32) > col_lim_y;
+                let widow_push = orphan_push || widow_tail_push;
+
+                if widow_push || (cur_y > sec_band_top_y && cur_y + shaped_memo.line_h > col_lim_y)
+                {
+                    col_max_y = col_max_y.max(cur_y);
+                    if cur_col + 1 < n_cols {
+                        cur_col += 1;
+                        cur_y = sec_band_top_y;
+                        if l_idx == 0 {
+                            block_start_col = cur_col;
+                            block_top_y = cur_y;
+                            block_x_min = left_m.0 + cols_geom[cur_col].0;
+                            block_x_max = block_x_min + cols_geom[cur_col].1;
+                        }
+                    } else {
+                        emit_column_rules_if_needed(
+                            &mut cur_prims,
+                            sections[active_sec_idx].show_column_rule,
+                            left_m.0,
+                            &cols_geom,
+                            sec_band_top_y,
+                            col_max_y,
+                        );
+                        flush_page(
+                            &mut pages,
+                            &mut cur_prims,
+                            &mut cur_lines,
+                            &mut cur_hits,
+                            &mut cur_footnotes,
+                            &mut cur_wrap_grid,
+                            &mut cache.word_cache,
+                        );
+                        cur_col = 0;
+                        sec_band_top_y = top_m.0;
+                        cur_y = top_m.0;
+                        col_max_y = top_m.0;
+                        if l_idx == 0 {
+                            block_start_page = pages.len();
+                            block_start_col = 0;
+                            block_line_start = 0;
+                            block_top_y = cur_y;
+                            block_x_min = left_m.0 + cols_geom[0].0;
+                            block_x_max = block_x_min + cols_geom[0].1;
+                        } else {
+                            block_lines_on_start_page = 0;
+                        }
+                    }
+                }
+
+                if !fns_attached && !para_fns.is_empty() {
+                    cur_footnotes.append(&mut para_fns);
+                    fns_attached = true;
+                }
+
+                let (col_rx, col_w) = cols_geom[cur_col];
+                let line_base_x = left_m.0 + col_rx + left_indent;
+                let line_avail_w = (col_w - left_indent - callout_pad).max(FpPt::SCALE * 32);
+
+                let is_last_line = l_idx + 1 == shaped_memo.lines.len();
+                let line_align =
+                    if active_style.alignment == TextAlignment::Justified && is_last_line {
+                        TextAlignment::Left
+                    } else {
+                        active_style.alignment
+                    };
+
+                let x = match line_align {
+                    TextAlignment::Right => FpPt(line_base_x + (line_avail_w - *l_w).max(0)),
+                    TextAlignment::Center => FpPt(line_base_x + ((line_avail_w - *l_w).max(0) / 2)),
+                    _ => FpPt(line_base_x),
+                };
+
+                let segments = build_inline_segments_from_runs(
+                    l_text,
+                    *u_start,
+                    active_style,
+                    &snap.char_runs,
+                    &meta.char_styles,
+                    &meta.hyperlinks,
+                    &meta.tracked_changes,
+                    &meta.tracked_change_color_hex,
+                    &footnote_sup_ranges,
+                );
+                let has_tc = meta
+                    .tracked_changes
+                    .iter()
+                    .any(|t| *u_end > t.utf16_start && *u_start < t.utf16_end);
+                let seg_has_rich_override = segments.len() > 1
+                    || segments.iter().any(|s| {
+                        s.strikethrough
+                            || s.superscript
+                            || s.subscript
+                            || s.background_hex.is_some()
+                            || s.font_size_override.is_some()
+                            || s.bold != is_bold
+                            || s.italic != active_style.italic
+                            || s.font_family.as_deref().unwrap_or("") != active_style.font_family
+                    });
+
+                cur_lines.push(PositionedLine {
+                    text: l_text.clone(),
+                    utf16_start: *u_start,
+                    utf16_end: *u_end,
+                    x,
+                    y: FpPt(cur_y),
+                    baseline_y: FpPt(cur_y + shaped_memo.baseline_off),
+                    width: FpPt(*l_w),
+                    target_width: FpPt(line_avail_w),
+                    height: FpPt(shaped_memo.line_h),
+                    font_size: font_fp,
+                    alignment: line_align,
+                    bold: is_bold,
+                    italic: active_style.italic,
+                    underline: false,
+                    color_hex: color_hex.clone(),
+                    font_family: active_style.font_family.clone(),
+                    tracked_change_bar_hex: if has_tc {
+                        Some(meta.tracked_change_color_hex.clone())
+                    } else {
+                        None
+                    },
+                    list_marker: if l_idx == 0 {
+                        list_marker.clone()
+                    } else {
+                        None
+                    },
+                    segments,
+                    shaped: if seg_has_rich_override {
+                        None
+                    } else {
+                        shaped_memo.shaped_lines.get(l_idx).cloned().flatten()
+                    },
+                });
+                cur_hits.push(HitRect {
+                    utf16_start: *u_start,
+                    utf16_end: *u_end,
+                    x,
+                    y: FpPt(cur_y),
+                    width: FpPt((*l_w).max(FpPt::SCALE * 8)),
+                    height: FpPt(shaped_memo.line_h),
+                });
+                for (eq_pos, eq_item, tset, emitted) in &mut para_inline_eqs {
+                    if !*emitted && *eq_pos >= *u_start && (*eq_pos < *u_end || is_last_line) {
+                        *emitted = true;
+                        let mut rem_u16 = eq_pos.saturating_sub(*u_start);
+                        let mut prefix_w = 0i32;
+                        for c_ch in l_text.chars() {
+                            if rem_u16 == 0 {
+                                break;
+                            }
+                            prefix_w += measure_char_q26(c_ch, font_fp, is_bold, cfg);
+                            rem_u16 = rem_u16.saturating_sub(c_ch.len_utf16() as u32);
+                        }
+                        let ex = FpPt(x.0 + prefix_w);
+                        let asc_fp = FpPt::from_f32(tset.ascent_pt);
+                        let ey = FpPt((cur_y + shaped_memo.baseline_off) - asc_fp.0);
+                        let esvg = pgx2_equation::render_equation_group_svg(tset, 0.0, 0.0, 96);
+                        cur_prims.push(PagePrimitive::EquationBox {
+                            equation_id: eq_item.equation_id,
+                            x: ex,
+                            y: ey,
+                            width: FpPt::from_f32(tset.width_pt),
+                            ascent: asc_fp,
+                            descent: FpPt::from_f32(tset.descent_pt),
+                            baseline_shift: FpPt::from_f32(tset.baseline_shift_pt),
+                            display_mode: eq_item.display_mode,
+                            svg_group_pt: esvg,
+                        });
+                    }
+                }
+                if pages.len() == block_start_page {
+                    block_lines_on_start_page += 1;
+                    block_x_min = block_x_min.min(x.0);
+                    block_x_max = block_x_max.max(x.0 + (*l_w).max(line_avail_w));
+                }
+                cur_y += shaped_memo.line_h;
+                col_max_y = col_max_y.max(cur_y);
+                sec_remaining_h = (sec_remaining_h - shaped_memo.line_h).max(0);
+            }
+        } else {
+            let tokens = tokenize_line_units(&clean_para, cfg.wrap_mode);
+            let mut tok_idx = 0usize;
+            let mut char_skip = 0usize;
+            let mut dyn_u16 = u16_cursor;
+            let mut dyn_line_idx = 0usize;
+            let min_wrap_line_w = FpPt::from_f32(48.0).0;
+            let mut guard_iters = 0usize;
+
+            while (tok_idx < tokens.len() || dyn_line_idx == 0) && guard_iters < 4096 {
+                guard_iters += 1;
+                let fn_res = if !fns_attached && !para_fns.is_empty() {
+                    measure_footnotes_reserve(&cur_footnotes, &para_fns, &mut cache.word_cache)
+                } else {
+                    measure_footnotes_reserve(&cur_footnotes, &[], &mut cache.word_cache)
+                };
+                let page_lim_y = base_max_y - fn_res;
+                let col_lim_y = compute_col_limit(
+                    cur_col,
+                    sec_remaining_h,
+                    sec_band_top_y,
+                    page_lim_y,
+                    shaped_memo.line_h,
+                );
+
+                if cur_y > sec_band_top_y && cur_y + shaped_memo.line_h > col_lim_y {
+                    col_max_y = col_max_y.max(cur_y);
+                    if cur_col + 1 < n_cols {
+                        cur_col += 1;
+                        cur_y = sec_band_top_y;
+                        if dyn_line_idx == 0 {
+                            block_start_col = cur_col;
+                            block_top_y = cur_y;
+                        }
+                    } else {
+                        emit_column_rules_if_needed(
+                            &mut cur_prims,
+                            sections[active_sec_idx].show_column_rule,
+                            left_m.0,
+                            &cols_geom,
+                            sec_band_top_y,
+                            col_max_y,
+                        );
+                        flush_page(
+                            &mut pages,
+                            &mut cur_prims,
+                            &mut cur_lines,
+                            &mut cur_hits,
+                            &mut cur_footnotes,
+                            &mut cur_wrap_grid,
+                            &mut cache.word_cache,
+                        );
+                        cur_col = 0;
+                        sec_band_top_y = top_m.0;
+                        cur_y = top_m.0;
+                        col_max_y = top_m.0;
+                        if dyn_line_idx == 0 {
+                            block_start_page = pages.len();
+                            block_start_col = 0;
+                            block_line_start = 0;
+                            block_top_y = cur_y;
+                        } else {
+                            block_lines_on_start_page = 0;
+                        }
+                    }
+                    continue;
+                }
+
+                let (col_rx, col_w) = cols_geom[cur_col];
+                let col_text_x = left_m.0 + col_rx + left_indent;
+                let col_text_w = (col_w - left_indent - callout_pad).max(FpPt::SCALE * 32);
+
+                let (band_x, band_w) = match cur_wrap_grid.resolve_band(
+                    col_text_x,
+                    col_text_w,
+                    cur_y,
+                    shaped_memo.line_h,
+                    min_wrap_line_w,
+                ) {
+                    BandPlacement::Unobstructed => (col_text_x, col_text_w),
+                    BandPlacement::Available { x_q26, width_q26 } => (x_q26, width_q26),
+                    BandPlacement::BlockedJump { next_y_q26 } => {
+                        cur_y = next_y_q26;
+                        if dyn_line_idx == 0 {
+                            block_top_y = cur_y;
+                        }
+                        continue;
+                    }
+                };
+
+                let (l_text, u_start, u_end, mut l_w) = if clean_para.is_empty() {
+                    tok_idx = tokens.len();
+                    (String::new(), u16_cursor, u16_cursor, 0)
+                } else {
+                    pack_single_line_from_tokens(
+                        &tokens,
+                        &mut tok_idx,
+                        &mut char_skip,
+                        &mut dyn_u16,
+                        band_w,
+                        font_fp,
+                        is_bold,
+                        cfg,
+                    )
+                };
+
+                let dyn_shaped = cfg.active_shaping_face(is_bold).map(|face| {
+                    let sh = pgx2_shaping::TextShaper::shape_line_single_face(
+                        &l_text,
+                        u_start,
+                        face,
+                        Q26Pt(font_fp.0),
+                        &cfg.opentype_features,
+                        pgx2_shaping::ParagraphDirection::Auto,
+                        &mut cache.word_cache,
+                    );
+                    l_w = sh.total_advance.0;
+                    sh
+                });
+
+                if !fns_attached && !para_fns.is_empty() {
+                    cur_footnotes.append(&mut para_fns);
+                    fns_attached = true;
+                }
+
+                let is_last_line = tok_idx >= tokens.len() && char_skip == 0;
+                let line_align =
+                    if active_style.alignment == TextAlignment::Justified && is_last_line {
+                        TextAlignment::Left
+                    } else {
+                        active_style.alignment
+                    };
+                let x = match line_align {
+                    TextAlignment::Right => FpPt(band_x + (band_w - l_w).max(0)),
+                    TextAlignment::Center => FpPt(band_x + ((band_w - l_w).max(0) / 2)),
+                    _ => FpPt(band_x),
+                };
+
+                let segments = build_inline_segments_from_runs(
+                    &l_text,
+                    u_start,
+                    active_style,
+                    &snap.char_runs,
+                    &meta.char_styles,
+                    &meta.hyperlinks,
+                    &meta.tracked_changes,
+                    &meta.tracked_change_color_hex,
+                    &footnote_sup_ranges,
+                );
+                let has_tc = meta
+                    .tracked_changes
+                    .iter()
+                    .any(|t| u_end > t.utf16_start && u_start < t.utf16_end);
+                let seg_has_rich_override = segments.len() > 1
+                    || segments.iter().any(|s| {
+                        s.strikethrough
+                            || s.superscript
+                            || s.subscript
+                            || s.background_hex.is_some()
+                            || s.font_size_override.is_some()
+                            || s.bold != is_bold
+                            || s.italic != active_style.italic
+                    });
+
+                cur_lines.push(PositionedLine {
+                    text: l_text,
+                    utf16_start: u_start,
+                    utf16_end: u_end,
+                    x,
+                    y: FpPt(cur_y),
+                    baseline_y: FpPt(cur_y + shaped_memo.baseline_off),
+                    width: FpPt(l_w),
+                    target_width: FpPt(band_w),
+                    height: FpPt(shaped_memo.line_h),
+                    font_size: font_fp,
+                    alignment: line_align,
+                    bold: is_bold,
+                    italic: active_style.italic,
+                    underline: false,
+                    color_hex: color_hex.clone(),
+                    font_family: active_style.font_family.clone(),
+                    tracked_change_bar_hex: if has_tc {
+                        Some(meta.tracked_change_color_hex.clone())
+                    } else {
+                        None
+                    },
+                    list_marker: if dyn_line_idx == 0 {
+                        list_marker.clone()
+                    } else {
+                        None
+                    },
+                    segments,
+                    shaped: if seg_has_rich_override {
+                        None
+                    } else {
+                        dyn_shaped
+                    },
+                });
+                cur_hits.push(HitRect {
+                    utf16_start: u_start,
+                    utf16_end: u_end,
+                    x,
+                    y: FpPt(cur_y),
+                    width: FpPt(l_w.max(FpPt::SCALE * 8)),
+                    height: FpPt(shaped_memo.line_h),
+                });
+                for (eq_pos, eq_item, tset, emitted) in &mut para_inline_eqs {
+                    if !*emitted && *eq_pos >= u_start && (*eq_pos < u_end || is_last_line) {
+                        *emitted = true;
+                        let Some(last_ln) = cur_lines.last() else {
+                            continue;
+                        };
+                        let line_s = &last_ln.text;
+                        let mut rem_u16 = eq_pos.saturating_sub(u_start);
+                        let mut prefix_w = 0i32;
+                        for c_ch in line_s.chars() {
+                            if rem_u16 == 0 {
+                                break;
+                            }
+                            prefix_w += measure_char_q26(c_ch, font_fp, is_bold, cfg);
+                            rem_u16 = rem_u16.saturating_sub(c_ch.len_utf16() as u32);
+                        }
+                        let ex = FpPt(x.0 + prefix_w);
+                        let asc_fp = FpPt::from_f32(tset.ascent_pt);
+                        let ey = FpPt((cur_y + shaped_memo.baseline_off) - asc_fp.0);
+                        let esvg = pgx2_equation::render_equation_group_svg(tset, 0.0, 0.0, 96);
+                        cur_prims.push(PagePrimitive::EquationBox {
+                            equation_id: eq_item.equation_id,
+                            x: ex,
+                            y: ey,
+                            width: FpPt::from_f32(tset.width_pt),
+                            ascent: asc_fp,
+                            descent: FpPt::from_f32(tset.descent_pt),
+                            baseline_shift: FpPt::from_f32(tset.baseline_shift_pt),
+                            display_mode: eq_item.display_mode,
+                            svg_group_pt: esvg,
+                        });
+                    }
+                }
+                if pages.len() == block_start_page {
+                    block_lines_on_start_page += 1;
+                    block_x_min = block_x_min.min(x.0);
+                    block_x_max = block_x_max.max(x.0 + l_w.max(band_w));
+                }
+                cur_y += shaped_memo.line_h;
+                col_max_y = col_max_y.max(cur_y);
+                sec_remaining_h = (sec_remaining_h - shaped_memo.line_h).max(0);
+                dyn_line_idx += 1;
+
+                if is_last_line {
+                    break;
+                }
+            }
+            let _ = para_est_h;
+        }
+
+        if active_style.is_callout {
+            cur_y += callout_box_pad_v;
+        }
+        if (active_style.border_sides & 2) != 0 && !clean_para.trim().is_empty() {
+            let (c_rx, c_w) = cols_geom[cur_col];
+            let rule_col = active_style
+                .border_color
+                .map(|c| c.to_css_hex())
+                .unwrap_or_else(|| "#6e6e6e".to_string());
+            cur_prims.push(PagePrimitive::HorizontalRule {
+                x: FpPt(left_m.0 + c_rx),
+                y: FpPt(cur_y + FpPt::from_f32(2.0).0),
+                width: FpPt(c_w),
+                thickness: FpPt::from_f32(active_style.border_width_pt.max(0.5)),
+                color_hex: rule_col,
+            });
+        }
+        cur_y += space_after;
+        col_max_y = col_max_y.max(cur_y);
+        sec_remaining_h = (sec_remaining_h - (space_before + space_after)).max(0);
+
+        if trailing_page_break && (!cur_lines.is_empty() || !cur_prims.is_empty()) {
+            emit_column_rules_if_needed(
+                &mut cur_prims,
+                sections[active_sec_idx].show_column_rule,
+                left_m.0,
+                &cols_geom,
+                sec_band_top_y,
+                col_max_y,
+            );
+            flush_page(
+                &mut pages,
+                &mut cur_prims,
+                &mut cur_lines,
+                &mut cur_hits,
+                &mut cur_footnotes,
+                &mut cur_wrap_grid,
+                &mut cache.word_cache,
+            );
+            cur_col = 0;
+            sec_band_top_y = top_m.0;
+            cur_y = top_m.0;
+            col_max_y = top_m.0;
+        }
+
+        let line_cnt_same_page = if pages.len() == block_start_page {
+            block_lines_on_start_page
+        } else {
+            0
+        };
+        block_metrics.push(BlockLayoutMetric {
+            block_index: b_idx,
+            utf16_min: u16_cursor,
+            utf16_max: para_u16_end,
+            page_index: block_start_page,
+            section_index: active_sec_idx,
+            column_index: block_start_col,
+            line_start_idx: block_line_start,
+            line_count: line_cnt_same_page,
+            x_left: FpPt(block_x_min),
+            x_right: FpPt(block_x_max),
+            y_top: FpPt(block_top_y),
+            y_bottom: FpPt(cur_y),
+            fingerprint: fp,
+        });
+        u16_cursor = para_u16_end + 1;
+    }
+
+    if !cur_lines.is_empty() || !cur_prims.is_empty() || pages.is_empty() {
+        col_max_y = col_max_y.max(cur_y);
+        emit_column_rules_if_needed(
+            &mut cur_prims,
+            sections[active_sec_idx].show_column_rule,
+            left_m.0,
+            &cols_geom,
+            sec_band_top_y,
+            col_max_y,
+        );
+        flush_page(
+            &mut pages,
+            &mut cur_prims,
+            &mut cur_lines,
+            &mut cur_hits,
+            &mut cur_footnotes,
+            &mut cur_wrap_grid,
+            &mut cache.word_cache,
+        );
+    }
+
+    let floating_metrics = attach_floating_page_objects(
+        &mut pages,
+        &meta,
+        setup,
+        cfg,
+        cache,
+        &anchored_shape_pages,
+        &page_spec,
+    );
+    let res = enhance_word_processing_scene(
+        pages,
+        block_metrics,
+        floating_metrics,
+        snap,
+        &sections,
+        &meta,
+        cfg,
+        &mut cache.word_cache,
+    );
+    cache.doc_meta = Some(meta);
+    res
+}

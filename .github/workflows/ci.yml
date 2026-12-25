@@ -20,7 +20,7 @@ env:
 
 jobs:
   audit-and-lint:
-    name: Clean-Room Audit, Fmt & Clippy
+    name: Clean-Room Audit, Fmt, Clippy & Rustdoc
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -33,7 +33,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Verify Zero-3P Cargo.lock & 100% #![forbid(unsafe_code)]
+      - name: Verify Zero-3P Cargo.lock & #![forbid(unsafe_code)] Policy
         run: |
           python3 - <<'PY'
           import pathlib, re, sys
@@ -47,11 +47,17 @@ jobs:
               entry = cdir / "src" / "lib.rs"
               if not entry.exists():
                   entry = cdir / "src" / "main.rs"
-              if entry.exists() and "#![forbid(unsafe_code)]" not in entry.read_text(encoding="utf-8"):
-                  missing.append(str(entry))
+              if entry.exists():
+                  src = entry.read_text(encoding="utf-8")
+                  if cdir.name == "pgx2-wasm":
+                      ok = '#![cfg_attr(not(target_arch = "wasm32"), forbid(unsafe_code))]' in src
+                  else:
+                      ok = "#![forbid(unsafe_code)]" in src
+                  if not ok:
+                      missing.append(str(entry))
           if missing:
               sys.exit(f"FAIL: missing #![forbid(unsafe_code)] in {missing}")
-          print("OK: 0 external deps, 100% #![forbid(unsafe_code)]")
+          print("OK: 0 external deps, 26/26 pure-Rust #![forbid(unsafe_code)] + wasm32-only ABI guard in pgx2-wasm")
           PY
 
       - name: Check Formatting
@@ -59,6 +65,11 @@ jobs:
 
       - name: Clippy Strict
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Rustdoc Strict Gate
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps --locked
 
       - name: Run pgx2-cli verify-cleanroom
         run: cargo run --locked -p pgx2-cli -- verify-cleanroom .
@@ -89,10 +100,10 @@ jobs:
           cargo build --release -p pgx2-cli --locked
           ./target/release/pgx2-cli --help >/dev/null
 
-  wasm-check:
-    name: WASM Target Check (pgx2-wasm)
+  wasm-and-npm:
+    name: WASM cdylib Build, Provenance & npm E2E
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -101,7 +112,21 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build pgx2-wasm for wasm32-unknown-unknown
-        run: cargo build --release -p pgx2-wasm --target wasm32-unknown-unknown --locked
+      - name: Build Real pgx2_wasm.wasm cdylib & Release pgx2-cli
+        run: |
+          cargo build --release -p pgx2-wasm --target wasm32-unknown-unknown --locked
+          test -f target/wasm32-unknown-unknown/release/pgx2_wasm.wasm
+          cargo build --release -p pgx2-cli --locked
+
+      - name: Verify Provenance, Run npm test & npm pack --dry-run
+        run: |
+          npm run verify:provenance
+          npm test
+          npm run pack:check

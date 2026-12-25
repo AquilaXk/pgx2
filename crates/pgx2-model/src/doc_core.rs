@@ -1,0 +1,1376 @@
+#![forbid(unsafe_code)]
+
+//! `PagesDocument` loading, blank synthesis, page setup, masters, and TOC operations.
+
+use crate::*;
+use pgx2_container::{ComponentSlot, ContainerTopology, PagesPackage};
+use pgx2_wire::{decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage};
+use std::collections::BTreeMap;
+
+impl PagesDocument {
+    pub fn open_zip_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
+        let package = PagesPackage::from_zip_bytes(bytes)?;
+        Self::from_package(package)
+    }
+
+    pub fn open_zip_bytes_with_budget(
+        bytes: &[u8],
+        budget: &pgx2_contracts::SecurityBudget,
+    ) -> Result<Self, ModelError> {
+        let package = PagesPackage::from_zip_bytes_with_budget(bytes, budget)?;
+        Self::from_package(package)
+    }
+
+    pub fn open_path(path: &std::path::Path) -> Result<Self, ModelError> {
+        let package = PagesPackage::open_path(path)?;
+        Self::from_package(package)
+    }
+
+    pub fn from_package(mut package: PagesPackage) -> Result<Self, ModelError> {
+        let (stylesheet_id, body_storage_id, needs_synth_body) = {
+            let doc_slot = package
+                .iwa_components
+                .get_mut("Index/Document.iwa")
+                .ok_or(ModelError::NotPagesDocument)?;
+            let doc_objs = doc_slot.ensure_decoded()?;
+
+            let root = doc_objs
+                .iter()
+                .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+                .ok_or(ModelError::NotPagesDocument)?;
+            let root_msg = root.primary_message().ok_or(ModelError::NotPagesDocument)?;
+
+            if root_msg.get_bytes(15).is_none() {
+                return Err(ModelError::NotPagesDocument);
+            }
+
+            let stylesheet_id =
+                decode_reference(root_msg.get_bytes(2).ok_or(ModelError::MissingStylesheet)?)?;
+            let settings_id_opt = root_msg.get_bytes(7).and_then(|b| decode_reference(b).ok());
+            let has_body = settings_id_opt
+                .and_then(|sid| {
+                    doc_objs
+                        .iter()
+                        .find(|o| o.id == sid && o.primary_type() == Some(MSG_TP_SETTINGS))
+                })
+                .and_then(|so| so.primary_message())
+                .and_then(|sm| sm.get_bool(1))
+                .or_else(|| root_msg.get_bool(38))
+                .unwrap_or(true);
+            match root_msg.get_bytes(4) {
+                Some(ref_b) => {
+                    let bid = decode_reference(ref_b)?;
+                    let exists = doc_objs
+                        .iter()
+                        .any(|o| o.id == bid && o.primary_type() == Some(MSG_STORAGE));
+                    if !exists && !has_body {
+                        (stylesheet_id, bid, true)
+                    } else {
+                        (stylesheet_id, bid, false)
+                    }
+                }
+                None if !has_body => (stylesheet_id, ObjectId(200), true),
+                None => return Err(ModelError::MissingBodyStorage),
+            }
+        };
+
+        if needs_synth_body {
+            if let Some(doc_slot) = package.iwa_components.get_mut("Index/Document.iwa") {
+                let objs = doc_slot.decode_mut()?;
+                let mut storage_msg = RawMessage::default();
+                storage_msg.set_varint(1, 1);
+                storage_msg.set_bytes(2, encode_reference(stylesheet_id));
+                let storage_obj = ArchiveObject::new_single(
+                    body_storage_id,
+                    MSG_STORAGE,
+                    vec![1, 0, 5],
+                    storage_msg,
+                );
+                objs.push(storage_obj);
+                if let Some(root) = objs
+                    .iter_mut()
+                    .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+                {
+                    if let Some(rm) = root.primary_message_mut() {
+                        if rm.get_bytes(4).is_none() {
+                            rm.set_bytes(4, encode_reference(body_storage_id));
+                        }
+                    }
+                }
+            }
+        }
+
+        let doc = Self {
+            package,
+            body_storage_id,
+            stylesheet_id,
+            meta_generation: 1,
+            object_index_cache: std::sync::RwLock::new((0, 0, BTreeMap::new())),
+        };
+        let _ = doc.read_body_snapshot()?;
+        Ok(doc)
+    }
+
+    pub fn new_blank_korean_a4(initial_text: &str) -> Result<Self, ModelError> {
+        Self::new_with_setup(initial_text, PageSetup::default())
+    }
+
+    pub fn new_page_layout_a4(canvas_page_count: usize) -> Result<Self, ModelError> {
+        let mut doc = Self::new_with_setup("", PageSetup::default())?;
+        let count = canvas_page_count.max(1);
+        let graph_id = doc.allocate_object_id()?;
+        let mut graph = LinkedTextThreadGraph::new(graph_id);
+        for idx in 0..count {
+            graph
+                .canvas_pages
+                .push(CanvasPageSpec::standard(idx as u32, ObjectId(4)));
+        }
+        doc.set_linked_thread_graph(&graph)?;
+        doc.set_document_mode(DocumentMode::PageLayout)?;
+        Ok(doc)
+    }
+
+    pub fn new_with_setup(initial_text: &str, setup: PageSetup) -> Result<Self, ModelError> {
+        let mut pkg = PagesPackage::new(ContainerTopology::FlatZip);
+
+        let stylesheet_id = ObjectId(100);
+        let body_para_style_id = ObjectId(101);
+        let heading1_style_id = ObjectId(102);
+        let heading2_style_id = ObjectId(103);
+        let callout_style_id = ObjectId(104);
+        let bullet_list_id = ObjectId(105);
+        let numbered_list_id = ObjectId(106);
+        let default_col_style_id = ObjectId(107);
+        let floating_drawables_id = ObjectId(3);
+        let default_section_id = ObjectId(4);
+        let body_storage_id = ObjectId(200);
+        let header_storage_id = ObjectId(201);
+        let footer_storage_id = ObjectId(202);
+        let doc_root_id = ObjectId(1);
+        let metadata_id = ObjectId(2);
+
+        let body_style = build_paragraph_style_full(
+            body_para_style_id,
+            stylesheet_id,
+            "본문",
+            "paragraph-style-default",
+            None,
+            false,
+            TextAlignment::Left,
+            false,
+            false,
+            false,
+            0.0,
+            0.0,
+            0.0,
+            6.0,
+            11.0,
+            false,
+        );
+        let h1_style = build_paragraph_style_full(
+            heading1_style_id,
+            stylesheet_id,
+            "제목 1",
+            "paragraph-style-heading-1",
+            Some(body_para_style_id),
+            false,
+            TextAlignment::Left,
+            true,
+            false,
+            false,
+            0.0,
+            0.0,
+            14.0,
+            8.0,
+            18.0,
+            true,
+        );
+        let h2_style = build_paragraph_style_full(
+            heading2_style_id,
+            stylesheet_id,
+            "제목 2",
+            "paragraph-style-heading-2",
+            Some(body_para_style_id),
+            false,
+            TextAlignment::Left,
+            true,
+            false,
+            false,
+            0.0,
+            0.0,
+            10.0,
+            5.0,
+            13.5,
+            true,
+        );
+        let callout_style = build_paragraph_style_full(
+            callout_style_id,
+            stylesheet_id,
+            "콜아웃 박스",
+            "paragraph-style-callout",
+            Some(body_para_style_id),
+            false,
+            TextAlignment::Left,
+            false,
+            false,
+            true,
+            0.0,
+            0.0,
+            6.0,
+            8.0,
+            10.5,
+            false,
+        );
+        let bullet_list = build_list_style_object(bullet_list_id, stylesheet_id, ListKind::Bullet);
+        let numbered_list =
+            build_list_style_object(numbered_list_id, stylesheet_id, ListKind::Numbered);
+        let default_col_style = build_column_style_object(
+            default_col_style_id,
+            stylesheet_id,
+            "None",
+            "column-style-default",
+            true,
+            &ColumnLayoutSpec::single(),
+            false,
+        );
+
+        let mut ss_msg = RawMessage::default();
+        ss_msg.replace_repeated_bytes(
+            1,
+            vec![
+                encode_reference(body_para_style_id),
+                encode_reference(heading1_style_id),
+                encode_reference(heading2_style_id),
+                encode_reference(callout_style_id),
+                encode_reference(bullet_list_id),
+                encode_reference(numbered_list_id),
+                encode_reference(default_col_style_id),
+            ],
+        );
+        ss_msg.set_bool(3, false);
+
+        let mut ident_entries = Vec::new();
+        for (ident, oid) in &[
+            ("paragraph-style-default", body_para_style_id),
+            ("paragraph-style-heading-1", heading1_style_id),
+            ("paragraph-style-heading-2", heading2_style_id),
+            ("paragraph-style-callout", callout_style_id),
+            ("liststyle-bullet", bullet_list_id),
+            ("liststyle-numbered", numbered_list_id),
+            ("column-style-default", default_col_style_id),
+        ] {
+            let mut e = RawMessage::default();
+            e.set_str(1, ident);
+            e.set_bytes(2, encode_reference(*oid));
+            ident_entries.push(e.encode());
+        }
+        ss_msg.replace_repeated_bytes(4, ident_entries);
+
+        let mut ss_obj =
+            ArchiveObject::new_single(stylesheet_id, MSG_STYLESHEET, vec![1, 0, 5], ss_msg);
+        ss_obj.set_object_references(vec![
+            body_para_style_id,
+            heading1_style_id,
+            heading2_style_id,
+            callout_style_id,
+            bullet_list_id,
+            numbered_list_id,
+            default_col_style_id,
+        ]);
+
+        pkg.iwa_components.insert(
+            "Index/DocumentStylesheet.iwa".to_string(),
+            ComponentSlot::Decoded {
+                original_bytes: Vec::new(),
+                objects: vec![
+                    ss_obj,
+                    body_style,
+                    h1_style,
+                    h2_style,
+                    callout_style,
+                    bullet_list,
+                    numbered_list,
+                    default_col_style,
+                ],
+                dirty: true,
+            },
+        );
+
+        let mut storage_msg = RawMessage::default();
+        storage_msg.set_varint(1, 1);
+        storage_msg.set_bytes(2, encode_reference(stylesheet_id));
+        storage_msg.set_str(3, initial_text);
+        let init_runs = vec![StyleRun {
+            utf16_index: 0,
+            style_id: Some(body_para_style_id),
+        }];
+        storage_msg.set_bytes(5, encode_object_attribute_table(&init_runs));
+        storage_msg.set_bytes(
+            12,
+            encode_object_attribute_table(&[StyleRun {
+                utf16_index: 0,
+                style_id: Some(default_col_style_id),
+            }]),
+        );
+        storage_msg.set_bytes(
+            17,
+            encode_object_attribute_table(&[StyleRun {
+                utf16_index: 0,
+                style_id: Some(default_section_id),
+            }]),
+        );
+        let mut storage_obj =
+            ArchiveObject::new_single(body_storage_id, MSG_STORAGE, vec![1, 0, 5], storage_msg);
+        storage_obj.set_object_references(vec![
+            stylesheet_id,
+            body_para_style_id,
+            default_col_style_id,
+            default_section_id,
+        ]);
+        let floating_obj =
+            build_floating_drawables_archive(floating_drawables_id, &BTreeMap::new());
+        let settings_id = ObjectId(7);
+        let hf_frag_id = ObjectId(143);
+        let hdr_center_id = ObjectId(144);
+        let hdr_right_id = ObjectId(145);
+        let ftr_center_id = ObjectId(146);
+        let ftr_right_id = ObjectId(147);
+
+        let mut section_obj = build_section_object(
+            default_section_id,
+            "Section 1",
+            SectionStartKind::NextPage,
+            true,
+        );
+        if let Some(sec_msg) = section_obj.primary_message_mut() {
+            let hf_ref = encode_reference(hf_frag_id);
+            sec_msg.set_bytes(23, hf_ref.clone());
+            sec_msg.set_bytes(24, hf_ref.clone());
+            sec_msg.set_bytes(25, hf_ref);
+        }
+        section_obj.set_object_references(vec![hf_frag_id]);
+
+        let make_hf_storage = |oid: ObjectId, txt: &str| -> ArchiveObject {
+            let mut m = RawMessage::default();
+            m.set_varint(1, 3);
+            m.set_bytes(2, encode_reference(stylesheet_id));
+            m.set_str(3, txt);
+            ArchiveObject::new_single(oid, MSG_STORAGE, vec![1, 0, 5], m)
+        };
+        let hdr_obj = make_hf_storage(header_storage_id, &setup.header_text);
+        let hdr_c_obj = make_hf_storage(hdr_center_id, "");
+        let hdr_r_obj = make_hf_storage(hdr_right_id, "");
+        let ftr_obj = make_hf_storage(footer_storage_id, &setup.footer_text);
+        let ftr_c_obj = make_hf_storage(ftr_center_id, "");
+        let ftr_r_obj = make_hf_storage(ftr_right_id, "");
+
+        let mut hf_frag_msg = RawMessage::default();
+        hf_frag_msg.replace_repeated_bytes(
+            1,
+            vec![
+                encode_reference(header_storage_id),
+                encode_reference(hdr_center_id),
+                encode_reference(hdr_right_id),
+            ],
+        );
+        hf_frag_msg.replace_repeated_bytes(
+            2,
+            vec![
+                encode_reference(footer_storage_id),
+                encode_reference(ftr_center_id),
+                encode_reference(ftr_right_id),
+            ],
+        );
+        let mut hf_frag_obj = ArchiveObject::new_single(
+            hf_frag_id,
+            MSG_HEADER_FOOTER_FRAGMENT,
+            vec![1, 0, 5],
+            hf_frag_msg,
+        );
+        hf_frag_obj.set_object_references(vec![
+            header_storage_id,
+            hdr_center_id,
+            hdr_right_id,
+            footer_storage_id,
+            ftr_center_id,
+            ftr_right_id,
+        ]);
+
+        let mut settings_msg = RawMessage::default();
+        settings_msg.set_bool(1, true);
+        settings_msg.set_bool(2, true);
+        settings_msg.set_bool(3, true);
+        settings_msg.set_bool(9, false);
+        let settings_obj =
+            ArchiveObject::new_single(settings_id, MSG_TP_SETTINGS, vec![1, 0, 5], settings_msg);
+
+        let mut super_doc = RawMessage::default();
+        super_doc.set_str(3, "ko-KR");
+        let mut root_msg = RawMessage::default();
+        root_msg.set_bytes(2, encode_reference(stylesheet_id));
+        root_msg.set_bytes(3, encode_reference(floating_drawables_id));
+        root_msg.set_bytes(4, encode_reference(body_storage_id));
+        root_msg.set_bytes(7, encode_reference(settings_id));
+        root_msg.set_bytes(15, super_doc.encode());
+        root_msg.set_f32(30, setup.page_width_pt);
+        root_msg.set_f32(31, setup.page_height_pt);
+        root_msg.set_f32(32, setup.left_margin_pt);
+        root_msg.set_f32(33, setup.right_margin_pt);
+        root_msg.set_f32(34, setup.top_margin_pt);
+        root_msg.set_f32(35, setup.bottom_margin_pt);
+        root_msg.set_f32(36, setup.header_margin_pt);
+        root_msg.set_f32(37, setup.footer_margin_pt);
+        root_msg.set_f32(43, 1.0);
+        root_msg.set_str(44, &setup.paper_id);
+
+        let mut root_obj =
+            ArchiveObject::new_single(doc_root_id, MSG_TP_DOCUMENT, vec![1, 0, 5], root_msg);
+        root_obj.set_object_references(vec![
+            stylesheet_id,
+            floating_drawables_id,
+            body_storage_id,
+            settings_id,
+        ]);
+
+        pkg.iwa_components.insert(
+            "Index/Document.iwa".to_string(),
+            ComponentSlot::Decoded {
+                original_bytes: Vec::new(),
+                objects: vec![
+                    root_obj,
+                    settings_obj,
+                    floating_obj,
+                    section_obj,
+                    hf_frag_obj,
+                    storage_obj,
+                    hdr_obj,
+                    hdr_c_obj,
+                    hdr_r_obj,
+                    ftr_obj,
+                    ftr_c_obj,
+                    ftr_r_obj,
+                ],
+                dirty: true,
+            },
+        );
+
+        let mut comp_doc = RawMessage::default();
+        comp_doc.set_varint(1, 1);
+        comp_doc.set_str(2, "Document");
+        comp_doc.set_str(3, "Document");
+        comp_doc.set_bool(5, true);
+
+        let mut comp_ss = RawMessage::default();
+        comp_ss.set_varint(1, 2);
+        comp_ss.set_str(2, "DocumentStylesheet");
+        comp_ss.set_str(3, "DocumentStylesheet");
+        comp_ss.set_bool(5, true);
+
+        let mut meta_msg = RawMessage::default();
+        meta_msg.set_varint(1, 1000);
+        meta_msg.replace_repeated_bytes(3, vec![comp_doc.encode(), comp_ss.encode()]);
+        meta_msg.set_varint(7, 1);
+        let meta_obj =
+            ArchiveObject::new_single(metadata_id, MSG_PACKAGE_METADATA, vec![1, 0, 5], meta_msg);
+
+        pkg.iwa_components.insert(
+            "Index/Metadata.iwa".to_string(),
+            ComponentSlot::Decoded {
+                original_bytes: Vec::new(),
+                objects: vec![meta_obj],
+                dirty: true,
+            },
+        );
+        let calc_stub =
+            ArchiveObject::new_single(ObjectId(900), 4000, vec![1, 0, 5], RawMessage::default());
+        pkg.iwa_components.insert(
+            "Index/CalculationEngine.iwa".to_string(),
+            ComponentSlot::Clean(pgx2_wire::encode_iwa_objects(&[calc_stub])),
+        );
+
+        pkg.raw_assets.insert(
+            "Metadata/DocumentIdentifier".to_string(),
+            b"PGX2-CLEANROOM-0000-0001".to_vec(),
+        );
+
+        Self::from_package(pkg)
+    }
+
+    pub(crate) fn ensure_tp_settings_id(&mut self) -> Result<ObjectId, ModelError> {
+        let existing_sid = {
+            let doc_objs = self
+                .package
+                .iwa_components
+                .get_mut("Index/Document.iwa")
+                .ok_or(ModelError::NotPagesDocument)?
+                .ensure_decoded()?;
+            let root = doc_objs
+                .iter()
+                .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+                .ok_or(ModelError::NotPagesDocument)?;
+            let msg = root.primary_message().ok_or(ModelError::NotPagesDocument)?;
+            msg.get_bytes(7)
+                .and_then(|b| decode_reference(b).ok())
+                .filter(|sid| {
+                    doc_objs
+                        .iter()
+                        .any(|o| o.id == *sid && o.primary_type() == Some(MSG_TP_SETTINGS))
+                })
+                .or_else(|| {
+                    doc_objs
+                        .iter()
+                        .find(|o| o.primary_type() == Some(MSG_TP_SETTINGS))
+                        .map(|o| o.id)
+                })
+        };
+        if let Some(sid) = existing_sid {
+            let doc_objs = self
+                .package
+                .iwa_components
+                .get_mut("Index/Document.iwa")
+                .ok_or(ModelError::NotPagesDocument)?
+                .decode_mut()?;
+            if let Some(root) = doc_objs
+                .iter_mut()
+                .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+            {
+                if let Some(rm) = root.primary_message_mut() {
+                    if rm.get_bytes(7).is_none() {
+                        rm.set_bytes(7, encode_reference(sid));
+                    }
+                }
+            }
+            return Ok(sid);
+        }
+
+        let new_sid = self.allocate_object_id()?;
+        let mut sm = RawMessage::default();
+        sm.set_bool(1, true);
+        sm.set_bool(9, false);
+        let s_obj = ArchiveObject::new_single(new_sid, MSG_TP_SETTINGS, vec![1, 0, 5], sm);
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .decode_mut()?;
+        if let Some(root) = doc_objs
+            .iter_mut()
+            .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+        {
+            if let Some(rm) = root.primary_message_mut() {
+                rm.set_bytes(7, encode_reference(new_sid));
+            }
+        }
+        doc_objs.push(s_obj);
+        Ok(new_sid)
+    }
+
+    pub fn document_mode(&mut self) -> Result<DocumentMode, ModelError> {
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        let root = doc_objs
+            .iter()
+            .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+            .ok_or(ModelError::NotPagesDocument)?;
+        let msg = root.primary_message().ok_or(ModelError::NotPagesDocument)?;
+        let sid_opt = msg.get_bytes(7).and_then(|b| decode_reference(b).ok());
+        let has_body = sid_opt
+            .and_then(|sid| {
+                doc_objs
+                    .iter()
+                    .find(|o| o.id == sid && o.primary_type() == Some(MSG_TP_SETTINGS))
+            })
+            .or_else(|| {
+                doc_objs
+                    .iter()
+                    .find(|o| o.primary_type() == Some(MSG_TP_SETTINGS))
+            })
+            .and_then(|so| so.primary_message())
+            .and_then(|sm| sm.get_bool(1))
+            .or_else(|| msg.get_bool(38))
+            .unwrap_or(true);
+        Ok(DocumentMode::from_has_body_flag(has_body))
+    }
+
+    pub fn set_document_mode(&mut self, mode: DocumentMode) -> Result<(), ModelError> {
+        self.meta_generation = self.meta_generation.wrapping_add(1);
+        let sid = self.ensure_tp_settings_id()?;
+        {
+            let doc_objs = self
+                .package
+                .iwa_components
+                .get_mut("Index/Document.iwa")
+                .ok_or(ModelError::NotPagesDocument)?
+                .decode_mut()?;
+            for o in doc_objs.iter_mut() {
+                if o.id == sid && o.primary_type() == Some(MSG_TP_SETTINGS) {
+                    if let Some(sm) = o.primary_message_mut() {
+                        sm.set_bool(1, mode.has_body_flow());
+                    }
+                }
+            }
+        }
+        if mode == DocumentMode::PageLayout {
+            let mut graph = self.linked_thread_graph()?;
+            if graph.canvas_pages.is_empty() {
+                let max_page = graph.max_referenced_page_index().unwrap_or(0);
+                for idx in 0..=max_page {
+                    graph
+                        .canvas_pages
+                        .push(CanvasPageSpec::standard(idx, ObjectId(4)));
+                }
+                self.set_linked_thread_graph(&graph)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn facing_pages_spec(&mut self) -> Result<FacingPagesSpec, ModelError> {
+        let setup = self.page_setup()?;
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        let root = doc_objs
+            .iter()
+            .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+            .ok_or(ModelError::NotPagesDocument)?;
+        let root_msg = root.primary_message().ok_or(ModelError::NotPagesDocument)?;
+        let sid_opt = root_msg.get_bytes(7).and_then(|b| decode_reference(b).ok());
+        if let Some(settings_msg) = sid_opt
+            .and_then(|sid| {
+                doc_objs
+                    .iter()
+                    .find(|o| o.id == sid && o.primary_type() == Some(MSG_TP_SETTINGS))
+            })
+            .or_else(|| {
+                doc_objs
+                    .iter()
+                    .find(|o| o.primary_type() == Some(MSG_TP_SETTINGS))
+            })
+            .and_then(|so| so.primary_message())
+        {
+            if settings_msg.get_bool(9).is_some() || settings_msg.get_bytes(85).is_some() {
+                return Ok(decode_facing_pages_fields(
+                    settings_msg,
+                    setup.left_margin_pt,
+                    setup.right_margin_pt,
+                )?);
+            }
+        }
+        Ok(decode_facing_pages_fields(
+            root_msg,
+            setup.left_margin_pt,
+            setup.right_margin_pt,
+        )?)
+    }
+
+    pub fn set_facing_pages_spec(&mut self, spec: &FacingPagesSpec) -> Result<(), ModelError> {
+        self.meta_generation = self.meta_generation.wrapping_add(1);
+        let sid = self.ensure_tp_settings_id()?;
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .decode_mut()?;
+        for o in doc_objs.iter_mut() {
+            if o.id == sid && o.primary_type() == Some(MSG_TP_SETTINGS) {
+                if let Some(sm) = o.primary_message_mut() {
+                    encode_facing_pages_fields(sm, spec);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn section_masters(&mut self) -> Result<BTreeMap<ObjectId, SectionMasterSet>, ModelError> {
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        let mut out = BTreeMap::new();
+        for obj in doc_objs {
+            if let Some(m) = decode_section_master_object(obj)? {
+                out.insert(m.section_id, m);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn resolved_section_masters(&mut self) -> Result<Vec<SectionMasterSet>, ModelError> {
+        let setup = self.page_setup()?;
+        let sections = self.sections()?;
+        let explicit = self.section_masters()?;
+        let sec_ids: Vec<ObjectId> = sections.iter().map(|s| s.section_id).collect();
+        Ok(resolve_section_master_chain(
+            &sec_ids,
+            &explicit,
+            &setup.header_text,
+            &setup.footer_text,
+        ))
+    }
+
+    pub fn upsert_section_master(
+        &mut self,
+        master: &SectionMasterSet,
+    ) -> Result<ObjectId, ModelError> {
+        let mut copy = master.clone();
+        if copy.master_id.0 == 0 {
+            copy.master_id = self.allocate_object_id()?;
+        }
+        let existing_id = {
+            let doc_objs = self
+                .package
+                .iwa_components
+                .get_mut("Index/Document.iwa")
+                .ok_or(ModelError::NotPagesDocument)?
+                .ensure_decoded()?;
+            doc_objs
+                .iter()
+                .filter_map(|o| decode_section_master_object(o).ok().flatten())
+                .find(|m| m.section_id == copy.section_id)
+                .map(|m| m.master_id)
+        };
+        if let Some(eid) = existing_id {
+            copy.master_id = eid;
+        }
+        let mid = copy.master_id;
+        let obj = encode_section_master_object(&copy);
+        self.upsert_document_objects(vec![obj])?;
+        Ok(mid)
+    }
+
+    pub fn linked_thread_graph(&mut self) -> Result<LinkedTextThreadGraph, ModelError> {
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        for obj in doc_objs {
+            if let Some(g) = decode_linked_thread_graph_object(obj)? {
+                return Ok(g);
+            }
+        }
+        Ok(LinkedTextThreadGraph::new(ObjectId(0)))
+    }
+
+    pub fn set_linked_thread_graph(
+        &mut self,
+        graph: &LinkedTextThreadGraph,
+    ) -> Result<ObjectId, ModelError> {
+        let mut copy = graph.clone();
+        if copy.archive_id.0 == 0 {
+            let existing = {
+                let doc_objs = self
+                    .package
+                    .iwa_components
+                    .get_mut("Index/Document.iwa")
+                    .ok_or(ModelError::NotPagesDocument)?
+                    .ensure_decoded()?;
+                doc_objs
+                    .iter()
+                    .find(|o| o.primary_type() == Some(MSG_LINKED_THREAD_ARCHIVE))
+                    .map(|o| o.id)
+            };
+            copy.archive_id = match existing {
+                Some(id) => id,
+                None => self.allocate_object_id()?,
+            };
+        }
+        let aid = copy.archive_id;
+        let obj = encode_linked_thread_graph_object(&copy);
+        self.upsert_document_objects(vec![obj])?;
+        Ok(aid)
+    }
+
+    pub fn toc_definitions(&mut self) -> Result<Vec<TocDefinition>, ModelError> {
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        let mut out = Vec::new();
+        for obj in doc_objs {
+            if let Some(t) = decode_toc_definition_object(obj)? {
+                out.push(t);
+            }
+        }
+        out.sort_by_key(|t| (t.anchor_utf16, t.toc_id.0));
+        Ok(out)
+    }
+
+    pub fn upsert_toc_definition(&mut self, toc: &TocDefinition) -> Result<ObjectId, ModelError> {
+        let mut copy = toc.clone();
+        if copy.toc_id.0 == 0 {
+            copy.toc_id = self.allocate_object_id()?;
+        }
+        let tid = copy.toc_id;
+        let obj = encode_toc_definition_object(&copy);
+        self.upsert_document_objects(vec![obj])?;
+        Ok(tid)
+    }
+
+    pub fn harvest_toc_headings(&mut self) -> Result<Vec<TocCandidateHeading>, ModelError> {
+        let snap = self.read_body_snapshot()?;
+        let styles = self.paragraph_styles()?;
+        let sections = self.sections()?;
+        let sec_starts: Vec<u32> = sections.iter().map(|s| s.utf16_start).collect();
+        let graph = self.linked_thread_graph()?;
+        let graph_opt = if graph.is_empty() { None } else { Some(&graph) };
+        Ok(harvest_toc_candidates(
+            &snap,
+            &styles,
+            &sec_starts,
+            graph_opt,
+            true,
+        ))
+    }
+
+    pub fn footnote_layout_policy(&mut self) -> Result<FootnoteLayoutPolicy, ModelError> {
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        for obj in doc_objs.iter() {
+            if obj.primary_type() == Some(MSG_ENDNOTE_CONFIG_LEGACY) {
+                if let Some(p) = decode_footnote_policy_object(obj)? {
+                    return Ok(p);
+                }
+            }
+        }
+        for obj in doc_objs.iter() {
+            if obj.primary_type() == Some(MSG_ENDNOTE_CONFIG) {
+                if let Some(p) = decode_footnote_policy_object(obj)? {
+                    return Ok(p);
+                }
+            }
+        }
+        Ok(FootnoteLayoutPolicy::default())
+    }
+
+    pub fn set_footnote_layout_policy(
+        &mut self,
+        policy: &FootnoteLayoutPolicy,
+    ) -> Result<ObjectId, ModelError> {
+        self.meta_generation = self.meta_generation.wrapping_add(1);
+        let sid = self.ensure_tp_settings_id()?;
+        let _ = encode_footnote_policy_object;
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .decode_mut()?;
+        for o in doc_objs.iter_mut() {
+            if o.id == sid && o.primary_type() == Some(MSG_TP_SETTINGS) {
+                if let Some(sm) = o.primary_message_mut() {
+                    write_footnote_policy_into_settings_msg(sm, policy);
+                }
+            }
+        }
+        Ok(sid)
+    }
+
+    pub fn paragraph_break_policies(
+        &mut self,
+    ) -> Result<BTreeMap<ObjectId, ParagraphBreakPolicy>, ModelError> {
+        let mut out = BTreeMap::new();
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            let Some(slot) = self.package.iwa_components.get_mut(comp) else {
+                continue;
+            };
+            for obj in slot.ensure_decoded()? {
+                if obj.primary_type() != Some(MSG_PARA_STYLE) {
+                    continue;
+                }
+                let Some(msg) = obj.primary_message() else {
+                    continue;
+                };
+                let props_msg = match msg.get_bytes(12) {
+                    Some(b) => RawMessage::decode(b)?,
+                    None => RawMessage::default(),
+                };
+                let keep_lines_together = props_msg.get_varint(9).unwrap_or(0) != 0;
+                let widow_orphan_control = props_msg.get_varint(26).unwrap_or(1) != 0;
+                let widow_min = (props_msg.get_varint(41).unwrap_or(2) as u8).clamp(1, 8);
+                let orphan_min = (props_msg.get_varint(42).unwrap_or(2) as u8).clamp(1, 8);
+                out.insert(
+                    obj.id,
+                    ParagraphBreakPolicy {
+                        keep_lines_together,
+                        widow_orphan_control,
+                        widow_min_lines: if widow_orphan_control { widow_min } else { 1 },
+                        orphan_min_lines: if widow_orphan_control { orphan_min } else { 1 },
+                    },
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn set_paragraph_break_policy(
+        &mut self,
+        style_id: ObjectId,
+        policy: ParagraphBreakPolicy,
+    ) -> Result<bool, ModelError> {
+        self.meta_generation = self.meta_generation.wrapping_add(1);
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            let Some(slot) = self.package.iwa_components.get_mut(comp) else {
+                continue;
+            };
+            let objs = slot.decode_mut()?;
+            if let Some(obj) = objs
+                .iter_mut()
+                .find(|o| o.id == style_id && o.primary_type() == Some(MSG_PARA_STYLE))
+            {
+                if let Some(msg) = obj.primary_message_mut() {
+                    let mut props_msg = match msg.get_bytes(12) {
+                        Some(b) => RawMessage::decode(b)?,
+                        None => RawMessage::default(),
+                    };
+                    props_msg.set_bool(9, policy.keep_lines_together);
+                    props_msg.set_bool(26, policy.widow_orphan_control);
+                    props_msg.set_varint(41, policy.widow_min_lines.max(1) as u64);
+                    props_msg.set_varint(42, policy.orphan_min_lines.max(1) as u64);
+                    msg.set_bytes(12, props_msg.encode());
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn to_markdown(&mut self) -> Result<String, ModelError> {
+        render_document_markdown(self)
+    }
+
+    pub(crate) fn ensure_component_for_object(&mut self, id: ObjectId) -> Result<(), ModelError> {
+        if self.decoded_object_map().contains_key(&id) {
+            return Ok(());
+        }
+        let tile_prefix = format!("Index/Tables/Tile-{}", id.0);
+        let dl_prefix = format!("Index/Tables/DataList-{}", id.0);
+        let matching_keys: Vec<String> = self
+            .package
+            .iwa_components
+            .keys()
+            .filter(|k| {
+                k.starts_with(&tile_prefix)
+                    || k.starts_with(&dl_prefix)
+                    || k.ends_with(&format!("-{}.iwa", id.0))
+            })
+            .cloned()
+            .collect();
+        for key in matching_keys {
+            if let Some(slot) = self.package.iwa_components.get_mut(&key) {
+                let _ = slot.ensure_decoded()?;
+            }
+        }
+        if !self.decoded_object_map().contains_key(&id) {
+            let table_keys: Vec<String> = self
+                .package
+                .iwa_components
+                .keys()
+                .filter(|k| k.starts_with("Index/Tables/"))
+                .cloned()
+                .collect();
+            for key in table_keys {
+                if let Some(slot) = self.package.iwa_components.get_mut(&key) {
+                    if !slot.is_decoded() {
+                        let _ = slot.ensure_decoded()?;
+                        if self.decoded_object_map().contains_key(&id) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn ensure_calculation_engine_decoded(&mut self) -> Result<(), ModelError> {
+        let keys: Vec<String> = self
+            .package
+            .iwa_components
+            .keys()
+            .filter(|k| k.starts_with("Index/CalculationEngine"))
+            .cloned()
+            .collect();
+        for key in keys {
+            if let Some(slot) = self.package.iwa_components.get_mut(&key) {
+                let _ = slot.ensure_decoded()?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn refresh_object_index_cache(&self) {
+        let total_decoded_objs: usize = self
+            .package
+            .iwa_components
+            .values()
+            .map(|slot| match slot {
+                ComponentSlot::Decoded { objects, .. } => objects.len(),
+                ComponentSlot::Clean(_) => 0,
+            })
+            .sum();
+        if let Ok(guard) = self.object_index_cache.read() {
+            if guard.0 == self.meta_generation && guard.1 == total_decoded_objs {
+                return;
+            }
+        }
+        let mut loc_map = BTreeMap::new();
+        for (comp_key, slot) in &self.package.iwa_components {
+            if let ComponentSlot::Decoded { objects, .. } = slot {
+                for (idx, o) in objects.iter().enumerate() {
+                    loc_map.insert(o.id, (comp_key.clone(), idx));
+                }
+            }
+        }
+        if let Ok(mut wguard) = self.object_index_cache.write() {
+            *wguard = (self.meta_generation, total_decoded_objs, loc_map);
+        }
+    }
+
+    pub fn find_decoded_object(&self, id: ObjectId) -> Option<&ArchiveObject> {
+        self.refresh_object_index_cache();
+        if let Ok(guard) = self.object_index_cache.read() {
+            if let Some((comp_key, idx)) = guard.2.get(&id) {
+                if let Some(ComponentSlot::Decoded { objects, .. }) =
+                    self.package.iwa_components.get(comp_key)
+                {
+                    if let Some(obj) = objects.get(*idx) {
+                        if obj.id == id {
+                            return Some(obj);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn decoded_object_map(&self) -> BTreeMap<ObjectId, &ArchiveObject> {
+        self.refresh_object_index_cache();
+        let mut map = BTreeMap::new();
+        if let Ok(guard) = self.object_index_cache.read() {
+            for (&oid, (comp_key, idx)) in &guard.2 {
+                if let Some(ComponentSlot::Decoded { objects, .. }) =
+                    self.package.iwa_components.get(comp_key)
+                {
+                    if let Some(obj) = objects.get(*idx) {
+                        map.insert(oid, obj);
+                    }
+                }
+            }
+            if !map.is_empty() {
+                return map;
+            }
+        }
+        for slot in self.package.iwa_components.values() {
+            if let ComponentSlot::Decoded { objects, .. } = slot {
+                for o in objects {
+                    map.insert(o.id, o);
+                }
+            }
+        }
+        map
+    }
+
+    pub fn page_setup(&mut self) -> Result<PageSetup, ModelError> {
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        let root = doc_objs
+            .iter()
+            .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+            .ok_or(ModelError::NotPagesDocument)?;
+        let msg = root.primary_message().ok_or(ModelError::NotPagesDocument)?;
+        let def = PageSetup::default();
+
+        let read_storage_str = |oid: ObjectId| -> String {
+            doc_objs
+                .iter()
+                .find(|o| o.id == oid && o.primary_type() == Some(MSG_STORAGE))
+                .and_then(|o| o.primary_message())
+                .map(|m| {
+                    let mut s = String::new();
+                    for ch in m.get_all_bytes(3) {
+                        if let Ok(part) = std::str::from_utf8(ch) {
+                            s.push_str(part);
+                        }
+                    }
+                    s
+                })
+                .unwrap_or_default()
+        };
+
+        let mut header_text = String::new();
+        let mut footer_text = String::new();
+
+        let mut frag_ids = Vec::new();
+        for sec_obj in doc_objs
+            .iter()
+            .filter(|o| o.primary_type() == Some(MSG_SECTION))
+        {
+            if let Some(sm) = sec_obj.primary_message() {
+                for tag in [25u32, 23, 24] {
+                    if let Some(fid) = sm.get_bytes(tag).and_then(|b| decode_reference(b).ok()) {
+                        if !frag_ids.contains(&fid) {
+                            frag_ids.push(fid);
+                        }
+                    }
+                }
+            }
+        }
+        if frag_ids.is_empty() {
+            for o in doc_objs
+                .iter()
+                .filter(|o| o.primary_type() == Some(MSG_HEADER_FOOTER_FRAGMENT))
+            {
+                frag_ids.push(o.id);
+            }
+        }
+
+        let join_triad_refs = |refs: Vec<&[u8]>| -> String {
+            let mut parts: Vec<String> = Vec::new();
+            for rb in refs {
+                if let Ok(sid) = decode_reference(rb) {
+                    parts.push(read_storage_str(sid));
+                }
+            }
+            while parts.last().map(|s| s.is_empty()).unwrap_or(false) {
+                parts.pop();
+            }
+            if parts.is_empty() {
+                String::new()
+            } else if parts.len() == 1 {
+                parts.remove(0)
+            } else {
+                parts.join("\t")
+            }
+        };
+
+        for fid in &frag_ids {
+            if let Some(f_obj) = doc_objs
+                .iter()
+                .find(|o| o.id == *fid && o.primary_type() == Some(MSG_HEADER_FOOTER_FRAGMENT))
+            {
+                if let Some(fm) = f_obj.primary_message() {
+                    if header_text.is_empty() {
+                        let h = join_triad_refs(fm.get_all_bytes(1));
+                        if !h.is_empty() {
+                            header_text = h;
+                        }
+                    }
+                    if footer_text.is_empty() {
+                        let f = join_triad_refs(fm.get_all_bytes(2));
+                        if !f.is_empty() {
+                            footer_text = f;
+                        }
+                    }
+                }
+            }
+        }
+
+        if header_text.is_empty() {
+            if let Some(hdr_id) = msg.get_bytes(80).and_then(|b| decode_reference(b).ok()) {
+                header_text = read_storage_str(hdr_id);
+            }
+        }
+        if footer_text.is_empty() {
+            if let Some(ftr_id) = msg.get_bytes(81).and_then(|b| decode_reference(b).ok()) {
+                footer_text = read_storage_str(ftr_id);
+            }
+        }
+
+        Ok(PageSetup {
+            page_width_pt: msg.get_f32(30).unwrap_or(def.page_width_pt),
+            page_height_pt: msg.get_f32(31).unwrap_or(def.page_height_pt),
+            left_margin_pt: msg.get_f32(32).unwrap_or(def.left_margin_pt),
+            right_margin_pt: msg.get_f32(33).unwrap_or(def.right_margin_pt),
+            top_margin_pt: msg.get_f32(34).unwrap_or(def.top_margin_pt),
+            bottom_margin_pt: msg.get_f32(35).unwrap_or(def.bottom_margin_pt),
+            header_margin_pt: msg.get_f32(36).unwrap_or(def.header_margin_pt),
+            footer_margin_pt: msg.get_f32(37).unwrap_or(def.footer_margin_pt),
+            paper_id: msg.get_str(44)?.unwrap_or(&def.paper_id).to_string(),
+            header_text,
+            footer_text,
+        })
+    }
+
+    pub fn set_header_footer(&mut self, header: &str, footer: &str) -> Result<(), ModelError> {
+        self.meta_generation = self.meta_generation.wrapping_add(1);
+        let split_triad = |s: &str| -> [String; 3] {
+            let mut it = s.splitn(3, '\t');
+            [
+                it.next().unwrap_or("").to_string(),
+                it.next().unwrap_or("").to_string(),
+                it.next().unwrap_or("").to_string(),
+            ]
+        };
+        let h_parts = split_triad(header);
+        let f_parts = split_triad(footer);
+
+        let needs_new_frag = {
+            let doc_objs = self
+                .package
+                .iwa_components
+                .get_mut("Index/Document.iwa")
+                .ok_or(ModelError::NotPagesDocument)?
+                .ensure_decoded()?;
+            !doc_objs
+                .iter()
+                .any(|o| o.primary_type() == Some(MSG_HEADER_FOOTER_FRAGMENT))
+        };
+
+        if needs_new_frag {
+            let frag_id = self.allocate_object_id()?;
+            let h_ids = [
+                self.allocate_object_id()?,
+                self.allocate_object_id()?,
+                self.allocate_object_id()?,
+            ];
+            let f_ids = [
+                self.allocate_object_id()?,
+                self.allocate_object_id()?,
+                self.allocate_object_id()?,
+            ];
+            let ss_id = self.stylesheet_id;
+            let doc_objs = self
+                .package
+                .iwa_components
+                .get_mut("Index/Document.iwa")
+                .ok_or(ModelError::NotPagesDocument)?
+                .decode_mut()?;
+            for sec_obj in doc_objs
+                .iter_mut()
+                .filter(|o| o.primary_type() == Some(MSG_SECTION))
+            {
+                if let Some(sm) = sec_obj.primary_message_mut() {
+                    let r = encode_reference(frag_id);
+                    sm.set_bytes(23, r.clone());
+                    sm.set_bytes(24, r.clone());
+                    sm.set_bytes(25, r);
+                }
+            }
+            for i in 0..3 {
+                let mut hm = RawMessage::default();
+                hm.set_varint(1, 3);
+                hm.set_bytes(2, encode_reference(ss_id));
+                hm.set_str(3, &h_parts[i]);
+                doc_objs.push(ArchiveObject::new_single(
+                    h_ids[i],
+                    MSG_STORAGE,
+                    vec![1, 0, 5],
+                    hm,
+                ));
+
+                let mut fm = RawMessage::default();
+                fm.set_varint(1, 3);
+                fm.set_bytes(2, encode_reference(ss_id));
+                fm.set_str(3, &f_parts[i]);
+                doc_objs.push(ArchiveObject::new_single(
+                    f_ids[i],
+                    MSG_STORAGE,
+                    vec![1, 0, 5],
+                    fm,
+                ));
+            }
+            let mut frag_m = RawMessage::default();
+            frag_m
+                .replace_repeated_bytes(1, h_ids.iter().map(|&id| encode_reference(id)).collect());
+            frag_m
+                .replace_repeated_bytes(2, f_ids.iter().map(|&id| encode_reference(id)).collect());
+            let mut frag_obj = ArchiveObject::new_single(
+                frag_id,
+                MSG_HEADER_FOOTER_FRAGMENT,
+                vec![1, 0, 5],
+                frag_m,
+            );
+            frag_obj.set_object_references(vec![
+                h_ids[0], h_ids[1], h_ids[2], f_ids[0], f_ids[1], f_ids[2],
+            ]);
+            doc_objs.push(frag_obj);
+            return Ok(());
+        }
+
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .decode_mut()?;
+
+        let mut hdr_targets: Vec<(ObjectId, String)> = Vec::new();
+        let mut ftr_targets: Vec<(ObjectId, String)> = Vec::new();
+        for f_obj in doc_objs
+            .iter()
+            .filter(|o| o.primary_type() == Some(MSG_HEADER_FOOTER_FRAGMENT))
+        {
+            if let Some(fm) = f_obj.primary_message() {
+                for (idx, rb) in fm.get_all_bytes(1).into_iter().take(3).enumerate() {
+                    if let Ok(sid) = decode_reference(rb) {
+                        hdr_targets.push((sid, h_parts[idx].clone()));
+                    }
+                }
+                for (idx, rb) in fm.get_all_bytes(2).into_iter().take(3).enumerate() {
+                    if let Ok(sid) = decode_reference(rb) {
+                        ftr_targets.push((sid, f_parts[idx].clone()));
+                    }
+                }
+            }
+        }
+        let legacy_hdr_id = doc_objs
+            .iter()
+            .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+            .and_then(|r| r.primary_message())
+            .and_then(|m| m.get_bytes(80))
+            .and_then(|b| decode_reference(b).ok());
+        let legacy_ftr_id = doc_objs
+            .iter()
+            .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+            .and_then(|r| r.primary_message())
+            .and_then(|m| m.get_bytes(81))
+            .and_then(|b| decode_reference(b).ok());
+
+        for o in doc_objs.iter_mut() {
+            if let Some((_, val)) = hdr_targets.iter().find(|(tid, _)| *tid == o.id) {
+                if let Some(m) = o.primary_message_mut() {
+                    m.set_str(3, val);
+                }
+            } else if Some(o.id) == legacy_hdr_id {
+                if let Some(m) = o.primary_message_mut() {
+                    m.set_str(3, header);
+                }
+            }
+            if let Some((_, val)) = ftr_targets.iter().find(|(tid, _)| *tid == o.id) {
+                if let Some(m) = o.primary_message_mut() {
+                    m.set_str(3, val);
+                }
+            } else if Some(o.id) == legacy_ftr_id {
+                if let Some(m) = o.primary_message_mut() {
+                    m.set_str(3, footer);
+                }
+            }
+        }
+        Ok(())
+    }
+}

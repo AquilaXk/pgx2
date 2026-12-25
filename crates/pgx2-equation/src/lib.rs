@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! LaTeX and MathML3 parser, Knuth-TeX box/glue typesetter, and SVG equation emitter.
+
 pub mod latex_parser;
 pub mod mathml;
 pub mod svg_renderer;

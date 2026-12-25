@@ -1,46 +1,66 @@
-# pgx2 `v1.0.0` (Headless Clean-Room Apple Pages `.pages` Engine)
+# pgx2 `v1.0.0` (Headless Clean-Room Apple Pages `.pages` Engine + Browser WASM / ConsorsOffice Package)
 
-`pgx2` (`v1.0.0`, ABI `0x0100_0000`) is a 27-crate, 100% pure-Rust headless Apple Pages (`.pages` / `.template`) document engine built under strict clean-room invariants:
+`pgx2` (`v1.0.0`, ABI `0x0100_0000`) is a 27-crate, 100% pure-Rust headless Apple Pages (`.pages` / `.template`) document engine with a real `wasm32-unknown-unknown` `cdylib` (`@consorsoffice/pgx2-wasm`) built under strict clean-room invariants:
 
-- **Zero External Dependencies (`Zero-3P`)**: `0` third-party crates in `Cargo.toml` and `Cargo.lock` (only `std` across all 27 workspace crates).
-- **Memory & Thread Safety**: `#![forbid(unsafe_code)]` at top-of-file across every `.rs` source file (`0` `unsafe` blocks), `0` `Rc`/`RefCell`, and `0` production `.unwrap()`/`todo!()` calls.
+- **Zero External Dependencies (`Zero-3P`)**: `0` third-party crates in `Cargo.toml` and `Cargo.lock` (only `std` across all 27 workspace crates), plus `deny.toml` and `[workspace.package]` / `[workspace.dependencies]` / `[workspace.lints]` (`rust-version = "1.88"`).
+- **Memory & Thread Safety**: `#![forbid(unsafe_code)]` at top-of-file across all 26 pure-Rust crates (and `cfg_attr(not(target_arch = "wasm32"), forbid(unsafe_code))` isolating the `wasm32` C-ABI FFI surface in `crates/pgx2-wasm/src/wasm_abi.rs`), `0` `Rc`/`RefCell`, and `0` production `.unwrap()`/`todo!()` calls.
 - **Zero `.proto` Codegen**: Schema-free wire preservation (`ComponentSlot::Clean` + `ArchiveObject::untouched_frame` + `RawField::original_wire_bytes`) preserves unknown and future Apple Pages fields losslessly.
-- **MIT License**: Root `LICENSE` and every `crates/*/Cargo.toml` declare `license = "MIT"`. Complete black-box fixture provenance is audited in `THIRD_PARTY_NOTICES.md` and `fixtures/samples/MANIFEST.sha256.tsv`.
+- **MIT License**: Root `LICENSE`, workspace `[workspace.package]`, and all 27 crates declare `license = "MIT"`. Complete black-box fixture provenance is audited in `THIRD_PARTY_NOTICES.md` and `fixtures/samples/MANIFEST.sha256.tsv`.
 
 ## Verified Live Metrics
 
 | Metric | Live Verified Value |
 | :--- | :--- |
-| Workspace Crates | `27` (`0` external crates in `Cargo.lock`) |
-| Production Rust LOC (non-blank, non-comment) | `112,067` LOC (`0` `unsafe`, `0` prod `.unwrap()`) |
-| Test Rust LOC (unit + conformance + integration) | `14,102` LOC (`306` passing tests, `0` failed under `RUSTFLAGS="-D warnings"`) |
+| Workspace Crates | `27` (`0` external crates in `Cargo.lock`, max `src/` file `1,763` LOC, `0` `>2,000` LOC monoliths) |
+| Production Rust LOC (non-blank, non-comment) | `114,228` prod LOC / `14,734` test LOC (`0` pure-Rust `unsafe`, `0` prod `.unwrap()`, `22/22` public Error types implement `std::error::Error + Display + Debug`) |
+| Automated Test Suite | **`323` Rust tests** (`322` unit/integration/conformance/property/fuzz + `1` doctest, `0` failed) + **`5` Node/WASM E2E tests** (`0` failed, incl. `100.000%` `0-LSB` Native CLI PNG == Browser WASM RGBA8 parity) |
+| Browser WASM & npm Package | `@consorsoffice/pgx2-wasm@1.0.0` (`web/dist/pgx2_wasm.wasm`, `3,801,564` B, `29` C-ABI exports, `64 MiB` cap, ConsorsOffice `MessagePort` + `host-fonts-v1`, React/Vue/WebComponent adapters, `PROVENANCE.json` 24/24 SHA-256 verified) |
 | Verified Real `.pages` Corpus | `23` SHA-256 verified fixtures (`6` MIT + `10` Apache-2.0 `apache/tika` + `7` native Apple Pages 14.5 fixtures incl. `.iwpv2`, `.template`, directory bundle, Page Layout, Pages '09) |
-| Clean-Room Gate | `pgx2-cli verify-cleanroom .` (`CLEANROOM_OK`) |
-| Fuzz Robustness | `512`-iteration deterministic mutation fuzzer: `0` panics |
+| Clean-Room & Rustdoc Gates | `pgx2-cli verify-cleanroom .` (`CLEANROOM_OK`), `pgx2-cli audit-easyoffice` (`EASYOFFICE_AUDIT_OK`), `cargo clippy --workspace --all-targets --locked -- -D warnings` (PASS), `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked` (PASS) |
+| Fuzz & Property Testing | Zero-3P deterministic delta-debugging shrinker + `512`-iteration structured mutation fuzzer (`crates/pgx2/tests/proptest_and_fuzz.rs`): `0` panics |
 
 ## External Visual Parity vs Apple Pages (`pgx2-raster` Live Output)
 
-Every comparison triptych (`[Apple Pages Ref | pgx2-raster Live | 4x Diff]`) in `renders/apple_pages_parity/` and standalone PNG in `renders/live_png/` is rendered live by `pgx2-raster` using real OS TrueType/TTC/OpenType fonts (`HelveticaNeue`, `Times New Roman`, `Menlo`, `AppleSDGothicNeo`, `Hiragino Sans GB`, `Apple Symbols`, `SFNS` variable font, and `Apple Color Emoji` `sbix`/`COLR` color glyphs) and compared directly against Apple Pages' own `preview.jpg` / `QuickLook/Preview.pdf` / `qlmanage` renders via `scripts/visual_parity_apple_pages.py`:
+Every comparison triptych (`[Apple Pages Ref | pgx2-raster Live | 4x Diff]`) in `renders/apple_pages_parity/` and standalone PNG in `renders/live_png/` is rendered live by `pgx2-raster` using real OS TrueType/TTC/OpenType fonts (`HelveticaNeue`, `LucidaGrande`, `Times New Roman`, `Menlo`, `AppleSDGothicNeo`, `Hiragino Sans GB`, `Apple Symbols`, `SFNS` variable font, and `Apple Color Emoji` `sbix`/`COLR` color glyphs) and compared directly against Apple Pages' own `preview.jpg` / `QuickLook/Preview.pdf` / `qlmanage` renders via `scripts/visual_parity_apple_pages.py` (with enforced CI regression gates `--min-ssim 0.770 --min-fg-ssim 0.255 --min-ink-iou 0.365 --min-w16 86.5 --min-fg-w16 12.5`):
 
-| Real Apple Pages Fixture | External Oracle | SSIM8 (Whole) | fgSSIM8 (Ink) | within16 | MAE (RGB) | Ink IoU |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| `sample-content.pages` | `preview.jpg` | `0.9975` | `0.5304` | `99.78%` | `0.27` | `0.6160` |
-| `swifttext_Sample.pages` | `preview.jpg` | `0.9922` | `0.4468` | `99.37%` | `0.62` | `0.4593` |
-| `emoji.pages` | `preview.jpg` | `0.9865` | `0.1493` | `99.20%` | `1.01` | `0.2733` |
-| `native_pages/native_page_layout.pages` | `preview.jpg` | `0.9749` | `0.4469` | `98.21%` | `2.29` | `0.5411` |
-| `native_pages/native_korean_typography.pages` | `preview.jpg` | `0.9494` | `0.2227` | `97.17%` | `3.09` | `0.3616` |
-| `native_pages/native_wp_korean_table_image.pages` | `preview.jpg` | `0.8989` | `0.5313` | `90.60%` | `6.62` | `0.6899` |
-| `native_pages/native_dir_bundle.pages/` | `preview.jpg` | `0.8989` | `0.5313` | `90.60%` | `6.62` | `0.6899` |
-| `native_pages/native_wp_legacy09.pages` | `qlmanage` | `0.8940` | `0.5247` | `92.40%` | `6.62` | `0.6642` |
-| `apache_tika/testPagesLayout.pages` | `QuickLook/Preview.pdf` | `0.9059` | `0.2976` | `91.48%` | `6.25` | `0.7071` |
-| `formatting.pages` | `preview.jpg` | `0.8216` | `0.1013` | `90.62%` | `11.48` | `0.2235` |
-| `kitchen-sink.pages` | `preview.jpg` | `0.7228` | `0.0403` | `86.06%` | `17.36` | `0.1753` |
-| `iwaread_go-magnetar.pages` | `preview.jpg` | `0.6412` | `0.1491` | `81.02%` | `20.99` | `0.1889` |
-| **Full 20-fixture parity mean** (incl. 9 Pages '09/2013 `apache_tika` + 5 native) | mixed | `0.7663` | `0.2200` | `86.55%` | `14.03` | `0.3382` |
+| Real Apple Pages Fixture | External Oracle | SSIM8 (Whole) | fgSSIM8 (Ink) | within16 | fg within16 | MAE (RGB) | Ink IoU |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `sample-content.pages` | `preview.jpg` | `0.9975` | `0.5304` | `99.78%` | `23.68%` | `0.27` | `0.6160` |
+| `swifttext_Sample.pages` | `preview.jpg` | `0.9922` | `0.4468` | `99.37%` | `8.54%` | `0.62` | `0.4593` |
+| `emoji.pages` | `preview.jpg` | `0.9865` | `0.1493` | `99.20%` | `8.54%` | `1.01` | `0.2733` |
+| `native_pages/native_korean_typography.pages` | `preview.jpg` | `0.9789` | `0.6585` | `97.84%` | `18.74%` | `1.69` | `0.6145` |
+| `native_pages/native_page_layout.pages` | `preview.jpg` | `0.9749` | `0.4469` | `98.21%` | `13.47%` | `2.29` | `0.5411` |
+| `apache_tika/testPagesLayout.pages` | `QuickLook/Preview.pdf` | `0.9442` | `0.5380` | `93.89%` | `23.55%` | `3.30` | `0.7986` |
+| `native_pages/native_wp_korean_table_image.pages` | `preview.jpg` | `0.9032` | `0.5444` | `90.71%` | `30.29%` | `6.38` | `0.7038` |
+| `native_pages/native_dir_bundle.pages/` | `preview.jpg` | `0.9032` | `0.5444` | `90.71%` | `30.29%` | `6.38` | `0.7038` |
+| `native_pages/native_wp_legacy09.pages` | `qlmanage` | `0.9028` | `0.5199` | `94.08%` | `54.85%` | `5.91` | `0.7188` |
+| `formatting.pages` | `preview.jpg` | `0.8203` | `0.0994` | `90.41%` | `5.60%` | `11.55` | `0.2108` |
+| `kitchen-sink.pages` | `preview.jpg` | `0.7507` | `0.1218` | `86.70%` | `5.57%` | `15.68` | `0.2339` |
+| `apache_tika/testPages.pages` | `QuickLook/Preview.pdf` | `0.6951` | `0.1822` | `81.74%` | `11.96%` | `18.68` | `0.3597` |
+| `apache_tika/testPages2013.pages` | `preview.jpg` | `0.6202` | `0.0560` | `81.15%` | `3.05%` | `23.16` | `0.2183` |
+| `iwaread_go-magnetar.pages` | `preview.jpg` | `0.5983` | `0.1510` | `78.60%` | `5.71%` | `24.40` | `0.1593` |
+| **Full 20-fixture parity mean** (incl. 9 Pages '09/2013 `apache_tika` + 5 native) | mixed | **`0.7701`** | **`0.2615`** | **`86.97%`** | **`13.15%`** | **`13.78`** | **`0.3733`** |
 
-## Bit-Level Optimizations & Cost-Based Query Optimizer (`pgx2-cli bench`)
+## Browser WASM & ConsorsOffice Package (`@consorsoffice/pgx2-wasm`)
 
-Measured live on Apple Silicon (`--release`, 7 interleaved iterations, median):
+```bash
+# Build fresh wasm32-unknown-unknown cdylib + PROVENANCE.json, verify, run E2E + 0-LSB parity, and check npm tarball
+npm run build
+npm run verify:provenance
+npm test
+npm run pack:check
+
+# Launch CSP-safe browser studio (COOP/COEP + CSP headers, no CDN / no inline scripts)
+npm run dev
+```
+
+- **Real `cdylib` (`web/dist/pgx2_wasm.wasm`)**: `29` C-ABI exports (`pgx2_alloc`, `pgx2_dealloc`, `pgx2_set_entropy_seed`, `pgx2_set_clock_ns`, `pgx2_session_new`/`free`, `pgx2_register_font_bytes`, `pgx2_open_bytes` up to `64 MiB`, `pgx2_create_blank`, `pgx2_page_count`, zero-copy RGBA8 `pgx2_render_page_rgba`, `pgx2_render_pgxw`, `pgx2_edit_replace_utf16`, `pgx2_undo`/`redo`, `pgx2_export_{pdf,docx,html}`, `pgx2_save_pages`, `pgx2_verify_bytes`, `pgx2_get_state_json`, `pgx2_last_error`).
+- **ConsorsOffice Embed Contract**: `web/embed/protocol.ts` (`pgx2-connect` `MessagePort`, `ready`, `loadFile` <=64 MiB transferable, `createBlankDocument`, `exportPages`/`exportPdf`/`exportDocx`/`exportHtml`, `verifyBytes`, `getDocumentState`, `notifySaved`, `getPrintPages`, `chrome.set`, `automation.execute`, `setShellContext`, `setDragOver`, `getCaretRect`, `shell_shortcut`, `shell_command`, `document-change-events-v1`) + `web/embed/host-fonts.ts` (`host-fonts-v1`).
+- **Framework Adapters & Renderer**: Zero-copy RGBA8 + `PGXW` Canvas2D renderer (`web/src/renderer.js`), React (`web/src/adapters/react.js`), Vue 3 (`web/src/adapters/vue.js`), and Custom Element `<pgx2-viewer>` (`web/src/adapters/web-component.js`), all with TypeScript `.d.ts` declarations.
+
+## Bit-Level Optimizations & Hot-Path Benchmarks (`cargo bench` & `pgx2-cli bench`)
+
+Pure-Rust zero-dependency benchmark harness (`cargo bench -p pgx2 --bench pgx2_hotpaths --locked`) plus full Wave 1-10 interleaved suite (`pgx2-cli bench`):
 
 | Subsystem Benchmark | Baseline | Optimized | Measured Speedup / Gain |
 | :--- | :---: | :---: | :---: |
@@ -55,7 +75,7 @@ Measured live on Apple Silicon (`--release`, 7 interleaved iterations, median):
 | `Bloom256` Batch-64 Bitwise Filter (`64K` docs) | `46 us` | `14 us` | **`3.29x`** |
 | Cost-Based Query Optimizer (`CostModel` latency vs memory) | `2 us` (full scan) | `1 us` (`BlockMaxWandTopK`) | **`2.00x`**, `38%` RAM reduction in `MinimizeMemory` |
 | FFI Generational Handle Arena Lookup | `748 us` | `167 us` | **`4.48x`** |
-| Snappy SWAR Decompression (`304 KB`) | — | `30 us` | **`~10.1 GB/s`** |
+| Snappy SWAR Decompression (`128 KiB` / `304 KiB`) | — | `24.3 us` / `30 us` | **`~5.4-10.1 GB/s`** |
 
 ## Workspace Architecture (27 Crates)
 
@@ -63,12 +83,12 @@ Measured live on Apple Silicon (`--release`, 7 interleaved iterations, median):
 | :--- | :--- | :--- |
 | Contracts & Security | `pgx2-contracts` | `SecurityBudget` fail-closed bounds, `Q26Pt` / `PgMicroPt` fixed-point geometry, `EngineCapabilityManifest` |
 | Non-Destructive IWA Core | `pgx2-snappy`, `pgx2-wire`, `pgx2-container` | Apple Snappy framing (`0x00`) with SWAR backref copy, schema-free Protobuf wire/projector, hardened ZIP/bundle IO |
-| Encryption & Legacy '09 | `pgx2-crypto`, `pgx2-legacy09` | Real Apple Pages 14.5 `.iwpv2` PBKDF2-HMAC-SHA1 + AES-128-CBC + constant-time HMAC-SHA1 verification, OS CSPRNG; Pages '09 XML/gzip bridge |
+| Encryption & Legacy '09 | `pgx2-crypto`, `pgx2-legacy09` | Real Apple Pages 14.5 `.iwpv2` PBKDF2-HMAC-SHA1 + AES-128-CBC + constant-time HMAC-SHA1 verification, OS/host CSPRNG (`wasm32`-safe); Pages '09 XML/gzip bridge |
 | Real Apple Pages Model & Edit | `pgx2-model`, `pgx2-edit` | Apple IWA archives (`10000`, `10010`, `10011`, `2001`, `2011`, `2025`, `3005`, `5000`, `6004`), `BitRankUtfIndex`, atomic Undo/Redo, tracked changes |
 | Typography, Media & Drawables | `pgx2-font`, `pgx2-shaping`, `pgx2-image`, `pgx2-drawable` | System & injectable TTF/TTC/OTF, `COLR`/`CPAL`, `sbix` emoji, `fvar`/`avar`/`gvar`/`hvar` variable fonts, `GSUB`/`GPOS`/BiDi shaping, PNG/JPEG/TIFF/GIF/BMP, 24 shapes & 7 mask presets |
-| Tables, Calc, Charts & Math | `pgx2-table`, `pgx2-calc`, `pgx2-chart`, `pgx2-equation` | IEEE 754-2008 `BID128` + BNC v5 tables, `340+` `TSCalculationEngine` formulas, 2D/dual-axis charts, TeX/LaTeX/MathML typesetter |
+| Tables, Calc, Charts & Math | `pgx2-table`, `pgx2-calc`, `pgx2-chart`, `pgx2-equation` | IEEE 754-2008 `BID128` + BNC v5 tables, `340+` `TSCalculationEngine` formulas, 14-kind 2D/dual-axis charts, TeX/LaTeX/MathML typesetter |
 | Layout, Raster, PDF & Query | `pgx2-layout`, `pgx2-raster`, `pgx2-pdf`, `pgx2-query` | Dual-mode WP/PageLayout pagination, `64x64` tile 4x4 POPCNT subpixel rasterizer (`wasm32`-safe), PDF 1.7 with `/FontFile2` subset & inline emoji XObjects, `CostBasedQueryPlanner` + `Bloom256` + Block-Max WAND |
-| Interop, Host FFI/WASM & Corpus | `pgx2-interop`, `pgx2-ffi`, `pgx2-wasm`, `pgx2-corpus`, `pgx2`, `pgx2-cli`, `pgx2-conformance` | OOXML `.docx`/OMML, HTML5/MathML, EPUB 3.3, zero-unsafe generational `u64` handle C-ABI, `PGXW` binary Canvas2D/WebGPU command buffer, differential verifier & mutation fuzzer |
+| Interop, Host FFI/WASM & Corpus | `pgx2-interop`, `pgx2-ffi`, `pgx2-wasm`, `pgx2-corpus`, `pgx2`, `pgx2-cli`, `pgx2-conformance` | OOXML `.docx`/OMML, HTML5/MathML, EPUB 3.3, zero-unsafe generational `u64` handle C-ABI, real `wasm32` `cdylib` + `PGXW` binary Canvas2D/WebGPU command buffer, differential verifier & mutation fuzzer |
 
 ## Ergonomic Rust API & CLI
 
@@ -94,12 +114,13 @@ let (pdf_bytes, _, _) = editor.export_pdf_bytes(Some("Quarterly Report"))?;
 ./target/release/pgx2-cli decrypt fixtures/samples/native_pages/native_encrypted_pwd.pages /tmp/dec.pages pgx2-fixture-pass
 ./target/release/pgx2-cli explain-query fixtures/samples "footnote heading" --goal balanced
 
-# Verification & benchmarks
+# Full verification & benchmarks
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-RUSTFLAGS="-D warnings" cargo test --workspace --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+cargo test --workspace --locked
+cargo bench -p pgx2 --bench pgx2_hotpaths --locked
 ./target/release/pgx2-cli verify-cleanroom .
 ./target/release/pgx2-cli audit-easyoffice
-./target/release/pgx2-cli bench
-python3 scripts/visual_parity_apple_pages.py --cli ./target/release/pgx2-cli --fixtures fixtures/samples --out-dir renders/apple_pages_parity --dpi 96
+python3 scripts/visual_parity_apple_pages.py --cli ./target/release/pgx2-cli --fixtures fixtures/samples --out-dir renders/apple_pages_parity --dpi 96 --min-ssim 0.770 --min-fg-ssim 0.255 --min-ink-iou 0.365 --min-w16 86.5 --min-fg-w16 12.5
 ```

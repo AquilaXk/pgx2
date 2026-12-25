@@ -1,0 +1,440 @@
+/**
+ * ConsorsOffice Sandbox Embed Protocol (pgx2-connect / MessagePort RPC).
+ * Supports opaque-origin <iframe sandbox="allow-scripts allow-modals"> hosting
+ * with zero-copy Transferable ArrayBuffer (<= 64 MiB), host-fonts-v1 (PD-128),
+ * shell shortcut/command delegation, and document-change-events-v1.
+ */
+
+export const PGX2_EMBED_PROTOCOL_VERSION = 1 as const;
+export const PGX2_MAX_FILE_BYTES = 64 * 1024 * 1024; // 64 MiB
+
+export type Pgx2EmbedCapability =
+  | "transferable-array-buffer"
+  | "host-fonts-v1"
+  | "document-change-events-v1"
+  | "zero-copy-rgba8"
+  | "pgxw-canvas2d"
+  | "export-pages"
+  | "export-pdf"
+  | "export-docx"
+  | "export-html";
+
+export const PGX2_DEFAULT_CAPABILITIES: readonly Pgx2EmbedCapability[] = [
+  "transferable-array-buffer",
+  "host-fonts-v1",
+  "document-change-events-v1",
+  "zero-copy-rgba8",
+  "pgxw-canvas2d",
+  "export-pages",
+  "export-pdf",
+  "export-docx",
+  "export-html",
+];
+
+export interface Pgx2ConnectMessage {
+  type: "pgx2-connect";
+  version: 1;
+  sessionId: string;
+  capabilities?: string[];
+}
+
+export interface Pgx2RpcRequest {
+  type: "pgx2-request";
+  id: string;
+  method: Pgx2RpcMethod;
+  params?: Record<string, unknown>;
+}
+
+export interface Pgx2RpcResponse {
+  type: "pgx2-response";
+  id: string;
+  ok: boolean;
+  result?: unknown;
+  error?: { code: string; message: string };
+}
+
+export interface Pgx2EmbedEvent {
+  type: "pgx2-event";
+  event:
+    | "ready"
+    | "document-changed"
+    | "shell_shortcut"
+    | "shell_command"
+    | "shell_fonts"
+    | "caret-changed";
+  payload?: Record<string, unknown>;
+}
+
+export type Pgx2RpcMethod =
+  | "ready"
+  | "loadFile"
+  | "createBlankDocument"
+  | "exportPages"
+  | "exportPdf"
+  | "exportDocx"
+  | "exportHtml"
+  | "verifyBytes"
+  | "getDocumentState"
+  | "notifySaved"
+  | "getPrintPages"
+  | "chrome.set"
+  | "automation.execute"
+  | "setShellContext"
+  | "setDragOver"
+  | "getCaretRect"
+  | "shell_shortcut"
+  | "shell_command";
+
+export interface DocumentState {
+  dirty: boolean;
+  revision: number;
+  pageCount: number;
+  charCount: number;
+  canUndo: boolean;
+  canRedo: boolean;
+  fileName: string;
+}
+
+export interface CaretRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  pageIndex: number;
+}
+
+export interface PrintPageDescriptor {
+  pageIndex: number;
+  widthPx: number;
+  heightPx: number;
+  dpi: number;
+  rgba: ArrayBuffer;
+}
+
+export interface Pgx2EmbedRuntime {
+  openBytes(bytes: Uint8Array): { pageCount: number };
+  createBlank(): void;
+  exportPages(): Uint8Array;
+  exportPdf(): Uint8Array;
+  exportDocx(): Uint8Array;
+  exportHtml(): Uint8Array;
+  verifyBytes(bytes: Uint8Array): boolean;
+  getState(): DocumentState;
+  renderPageRgba(pageIndex: number, dpi: number): { width: number; height: number; rgba: Uint8Array };
+  replaceUtf16(start: number, end: number, text: string): void;
+  undo(): void;
+  redo(): void;
+  registerFontBytes?(family: string, bytes: Uint8Array, faceIndex?: number): void;
+}
+
+export interface Pgx2EmbedBridgeOptions {
+  runtime: Pgx2EmbedRuntime;
+  onChromeSet?: (chrome: Record<string, unknown>) => void;
+  onShellContext?: (ctx: Record<string, unknown>) => void;
+  onDragOver?: (active: boolean) => void;
+  onShellCommand?: (command: string, args?: Record<string, unknown>) => unknown;
+}
+
+export class Pgx2EmbedBridge {
+  private readonly runtime: Pgx2EmbedRuntime;
+  private readonly opts: Pgx2EmbedBridgeOptions;
+  private port: MessagePort | null = null;
+  private sessionId = "";
+  private savedRevision = 0;
+  private revision = 0;
+  private fileName = "Untitled.pages";
+  private chromeState: Record<string, unknown> = { toolbar: true, sidebar: false, statusbar: true };
+  private shellContext: Record<string, unknown> = {};
+  private dragOver = false;
+  private caretRect: CaretRect = { x: 72, y: 72, width: 2, height: 16, pageIndex: 0 };
+
+  constructor(opts: Pgx2EmbedBridgeOptions) {
+    this.runtime = opts.runtime;
+    this.opts = opts;
+  }
+
+  attachPort(port: MessagePort, sessionId: string): void {
+    this.port = port;
+    this.sessionId = sessionId;
+    port.onmessage = (ev: MessageEvent) => {
+      void this.handleMessage(ev.data);
+    };
+    if (typeof port.start === "function") {
+      port.start();
+    }
+    this.emitEvent("ready", {
+      version: PGX2_EMBED_PROTOCOL_VERSION,
+      sessionId: this.sessionId,
+      capabilities: [...PGX2_DEFAULT_CAPABILITIES],
+    });
+  }
+
+  emitEvent(event: Pgx2EmbedEvent["event"], payload?: Record<string, unknown>, transfer?: Transferable[]): void {
+    if (!this.port) return;
+    const msg: Pgx2EmbedEvent = { type: "pgx2-event", event, payload };
+    if (transfer && transfer.length > 0) {
+      this.port.postMessage(msg, transfer);
+    } else {
+      this.port.postMessage(msg);
+    }
+  }
+
+  emitDocumentChanged(reason: string): void {
+    this.revision += 1;
+    const state = this.computeDocumentState();
+    this.emitEvent("document-changed", { reason, ...state });
+  }
+
+  emitShellShortcut(shortcut: string, meta?: Record<string, unknown>): void {
+    this.emitEvent("shell_shortcut", { shortcut, ...(meta ?? {}) });
+  }
+
+  emitShellCommand(command: string, args?: Record<string, unknown>): void {
+    this.emitEvent("shell_command", { command, args: args ?? {} });
+  }
+
+  private computeDocumentState(): DocumentState {
+    const raw = this.runtime.getState();
+    return {
+      ...raw,
+      revision: this.revision,
+      dirty: this.revision !== this.savedRevision,
+      fileName: this.fileName,
+    };
+  }
+
+  async handleMessage(data: unknown): Promise<void> {
+    if (!data || typeof data !== "object") return;
+    const req = data as Partial<Pgx2RpcRequest>;
+    if (req.type !== "pgx2-request" || typeof req.id !== "string" || typeof req.method !== "string") {
+      return;
+    }
+
+    try {
+      const { result, transfer } = await this.dispatch(req.method as Pgx2RpcMethod, req.params ?? {});
+      const reply: Pgx2RpcResponse = { type: "pgx2-response", id: req.id, ok: true, result };
+      if (this.port) {
+        if (transfer.length > 0) {
+          this.port.postMessage(reply, transfer);
+        } else {
+          this.port.postMessage(reply);
+        }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const code = (err as { code?: string })?.code ?? "PGX2_EMBED_ERROR";
+      const reply: Pgx2RpcResponse = {
+        type: "pgx2-response",
+        id: req.id,
+        ok: false,
+        error: { code, message },
+      };
+      this.port?.postMessage(reply);
+    }
+  }
+
+  private async dispatch(
+    method: Pgx2RpcMethod,
+    params: Record<string, unknown>
+  ): Promise<{ result: unknown; transfer: Transferable[] }> {
+    switch (method) {
+      case "ready":
+        return {
+          result: {
+            version: PGX2_EMBED_PROTOCOL_VERSION,
+            sessionId: this.sessionId,
+            capabilities: [...PGX2_DEFAULT_CAPABILITIES],
+          },
+          transfer: [],
+        };
+
+      case "loadFile": {
+        const rawBuf = params.bytes ?? params.buffer;
+        let view: Uint8Array;
+        if (rawBuf instanceof ArrayBuffer) {
+          view = new Uint8Array(rawBuf);
+        } else if (ArrayBuffer.isView(rawBuf)) {
+          view = new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength);
+        } else {
+          throw Object.assign(new Error("loadFile requires ArrayBuffer or Uint8Array"), {
+            code: "PGX2_INVALID_BYTES",
+          });
+        }
+        if (view.byteLength === 0 || view.byteLength > PGX2_MAX_FILE_BYTES) {
+          throw Object.assign(
+            new Error(`loadFile payload size ${view.byteLength} exceeds 64 MiB limit or is empty`),
+            { code: "PGX2_FILE_TOO_LARGE" }
+          );
+        }
+        const info = this.runtime.openBytes(view);
+        this.fileName = typeof params.fileName === "string" ? params.fileName : "Document.pages";
+        this.revision += 1;
+        this.savedRevision = this.revision;
+        const state = this.computeDocumentState();
+        this.emitEvent("document-changed", { reason: "loadFile", ...state });
+        return { result: { ...state, pageCount: info.pageCount }, transfer: [] };
+      }
+
+      case "createBlankDocument": {
+        this.runtime.createBlank();
+        this.fileName = typeof params.fileName === "string" ? params.fileName : "Untitled.pages";
+        this.revision += 1;
+        this.savedRevision = this.revision;
+        const state = this.computeDocumentState();
+        this.emitEvent("document-changed", { reason: "createBlankDocument", ...state });
+        return { result: state, transfer: [] };
+      }
+
+      case "exportPages": {
+        const bytes = this.runtime.exportPages();
+        const copy = bytes.slice().buffer;
+        return { result: { bytes: copy, mime: "application/vnd.apple.pages" }, transfer: [copy] };
+      }
+
+      case "exportPdf": {
+        const bytes = this.runtime.exportPdf();
+        const copy = bytes.slice().buffer;
+        return { result: { bytes: copy, mime: "application/pdf" }, transfer: [copy] };
+      }
+
+      case "exportDocx": {
+        const bytes = this.runtime.exportDocx();
+        const copy = bytes.slice().buffer;
+        return {
+          result: {
+            bytes: copy,
+            mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          },
+          transfer: [copy],
+        };
+      }
+
+      case "exportHtml": {
+        const bytes = this.runtime.exportHtml();
+        const copy = bytes.slice().buffer;
+        return { result: { bytes: copy, mime: "text/html; charset=utf-8" }, transfer: [copy] };
+      }
+
+      case "verifyBytes": {
+        const rawBuf = params.bytes ?? params.buffer;
+        const view =
+          rawBuf instanceof ArrayBuffer
+            ? new Uint8Array(rawBuf)
+            : ArrayBuffer.isView(rawBuf)
+              ? new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
+              : null;
+        if (!view || view.byteLength > PGX2_MAX_FILE_BYTES) {
+          return { result: { valid: false, reason: "invalid_or_oversized" }, transfer: [] };
+        }
+        const valid = this.runtime.verifyBytes(view);
+        return { result: { valid }, transfer: [] };
+      }
+
+      case "getDocumentState":
+        return { result: this.computeDocumentState(), transfer: [] };
+
+      case "notifySaved": {
+        if (typeof params.fileName === "string") {
+          this.fileName = params.fileName;
+        }
+        this.savedRevision = this.revision;
+        return { result: this.computeDocumentState(), transfer: [] };
+      }
+
+      case "getPrintPages": {
+        const dpi = typeof params.dpi === "number" ? Math.max(72, Math.min(300, params.dpi)) : 144;
+        const count = this.runtime.getState().pageCount;
+        const pages: PrintPageDescriptor[] = [];
+        const transfer: Transferable[] = [];
+        for (let i = 0; i < count; i += 1) {
+          const frame = this.runtime.renderPageRgba(i, dpi);
+          const buf = frame.rgba.slice().buffer;
+          transfer.push(buf);
+          pages.push({ pageIndex: i, widthPx: frame.width, heightPx: frame.height, dpi, rgba: buf });
+        }
+        return { result: { pages }, transfer };
+      }
+
+      case "chrome.set": {
+        this.chromeState = { ...this.chromeState, ...params };
+        this.opts.onChromeSet?.(this.chromeState);
+        return { result: { chrome: this.chromeState }, transfer: [] };
+      }
+
+      case "automation.execute": {
+        const action = String(params.action ?? "");
+        if (action === "replaceUtf16") {
+          this.runtime.replaceUtf16(
+            Number(params.start ?? 0),
+            Number(params.end ?? 0),
+            String(params.text ?? "")
+          );
+          this.emitDocumentChanged("automation.replaceUtf16");
+          return { result: { ok: true, state: this.computeDocumentState() }, transfer: [] };
+        }
+        if (action === "undo") {
+          this.runtime.undo();
+          this.emitDocumentChanged("automation.undo");
+          return { result: { ok: true, state: this.computeDocumentState() }, transfer: [] };
+        }
+        if (action === "redo") {
+          this.runtime.redo();
+          this.emitDocumentChanged("automation.redo");
+          return { result: { ok: true, state: this.computeDocumentState() }, transfer: [] };
+        }
+        throw Object.assign(new Error(`Unknown automation action '${action}'`), {
+          code: "PGX2_UNKNOWN_AUTOMATION",
+        });
+      }
+
+      case "setShellContext": {
+        this.shellContext = { ...this.shellContext, ...params };
+        this.opts.onShellContext?.(this.shellContext);
+        return { result: { context: this.shellContext }, transfer: [] };
+      }
+
+      case "setDragOver": {
+        this.dragOver = Boolean(params.active);
+        this.opts.onDragOver?.(this.dragOver);
+        return { result: { active: this.dragOver }, transfer: [] };
+      }
+
+      case "getCaretRect":
+        return { result: { ...this.caretRect }, transfer: [] };
+
+      case "shell_shortcut": {
+        const shortcut = String(params.shortcut ?? "");
+        this.emitShellShortcut(shortcut, params);
+        return { result: { handled: true, shortcut }, transfer: [] };
+      }
+
+      case "shell_command": {
+        const command = String(params.command ?? "");
+        const out = this.opts.onShellCommand?.(command, params);
+        return { result: { handled: true, command, output: out ?? null }, transfer: [] };
+      }
+
+      default:
+        throw Object.assign(new Error(`Unsupported RPC method '${String(method)}'`), {
+          code: "PGX2_METHOD_NOT_FOUND",
+        });
+    }
+  }
+}
+
+export function installWindowEmbedHandshake(bridge: Pgx2EmbedBridge): () => void {
+  const listener = (ev: MessageEvent) => {
+    const data = ev.data as Partial<Pgx2ConnectMessage> | null;
+    if (!data || data.type !== "pgx2-connect" || data.version !== PGX2_EMBED_PROTOCOL_VERSION) {
+      return;
+    }
+    const port = ev.ports?.[0];
+    if (!port) return;
+    bridge.attachPort(port, String(data.sessionId ?? "default"));
+  };
+  if (typeof globalThis.addEventListener === "function") {
+    globalThis.addEventListener("message", listener as EventListener);
+    return () => globalThis.removeEventListener("message", listener as EventListener);
+  }
+  return () => {};
+}

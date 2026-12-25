@@ -33,6 +33,7 @@ pub struct XmlAttr {
     pub value: String,
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum XmlParseError {
     EmptyDocument,
@@ -41,6 +42,26 @@ pub enum XmlParseError {
     MismatchedClosingTag { expected: String, actual: String },
     Budget(BudgetViolation),
 }
+
+impl std::fmt::Display for XmlParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            XmlParseError::EmptyDocument => write!(f, "empty XML document"),
+            XmlParseError::UnexpectedEof(ctx) => write!(f, "unexpected EOF while parsing {}", ctx),
+            XmlParseError::MalformedTag(tag) => write!(f, "malformed XML tag: {}", tag),
+            XmlParseError::MismatchedClosingTag { expected, actual } => {
+                write!(
+                    f,
+                    "mismatched XML closing tag: expected </{}>, got </{}>",
+                    expected, actual
+                )
+            }
+            XmlParseError::Budget(b) => write!(f, "XML security budget exceeded: {}", b),
+        }
+    }
+}
+
+impl std::error::Error for XmlParseError {}
 
 pub struct XmlArena {
     pub nodes: Vec<XmlNode>,

@@ -1,13 +1,18 @@
 [package]
 name = "pgx2-legacy09"
-version = "1.0.0"
-edition = "2021"
-license = "MIT"
-
+description = "Apple Pages '09 XML/Gzip parser, writer, and bidirectional IWA migration bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 [dependencies]
-pgx2-contracts = { path = "../pgx2-contracts" }
-pgx2-container = { path = "../pgx2-container" }
-pgx2-wire = { path = "../pgx2-wire" }
-pgx2-chart = { path = "../pgx2-chart" }
-pgx2-equation = { path = "../pgx2-equation" }
-pgx2-model = { path = "../pgx2-model" }
+pgx2-contracts.workspace = true
+pgx2-container.workspace = true
+pgx2-wire.workspace = true
+pgx2-chart.workspace = true
+pgx2-equation.workspace = true
+pgx2-model.workspace = true
+
+[lints]
+workspace = true

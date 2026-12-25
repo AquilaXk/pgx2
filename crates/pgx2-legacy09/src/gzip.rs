@@ -232,6 +232,7 @@ pub fn deflate_compress_fast(input: &[u8]) -> Vec<u8> {
     bw.finish()
 }
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GzipError {
     TooShort,
@@ -244,6 +245,38 @@ pub enum GzipError {
     SizeMismatch { expected: u32, actual: u32 },
     LimitExceeded,
 }
+
+impl std::fmt::Display for GzipError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            GzipError::TooShort => write!(f, "gzip buffer too short"),
+            GzipError::InvalidMagic => write!(f, "invalid gzip magic bytes"),
+            GzipError::UnsupportedMethod(m) => {
+                write!(f, "unsupported gzip compression method {}", m)
+            }
+            GzipError::TruncatedHeader => write!(f, "truncated gzip header"),
+            GzipError::HeaderCrcMismatch => write!(f, "gzip header CRC16 mismatch"),
+            GzipError::Deflate(e) => write!(f, "gzip deflate error: {}", e),
+            GzipError::Crc32Mismatch { expected, actual } => {
+                write!(
+                    f,
+                    "gzip CRC32 mismatch: expected {:#010x}, got {:#010x}",
+                    expected, actual
+                )
+            }
+            GzipError::SizeMismatch { expected, actual } => {
+                write!(
+                    f,
+                    "gzip ISIZE mismatch: expected {}, got {}",
+                    expected, actual
+                )
+            }
+            GzipError::LimitExceeded => write!(f, "gzip output budget exceeded"),
+        }
+    }
+}
+
+impl std::error::Error for GzipError {}
 
 pub fn gzip_compress_bytes(input: &[u8]) -> Vec<u8> {
     let deflated = deflate_compress_fast(input);

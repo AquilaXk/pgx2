@@ -137,6 +137,8 @@ pub struct FloatingShape {
     pub text: String,
     pub para_runs: Vec<StyleRun>,
     pub char_runs: Vec<StyleRun>,
+    pub bezier_path: Option<String>,
+    pub tail_arrow: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -295,7 +297,11 @@ fn decode_shape_style(obj: &ArchiveObject) -> Result<Option<DecodedShapeStyle>, 
     if let Some(wp_b) = msg.get_bytes(11) {
         if !wp_b.is_empty() {
             let wp = RawMessage::decode(wp_b)?;
-            out.vertical_align = VerticalTextAlign::from_u64(wp.get_varint(1).unwrap_or(0));
+            if let Some(va) = wp.get_varint(1) {
+                out.vertical_align = VerticalTextAlign::from_u64(va);
+            } else if out.fill_color.is_some() {
+                out.vertical_align = VerticalTextAlign::Middle;
+            }
             if let Some(col_b) = wp.get_bytes(4) {
                 out.internal_columns = ColumnLayoutSpec::decode_columns_archive(col_b)?;
             }
@@ -309,6 +315,8 @@ fn decode_shape_style(obj: &ArchiveObject) -> Result<Option<DecodedShapeStyle>, 
                 ];
             }
         }
+    } else if out.fill_color.is_some() {
+        out.vertical_align = VerticalTextAlign::Middle;
     }
 
     Ok(Some(out))
@@ -367,6 +375,12 @@ pub fn encode_floating_shape_objects(
     let mut tsd_shape = RawMessage::default();
     tsd_shape.set_bytes(1, styled_drawable.encode());
     tsd_shape.set_bytes(3, path_src.encode());
+    if let Some(bp) = &shape.bezier_path {
+        tsd_shape.set_str(98, bp);
+    }
+    if shape.tail_arrow {
+        tsd_shape.set_bool(99, true);
+    }
 
     let mut shape_info = RawMessage::default();
     shape_info.set_bytes(1, tsd_shape.encode());
@@ -461,9 +475,17 @@ fn decode_single_shape_info(
     let mut wrap_mode = TextWrapMode::AroundBoundingBox { margin_pt: 12.0 };
     let mut style_id = None;
     let mut resolved_z = z_order;
+    let mut bezier_path = None;
+    let mut tail_arrow = false;
 
     if let Some(tsd_shape_b) = msg.get_bytes(1) {
         let tsd_shape = RawMessage::decode(tsd_shape_b)?;
+        if let Ok(Some(bp)) = tsd_shape.get_str(98) {
+            if !bp.is_empty() {
+                bezier_path = Some(bp.to_string());
+            }
+        }
+        tail_arrow = tsd_shape.get_bool(99).unwrap_or(false);
         if let Some(ps_b) = tsd_shape.get_bytes(3) {
             if let Ok(ps) = RawMessage::decode(ps_b) {
                 corner_radius_pt = ps.get_f32(3).unwrap_or(0.0).max(0.0);
@@ -592,6 +614,8 @@ fn decode_single_shape_info(
         text,
         para_runs,
         char_runs,
+        bezier_path,
+        tail_arrow,
     }))
 }
 

@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Pure-Rust PNG, JPEG, GIF, TIFF, WebP, HEIC/ISOBMFF header probing and decoding.
+
 pub mod alpha_mask;
 pub mod base64_uri;
 pub mod bmp;

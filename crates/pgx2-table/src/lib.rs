@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! TST v5 bit-packed table archive codec, merges, conditional formats, and BID128 decimal engine.
+
 pub mod bnc_v5;
 pub mod format_cond;
 pub mod merge_border;

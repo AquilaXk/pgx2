@@ -1,12 +1,12 @@
 #![forbid(unsafe_code)]
 
-use crate::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2::prelude::*;
 use pgx2::{
     decode_image_or_passthrough_placeholder, verify_ocf_uncompressed_mimetype,
     BlockMaxWandCorpusIndex, Bloom256, CancelToken, DocxInspector, Epub3Inspector, PagesDocument,
     PagesMaskPreset7, PhysicalScanStrategy, TabStopLeaderKind, IWPV2_DEFAULT_ITERATIONS,
 };
+use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2_container::{
     properties_plist_indicates_encrypted, read_zip_entries_with_budget, write_stored_zip,
 };
@@ -540,7 +540,10 @@ fn suite_145_wave8_capability_manifest_v0120_and_all_crates_mit_license_audit() 
         );
     }
 
-    let crates_dir = crate::workspace_root().join("crates");
+    let root_toml =
+        fs::read_to_string(pgx2_conformance::workspace_root().join("Cargo.toml")).unwrap();
+    assert!(root_toml.contains("license = \"MIT\""));
+    let crates_dir = pgx2_conformance::workspace_root().join("crates");
     let mut crate_count = 0usize;
     for entry in fs::read_dir(crates_dir).unwrap() {
         let entry = entry.unwrap();
@@ -549,7 +552,8 @@ fn suite_145_wave8_capability_manifest_v0120_and_all_crates_mit_license_audit() 
             crate_count += 1;
             let content = fs::read_to_string(&toml_p).unwrap();
             assert!(
-                content.contains("license = \"MIT\""),
+                content.contains("license = \"MIT\"")
+                    || content.contains("license.workspace = true"),
                 "{} missing license = \"MIT\"",
                 toml_p.display()
             );

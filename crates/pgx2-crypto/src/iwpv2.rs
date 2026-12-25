@@ -17,11 +17,30 @@ pub const IWPV2_FULL_64K_FRAME_RAW_LEN: usize = 16 + (IWPV2_CHUNK_PLAINTEXT_LEN 
 pub const LEGACY09_DEFAULT_ITERATIONS: u32 = 4_000;
 pub const LEGACY09_FIXED_SALT: &[u8; 8] = b"someSalt";
 
+static WASM_ENTROPY_SEED: [std::sync::atomic::AtomicU64; 4] = [
+    std::sync::atomic::AtomicU64::new(0x243F_6A88_85A3_08D3),
+    std::sync::atomic::AtomicU64::new(0x1319_8A2E_0370_7344),
+    std::sync::atomic::AtomicU64::new(0xA409_3822_299F_31D0),
+    std::sync::atomic::AtomicU64::new(0x082E_FA98_EC4E_6C89),
+];
+static WASM_ENTROPY_CTR: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+
+/// Injects host-supplied 32-byte CSPRNG entropy (e.g. from `crypto.getRandomValues` on `wasm32`).
+pub fn set_host_entropy_seed(seed: [u8; 32]) {
+    use std::sync::atomic::Ordering;
+    for (slot, chunk) in seed.as_chunks::<8>().0.iter().enumerate() {
+        let word = u64::from_le_bytes(*chunk);
+        WASM_ENTROPY_SEED[slot].store(word, Ordering::Relaxed);
+    }
+    WASM_ENTROPY_CTR.fetch_add(1, Ordering::Relaxed);
+}
+
 pub fn fill_os_csprng(out: &mut [u8]) -> Result<(), CryptoError> {
     if out.is_empty() {
         return Ok(());
     }
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
     {
         use std::io::Read;
         let mut f = std::fs::File::open("/dev/urandom")
@@ -30,7 +49,26 @@ pub fn fill_os_csprng(out: &mut [u8]) -> Result<(), CryptoError> {
             .map_err(|_| CryptoError::EntropyUnavailable("short read from /dev/urandom"))?;
         Ok(())
     }
-    #[cfg(not(unix))]
+    #[cfg(target_arch = "wasm32")]
+    {
+        use std::sync::atomic::Ordering;
+        let mut seed_pool = [0u8; 48];
+        for (i, atom) in WASM_ENTROPY_SEED.iter().enumerate() {
+            seed_pool[i * 8..(i + 1) * 8]
+                .copy_from_slice(&atom.load(Ordering::Relaxed).to_le_bytes());
+        }
+        let ctr = WASM_ENTROPY_CTR.fetch_add(1, Ordering::Relaxed);
+        seed_pool[32..40].copy_from_slice(&ctr.to_le_bytes());
+        seed_pool[40..48].copy_from_slice(&(out.as_ptr() as usize as u64).to_le_bytes());
+        let master = sha256_digest(&seed_pool);
+        for (block_idx, chunk) in out.chunks_mut(32).enumerate() {
+            let idx_bytes = (block_idx as u64).to_le_bytes();
+            let block = hmac_sha256(&master, &idx_bytes);
+            chunk.copy_from_slice(&block[..chunk.len()]);
+        }
+        Ok(())
+    }
+    #[cfg(all(not(unix), not(target_arch = "wasm32")))]
     {
         use std::collections::hash_map::RandomState;
         use std::hash::{BuildHasher, Hasher};

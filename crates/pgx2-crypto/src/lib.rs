@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Apple iWork IWPV2 AES-128-CTR + HMAC-SHA256 + PBKDF2-HMAC-SHA1 encryption and decryption.
+
 pub mod aes;
 pub mod iwpv2;
 pub mod sha1;
@@ -16,9 +18,9 @@ pub use iwpv2::{
     decrypt_zip_entries_selective, encode_hex_lower, encrypt_iwpv2_member_chunked_seeded,
     encrypt_iwpv2_member_os_random, encrypt_iwpv2_member_seeded, encrypt_zip_entries_os_random,
     encrypt_zip_entries_seeded, fill_os_csprng, inspect_encrypted_zip_entries,
-    is_cleartext_passthrough_member, DecryptionStats, EncryptedArchiveSummary, Iwpv2Verifier,
-    IWPV2_CHUNK_PLAINTEXT_LEN, IWPV2_DEFAULT_ITERATIONS, IWPV2_VERIFIER_LEN,
-    LEGACY09_DEFAULT_ITERATIONS, LEGACY09_FIXED_SALT,
+    is_cleartext_passthrough_member, set_host_entropy_seed, DecryptionStats,
+    EncryptedArchiveSummary, Iwpv2Verifier, IWPV2_CHUNK_PLAINTEXT_LEN, IWPV2_DEFAULT_ITERATIONS,
+    IWPV2_VERIFIER_LEN, LEGACY09_DEFAULT_ITERATIONS, LEGACY09_FIXED_SALT,
 };
 pub use sha1::{
     hmac_sha1_naive, pbkdf2_hmac_sha1_midstate, pbkdf2_hmac_sha1_naive, sha1_digest, Sha1,

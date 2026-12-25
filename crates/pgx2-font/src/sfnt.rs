@@ -3,6 +3,7 @@
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use std::fmt;
 
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FontError {
     BufferTooShort {
@@ -98,6 +99,8 @@ impl fmt::Display for FontError {
         }
     }
 }
+
+impl std::error::Error for FontError {}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SfntTag(pub u32);

@@ -1,0 +1,1181 @@
+#![forbid(unsafe_code)]
+
+//! Paragraph shaping, line wrapping, inline run segmentation, metadata caching, and floating box layout.
+
+use crate::shaping_bridge::shape_and_wrap_paragraph_opentype;
+use crate::*;
+use pgx2_contracts::{Q26Pt, SecurityBudget};
+use pgx2_drawable::{DrawableContent, DrawableNode, WrapFitMode};
+use pgx2_image::{decode_image, raw_bytes_to_svg_data_uri_fast, RasterImage};
+use pgx2_model::{
+    decode_section_object, BodyStorageSnapshot, CellAlign, CellValue, CharacterStyleSummary,
+    ColumnLayoutSpec, ColumnStyleSummary, FloatingShape, HyperlinkSpan, ModelError, PagesDocument,
+    PagesSection, PagesTable, ParagraphStyleSummary, SectionStartKind, StyleRun, TextAlignment,
+    TrackedChangeKind, TrackedChangeSpan, VerticalTextAlign, SECTION_BREAK_CHAR,
+};
+use pgx2_shaping::ShapingWordCache;
+use pgx2_wire::ObjectId;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+fn is_forbidden_line_start(ch: char) -> bool {
+    matches!(
+        ch,
+        '.' | ',' | '!' | '?' | ':' | ';' | ')' | ']' | '}' | '”' | '’' | '〉' | '》' | '」' | '』'
+    )
+}
+
+fn is_cjk_or_fullwidth(ch: char) -> bool {
+    let u = ch as u32;
+    (0xAC00..=0xD7A3).contains(&u)
+        || (0x1100..=0x11FF).contains(&u)
+        || (0x3130..=0x318F).contains(&u)
+        || (0x4E00..=0x9FFF).contains(&u)
+        || u >= 0x1F300
+}
+
+#[inline]
+pub(crate) fn measure_char_q26(ch: char, font_size: FpPt, bold: bool, cfg: &LayoutConfig) -> i32 {
+    if ch == '\u{0005}' || ch == SECTION_BREAK_CHAR {
+        return 0;
+    }
+    if let Some(face) = cfg.active_shaping_face(bold) {
+        return face.char_advance_q26(ch, Q26Pt(font_size.0)).0;
+    }
+    if bold {
+        if let Some(bf) = &cfg.bold_font {
+            return bf.advance_q26(ch, font_size);
+        }
+    }
+    if let Some(rf) = &cfg.regular_font {
+        return rf.advance_q26(ch, font_size);
+    }
+    if ch == ' ' || ch == '\u{00A0}' {
+        (font_size.0 * 31) / 100
+    } else if is_cjk_or_fullwidth(ch) {
+        font_size.0
+    } else {
+        (font_size.0 * 55) / 100
+    }
+}
+
+#[inline]
+pub(crate) fn compute_line_metrics(font_size: FpPt, bold: bool, cfg: &LayoutConfig) -> (i32, i32) {
+    if let Some(face) = cfg.active_shaping_face(bold) {
+        let lh = if cfg.line_height_ratio_x64 == 78 {
+            let lead_x64 =
+                if face.names.family.contains("Helvetica") || face.typographic_line_gap() > 0 {
+                    62
+                } else {
+                    65
+                };
+            face.natural_line_height_q26(Q26Pt(font_size.0), lead_x64).0
+        } else {
+            (font_size.0 * cfg.line_height_ratio_x64) >> 6
+        };
+        let bo = face
+            .baseline_offset_q26(Q26Pt(font_size.0))
+            .0
+            .min(lh - (font_size.0 >> 3));
+        return (lh.max(font_size.0), bo.max((font_size.0 * 78) / 100));
+    }
+    let font_opt = if bold {
+        cfg.bold_font.as_ref().or(cfg.regular_font.as_ref())
+    } else {
+        cfg.regular_font.as_ref()
+    };
+    if let Some(f) = font_opt {
+        let lh = (font_size.0 * cfg.line_height_ratio_x64) >> 6;
+        let bo = f
+            .baseline_offset_q26(font_size)
+            .min(lh - (font_size.0 >> 3));
+        (lh.max(font_size.0), bo.max((font_size.0 * 78) / 100))
+    } else {
+        let lh = (font_size.0 * cfg.line_height_ratio_x64) >> 6;
+        let bo = (font_size.0 * 82) / 100;
+        (lh, bo)
+    }
+}
+
+#[inline]
+pub(crate) fn compute_line_metrics_for_style(
+    font_size: FpPt,
+    style: &ParagraphStyleSummary,
+    cfg: &LayoutConfig,
+) -> (i32, i32) {
+    let is_mono = style.font_family.contains("Menlo")
+        || style.font_family.contains("Mono")
+        || style.font_family.contains("Courier");
+    let (mut lh, bo) = if let Some((_, face)) = cfg.resolve_face_for_style(
+        &style.font_family,
+        style.bold_heading,
+        style.italic,
+        is_mono,
+    ) {
+        let lh = if cfg.line_height_ratio_x64 == 78 {
+            let lead_x64 = if face.names.family.contains("Helvetica")
+                || style.font_family.contains("Helvetica")
+                || face.typographic_line_gap() > 0
+            {
+                62
+            } else {
+                65
+            };
+            face.natural_line_height_q26(Q26Pt(font_size.0), lead_x64).0
+        } else {
+            (font_size.0 * cfg.line_height_ratio_x64) >> 6
+        };
+        let bo = face
+            .baseline_offset_q26(Q26Pt(font_size.0))
+            .0
+            .min(lh - (font_size.0 >> 3));
+        (lh.max(font_size.0), bo.max((font_size.0 * 78) / 100))
+    } else {
+        compute_line_metrics(font_size, style.bold_heading, cfg)
+    };
+    if let Some(mult) = style.line_spacing_multiple {
+        if mult > 0.5 && mult < 5.0 {
+            lh = ((lh as f32) * mult).round() as i32;
+        }
+    }
+    (lh.max(font_size.0), bo)
+}
+
+pub(crate) fn tokenize_line_units(para: &str, mode: KoreanWrapMode) -> Vec<&str> {
+    if para.is_empty() {
+        return vec![""];
+    }
+    let mut units = Vec::new();
+    let chars: Vec<(usize, char)> = para.char_indices().collect();
+    let mut i = 0usize;
+
+    while i < chars.len() {
+        let start = chars[i].0;
+        let ch = chars[i].1;
+        if ch == ' ' {
+            i += 1;
+            let end = chars.get(i).map(|x| x.0).unwrap_or(para.len());
+            units.push(&para[start..end]);
+            continue;
+        }
+        match mode {
+            KoreanWrapMode::KeepAllWordBoundary => {
+                i += 1;
+                while i < chars.len() && chars[i].1 != ' ' {
+                    i += 1;
+                }
+                let end = chars.get(i).map(|x| x.0).unwrap_or(para.len());
+                units.push(&para[start..end]);
+            }
+            KoreanWrapMode::CjkCharacterBoundary => {
+                i += 1;
+                while i < chars.len() && is_forbidden_line_start(chars[i].1) {
+                    i += 1;
+                }
+                let end = chars.get(i).map(|x| x.0).unwrap_or(para.len());
+                units.push(&para[start..end]);
+            }
+        }
+    }
+    units
+}
+
+pub(crate) fn shape_paragraph_memoized(
+    display_text: &str,
+    para_u16_base: u32,
+    avail_width: i32,
+    style: &ParagraphStyleSummary,
+    cfg: &LayoutConfig,
+    cache: &mut LayoutMemoCache,
+) -> (CachedShapedParagraph, u64) {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &b in display_text.as_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    for &b in &style.id.0.to_le_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    for &b in &avail_width.to_le_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h ^= cfg.wrap_mode as u64;
+    h = h.wrapping_mul(0x0100_0000_01b3);
+    h ^= cfg.opentype_features.mask_u64;
+    h = h.wrapping_mul(0x0100_0000_01b3);
+    h ^= (cfg.use_knuth_plass as u64)
+        | ((cfg.writing_mode as u64) << 2)
+        | ((cfg.glyph_render_mode as u64) << 5);
+    if let Some(sf) = cfg.active_shaping_face(style.bold_heading) {
+        h ^= sf.fingerprint;
+    }
+    let fp = h.wrapping_mul(0x0100_0000_01b3);
+
+    if let Some(hit) = cache.entries.get(&fp) {
+        cache.hits += 1;
+        let mut adjusted = hit.clone();
+        if let Some(first) = adjusted.lines.first() {
+            let delta = (para_u16_base as i64) - (first.1 as i64);
+            if delta != 0 {
+                for l in &mut adjusted.lines {
+                    l.1 = ((l.1 as i64) + delta) as u32;
+                    l.2 = ((l.2 as i64) + delta) as u32;
+                }
+                for sl in adjusted.shaped_lines.iter_mut().flatten() {
+                    sl.shift_clusters_signed(delta);
+                }
+            }
+        }
+        return (adjusted, fp);
+    }
+    cache.misses += 1;
+
+    let shaped = shape_paragraph_unmemoized(
+        display_text,
+        para_u16_base,
+        avail_width,
+        style,
+        cfg,
+        &mut cache.word_cache,
+    );
+    cache.entries.insert(fp, shaped.clone());
+    (shaped, fp)
+}
+
+pub(crate) fn shape_paragraph_unmemoized(
+    display_text: &str,
+    para_u16_base: u32,
+    avail_width: i32,
+    style: &ParagraphStyleSummary,
+    cfg: &LayoutConfig,
+    word_cache: &mut ShapingWordCache,
+) -> CachedShapedParagraph {
+    let font_fp = FpPt::from_f32(style.font_size_pt);
+    let (mut line_h, mut baseline_off) = compute_line_metrics_for_style(font_fp, style, cfg);
+    if display_text.chars().any(|c| (c as u32) >= 0x1F300) {
+        let emoji_h = ((font_fp.0 as f32) * 1.48).round() as i32;
+        if emoji_h > line_h {
+            baseline_off += (emoji_h - line_h) / 2;
+            line_h = emoji_h;
+        }
+    }
+    let is_mono = style.font_family.contains("Menlo")
+        || style.font_family.contains("Mono")
+        || style.font_family.contains("Courier");
+
+    if let Some((face_id, face)) = cfg.resolve_face_for_style(
+        &style.font_family,
+        style.bold_heading,
+        style.italic,
+        is_mono,
+    ) {
+        let ot_lines = shape_and_wrap_paragraph_opentype(
+            display_text,
+            para_u16_base,
+            avail_width,
+            font_fp,
+            style.bold_heading,
+            cfg.wrap_mode,
+            cfg.use_knuth_plass,
+            face,
+            cfg.font_registry.as_ref(),
+            face_id,
+            &cfg.opentype_features,
+            word_cache,
+        );
+        let mut lines = Vec::with_capacity(ot_lines.len());
+        let mut shaped_lines = Vec::with_capacity(ot_lines.len());
+        for (txt, u0, u1, w, sh) in ot_lines {
+            lines.push((txt, u0, u1, w));
+            shaped_lines.push(sh);
+        }
+        return CachedShapedParagraph {
+            lines,
+            shaped_lines,
+            line_h,
+            baseline_off,
+        };
+    }
+
+    let tokens = tokenize_line_units(display_text, cfg.wrap_mode);
+    let mut lines = Vec::new();
+    let mut cur_str = String::new();
+    let mut cur_u16_start = para_u16_base;
+    let mut cur_u16_len = 0u32;
+    let mut cur_width = 0i32;
+
+    for tok in tokens {
+        let tok_w: i32 = tok
+            .chars()
+            .map(|c| measure_char_q26(c, font_fp, style.bold_heading, cfg))
+            .sum();
+        let tok_u16 = tok.encode_utf16().count() as u32;
+
+        if !cur_str.is_empty() && cur_width + tok_w > avail_width && tok != " " {
+            let trimmed = cur_str.trim_end_matches(' ').to_string();
+            let trimmed_w: i32 = trimmed
+                .chars()
+                .map(|c| measure_char_q26(c, font_fp, style.bold_heading, cfg))
+                .sum();
+            lines.push((
+                trimmed,
+                cur_u16_start,
+                cur_u16_start + cur_u16_len,
+                trimmed_w,
+            ));
+            cur_u16_start += cur_u16_len;
+            cur_str.clear();
+            cur_u16_len = 0;
+            cur_width = 0;
+        }
+
+        if cur_str.is_empty() && tok == " " {
+            cur_u16_start += tok_u16;
+            continue;
+        }
+
+        if tok_w > avail_width && cur_str.is_empty() {
+            for ch in tok.chars() {
+                let cw = measure_char_q26(ch, font_fp, style.bold_heading, cfg);
+                let cu = ch.len_utf16() as u32;
+                if !cur_str.is_empty()
+                    && cur_width + cw > avail_width
+                    && !is_forbidden_line_start(ch)
+                {
+                    lines.push((
+                        cur_str.clone(),
+                        cur_u16_start,
+                        cur_u16_start + cur_u16_len,
+                        cur_width,
+                    ));
+                    cur_u16_start += cur_u16_len;
+                    cur_str.clear();
+                    cur_u16_len = 0;
+                    cur_width = 0;
+                }
+                cur_str.push(ch);
+                cur_u16_len += cu;
+                cur_width += cw;
+            }
+        } else {
+            cur_str.push_str(tok);
+            cur_u16_len += tok_u16;
+            cur_width += tok_w;
+        }
+    }
+
+    if !cur_str.is_empty() || lines.is_empty() {
+        lines.push((
+            cur_str,
+            cur_u16_start,
+            cur_u16_start + cur_u16_len,
+            cur_width,
+        ));
+    }
+
+    let shaped_lines = vec![None; lines.len()];
+    CachedShapedParagraph {
+        lines,
+        shaped_lines,
+        line_h,
+        baseline_off,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pack_single_line_from_tokens(
+    tokens: &[&str],
+    tok_idx: &mut usize,
+    char_skip: &mut usize,
+    cur_u16: &mut u32,
+    avail_width: i32,
+    font_fp: FpPt,
+    bold: bool,
+    cfg: &LayoutConfig,
+) -> (String, u32, u32, i32) {
+    while *tok_idx < tokens.len() && *char_skip == 0 && tokens[*tok_idx] == " " {
+        *cur_u16 += tokens[*tok_idx].encode_utf16().count() as u32;
+        *tok_idx += 1;
+    }
+    if *tok_idx >= tokens.len() {
+        return (String::new(), *cur_u16, *cur_u16, 0);
+    }
+
+    let line_u16_start = *cur_u16;
+    let mut cur_str = String::new();
+    let mut cur_u16_len = 0u32;
+    let mut cur_w = 0i32;
+
+    while *tok_idx < tokens.len() {
+        let tok = tokens[*tok_idx];
+        if *char_skip > 0 {
+            let chars: Vec<char> = tok.chars().collect();
+            while *char_skip < chars.len() {
+                let ch = chars[*char_skip];
+                let cw = measure_char_q26(ch, font_fp, bold, cfg);
+                let cu = ch.len_utf16() as u32;
+                if !cur_str.is_empty() && cur_w + cw > avail_width && !is_forbidden_line_start(ch) {
+                    *cur_u16 += cur_u16_len;
+                    return (cur_str, line_u16_start, line_u16_start + cur_u16_len, cur_w);
+                }
+                cur_str.push(ch);
+                cur_u16_len += cu;
+                cur_w += cw;
+                *char_skip += 1;
+            }
+            *char_skip = 0;
+            *tok_idx += 1;
+            continue;
+        }
+
+        let tok_w: i32 = tok
+            .chars()
+            .map(|c| measure_char_q26(c, font_fp, bold, cfg))
+            .sum();
+        let tok_u16 = tok.encode_utf16().count() as u32;
+
+        if !cur_str.is_empty() && cur_w + tok_w > avail_width && tok != " " {
+            break;
+        }
+        if cur_str.is_empty() && tok_w > avail_width {
+            let chars: Vec<char> = tok.chars().collect();
+            let mut idx_c = 0usize;
+            while idx_c < chars.len() {
+                let ch = chars[idx_c];
+                let cw = measure_char_q26(ch, font_fp, bold, cfg);
+                let cu = ch.len_utf16() as u32;
+                if !cur_str.is_empty() && cur_w + cw > avail_width && !is_forbidden_line_start(ch) {
+                    *char_skip = idx_c;
+                    *cur_u16 += cur_u16_len;
+                    return (cur_str, line_u16_start, line_u16_start + cur_u16_len, cur_w);
+                }
+                cur_str.push(ch);
+                cur_u16_len += cu;
+                cur_w += cw;
+                idx_c += 1;
+            }
+            *tok_idx += 1;
+            break;
+        }
+
+        cur_str.push_str(tok);
+        cur_u16_len += tok_u16;
+        cur_w += tok_w;
+        *tok_idx += 1;
+    }
+
+    let trimmed = cur_str.trim_end_matches(' ').to_string();
+    let trimmed_w: i32 = trimmed
+        .chars()
+        .map(|c| measure_char_q26(c, font_fp, bold, cfg))
+        .sum();
+    *cur_u16 += cur_u16_len;
+    (
+        trimmed,
+        line_u16_start,
+        line_u16_start + cur_u16_len,
+        trimmed_w,
+    )
+}
+
+fn format_cell_value(v: &CellValue, _col_w_pt: f32) -> String {
+    match v {
+        CellValue::Empty => String::new(),
+        CellValue::Text(s) => s.replace('\n', " "),
+        CellValue::Number(n) => {
+            if (n.fract()).abs() < 1e-9 {
+                format!("{:.0}", n)
+            } else {
+                format!("{:.2}", n)
+            }
+        }
+        CellValue::Bool(b) => if *b { "예" } else { "아니오" }.to_string(),
+    }
+}
+
+pub(crate) fn build_rendered_table_row(tbl: &PagesTable, r: u32, row_h: FpPt) -> RenderedTableRow {
+    let is_hdr = r < tbl.header_rows;
+    let mut cells = Vec::with_capacity(tbl.cols as usize);
+    for c in 0..tbl.cols {
+        let tc = tbl.get_cell(r, c);
+        let cw = tbl.col_widths_pt.get(c as usize).copied().unwrap_or(140.0);
+        let display = if let Some(fmt) = tbl.ext.formats.get(&(r, c)) {
+            let cv = tbl
+                .ext
+                .typed_values
+                .get(&(r, c))
+                .cloned()
+                .unwrap_or_else(|| tc.value.to_calc_value());
+            fmt.format_value(&cv).text
+        } else {
+            format_cell_value(&tc.value, cw)
+        };
+        cells.push(RenderedTableCell {
+            display,
+            align: if tbl.ext.legacy_style && is_hdr && tc.align == CellAlign::Auto {
+                CellAlign::Center
+            } else {
+                tc.align
+            },
+            bold: tc.bold || is_hdr,
+            shaded: if tbl.ext.legacy_style {
+                false
+            } else {
+                tc.shaded || (r >= tbl.header_rows && (r - tbl.header_rows) % 2 == 1)
+            },
+            is_header: is_hdr,
+            legacy_style: tbl.ext.legacy_style,
+        });
+    }
+    RenderedTableRow {
+        height: row_h,
+        cells,
+    }
+}
+
+pub(crate) fn ensure_doc_metadata<'a>(
+    doc: &mut PagesDocument,
+    cache: &'a mut LayoutMemoCache,
+) -> Result<&'a CachedDocMetadata, ModelError> {
+    let key = (doc.body_storage_id, doc.meta_generation);
+    let needs_load = match &cache.doc_meta {
+        Some(m) => m.key != key,
+        None => true,
+    };
+    if needs_load {
+        let setup = doc.page_setup()?;
+        let document_mode = doc.document_mode()?;
+        let facing_pages = doc.facing_pages_spec()?;
+        let section_masters = doc.resolved_section_masters()?;
+        let linked_threads = doc.linked_thread_graph()?;
+        let toc_definitions = doc.toc_definitions()?;
+        let footnote_policy = doc.footnote_layout_policy()?;
+        let break_policies = doc.paragraph_break_policies()?;
+        let styles = doc.paragraph_styles()?;
+        let char_styles = doc.character_styles()?;
+        let list_styles = doc.list_styles()?;
+        let column_styles = doc.column_styles()?;
+        let floating_shapes = doc.floating_shapes()?;
+        let drawable_scene = doc.drawable_scene()?;
+        let budget_ce = SecurityBudget::strict_default();
+        let (charts, _) = doc.evaluate_all_charts(&budget_ce)?;
+        let tables = doc.tables()?;
+        let equations = doc.equations()?;
+        let images = doc.inline_images()?;
+        let footnotes = doc.footnotes()?;
+        let hyperlinks = doc.hyperlinks()?;
+        let tracked_changes = doc.tracked_changes()?;
+        let authors = doc.annotation_authors()?;
+        let tracked_change_color_hex = authors
+            .first()
+            .filter(|a| (a.color.r as u16 + a.color.g as u16 + a.color.b as u16) > 120)
+            .map(|a| {
+                let r = ((a.color.r as u16 * 78) / 100) as u8;
+                let g = ((a.color.g as u16 * 78) / 100) as u8;
+                let b = ((a.color.b as u16 * 78) / 100) as u8;
+                format!("#{:02x}{:02x}{:02x}", r, g, b)
+            })
+            .unwrap_or_else(|| "#b48b20".to_string());
+
+        let budget = SecurityBudget::strict_default();
+        let mut alpha_images = BTreeMap::new();
+        fn collect_alpha_assets(
+            nodes: &[DrawableNode],
+            doc: &PagesDocument,
+            budget: &SecurityBudget,
+            out: &mut BTreeMap<String, RasterImage>,
+        ) {
+            for n in nodes {
+                match &n.content {
+                    DrawableContent::RasterMedia(media) => {
+                        if matches!(n.wrap.fit_mode, WrapFitMode::AroundAlphaChannel { .. })
+                            && !out.contains_key(&media.asset_name)
+                        {
+                            if let Some(raw) = doc.raw_media_bytes(&media.asset_name) {
+                                if let Ok(dec) = decode_image(raw, budget) {
+                                    out.insert(media.asset_name.clone(), dec);
+                                }
+                            }
+                        }
+                    }
+                    DrawableContent::Group { children } => {
+                        collect_alpha_assets(children, doc, budget, out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        collect_alpha_assets(&drawable_scene.nodes, doc, &budget, &mut alpha_images);
+
+        let mut inline_image_uris = BTreeMap::new();
+        for im in &images {
+            if !inline_image_uris.contains_key(&im.file_name) {
+                if let Some(raw) = doc.raw_media_bytes(&im.file_name) {
+                    if let Some(uri) =
+                        raw_bytes_to_svg_data_uri_fast(raw, &budget)
+                            .ok()
+                            .or_else(|| {
+                                decode_image(raw, &budget)
+                                    .ok()
+                                    .and_then(|r| r.to_svg_data_uri().ok())
+                            })
+                    {
+                        inline_image_uris.insert(im.file_name.clone(), uri);
+                    }
+                }
+            }
+        }
+
+        let raw_media_assets = if drawable_scene.nodes.is_empty() && images.is_empty() {
+            Arc::new(BTreeMap::new())
+        } else {
+            Arc::new(doc.package.raw_assets.clone())
+        };
+
+        let mut section_objects = BTreeMap::new();
+        if let Some(slot) = doc.package.iwa_components.get_mut("Index/Document.iwa") {
+            let objs = slot.ensure_decoded()?;
+            for obj in objs {
+                if let Ok(Some(sec_tuple)) = decode_section_object(obj) {
+                    section_objects.insert(obj.id, sec_tuple);
+                }
+            }
+        }
+
+        let mut style_map = BTreeMap::new();
+        for s in styles {
+            style_map.insert(s.id, s);
+        }
+        cache.doc_meta = Some(CachedDocMetadata {
+            key,
+            setup,
+            document_mode,
+            facing_pages,
+            section_masters,
+            linked_threads,
+            toc_definitions,
+            footnote_policy,
+            break_policies,
+            style_map,
+            char_styles,
+            list_styles,
+            column_styles,
+            section_objects,
+            floating_shapes,
+            drawable_scene,
+            alpha_images,
+            inline_image_uris,
+            raw_media_assets,
+            tables,
+            charts,
+            equations,
+            images,
+            footnotes,
+            hyperlinks,
+            tracked_changes,
+            tracked_change_color_hex,
+        });
+    }
+    cache.doc_meta.as_ref().ok_or(ModelError::NotPagesDocument)
+}
+
+pub(crate) fn resolve_sections_for_snapshot(
+    snap: &BodyStorageSnapshot,
+    col_styles: &BTreeMap<ObjectId, ColumnStyleSummary>,
+    sec_objs: &BTreeMap<ObjectId, (String, SectionStartKind, bool)>,
+) -> Vec<PagesSection> {
+    let total_u16 = snap.text.encode_utf16().count() as u32;
+    let mut boundaries: Vec<u32> = vec![0];
+    for r in &snap.section_runs {
+        boundaries.push(r.utf16_index.min(total_u16));
+    }
+    for r in &snap.column_runs {
+        boundaries.push(r.utf16_index.min(total_u16));
+    }
+    let mut cur_u16 = 0u32;
+    let mut chars_it = snap.text.chars().peekable();
+    while let Some(ch) = chars_it.next() {
+        let w = ch.len_utf16() as u32;
+        if ch == SECTION_BREAK_CHAR {
+            let next_nl = if chars_it.peek() == Some(&'\n') { 1 } else { 0 };
+            let bnd = (cur_u16 + w + next_nl).min(total_u16);
+            boundaries.push(bnd);
+        }
+        cur_u16 += w;
+    }
+    boundaries.sort_unstable();
+    boundaries.dedup();
+
+    let mut out = Vec::with_capacity(boundaries.len());
+    for (i, &start_u16) in boundaries.iter().enumerate() {
+        let end_u16 = boundaries.get(i + 1).copied().unwrap_or(total_u16);
+        if i > 0 && start_u16 == end_u16 && start_u16 == total_u16 {
+            continue;
+        }
+        let sec_id = snap
+            .section_runs
+            .iter()
+            .rev()
+            .find(|r| r.utf16_index <= start_u16 && r.style_id.is_some())
+            .and_then(|r| r.style_id)
+            .unwrap_or(ObjectId(4));
+        let (name, mut start_kind, inherit_hf) =
+            sec_objs.get(&sec_id).cloned().unwrap_or_else(|| {
+                (
+                    format!("Section {}", i + 1),
+                    if i == 0 {
+                        SectionStartKind::NextPage
+                    } else {
+                        SectionStartKind::ContinuousSamePage
+                    },
+                    true,
+                )
+            });
+        let explicit_sec_change = i > 0
+            && snap
+                .section_runs
+                .iter()
+                .any(|r| r.utf16_index == start_u16 && r.style_id.is_some());
+        let col_style_id = snap
+            .column_runs
+            .iter()
+            .rev()
+            .find(|r| r.utf16_index <= start_u16 && r.style_id.is_some())
+            .and_then(|r| r.style_id);
+        let col_summary = col_style_id.and_then(|cid| col_styles.get(&cid));
+        if i > 0 && !explicit_sec_change && col_summary.map(|c| c.continuous).unwrap_or(true) {
+            start_kind = SectionStartKind::ContinuousSamePage;
+        }
+        let columns = col_summary
+            .map(|c| c.columns.clone())
+            .unwrap_or_else(ColumnLayoutSpec::single);
+        let show_rule = col_summary.map(|c| c.show_column_rule).unwrap_or(false);
+
+        out.push(PagesSection {
+            section_id: sec_id,
+            column_style_id: col_style_id,
+            utf16_start: start_u16,
+            utf16_end: end_u16,
+            name,
+            start_kind,
+            inherit_previous_header_footer: inherit_hf,
+            columns,
+            show_column_rule: show_rule,
+            background_color: None,
+        });
+    }
+    if out.is_empty() {
+        out.push(PagesSection {
+            section_id: ObjectId(4),
+            column_style_id: None,
+            utf16_start: 0,
+            utf16_end: total_u16,
+            name: "Section 1".to_string(),
+            start_kind: SectionStartKind::NextPage,
+            inherit_previous_header_footer: true,
+            columns: ColumnLayoutSpec::single(),
+            show_column_rule: false,
+            background_color: None,
+        });
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_inline_segments_from_runs(
+    l_text: &str,
+    u_start: u32,
+    active_style: &ParagraphStyleSummary,
+    char_runs: &[StyleRun],
+    char_styles: &BTreeMap<ObjectId, CharacterStyleSummary>,
+    hyperlinks: &[HyperlinkSpan],
+    tracked_changes: &[TrackedChangeSpan],
+    tracked_change_color: &str,
+    footnote_sup_ranges: &[(u32, u32)],
+) -> Vec<InlineSegment> {
+    let para_color_hex = active_style
+        .text_color
+        .map(|c| c.to_css_hex())
+        .unwrap_or_else(|| "#000000".to_string());
+    let para_bg_hex = active_style
+        .background_color
+        .filter(|c| !(c.r >= 250 && c.g >= 250 && c.b >= 250))
+        .map(|c| c.to_css_hex());
+    let para_family = if active_style.font_family.is_empty() {
+        None
+    } else {
+        Some(active_style.font_family.clone())
+    };
+    let para_mono = active_style.font_family.contains("Menlo")
+        || active_style.font_family.contains("Mono")
+        || active_style.font_family.contains("Courier");
+
+    if char_runs.is_empty()
+        && hyperlinks.is_empty()
+        && tracked_changes.is_empty()
+        && footnote_sup_ranges.is_empty()
+    {
+        return vec![InlineSegment {
+            text: l_text.to_string(),
+            bold: active_style.bold_heading,
+            italic: active_style.italic,
+            underline: false,
+            strikethrough: false,
+            superscript: false,
+            subscript: false,
+            monospace: para_mono,
+            font_family: para_family,
+            font_size_override: None,
+            color_hex: para_color_hex,
+            background_hex: para_bg_hex,
+        }];
+    }
+    let mut segments: Vec<InlineSegment> = Vec::new();
+    let mut char_u16 = u_start;
+    for ch in l_text.chars() {
+        let cs = char_runs
+            .iter()
+            .rev()
+            .find(|r| r.utf16_index <= char_u16)
+            .and_then(|r| r.style_id)
+            .and_then(|id| char_styles.get(&id));
+        let in_link = hyperlinks
+            .iter()
+            .any(|h| char_u16 >= h.utf16_start && char_u16 < h.utf16_end);
+        let tc = tracked_changes
+            .iter()
+            .find(|t| char_u16 >= t.utf16_start && char_u16 < t.utf16_end);
+        let is_fn_sup = footnote_sup_ranges
+            .iter()
+            .any(|&(s0, s1)| char_u16 >= s0 && char_u16 < s1);
+
+        let seg_bold = match cs.and_then(|c| c.bold_explicit) {
+            Some(b) => b,
+            None => active_style.bold_heading || cs.is_some_and(|c| c.bold),
+        };
+        let seg_italic = match cs.and_then(|c| c.italic_explicit) {
+            Some(it) => it,
+            None => active_style.italic || cs.is_some_and(|c| c.italic),
+        };
+        let seg_under = in_link || cs.is_some_and(|c| c.underline);
+        let seg_strike = cs.is_some_and(|c| c.strikethru)
+            || matches!(tc.map(|t| t.kind), Some(TrackedChangeKind::Deletion));
+        let seg_sup = is_fn_sup || cs.is_some_and(|c| c.superscript);
+        let seg_sub = !seg_sup && cs.is_some_and(|c| c.subscript);
+        let seg_mono = cs.map_or(para_mono, |c| c.monospace || para_mono);
+        let seg_family = cs
+            .and_then(|c| c.font_family.clone())
+            .or_else(|| para_family.clone());
+        let seg_size_ov = cs.and_then(|c| c.font_size_pt).map(FpPt::from_f32);
+        let seg_bg = cs
+            .and_then(|c| c.background_color)
+            .filter(|c| !(c.r >= 250 && c.g >= 250 && c.b >= 250))
+            .map(|c| c.to_css_hex())
+            .or_else(|| para_bg_hex.clone());
+        let seg_color = if tc.is_some() {
+            tracked_change_color.to_string()
+        } else if in_link {
+            "#0969da".to_string()
+        } else if let Some(c) = cs.and_then(|x| x.color) {
+            c.to_css_hex()
+        } else {
+            para_color_hex.clone()
+        };
+
+        if let Some(last) = segments.last_mut() {
+            if last.bold == seg_bold
+                && last.italic == seg_italic
+                && last.underline == seg_under
+                && last.strikethrough == seg_strike
+                && last.superscript == seg_sup
+                && last.subscript == seg_sub
+                && last.monospace == seg_mono
+                && last.font_family == seg_family
+                && last.font_size_override == seg_size_ov
+                && last.color_hex == seg_color
+                && last.background_hex == seg_bg
+            {
+                last.text.push(ch);
+            } else {
+                segments.push(InlineSegment {
+                    text: ch.to_string(),
+                    bold: seg_bold,
+                    italic: seg_italic,
+                    underline: seg_under,
+                    strikethrough: seg_strike,
+                    superscript: seg_sup,
+                    subscript: seg_sub,
+                    monospace: seg_mono,
+                    font_family: seg_family,
+                    font_size_override: seg_size_ov,
+                    color_hex: seg_color,
+                    background_hex: seg_bg,
+                });
+            }
+        } else {
+            segments.push(InlineSegment {
+                text: ch.to_string(),
+                bold: seg_bold,
+                italic: seg_italic,
+                underline: seg_under,
+                strikethrough: seg_strike,
+                superscript: seg_sup,
+                subscript: seg_sub,
+                monospace: seg_mono,
+                font_family: seg_family,
+                font_size_override: seg_size_ov,
+                color_hex: seg_color,
+                background_hex: seg_bg,
+            });
+        }
+        char_u16 += ch.len_utf16() as u32;
+    }
+    segments
+}
+
+pub(crate) fn fallback_para_style() -> ParagraphStyleSummary {
+    ParagraphStyleSummary {
+        id: ObjectId(0),
+        name: "Fallback".to_string(),
+        identifier: String::new(),
+        parent: None,
+        is_variation: false,
+        alignment: TextAlignment::Left,
+        keep_with_next: false,
+        page_break_before: false,
+        is_callout: false,
+        heading_level: None,
+        first_line_indent_pt: 0.0,
+        left_indent_pt: 0.0,
+        space_before_pt: 0.0,
+        space_after_pt: 0.0,
+        font_size_pt: 11.0,
+        bold_heading: false,
+        italic: false,
+        font_family: "HelveticaNeue".to_string(),
+        text_color: None,
+        background_color: None,
+        line_spacing_multiple: None,
+        border_sides: 0,
+        border_width_pt: 0.5,
+        border_color: None,
+        border_offset_pt: 0.0,
+    }
+}
+
+fn floating_box_default_para_style() -> ParagraphStyleSummary {
+    ParagraphStyleSummary {
+        font_size_pt: 10.0,
+        space_after_pt: 4.0,
+        ..fallback_para_style()
+    }
+}
+
+pub(crate) fn layout_floating_shape_box(
+    shape: &FloatingShape,
+    meta: &CachedDocMetadata,
+    cfg: &LayoutConfig,
+    word_cache: &mut ShapingWordCache,
+) -> (PagePrimitive, FloatingHitRect) {
+    let bx = FpPt::from_f32(shape.x_pt);
+    let by = FpPt::from_f32(shape.y_pt);
+    let bw = FpPt::from_f32(shape.width_pt);
+    let bh = FpPt::from_f32(shape.height_pt);
+
+    let pad_l = FpPt::from_f32(shape.padding_pt[0]).0;
+    let pad_t = FpPt::from_f32(shape.padding_pt[1]).0;
+    let pad_r = FpPt::from_f32(shape.padding_pt[2]).0;
+    let pad_b = FpPt::from_f32(shape.padding_pt[3]).0;
+
+    let inner_x0 = bx.0 + pad_l;
+    let inner_y0 = by.0 + pad_t;
+    let inner_w = (bw.0 - pad_l - pad_r).max(FpPt::SCALE * 16);
+    let inner_h = (bh.0 - pad_t - pad_b).max(FpPt::SCALE * 12);
+
+    let cols = shape
+        .internal_columns
+        .resolve_columns_q26(inner_w, FpPt::SCALE);
+    let default_box_style = floating_box_default_para_style();
+
+    let mut raw_shaped: Vec<(ParagraphStyleSummary, CachedShapedParagraph)> = Vec::new();
+    let mut u16_cur = 0u32;
+    let mut total_est_h = 0i32;
+
+    let col0_w = cols.first().map(|c| c.1).unwrap_or(inner_w);
+    for raw_p in shape.text.split(['\n', '\r']) {
+        let p_len = raw_p.encode_utf16().count() as u32;
+        let st = shape
+            .para_runs
+            .iter()
+            .rev()
+            .find(|r| r.utf16_index <= u16_cur && r.style_id.is_some())
+            .and_then(|r| r.style_id)
+            .and_then(|id| meta.style_map.get(&id))
+            .cloned()
+            .unwrap_or_else(|| default_box_style.clone());
+        let clean: String = raw_p
+            .chars()
+            .filter(|&c| c != '\u{0005}' && c != SECTION_BREAK_CHAR)
+            .map(|c| if c == '\u{00A0}' { ' ' } else { c })
+            .collect();
+        let shaped = shape_paragraph_unmemoized(&clean, u16_cur, col0_w, &st, cfg, word_cache);
+        total_est_h += (shaped.lines.len() as i32) * shaped.line_h
+            + FpPt::from_f32(st.space_before_pt + st.space_after_pt).0;
+        raw_shaped.push((st, shaped));
+        u16_cur += p_len + 1;
+    }
+
+    let n_cols = cols.len().max(1);
+    let per_col_budget = if n_cols > 1 {
+        ((total_est_h + (n_cols as i32) - 1) / (n_cols as i32)).min(inner_h)
+    } else {
+        inner_h
+    };
+
+    let mut lines: Vec<PositionedLine> = Vec::new();
+    let mut line_hits: Vec<HitRect> = Vec::new();
+    let mut col_idx = 0usize;
+    let mut cur_y = inner_y0;
+    let mut max_used_y = inner_y0;
+    let max_clip_y = inner_y0 + inner_h;
+
+    for (p_idx, (st, shaped)) in raw_shaped.iter().enumerate() {
+        if p_idx > 0 && cur_y > inner_y0 {
+            cur_y += FpPt::from_f32(st.space_before_pt).0;
+        }
+        let font_fp = FpPt::from_f32(st.font_size_pt);
+        let color_hex = st
+            .text_color
+            .map(|c| c.to_css_hex())
+            .unwrap_or_else(|| "#000000".to_string());
+
+        for (l_idx, (l_text, u_start, u_end, l_w)) in shaped.lines.iter().enumerate() {
+            let col_lim = if col_idx + 1 < n_cols {
+                inner_y0 + per_col_budget
+            } else {
+                max_clip_y
+            };
+            if cur_y > inner_y0 && cur_y + shaped.line_h > col_lim {
+                if col_idx + 1 < n_cols {
+                    max_used_y = max_used_y.max(cur_y);
+                    col_idx += 1;
+                    cur_y = inner_y0;
+                } else {
+                    break;
+                }
+            }
+            if cur_y + shaped.line_h > max_clip_y {
+                break;
+            }
+            let (col_off_x, col_w) = cols[col_idx];
+            let base_x = inner_x0 + col_off_x;
+            let is_last = l_idx + 1 == shaped.lines.len();
+            let line_align = if st.alignment == TextAlignment::Justified && is_last {
+                TextAlignment::Left
+            } else {
+                st.alignment
+            };
+            let x = match line_align {
+                TextAlignment::Right => FpPt(base_x + (col_w - *l_w).max(0)),
+                TextAlignment::Center => FpPt(base_x + ((col_w - *l_w).max(0) / 2)),
+                _ => FpPt(base_x),
+            };
+            let segments = build_inline_segments_from_runs(
+                l_text,
+                *u_start,
+                st,
+                &shape.char_runs,
+                &meta.char_styles,
+                &[],
+                &[],
+                &meta.tracked_change_color_hex,
+                &[],
+            );
+            lines.push(PositionedLine {
+                text: l_text.clone(),
+                utf16_start: *u_start,
+                utf16_end: *u_end,
+                x,
+                y: FpPt(cur_y),
+                baseline_y: FpPt(cur_y + shaped.baseline_off),
+                width: FpPt(*l_w),
+                target_width: FpPt(col_w),
+                height: FpPt(shaped.line_h),
+                font_size: font_fp,
+                alignment: line_align,
+                bold: st.bold_heading,
+                italic: st.italic,
+                underline: false,
+                color_hex: color_hex.clone(),
+                font_family: st.font_family.clone(),
+                tracked_change_bar_hex: None,
+                list_marker: None,
+                segments,
+                shaped: shaped.shaped_lines.get(l_idx).cloned().flatten(),
+            });
+            line_hits.push(HitRect {
+                utf16_start: *u_start,
+                utf16_end: *u_end,
+                x,
+                y: FpPt(cur_y),
+                width: FpPt((*l_w).max(FpPt::SCALE * 6)),
+                height: FpPt(shaped.line_h),
+            });
+            cur_y += shaped.line_h;
+            max_used_y = max_used_y.max(cur_y);
+        }
+        cur_y += FpPt::from_f32(st.space_after_pt).0;
+    }
+
+    let used_h = (max_used_y - inner_y0).clamp(0, inner_h);
+    let dy = match shape.vertical_align {
+        VerticalTextAlign::Top => 0,
+        VerticalTextAlign::Middle => {
+            let trimmed_h = lines
+                .iter()
+                .rev()
+                .find(|l| !l.text.trim().is_empty())
+                .map(|l| (l.y.0 + l.height.0 - inner_y0).clamp(0, inner_h))
+                .unwrap_or(used_h);
+            (inner_h - trimmed_h) / 2
+        }
+        VerticalTextAlign::Bottom => inner_h - used_h,
+    };
+    if dy > 0 {
+        for ln in &mut lines {
+            ln.y = FpPt(ln.y.0 + dy);
+            ln.baseline_y = FpPt(ln.baseline_y.0 + dy);
+        }
+        for hr in &mut line_hits {
+            hr.y = FpPt(hr.y.0 + dy);
+        }
+    }
+
+    let prim = PagePrimitive::FloatingShapeBox {
+        shape_id: shape.shape_id,
+        x: bx,
+        y: by,
+        width: bw,
+        height: bh,
+        corner_radius: FpPt::from_f32(shape.corner_radius_pt),
+        fill_hex: shape.fill_color.map(|c| c.to_css_hex()),
+        stroke_hex: shape.stroke_color.map(|c| c.to_css_hex()),
+        stroke_width: FpPt::from_f32(shape.stroke_width_pt),
+        has_shadow: shape.has_shadow,
+        bezier_path: shape.bezier_path.clone(),
+        tail_arrow: shape.tail_arrow,
+        lines,
+    };
+    let fhit = FloatingHitRect {
+        shape_id: shape.shape_id,
+        x: bx,
+        y: by,
+        width: bw,
+        height: bh,
+        z_order: shape.z_order,
+        line_hits,
+    };
+    (prim, fhit)
+}

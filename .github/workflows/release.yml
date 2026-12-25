@@ -93,7 +93,7 @@ jobs:
           path: release-assets/*
 
   build-wasm:
-    name: Build WASM Bundle
+    name: Build Real WASM cdylib & npm Bundle
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -104,18 +104,27 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build & Package pgx2-wasm
+      - name: Build, Verify Provenance & Package @consorsoffice/pgx2-wasm
         run: |
           TAG="${{ inputs.tag || github.ref_name }}"
-          cargo build --release --locked --target wasm32-unknown-unknown -p pgx2-wasm
+          npm run build
+          test -f web/dist/pgx2_wasm.wasm
+          npm run verify:provenance
+          mkdir -p release-assets
+          (cd web && npm pack --pack-destination ../release-assets)
           NAME="pgx2-${TAG}-wasm32-unknown-unknown"
-          mkdir -p "dist/${NAME}" release-assets
-          find target/wasm32-unknown-unknown/release -maxdepth 1 \( -name "pgx2_wasm.wasm" -o -name "libpgx2_wasm.rlib" \) -exec cp {} "dist/${NAME}/" \;
-          cp README.md "dist/${NAME}/"
-          [ -f LICENSE ] && cp LICENSE "dist/${NAME}/"
-          [ -f THIRD_PARTY_NOTICES.md ] && cp THIRD_PARTY_NOTICES.md "dist/${NAME}/"
+          mkdir -p "dist/${NAME}"
+          cp web/dist/pgx2_wasm.wasm "dist/${NAME}/pgx2_wasm.wasm"
+          cp web/PROVENANCE.json web/verify-provenance.mjs "dist/${NAME}/"
+          cp -R web/src web/embed "dist/${NAME}/"
+          cp README.md LICENSE THIRD_PARTY_NOTICES.md "dist/${NAME}/"
           tar -C dist -czf "release-assets/${NAME}.tar.gz" "${NAME}"
 
       - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
@@ -140,7 +149,7 @@ jobs:
       - name: Generate & Verify SHA256SUMS.txt
         run: |
           cd release-assets
-          LC_ALL=C sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          LC_ALL=C sha256sum *.tar.gz *.tgz *.zip > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           cat SHA256SUMS.txt
 

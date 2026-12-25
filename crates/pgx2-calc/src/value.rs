@@ -70,6 +70,8 @@ impl fmt::Display for CalcError {
     }
 }
 
+impl std::error::Error for CalcError {}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct CalcMatrix {
     pub rows: usize,

@@ -1,0 +1,523 @@
+#![forbid(unsafe_code)]
+
+//! Page flushing, footnote reservation, vertical-mode pagination, and floating object placement.
+
+use crate::master_header_footer::horizontal_margins_for_page;
+use crate::shaping_wrap::{
+    build_rendered_table_row, fallback_para_style, layout_floating_shape_box,
+    shape_paragraph_unmemoized,
+};
+use crate::wave4_orchestrator::compute_single_page_digest_fnv64;
+use crate::*;
+use pgx2_contracts::SecurityBudget;
+use pgx2_drawable::WrapFitMode;
+use pgx2_model::{
+    BodyStorageSnapshot, FloatingShape, FootnoteEntry, PageSetup, ParagraphStyleSummary,
+    ShapeAnchor, TextAlignment, TextWrapMode, OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
+};
+use pgx2_shaping::ShapingWordCache;
+use pgx2_wire::ObjectId;
+use std::collections::BTreeMap;
+
+pub(crate) struct PageMetricsSpec {
+    pub(crate) page_w: FpPt,
+    pub(crate) page_h: FpPt,
+    pub(crate) left_m: FpPt,
+    pub(crate) right_m: FpPt,
+    pub(crate) top_m: FpPt,
+    pub(crate) bot_m: FpPt,
+    pub(crate) header_y: FpPt,
+    pub(crate) footer_y: FpPt,
+    pub(crate) base_avail_w: i32,
+    pub(crate) base_max_y: i32,
+}
+
+pub(crate) fn paginate_vertical_writing_mode(
+    snap: &BodyStorageSnapshot,
+    meta: CachedDocMetadata,
+    cfg: &LayoutConfig,
+    cache: &mut LayoutMemoCache,
+    spec: &PageMetricsSpec,
+) -> SceneGraph {
+    let setup = &meta.setup;
+    let page_w = spec.page_w;
+    let page_h = spec.page_h;
+    let left_m = spec.left_m;
+    let right_m = spec.right_m;
+    let top_m = spec.top_m;
+    let bot_m = spec.bot_m;
+    let header_y = spec.header_y;
+    let footer_y = spec.footer_y;
+    let clean_vertical: String = snap
+        .text
+        .chars()
+        .filter(|&c| c != '\u{0005}' && c != SECTION_BREAK_CHAR && c != OBJECT_REPLACEMENT_CHAR)
+        .collect();
+    let total_u16 = snap.text.encode_utf16().count() as u32;
+    let prim = PagePrimitive::VerticalTextFlow {
+        text: clean_vertical,
+        font_size: FpPt::from_f32(12.0),
+        top_margin: top_m,
+        bottom_margin: bot_m,
+        mode: cfg.writing_mode,
+    };
+    let mut p = PageScene {
+        page_number: 1,
+        width: page_w,
+        height: page_h,
+        left_margin: left_m,
+        right_margin: right_m,
+        header_y,
+        footer_y,
+        header_resolved: setup
+            .header_text
+            .replace("{page}", "1")
+            .replace("{pages}", "1"),
+        footer_resolved: setup
+            .footer_text
+            .replace("{page}", "1")
+            .replace("{pages}", "1"),
+        primitives: vec![prim],
+        lines: Vec::new(),
+        hit_rects: Vec::new(),
+        floating_hit_rects: Vec::new(),
+        shaping_face: cfg.active_shaping_face(false).cloned(),
+        bold_shaping_face: cfg.bold_shaping_face.clone(),
+        font_registry: cfg.font_registry.clone(),
+        glyph_render_mode: cfg.glyph_render_mode,
+        drawable_scene: meta.drawable_scene.clone(),
+        raw_media_assets: meta.raw_media_assets.clone(),
+        master_info: None,
+        canvas_background_hex: None,
+    };
+    p.hit_rects.push(HitRect {
+        utf16_start: 0,
+        utf16_end: total_u16,
+        x: left_m,
+        y: top_m,
+        width: FpPt((page_w.0 - left_m.0 - right_m.0).max(64)),
+        height: FpPt((page_h.0 - top_m.0 - bot_m.0).max(64)),
+    });
+    let doc_mode = meta.document_mode;
+    let facing_spec = meta.facing_pages.clone();
+    let digests = vec![compute_single_page_digest_fnv64(&p)];
+    cache.doc_meta = Some(meta);
+    SceneGraph {
+        pages: vec![p],
+        block_metrics: vec![BlockLayoutMetric {
+            block_index: 0,
+            utf16_min: 0,
+            utf16_max: total_u16,
+            page_index: 0,
+            section_index: 0,
+            column_index: 0,
+            line_start_idx: 0,
+            line_count: 0,
+            x_left: left_m,
+            x_right: FpPt(page_w.0 - right_m.0),
+            y_top: top_m,
+            y_bottom: FpPt(page_h.0 - bot_m.0),
+            fingerprint: 0x5645_5254,
+        }],
+        floating_metrics: Vec::new(),
+        document_mode: doc_mode,
+        facing_pages: facing_spec,
+        thread_layout: LinkedThreadLayoutResult::default(),
+        toc_entries: Vec::new(),
+        toc_report: TocConvergenceReport::default(),
+        page_digests_fnv64: digests,
+    }
+}
+
+pub(crate) fn measure_footnotes_reserve_q26(
+    existing: &[FootnoteEntry],
+    pending: &[FootnoteEntry],
+    base_avail_w: i32,
+    cfg: &LayoutConfig,
+    word_cache: &mut ShapingWordCache,
+) -> i32 {
+    let fn_line_h = FpPt::from_f32(12.5).0;
+    let fn_sep_pad = FpPt::from_f32(12.0).0;
+    let fn_measure_style = ParagraphStyleSummary {
+        font_size_pt: 9.0,
+        space_after_pt: 2.0,
+        ..fallback_para_style()
+    };
+    if existing.is_empty() && pending.is_empty() {
+        return 0;
+    }
+    let mut total_lines = 0i32;
+    for f in existing.iter().chain(pending.iter()) {
+        let label = format!("{} {}", f.number, f.text);
+        let sh = shape_paragraph_unmemoized(
+            &label,
+            f.anchor_utf16,
+            base_avail_w,
+            &fn_measure_style,
+            cfg,
+            word_cache,
+        );
+        total_lines += (sh.lines.len() as i32).max(1);
+    }
+    total_lines * fn_line_h + fn_sep_pad + FpPt::from_f32(4.0).0
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn flush_page_scene(
+    pages: &mut Vec<PageScene>,
+    prims: &mut Vec<PagePrimitive>,
+    lines: &mut Vec<PositionedLine>,
+    hits: &mut Vec<HitRect>,
+    page_fns: &mut Vec<FootnoteEntry>,
+    wrap_grid: &mut FloatingWrapBitGrid,
+    word_cache: &mut ShapingWordCache,
+    meta: &CachedDocMetadata,
+    setup: &PageSetup,
+    cfg: &LayoutConfig,
+    spec: &PageMetricsSpec,
+) {
+    let page_w = spec.page_w;
+    let page_h = spec.page_h;
+    let left_m = spec.left_m;
+    let header_y = spec.header_y;
+    let footer_y = spec.footer_y;
+    let base_avail_w = spec.base_avail_w;
+    let base_max_y = spec.base_max_y;
+    let fn_font = FpPt::from_f32(9.0);
+    let fn_line_h = FpPt::from_f32(12.5).0;
+    let fn_sep_pad = FpPt::from_f32(12.0).0;
+    if !page_fns.is_empty() {
+        let fn_style = ParagraphStyleSummary {
+            font_size_pt: 9.0,
+            space_after_pt: 2.0,
+            ..fallback_para_style()
+        };
+        let mut shaped_fns = Vec::new();
+        let mut total_fn_lines = 0i32;
+        for f in page_fns.drain(..) {
+            let num_str = format!("{}", f.number);
+            let label = format!("{} {}", num_str, f.text);
+            let sh = shape_paragraph_unmemoized(
+                &label,
+                f.anchor_utf16,
+                base_avail_w,
+                &fn_style,
+                cfg,
+                word_cache,
+            );
+            total_fn_lines += (sh.lines.len() as i32).max(1);
+            shaped_fns.push((f.anchor_utf16, num_str, sh));
+        }
+        let fn_total_h = total_fn_lines.max(1) * fn_line_h;
+        let sep_y = base_max_y - fn_total_h - (fn_sep_pad / 2);
+        prims.push(PagePrimitive::FootnoteSeparator {
+            x: left_m,
+            y: FpPt(sep_y),
+            width: FpPt(base_avail_w / 3),
+        });
+        let mut fy = base_max_y - fn_total_h + FpPt::from_f32(9.0).0;
+        for (anc, num_str, sh) in shaped_fns {
+            for (li, (lt, _, _, lw)) in sh.lines.into_iter().enumerate() {
+                let segs = if li == 0 && lt.starts_with(&num_str) {
+                    let rest = lt[num_str.len()..].to_string();
+                    let mut v = vec![InlineSegment {
+                        text: num_str.clone(),
+                        bold: false,
+                        italic: false,
+                        underline: false,
+                        strikethrough: false,
+                        superscript: true,
+                        subscript: false,
+                        monospace: false,
+                        font_family: Some("HelveticaNeue".to_string()),
+                        font_size_override: None,
+                        color_hex: "#000000".to_string(),
+                        background_hex: None,
+                    }];
+                    if !rest.is_empty() {
+                        v.push(InlineSegment::plain(
+                            rest,
+                            false,
+                            false,
+                            false,
+                            "#000000".to_string(),
+                        ));
+                    }
+                    v
+                } else {
+                    vec![InlineSegment::plain(
+                        lt.clone(),
+                        false,
+                        false,
+                        false,
+                        "#000000".to_string(),
+                    )]
+                };
+                lines.push(PositionedLine {
+                    text: lt,
+                    utf16_start: anc,
+                    utf16_end: anc + 1,
+                    x: left_m,
+                    y: FpPt(fy - FpPt::from_f32(9.0).0),
+                    baseline_y: FpPt(fy),
+                    width: FpPt(lw),
+                    target_width: FpPt(base_avail_w),
+                    height: FpPt(fn_line_h),
+                    font_size: fn_font,
+                    alignment: TextAlignment::Left,
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    color_hex: "#000000".to_string(),
+                    font_family: "HelveticaNeue".to_string(),
+                    tracked_change_bar_hex: None,
+                    list_marker: None,
+                    segments: segs,
+                    shaped: None,
+                });
+                fy += fn_line_h;
+            }
+        }
+    }
+    let next_p_idx = pages.len();
+    let (_, eff_left_m, eff_right_m, _, _) =
+        horizontal_margins_for_page(next_p_idx, setup, &meta.facing_pages);
+    let dx_mirror = eff_left_m.0 - left_m.0;
+    let mut page_prims = std::mem::take(prims);
+    let mut page_lines = std::mem::take(lines);
+    let mut page_hits = std::mem::take(hits);
+    if dx_mirror != 0 {
+        for ln in &mut page_lines {
+            ln.x = FpPt(ln.x.0 + dx_mirror);
+        }
+        for hr in &mut page_hits {
+            hr.x = FpPt(hr.x.0 + dx_mirror);
+        }
+        for pr in &mut page_prims {
+            match pr {
+                PagePrimitive::CalloutBox { x, .. }
+                | PagePrimitive::ColumnRule { x, .. }
+                | PagePrimitive::TableSlice { x, .. }
+                | PagePrimitive::ImageBox { x, .. }
+                | PagePrimitive::FootnoteSeparator { x, .. }
+                | PagePrimitive::HorizontalRule { x, .. }
+                | PagePrimitive::VectorChartBox { x, .. }
+                | PagePrimitive::EquationBox { x, .. } => {
+                    *x = FpPt(x.0 + dx_mirror);
+                }
+                _ => {}
+            }
+        }
+    }
+    pages.push(PageScene {
+        page_number: next_p_idx + 1,
+        width: page_w,
+        height: page_h,
+        left_margin: eff_left_m,
+        right_margin: eff_right_m,
+        header_y,
+        footer_y,
+        header_resolved: String::new(),
+        footer_resolved: String::new(),
+        primitives: page_prims,
+        lines: page_lines,
+        hit_rects: page_hits,
+        floating_hit_rects: Vec::new(),
+        shaping_face: cfg.active_shaping_face(false).cloned(),
+        bold_shaping_face: cfg.bold_shaping_face.clone(),
+        font_registry: cfg.font_registry.clone(),
+        glyph_render_mode: cfg.glyph_render_mode,
+        drawable_scene: meta.drawable_scene.clone(),
+        raw_media_assets: meta.raw_media_assets.clone(),
+        master_info: None,
+        canvas_background_hex: None,
+    });
+    *wrap_grid = FloatingWrapBitGrid::from_page_shapes_and_drawables(
+        pages.len(),
+        &meta.floating_shapes,
+        &meta.drawable_scene,
+        &meta.alpha_images,
+        FpPt::SCALE,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn attach_floating_page_objects(
+    pages: &mut Vec<PageScene>,
+    meta: &CachedDocMetadata,
+    setup: &PageSetup,
+    cfg: &LayoutConfig,
+    cache: &mut LayoutMemoCache,
+    anchored_shape_pages: &BTreeMap<ObjectId, usize>,
+    spec: &PageMetricsSpec,
+) -> Vec<FloatingLayoutMetric> {
+    let page_w = spec.page_w;
+    let page_h = spec.page_h;
+    let header_y = spec.header_y;
+    let footer_y = spec.footer_y;
+    let mut shapes_sorted: Vec<&FloatingShape> = meta.floating_shapes.iter().collect();
+    shapes_sorted.sort_by_key(|s| s.z_order);
+
+    let mut floating_metrics = Vec::with_capacity(shapes_sorted.len());
+    for sh in shapes_sorted {
+        let target_page = match sh.anchor {
+            ShapeAnchor::PageFloating { page_index } => page_index as usize,
+            ShapeAnchor::TextAnchored { .. } => {
+                anchored_shape_pages.get(&sh.shape_id).copied().unwrap_or(0)
+            }
+        };
+        while pages.len() <= target_page {
+            let pad_idx = pages.len();
+            let (_, eff_l, eff_r, _, _) =
+                horizontal_margins_for_page(pad_idx, setup, &meta.facing_pages);
+            pages.push(PageScene {
+                page_number: pad_idx + 1,
+                width: page_w,
+                height: page_h,
+                left_margin: eff_l,
+                right_margin: eff_r,
+                header_y,
+                footer_y,
+                header_resolved: String::new(),
+                footer_resolved: String::new(),
+                primitives: Vec::new(),
+                lines: Vec::new(),
+                hit_rects: Vec::new(),
+                floating_hit_rects: Vec::new(),
+                shaping_face: cfg.active_shaping_face(false).cloned(),
+                bold_shaping_face: cfg.bold_shaping_face.clone(),
+                font_registry: cfg.font_registry.clone(),
+                glyph_render_mode: cfg.glyph_render_mode,
+                drawable_scene: meta.drawable_scene.clone(),
+                raw_media_assets: meta.raw_media_assets.clone(),
+                master_info: None,
+                canvas_background_hex: None,
+            });
+        }
+        let (fprim, fhit) = layout_floating_shape_box(sh, meta, cfg, &mut cache.word_cache);
+        floating_metrics.push(FloatingLayoutMetric {
+            shape_id: sh.shape_id,
+            page_index: target_page,
+            x_left: fhit.x,
+            x_right: FpPt(fhit.x.0 + fhit.width.0),
+            y_top: fhit.y,
+            y_bottom: FpPt(fhit.y.0 + fhit.height.0),
+            z_order: sh.z_order,
+            wrap_active: sh.wrap_mode != TextWrapMode::NoneOverlay,
+        });
+        pages[target_page].primitives.push(fprim);
+        pages[target_page].floating_hit_rects.push(fhit);
+    }
+
+    for dnode in &meta.drawable_scene.nodes {
+        let target_page = dnode.page_index as usize;
+        while pages.len() <= target_page {
+            let pad_idx = pages.len();
+            let (_, eff_l, eff_r, _, _) =
+                horizontal_margins_for_page(pad_idx, setup, &meta.facing_pages);
+            pages.push(PageScene {
+                page_number: pad_idx + 1,
+                width: page_w,
+                height: page_h,
+                left_margin: eff_l,
+                right_margin: eff_r,
+                header_y,
+                footer_y,
+                header_resolved: String::new(),
+                footer_resolved: String::new(),
+                primitives: Vec::new(),
+                lines: Vec::new(),
+                hit_rects: Vec::new(),
+                floating_hit_rects: Vec::new(),
+                shaping_face: cfg.active_shaping_face(false).cloned(),
+                bold_shaping_face: cfg.bold_shaping_face.clone(),
+                font_registry: cfg.font_registry.clone(),
+                glyph_render_mode: cfg.glyph_render_mode,
+                drawable_scene: meta.drawable_scene.clone(),
+                raw_media_assets: meta.raw_media_assets.clone(),
+                master_info: None,
+                canvas_background_hex: None,
+            });
+        }
+        let aabb = dnode.transform.world_aabb_q26();
+        floating_metrics.push(FloatingLayoutMetric {
+            shape_id: dnode.id,
+            page_index: target_page,
+            x_left: FpPt(aabb.min_x.0),
+            x_right: FpPt(aabb.max_x.0),
+            y_top: FpPt(aabb.min_y.0),
+            y_bottom: FpPt(aabb.max_y.0),
+            z_order: dnode.z_order,
+            wrap_active: dnode.wrap.fit_mode != WrapFitMode::NoneOverlay,
+        });
+    }
+
+    for tbl in &meta.tables {
+        if let Some((page_index, x_pt, y_pt)) = tbl.ext.floating_pos_pt {
+            let tp = (page_index as usize).min(pages.len().saturating_sub(1));
+            let col_widths: Vec<FpPt> = tbl
+                .col_widths_pt
+                .iter()
+                .map(|&w| FpPt::from_f32(w))
+                .collect();
+            let mut rows_out = Vec::with_capacity(tbl.rows as usize);
+            for r in 0..tbl.rows {
+                let rh_pt = tbl
+                    .ext
+                    .row_heights_pt
+                    .get(r as usize)
+                    .copied()
+                    .unwrap_or(tbl.default_row_height_pt)
+                    .max(18.0);
+                rows_out.push(build_rendered_table_row(tbl, r, FpPt::from_f32(rh_pt)));
+            }
+            if !rows_out.is_empty() {
+                pages[tp].primitives.push(PagePrimitive::TableSlice {
+                    x: FpPt::from_f32(x_pt),
+                    y: FpPt::from_f32(y_pt),
+                    col_widths,
+                    rows: rows_out,
+                });
+            }
+        }
+    }
+
+    let budget_flt = SecurityBudget::strict_default();
+    for ch_item in &meta.charts {
+        if let ShapeAnchor::PageFloating { page_index } = ch_item.anchor {
+            let tp = (page_index as usize).min(pages.len().saturating_sub(1));
+            if let Ok(cplan) = pgx2_chart::solve_chart_layout(&ch_item.spec, &budget_flt) {
+                let csvg = pgx2_chart::render_chart_group_svg(&cplan, 0.0, 0.0, 96);
+                pages[tp].primitives.push(PagePrimitive::VectorChartBox {
+                    chart_id: ch_item.chart_id,
+                    x: FpPt::from_f32(ch_item.x_pt),
+                    y: FpPt::from_f32(ch_item.y_pt),
+                    width: FpPt::from_f32(ch_item.spec.width_pt),
+                    height: FpPt::from_f32(ch_item.spec.height_pt),
+                    digest_fnv64: cplan.digest.0,
+                    svg_group_pt: csvg,
+                });
+            }
+        }
+    }
+    for eq_item in &meta.equations {
+        if let ShapeAnchor::PageFloating { page_index } = eq_item.anchor {
+            let tp = (page_index as usize).min(pages.len().saturating_sub(1));
+            if let Ok(tset) = eq_item.typeset(&budget_flt) {
+                let esvg = pgx2_equation::render_equation_group_svg(&tset, 0.0, 0.0, 96);
+                pages[tp].primitives.push(PagePrimitive::EquationBox {
+                    equation_id: eq_item.equation_id,
+                    x: FpPt::from_f32(eq_item.x_pt),
+                    y: FpPt::from_f32(eq_item.y_pt),
+                    width: FpPt::from_f32(tset.width_pt),
+                    ascent: FpPt::from_f32(tset.ascent_pt),
+                    descent: FpPt::from_f32(tset.descent_pt),
+                    baseline_shift: FpPt::from_f32(tset.baseline_shift_pt),
+                    display_mode: eq_item.display_mode,
+                    svg_group_pt: esvg,
+                });
+            }
+        }
+    }
+    floating_metrics
+}

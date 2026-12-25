@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Apple IWA Snappy framing encoder/decoder with SWAR long-match acceleration and strict bounds.
+
 pub mod bit_swar;
 
 use bit_swar::{fast_copy_backref, fast_match_len_swar, hash4_14bit, read_u32_le};

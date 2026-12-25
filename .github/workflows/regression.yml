@@ -60,14 +60,19 @@ jobs:
       - name: Build Release pgx2-cli
         run: cargo build --release -p pgx2-cli --locked
 
-      - name: Run Conformance & Visual Parity vs Apple Pages Previews / QuickLook
+      - name: Run Conformance & Enforced Visual Parity Gate vs Apple Pages Previews / QuickLook
         run: |
           cargo test --release -p pgx2-conformance -p pgx2-corpus -p pgx2 --locked -- --nocapture
           python3 scripts/visual_parity_apple_pages.py \
             --cli ./target/release/pgx2-cli \
             --fixtures fixtures/samples \
             --out-dir target/visual-regression \
-            --dpi 96
+            --dpi 96 \
+            --min-ssim 0.770 \
+            --min-fg-ssim 0.255 \
+            --min-ink-iou 0.365 \
+            --min-w16 86.5 \
+            --min-fg-w16 12.5
 
       - name: Upload Visual Parity Report
         if: always()

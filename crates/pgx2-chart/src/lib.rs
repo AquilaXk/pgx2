@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! 14-kind vector chart layout engine, LTTB downsampling, trendlines, and SVG emitter.
+
 pub mod geometry;
 pub mod model;
 pub mod scale_ticks;

@@ -1,0 +1,1026 @@
+#![forbid(unsafe_code)]
+
+//! `PagesDocument` stylesheet resolution, sections, floating shapes, and style builders.
+
+use crate::*;
+use pgx2_container::{ComponentSlot, PagesPackage};
+use pgx2_wire::{decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage};
+use std::collections::BTreeMap;
+
+impl PagesDocument {
+    pub fn character_styles(
+        &mut self,
+    ) -> Result<BTreeMap<ObjectId, CharacterStyleSummary>, ModelError> {
+        let mut out = BTreeMap::new();
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+                for o in slot.ensure_decoded()? {
+                    if let Some(cs) = decode_character_style(o)? {
+                        out.insert(cs.id, cs);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn list_styles(&mut self) -> Result<BTreeMap<ObjectId, ListKind>, ModelError> {
+        let mut raw_kind: BTreeMap<ObjectId, Option<ListKind>> = BTreeMap::new();
+        let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+        let mut all_ids: Vec<ObjectId> = Vec::new();
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+                for o in slot.ensure_decoded()? {
+                    if o.primary_type() != Some(MSG_LIST_STYLE) {
+                        continue;
+                    }
+                    all_ids.push(o.id);
+                    if let Some(msg) = o.primary_message() {
+                        if let Some(sup_b) = msg.get_bytes(1) {
+                            if let Ok(sup) = RawMessage::decode(sup_b) {
+                                if let Some(pb) = sup.get_bytes(3) {
+                                    if let Ok(pid) = decode_reference(pb) {
+                                        parents.insert(o.id, pid);
+                                    }
+                                }
+                            }
+                        }
+                        let has_explicit_name = msg
+                            .get_bytes(1)
+                            .and_then(|b| RawMessage::decode(b).ok())
+                            .map(|sup| {
+                                !sup.get_str(1).ok().flatten().unwrap_or("").is_empty()
+                                    || !sup.get_str(2).ok().flatten().unwrap_or("").is_empty()
+                            })
+                            .unwrap_or(false);
+                        let has_explicit_num_or_bullet = msg.fields.iter().any(|f| {
+                            (f.field_number == 15
+                                && matches!(f.value, pgx2_wire::FieldValue::Varint(v) if v > 0))
+                                || f.field_number == 16
+                        });
+                        if has_explicit_name || has_explicit_num_or_bullet {
+                            if let Some(k) = decode_list_style_kind(o)? {
+                                raw_kind.insert(o.id, Some(k));
+                            }
+                        } else {
+                            raw_kind.entry(o.id).or_insert(None);
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        for id in all_ids {
+            let mut resolved = raw_kind.get(&id).copied().flatten();
+            let mut cur = parents.get(&id).copied();
+            let mut hops = 0usize;
+            while resolved.is_none() && hops < 16 {
+                let Some(pid) = cur else {
+                    break;
+                };
+                if let Some(Some(pk)) = raw_kind.get(&pid) {
+                    resolved = Some(*pk);
+                    break;
+                }
+                cur = parents.get(&pid).copied();
+                hops += 1;
+            }
+            out.insert(id, resolved.unwrap_or(ListKind::None));
+        }
+        Ok(out)
+    }
+
+    pub fn paragraph_styles(&mut self) -> Result<Vec<ParagraphStyleSummary>, ModelError> {
+        let mut styles = Vec::new();
+        let mut raw_font_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
+        let mut raw_bold_opt: BTreeMap<ObjectId, Option<bool>> = BTreeMap::new();
+        let mut raw_italic_opt: BTreeMap<ObjectId, Option<bool>> = BTreeMap::new();
+        let mut raw_family_opt: BTreeMap<ObjectId, Option<String>> = BTreeMap::new();
+        let mut raw_color_opt: BTreeMap<ObjectId, Option<RgbaColor>> = BTreeMap::new();
+        let mut raw_bg_opt: BTreeMap<ObjectId, Option<RgbaColor>> = BTreeMap::new();
+        let mut raw_align_opt: BTreeMap<ObjectId, Option<TextAlignment>> = BTreeMap::new();
+        let mut raw_before_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
+        let mut raw_after_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
+        let mut raw_left_indent_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
+        let mut raw_first_indent_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
+        let mut raw_linespace_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
+        let mut raw_border_opt: BTreeMap<ObjectId, Option<ParaBorderSpec>> = BTreeMap::new();
+
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            let slot = match self.package.iwa_components.get_mut(comp) {
+                Some(s) => s,
+                None => continue,
+            };
+            let objs = slot.ensure_decoded()?;
+            for obj in objs
+                .iter()
+                .filter(|o| o.primary_type() == Some(MSG_PARA_STYLE))
+            {
+                if styles
+                    .iter()
+                    .any(|s: &ParagraphStyleSummary| s.id == obj.id)
+                {
+                    continue;
+                }
+                if let Some(msg) = obj.primary_message() {
+                    let super_msg = match msg.get_bytes(1) {
+                        Some(b) => RawMessage::decode(b)?,
+                        None => RawMessage::default(),
+                    };
+                    let props_msg = match msg.get_bytes(12) {
+                        Some(b) => RawMessage::decode(b)?,
+                        None => RawMessage::default(),
+                    };
+                    let char_msg = match msg.get_bytes(11) {
+                        Some(b) => RawMessage::decode(b)?,
+                        None => RawMessage::default(),
+                    };
+                    let parent = match super_msg.get_bytes(3) {
+                        Some(b) => Some(decode_reference(b)?),
+                        None => None,
+                    };
+                    let name = super_msg.get_str(1)?.unwrap_or("").to_string();
+                    let identifier = super_msg.get_str(2)?.unwrap_or("").to_string();
+                    let is_callout =
+                        identifier.contains("callout") || props_msg.get_bytes(6).is_some();
+
+                    let outline_raw = props_msg.get_varint(27);
+                    let heading_level = match outline_raw {
+                        Some(v) if v < 6 => Some((v as u8) + 1),
+                        _ => None,
+                    };
+
+                    let font_opt = char_msg.get_f32(3);
+                    let font_name = char_msg.get_str(5)?.unwrap_or("");
+                    let family_opt = if font_name.is_empty() {
+                        None
+                    } else {
+                        Some(font_name.to_string())
+                    };
+                    let bold_opt = char_msg.get_bool(1).or_else(|| {
+                        if font_name.contains("Bold") {
+                            Some(true)
+                        } else {
+                            None
+                        }
+                    });
+                    let italic_opt = char_msg.get_bool(2).or_else(|| {
+                        if font_name.contains("Italic") || font_name.contains("Oblique") {
+                            Some(true)
+                        } else {
+                            None
+                        }
+                    });
+                    let color_opt = match char_msg.get_bytes(7) {
+                        Some(b) if !b.is_empty() => RgbaColor::from_tsp_color_bytes(b).ok(),
+                        _ => None,
+                    };
+                    let bg_opt = match char_msg.get_bytes(26) {
+                        Some(b) if !b.is_empty() => RgbaColor::from_tsp_color_bytes(b).ok(),
+                        _ => None,
+                    };
+                    let align_opt = props_msg.get_varint(1).map(TextAlignment::from_u64);
+                    let first_indent_opt = props_msg.get_f32(7);
+                    let left_indent_opt = props_msg.get_f32(11);
+                    let after_opt = props_msg.get_f32(20);
+                    let before_opt = props_msg.get_f32(21);
+
+                    let linespace_opt = props_msg
+                        .get_bytes(17)
+                        .and_then(|b| RawMessage::decode(b).ok())
+                        .and_then(|ls| {
+                            let mode = ls.get_varint(1).unwrap_or(0);
+                            let amt = ls.get_f32(2).unwrap_or(0.0);
+                            if mode == 0 && amt > 0.25 && amt < 6.0 {
+                                Some(amt)
+                            } else {
+                                None
+                            }
+                        });
+
+                    let border_sides_opt = props_msg.get_varint(15).map(|v| (v & 0x0F) as u8);
+                    let border_offset = props_msg
+                        .get_bytes(13)
+                        .and_then(|b| RawMessage::decode(b).ok())
+                        .and_then(|ro| ro.get_f32(2).or_else(|| ro.get_f32(1)))
+                        .unwrap_or(0.0);
+                    let (border_width_pt, border_color) = props_msg
+                        .get_bytes(32)
+                        .and_then(|b| RawMessage::decode(b).ok())
+                        .map(|st| {
+                            let col = st
+                                .get_bytes(1)
+                                .filter(|cb| !cb.is_empty())
+                                .and_then(|cb| RgbaColor::from_tsp_color_bytes(cb).ok());
+                            let w = st.get_f32(2).unwrap_or(0.5);
+                            (w, col)
+                        })
+                        .unwrap_or((0.5, None));
+                    let border_opt = border_sides_opt
+                        .filter(|&sides| sides != 0)
+                        .map(|sides| (sides, border_width_pt, border_color, border_offset));
+
+                    raw_font_opt.insert(obj.id, font_opt);
+                    raw_bold_opt.insert(obj.id, bold_opt);
+                    raw_italic_opt.insert(obj.id, italic_opt);
+                    raw_family_opt.insert(obj.id, family_opt.clone());
+                    raw_color_opt.insert(obj.id, color_opt);
+                    raw_bg_opt.insert(obj.id, bg_opt);
+                    raw_align_opt.insert(obj.id, align_opt);
+                    raw_before_opt.insert(obj.id, before_opt);
+                    raw_after_opt.insert(obj.id, after_opt);
+                    raw_left_indent_opt.insert(obj.id, left_indent_opt);
+                    raw_first_indent_opt.insert(obj.id, first_indent_opt);
+                    raw_linespace_opt.insert(obj.id, linespace_opt);
+                    raw_border_opt.insert(obj.id, border_opt);
+
+                    let (b_sides, b_w, b_col, b_off) = border_opt.unwrap_or((0, 0.5, None, 0.0));
+                    styles.push(ParagraphStyleSummary {
+                        id: obj.id,
+                        name,
+                        identifier,
+                        parent,
+                        is_variation: super_msg.get_varint(4).unwrap_or(0) != 0,
+                        alignment: align_opt.unwrap_or(TextAlignment::Left),
+                        keep_with_next: props_msg.get_varint(10).unwrap_or(0) != 0,
+                        page_break_before: props_msg.get_varint(14).unwrap_or(0) != 0,
+                        is_callout,
+                        heading_level,
+                        first_line_indent_pt: first_indent_opt.unwrap_or(0.0),
+                        left_indent_pt: left_indent_opt.unwrap_or(0.0),
+                        space_before_pt: before_opt.unwrap_or(0.0),
+                        space_after_pt: after_opt.unwrap_or(0.0),
+                        font_size_pt: font_opt.unwrap_or(11.0),
+                        bold_heading: bold_opt.unwrap_or(false),
+                        italic: italic_opt.unwrap_or(false),
+                        font_family: family_opt.unwrap_or_default(),
+                        text_color: color_opt,
+                        background_color: bg_opt,
+                        line_spacing_multiple: linespace_opt,
+                        border_sides: b_sides,
+                        border_width_pt: b_w,
+                        border_color: b_col,
+                        border_offset_pt: b_off,
+                    });
+                }
+            }
+        }
+
+        let snapshot_styles = styles.clone();
+        for s in &mut styles {
+            let mut cur = s.parent;
+            let mut hops = 0usize;
+            let mut has_font = raw_font_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_bold = raw_bold_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_italic = raw_italic_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_family = raw_family_opt.get(&s.id).and_then(|x| x.as_ref()).is_some();
+            let mut has_color = raw_color_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_bg = raw_bg_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_align = raw_align_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_before = raw_before_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_after = raw_after_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_left_ind = raw_left_indent_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_first_ind = raw_first_indent_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_ls = raw_linespace_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_border = raw_border_opt.get(&s.id).copied().flatten().is_some();
+
+            while let Some(pid) = cur {
+                if pid == s.id || hops > snapshot_styles.len() {
+                    return Err(ModelError::CyclicStyleInheritance(s.id));
+                }
+                if let Some(p_style) = snapshot_styles.iter().find(|x| x.id == pid) {
+                    if !has_font {
+                        if let Some(pf) = raw_font_opt.get(&pid).copied().flatten() {
+                            s.font_size_pt = pf;
+                            has_font = true;
+                        }
+                    }
+                    if !has_bold {
+                        if let Some(pb) = raw_bold_opt.get(&pid).copied().flatten() {
+                            s.bold_heading = pb;
+                            has_bold = true;
+                        }
+                    }
+                    if !has_italic {
+                        if let Some(pi) = raw_italic_opt.get(&pid).copied().flatten() {
+                            s.italic = pi;
+                            has_italic = true;
+                        }
+                    }
+                    if !has_family {
+                        if let Some(pfam) = raw_family_opt.get(&pid).and_then(|x| x.as_ref()) {
+                            s.font_family = pfam.clone();
+                            has_family = true;
+                        }
+                    }
+                    if !has_color {
+                        if let Some(pc) = raw_color_opt.get(&pid).copied().flatten() {
+                            s.text_color = Some(pc);
+                            has_color = true;
+                        }
+                    }
+                    if !has_bg {
+                        if let Some(pbg) = raw_bg_opt.get(&pid).copied().flatten() {
+                            s.background_color = Some(pbg);
+                            has_bg = true;
+                        }
+                    }
+                    if !has_align {
+                        if let Some(pa) = raw_align_opt.get(&pid).copied().flatten() {
+                            s.alignment = pa;
+                            has_align = true;
+                        }
+                    }
+                    if !has_before {
+                        if let Some(pb) = raw_before_opt.get(&pid).copied().flatten() {
+                            s.space_before_pt = pb;
+                            has_before = true;
+                        }
+                    }
+                    if !has_after {
+                        if let Some(pa) = raw_after_opt.get(&pid).copied().flatten() {
+                            s.space_after_pt = pa;
+                            has_after = true;
+                        }
+                    }
+                    if !has_left_ind {
+                        if let Some(pl) = raw_left_indent_opt.get(&pid).copied().flatten() {
+                            s.left_indent_pt = pl;
+                            has_left_ind = true;
+                        }
+                    }
+                    if !has_first_ind {
+                        if let Some(pf) = raw_first_indent_opt.get(&pid).copied().flatten() {
+                            s.first_line_indent_pt = pf;
+                            has_first_ind = true;
+                        }
+                    }
+                    if !has_ls {
+                        if let Some(pls) = raw_linespace_opt.get(&pid).copied().flatten() {
+                            s.line_spacing_multiple = Some(pls);
+                            has_ls = true;
+                        }
+                    }
+                    if !has_border {
+                        if let Some((bs, bw, bc, bo)) = raw_border_opt.get(&pid).copied().flatten()
+                        {
+                            s.border_sides = bs;
+                            s.border_width_pt = bw;
+                            s.border_color = bc;
+                            s.border_offset_pt = bo;
+                            has_border = true;
+                        }
+                    }
+                    if s.name.is_empty() && !p_style.name.is_empty() {
+                        s.name = p_style.name.clone();
+                    }
+                    if s.identifier.is_empty() && !p_style.identifier.is_empty() {
+                        s.identifier = p_style.identifier.clone();
+                    }
+                    if s.heading_level.is_none() {
+                        s.heading_level = p_style.heading_level;
+                    }
+                    cur = p_style.parent;
+                } else {
+                    break;
+                }
+                hops += 1;
+            }
+        }
+
+        Ok(styles)
+    }
+
+    pub fn column_styles(&mut self) -> Result<BTreeMap<ObjectId, ColumnStyleSummary>, ModelError> {
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+                let _ = slot.ensure_decoded()?;
+            }
+        }
+        let all_map = self.decoded_object_map();
+        let vec_objs: Vec<&ArchiveObject> = all_map.values().copied().collect();
+        Ok(decode_column_styles_resolved(&vec_objs)?)
+    }
+
+    pub fn sections(&mut self) -> Result<Vec<PagesSection>, ModelError> {
+        let snap = self.read_body_snapshot()?;
+        let col_styles = self.column_styles()?;
+        let _ = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        let obj_map = self.decoded_object_map();
+        let total_u16 = snap.text.encode_utf16().count() as u32;
+
+        let mut boundaries: Vec<u32> = vec![0];
+        for r in &snap.section_runs {
+            boundaries.push(r.utf16_index.min(total_u16));
+        }
+        for r in &snap.column_runs {
+            boundaries.push(r.utf16_index.min(total_u16));
+        }
+        let mut cur_u16 = 0u32;
+        let mut chars_it = snap.text.chars().peekable();
+        while let Some(ch) = chars_it.next() {
+            let w = ch.len_utf16() as u32;
+            if ch == SECTION_BREAK_CHAR {
+                let next_nl = if chars_it.peek() == Some(&'\n') { 1 } else { 0 };
+                let bnd = (cur_u16 + w + next_nl).min(total_u16);
+                boundaries.push(bnd);
+            }
+            cur_u16 += w;
+        }
+        boundaries.sort_unstable();
+        boundaries.dedup();
+
+        let mut out = Vec::with_capacity(boundaries.len());
+        for (i, &start_u16) in boundaries.iter().enumerate() {
+            let end_u16 = boundaries.get(i + 1).copied().unwrap_or(total_u16);
+            if i > 0 && start_u16 == end_u16 && start_u16 == total_u16 {
+                continue;
+            }
+            let sec_id = snap
+                .section_runs
+                .iter()
+                .rev()
+                .find(|r| r.utf16_index <= start_u16 && r.style_id.is_some())
+                .and_then(|r| r.style_id)
+                .unwrap_or(ObjectId(4));
+            let (name, mut start_kind, inherit_hf) = obj_map
+                .get(&sec_id)
+                .and_then(|o| decode_section_object(o).ok().flatten())
+                .unwrap_or_else(|| {
+                    (
+                        format!("Section {}", i + 1),
+                        if i == 0 {
+                            SectionStartKind::NextPage
+                        } else {
+                            SectionStartKind::ContinuousSamePage
+                        },
+                        true,
+                    )
+                });
+            let explicit_sec_change = i > 0
+                && snap
+                    .section_runs
+                    .iter()
+                    .any(|r| r.utf16_index == start_u16 && r.style_id.is_some());
+            let col_style_id = snap
+                .column_runs
+                .iter()
+                .rev()
+                .find(|r| r.utf16_index <= start_u16 && r.style_id.is_some())
+                .and_then(|r| r.style_id);
+            let col_summary = col_style_id.and_then(|cid| col_styles.get(&cid));
+            if i > 0 && !explicit_sec_change && col_summary.map(|c| c.continuous).unwrap_or(true) {
+                start_kind = SectionStartKind::ContinuousSamePage;
+            }
+            let columns = col_summary
+                .map(|c| c.columns.clone())
+                .unwrap_or_else(ColumnLayoutSpec::single);
+            let show_rule = col_summary.map(|c| c.show_column_rule).unwrap_or(false);
+
+            let bg_col = obj_map
+                .get(&sec_id)
+                .and_then(|o| decode_section_background_color(o));
+            out.push(PagesSection {
+                section_id: sec_id,
+                column_style_id: col_style_id,
+                utf16_start: start_u16,
+                utf16_end: end_u16,
+                name,
+                start_kind,
+                inherit_previous_header_footer: inherit_hf,
+                columns,
+                show_column_rule: show_rule,
+                background_color: bg_col,
+            });
+        }
+        if out.is_empty() {
+            out.push(PagesSection {
+                section_id: ObjectId(4),
+                column_style_id: None,
+                utf16_start: 0,
+                utf16_end: total_u16,
+                name: "Section 1".to_string(),
+                start_kind: SectionStartKind::NextPage,
+                inherit_previous_header_footer: true,
+                columns: ColumnLayoutSpec::single(),
+                show_column_rule: false,
+                background_color: None,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn annotation_authors(&mut self) -> Result<Vec<AnnotationAuthorInfo>, ModelError> {
+        let keys: Vec<String> = self
+            .package
+            .iwa_components
+            .keys()
+            .filter(|k| k.starts_with("Index/AnnotationAuthor") || *k == "Index/Document.iwa")
+            .cloned()
+            .collect();
+        for key in keys {
+            if let Some(slot) = self.package.iwa_components.get_mut(&key) {
+                let _ = slot.ensure_decoded()?;
+            }
+        }
+        let mut out = Vec::new();
+        for slot in self.package.iwa_components.values() {
+            if let ComponentSlot::Decoded { objects, .. } = slot {
+                for obj in objects {
+                    if matches!(
+                        obj.primary_type(),
+                        Some(MSG_ANNOTATION_AUTHOR | MSG_ANNOTATION_AUTHOR_LEGACY)
+                    ) {
+                        if let Some(m) = obj.primary_message() {
+                            let name = m.get_str(1)?.unwrap_or("Author").to_string();
+                            let color = m
+                                .get_bytes(2)
+                                .and_then(|b| RgbaColor::from_tsp_color_bytes(b).ok())
+                                .unwrap_or(RgbaColor {
+                                    r: 251,
+                                    g: 191,
+                                    b: 36,
+                                    a: 255,
+                                });
+                            out.push(AnnotationAuthorInfo {
+                                id: obj.id,
+                                name,
+                                color,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        out.sort_by_key(|a| a.id.0);
+        out.dedup_by_key(|a| a.id);
+        Ok(out)
+    }
+
+    pub fn set_section_background_color(
+        &mut self,
+        section_id: ObjectId,
+        color: Option<RgbaColor>,
+    ) -> Result<bool, ModelError> {
+        self.meta_generation = self.meta_generation.wrapping_add(1);
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .decode_mut()?;
+        let mut found = false;
+        for o in doc_objs.iter_mut() {
+            if o.id == section_id && o.primary_type() == Some(MSG_SECTION) {
+                set_section_object_background_color(o, color);
+                found = true;
+            }
+        }
+        Ok(found)
+    }
+
+    pub fn serialize_with_body_snapshot_zip_bytes(
+        &self,
+        snap: &BodyStorageSnapshot,
+    ) -> Result<Vec<u8>, ModelError> {
+        let utf16_len = snap.text.encode_utf16().count() as u32;
+        for r in snap
+            .para_runs
+            .iter()
+            .chain(snap.char_runs.iter())
+            .chain(snap.list_runs.iter())
+            .chain(snap.attachment_runs.iter())
+            .chain(snap.smartfield_runs.iter())
+            .chain(snap.column_runs.iter())
+            .chain(snap.footnote_runs.iter())
+            .chain(snap.section_runs.iter())
+            .chain(snap.insertion_runs.iter())
+            .chain(snap.deletion_runs.iter())
+            .chain(snap.comment_runs.iter())
+        {
+            if r.utf16_index > utf16_len && utf16_len > 0 {
+                return Err(ModelError::InvalidUtf16RunBounds {
+                    run_index: r.utf16_index,
+                    utf16_len,
+                });
+            }
+        }
+        let doc_slot = self
+            .package
+            .iwa_components
+            .get("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?;
+        let mut doc_objs = match doc_slot {
+            ComponentSlot::Decoded { objects, .. } => objects.clone(),
+            ComponentSlot::Clean(raw) => pgx2_wire::decode_iwa_objects(raw)?,
+        };
+        let storage = doc_objs
+            .iter_mut()
+            .find(|o| o.id == self.body_storage_id)
+            .ok_or(ModelError::MissingBodyStorage)?;
+        let msg = storage
+            .primary_message_mut()
+            .ok_or(ModelError::MissingBodyStorage)?;
+        if snap.text.is_empty() {
+            msg.remove_field(3);
+        } else {
+            msg.set_str(3, &snap.text);
+        }
+        msg.set_bytes(5, encode_object_attribute_table(&snap.para_runs));
+        let set_or_clear_runs = |m: &mut RawMessage, field: u32, runs: &[StyleRun]| {
+            if runs.is_empty() {
+                m.remove_field(field);
+            } else {
+                m.set_bytes(field, encode_object_attribute_table(runs));
+            }
+        };
+        set_or_clear_runs(msg, 8, &snap.char_runs);
+        set_or_clear_runs(msg, 9, &snap.attachment_runs);
+        set_or_clear_runs(msg, 12, &snap.footnote_runs);
+        set_or_clear_runs(msg, 13, &snap.section_runs);
+        set_or_clear_runs(msg, 16, &snap.list_runs);
+        set_or_clear_runs(msg, 17, &snap.column_runs);
+        set_or_clear_runs(msg, 19, &snap.smartfield_runs);
+        set_or_clear_runs(msg, 20, &snap.insertion_runs);
+        set_or_clear_runs(msg, 21, &snap.deletion_runs);
+        set_or_clear_runs(msg, 23, &snap.comment_runs);
+        if snap.para_data.is_empty() {
+            msg.remove_field(6);
+        } else {
+            msg.set_bytes(6, encode_para_data_table(&snap.para_data));
+        }
+        if snap.para_starts.is_empty() {
+            msg.remove_field(14);
+        } else {
+            msg.set_bytes(14, encode_para_data_table(&snap.para_starts));
+        }
+        let doc_iwa_bytes = pgx2_wire::encode_iwa_objects(&doc_objs);
+        Ok(self
+            .package
+            .to_zip_bytes_with_override(Some(("Index/Document.iwa", &doc_iwa_bytes)))?)
+    }
+
+    pub fn clone_with_body_snapshot(
+        &self,
+        snapshot: &BodyStorageSnapshot,
+    ) -> Result<PagesPackage, ModelError> {
+        let mut cloned_pkg = self.package.clone();
+        let mut temp_doc = PagesDocument {
+            package: cloned_pkg,
+            body_storage_id: self.body_storage_id,
+            stylesheet_id: self.stylesheet_id,
+            meta_generation: self.meta_generation.wrapping_add(1),
+            object_index_cache: std::sync::RwLock::new((0, 0, BTreeMap::new())),
+        };
+        temp_doc.write_body_snapshot(snapshot)?;
+        cloned_pkg = temp_doc.package;
+        Ok(cloned_pkg)
+    }
+
+    pub fn create_column_style(
+        &mut self,
+        name: &str,
+        continuous: bool,
+        columns: &ColumnLayoutSpec,
+        show_column_rule: bool,
+    ) -> Result<ObjectId, ModelError> {
+        let id = self.allocate_object_id()?;
+        let obj = build_column_style_object(
+            id,
+            self.stylesheet_id,
+            name,
+            "",
+            continuous,
+            columns,
+            show_column_rule,
+        );
+        self.upsert_stylesheet_style(obj)?;
+        Ok(id)
+    }
+
+    pub fn create_section(
+        &mut self,
+        name: &str,
+        start_kind: SectionStartKind,
+    ) -> Result<ObjectId, ModelError> {
+        let id = self.allocate_object_id()?;
+        let obj = build_section_object(id, name, start_kind, true);
+        self.upsert_document_objects(vec![obj])?;
+        Ok(id)
+    }
+
+    pub fn floating_shapes(&mut self) -> Result<Vec<FloatingShape>, ModelError> {
+        let snap = self.read_body_snapshot()?;
+        for comp in ["Index/Document.iwa", "Index/DocumentStylesheet.iwa"] {
+            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+                let _ = slot.ensure_decoded()?;
+            }
+        }
+        let all_map = self.decoded_object_map();
+        let fd_id = all_map
+            .values()
+            .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+            .and_then(|o| o.primary_message())
+            .and_then(|m| m.get_bytes(3))
+            .and_then(|b| decode_reference(b).ok());
+        decode_all_floating_shapes(fd_id, &snap.attachment_runs, &all_map)
+    }
+
+    pub fn register_floating_shape(&mut self, shape: &FloatingShape) -> Result<(), ModelError> {
+        let (doc_objs, style_opt) = encode_floating_shape_objects(shape, self.stylesheet_id);
+        if let Some(st_obj) = style_opt {
+            self.upsert_stylesheet_style(st_obj)?;
+        }
+        self.upsert_document_objects(doc_objs)?;
+
+        if let ShapeAnchor::PageFloating { page_index } = shape.anchor {
+            let mut existing_fd_id = None;
+            let mut by_page: BTreeMap<u32, Vec<ObjectId>> = BTreeMap::new();
+            {
+                let doc_objs = self
+                    .package
+                    .iwa_components
+                    .get_mut("Index/Document.iwa")
+                    .ok_or(ModelError::NotPagesDocument)?
+                    .ensure_decoded()?;
+                if let Some(root) = doc_objs
+                    .iter()
+                    .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+                {
+                    if let Some(rm) = root.primary_message() {
+                        existing_fd_id = rm.get_bytes(3).and_then(|b| decode_reference(b).ok());
+                    }
+                }
+                if let Some(fid) = existing_fd_id {
+                    if let Some(fd_obj) = doc_objs.iter().find(|o| o.id == fid) {
+                        if let Some(fd_m) = fd_obj.primary_message() {
+                            for gb in fd_m.get_all_bytes(1) {
+                                let gm = RawMessage::decode(gb)?;
+                                let pidx = gm.get_varint(1).unwrap_or(0) as u32;
+                                let entry = by_page.entry(pidx).or_default();
+                                for rb in gm.get_all_bytes(2) {
+                                    if let Ok(rid) = decode_reference(rb) {
+                                        if !entry.contains(&rid) {
+                                            entry.push(rid);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let fd_id = match existing_fd_id {
+                Some(id) => id,
+                None => {
+                    let alloc = self.allocate_object_id()?;
+                    let doc_objs = self
+                        .package
+                        .iwa_components
+                        .get_mut("Index/Document.iwa")
+                        .ok_or(ModelError::NotPagesDocument)?
+                        .decode_mut()?;
+                    if let Some(root) = doc_objs
+                        .iter_mut()
+                        .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+                    {
+                        if let Some(rm) = root.primary_message_mut() {
+                            rm.set_bytes(3, encode_reference(alloc));
+                        }
+                    }
+                    alloc
+                }
+            };
+            let list = by_page.entry(page_index).or_default();
+            if !list.contains(&shape.shape_id) {
+                list.push(shape.shape_id);
+            }
+            let fd_obj = build_floating_drawables_archive(fd_id, &by_page);
+            self.upsert_document_objects(vec![fd_obj])?;
+        }
+        Ok(())
+    }
+
+    pub fn update_floating_shape_text(
+        &mut self,
+        shape_id: ObjectId,
+        new_text: &str,
+    ) -> Result<(), ModelError> {
+        self.meta_generation = self.meta_generation.wrapping_add(1);
+        let shapes = self.floating_shapes()?;
+        let target = shapes
+            .iter()
+            .find(|s| s.shape_id == shape_id)
+            .ok_or(ModelError::MissingBodyStorage)?;
+        let st_id = target.storage_id;
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .decode_mut()?;
+        let st = doc_objs
+            .iter_mut()
+            .find(|o| o.id == st_id && o.primary_type() == Some(MSG_STORAGE))
+            .ok_or(ModelError::MissingBodyStorage)?;
+        if let Some(m) = st.primary_message_mut() {
+            m.set_str(3, new_text);
+        }
+        Ok(())
+    }
+
+    pub fn synthesize_alignment_variation(
+        &mut self,
+        parent_style_id: ObjectId,
+        alignment: TextAlignment,
+    ) -> Result<ObjectId, ModelError> {
+        let existing = self.paragraph_styles()?.into_iter().find(|s| {
+            s.is_variation
+                && !s.is_callout
+                && s.parent == Some(parent_style_id)
+                && s.alignment == alignment
+        });
+        if let Some(hit) = existing {
+            return Ok(hit.id);
+        }
+
+        let parent_info = self
+            .paragraph_styles()?
+            .into_iter()
+            .find(|s| s.id == parent_style_id);
+        let (keep_next, space_before, space_after, font_size, bold_h) = match parent_info {
+            Some(p) => (
+                p.keep_with_next,
+                p.space_before_pt,
+                p.space_after_pt,
+                p.font_size_pt,
+                p.bold_heading,
+            ),
+            None => (false, 0.0, 6.0, 11.0, false),
+        };
+
+        let new_id = self.allocate_object_id()?;
+        let ss_id = self.stylesheet_id;
+        let variation_obj = build_paragraph_style_full(
+            new_id,
+            ss_id,
+            "본문 정렬 변형",
+            "",
+            Some(parent_style_id),
+            true,
+            alignment,
+            keep_next,
+            false,
+            false,
+            0.0,
+            0.0,
+            space_before,
+            space_after,
+            font_size,
+            bold_h,
+        );
+        self.upsert_stylesheet_style(variation_obj)?;
+        Ok(new_id)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_paragraph_style_full(
+    id: ObjectId,
+    stylesheet_id: ObjectId,
+    name: &str,
+    identifier: &str,
+    parent: Option<ObjectId>,
+    is_variation: bool,
+    alignment: TextAlignment,
+    keep_with_next: bool,
+    page_break_before: bool,
+    is_callout: bool,
+    first_line_indent_pt: f32,
+    left_indent_pt: f32,
+    space_before_pt: f32,
+    space_after_pt: f32,
+    font_size_pt: f32,
+    bold_heading: bool,
+) -> ArchiveObject {
+    build_paragraph_style_rich(
+        id,
+        stylesheet_id,
+        name,
+        identifier,
+        parent,
+        is_variation,
+        alignment,
+        keep_with_next,
+        page_break_before,
+        is_callout,
+        first_line_indent_pt,
+        left_indent_pt,
+        space_before_pt,
+        space_after_pt,
+        font_size_pt,
+        bold_heading,
+        false,
+        None,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_paragraph_style_rich(
+    id: ObjectId,
+    stylesheet_id: ObjectId,
+    name: &str,
+    identifier: &str,
+    parent: Option<ObjectId>,
+    is_variation: bool,
+    alignment: TextAlignment,
+    keep_with_next: bool,
+    page_break_before: bool,
+    is_callout: bool,
+    first_line_indent_pt: f32,
+    left_indent_pt: f32,
+    space_before_pt: f32,
+    space_after_pt: f32,
+    font_size_pt: f32,
+    bold_heading: bool,
+    italic: bool,
+    font_family: Option<&str>,
+    text_color: Option<RgbaColor>,
+    line_spacing_multiple: Option<f32>,
+) -> ArchiveObject {
+    let mut style_super = RawMessage::default();
+    if !name.is_empty() {
+        style_super.set_str(1, name);
+    }
+    if !identifier.is_empty() {
+        style_super.set_str(2, identifier);
+    }
+    if let Some(pid) = parent {
+        style_super.set_bytes(3, encode_reference(pid));
+    }
+    style_super.set_bool(4, is_variation);
+    style_super.set_bytes(5, encode_reference(stylesheet_id));
+
+    let mut char_props = RawMessage::default();
+    if bold_heading {
+        char_props.set_bool(1, true);
+    }
+    if italic {
+        char_props.set_bool(2, true);
+    }
+    char_props.set_f32(3, font_size_pt);
+    if let Some(fam) = font_family {
+        if !fam.is_empty() {
+            char_props.set_str(5, fam);
+        }
+    }
+    if let Some(col) = text_color {
+        char_props.set_bytes(7, col.to_tsp_color_bytes());
+    }
+
+    let mut para_props = RawMessage::default();
+    para_props.set_varint(1, alignment as u64);
+    if is_callout {
+        para_props.set_bytes(6, RgbaColor::CALLOUT_BG.to_tsp_color_bytes());
+    }
+    if first_line_indent_pt != 0.0 {
+        para_props.set_f32(7, first_line_indent_pt);
+    }
+    para_props.set_bool(10, keep_with_next);
+    if left_indent_pt != 0.0 {
+        para_props.set_f32(11, left_indent_pt);
+    }
+    if page_break_before {
+        para_props.set_bool(14, true);
+    }
+    if let Some(ls) = line_spacing_multiple {
+        if ls > 0.25 && ls < 6.0 {
+            let mut ls_msg = RawMessage::default();
+            ls_msg.set_varint(1, 0);
+            ls_msg.set_f32(2, ls);
+            para_props.set_bytes(17, ls_msg.encode());
+        }
+    }
+    para_props.set_f32(20, space_after_pt);
+    if space_before_pt != 0.0 {
+        para_props.set_f32(21, space_before_pt);
+    }
+    para_props.set_bool(26, true);
+
+    let mut para_style = RawMessage::default();
+    para_style.set_bytes(1, style_super.encode());
+    if is_variation {
+        para_style.set_varint(10, 1);
+    }
+    para_style.set_bytes(11, char_props.encode());
+    para_style.set_bytes(12, para_props.encode());
+
+    ArchiveObject::new_single(id, MSG_PARA_STYLE, vec![1, 0, 5], para_style)
+}

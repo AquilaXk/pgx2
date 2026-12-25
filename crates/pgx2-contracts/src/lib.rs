@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Shared fixed-point geometry (`Q26Pt`, `Affine2DQ26`), `SecurityBudget`, and error contracts.
+
 pub mod budget;
 pub mod geometry;
 pub mod manifest;

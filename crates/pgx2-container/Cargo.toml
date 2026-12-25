@@ -1,10 +1,15 @@
 [package]
 name = "pgx2-container"
-version = "1.0.0"
-edition = "2021"
-license = "MIT"
-
+description = "ZIP/directory bundle reader, deflate codec, and topology detector for .pages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 [dependencies]
-pgx2-contracts = { path = "../pgx2-contracts" }
-pgx2-snappy = { path = "../pgx2-snappy" }
-pgx2-wire = { path = "../pgx2-wire" }
+pgx2-contracts.workspace = true
+pgx2-snappy.workspace = true
+pgx2-wire.workspace = true
+
+[lints]
+workspace = true

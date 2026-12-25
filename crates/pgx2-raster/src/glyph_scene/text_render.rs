@@ -1,0 +1,783 @@
+#![forbid(unsafe_code)]
+
+//! Shaped OpenType/TrueType text run and inline decoration rasterization.
+
+use crate::paint_blend::{BlendMode, PaintShader, RasterCanvas, StrokeStylePx};
+use crate::subpixel_edge::{IntRectPx, RasterError, RasterPath2D};
+use pgx2_contracts::{PointQ26, Q26Pt, SecurityBudget};
+use pgx2_drawable::{ColorRgba8, FillRule, ImageFillTechnique, LineCap, LineJoin, RectF32};
+use pgx2_font::{FontFace, FontRegistry};
+use pgx2_layout::{InlineSegment, PageScene, PositionedLine};
+use pgx2_model::TextAlignment;
+
+use super::fallback_glyphs::synthesize_fallback_glyph_paths_px;
+use super::primitives::draw_line_px;
+use super::tiles::{decode_sbix_png_cached, parse_css_color, RasterConfig};
+
+pub(super) fn render_positioned_line(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    line: &PositionedLine,
+    cfg: &RasterConfig,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    let q26_px = canvas.q26_to_px();
+    let pt_px = canvas.pt_to_px();
+    let lx = (line.x.0 as f32) * q26_px;
+    let baseline = (line.baseline_y.0 as f32) * q26_px;
+    let fsz_px = ((line.font_size.0 as f32) * q26_px).max(4.0);
+
+    let line_box = IntRectPx::new(
+        (lx - 28.0 * pt_px).floor() as i32,
+        ((line.y.0 as f32) * q26_px - 6.0).floor() as i32,
+        (lx + ((line.width.0.max(line.target_width.0)) as f32) * q26_px + 12.0).ceil() as i32,
+        (((line.y.0 + line.height.0) as f32) * q26_px + 8.0).ceil() as i32,
+    );
+    if line_box.intersect(canvas.scissor).is_empty() {
+        return Ok(());
+    }
+
+    if let Some(bar_hex) = &line.tracked_change_bar_hex {
+        let bar_x = ((page.left_margin.0 as f32) * q26_px - 10.0 * pt_px).max(4.0);
+        let bar_y0 = (line.y.0 as f32) * q26_px;
+        let bar_y1 = ((line.y.0 + line.height.0) as f32) * q26_px;
+        let bar_col = parse_css_color(bar_hex, ColorRgba8::rgb(180, 140, 36));
+        draw_line_px(
+            canvas,
+            bar_x,
+            bar_y0,
+            bar_x,
+            bar_y1,
+            1.8 * pt_px,
+            bar_col,
+            budget,
+        )?;
+    }
+
+    if let Some(marker) = &line.list_marker {
+        let marker_offset = if marker.len() <= 3 && marker == "•" {
+            11.0 * pt_px
+        } else {
+            15.0 * pt_px
+        };
+        let mx = (lx - marker_offset).max(4.0);
+        let marker_col = parse_css_color(&line.color_hex, ColorRgba8::rgb(0, 0, 0));
+        render_text_run_styled(
+            canvas,
+            page,
+            marker,
+            mx,
+            baseline,
+            fsz_px,
+            &line.font_family,
+            false,
+            false,
+            false,
+            0.0,
+            marker_col,
+            cfg.force_procedural_glyphs,
+            budget,
+        )?;
+    }
+
+    if !cfg.force_procedural_glyphs {
+        let has_emoji_or_special = line.text.chars().any(|c| (c as u32) >= 0x2300);
+        let has_rich_seg = has_emoji_or_special
+            || line.segments.len() > 1
+            || line.segments.iter().any(|s| {
+                s.strikethrough
+                    || s.superscript
+                    || s.subscript
+                    || s.background_hex.is_some()
+                    || s.font_size_override.is_some()
+            });
+        let face_opt = if line.bold {
+            page.bold_shaping_face
+                .as_ref()
+                .or(page.shaping_face.as_ref())
+        } else {
+            page.shaping_face.as_ref()
+        };
+        if !has_rich_seg {
+            if let (Some(shaped), Some(face)) = (&line.shaped, face_opt) {
+                if render_shaped_line_from_font(
+                    canvas,
+                    shaped,
+                    face,
+                    page.font_registry.as_ref(),
+                    line,
+                    q26_px,
+                    budget,
+                )? {
+                    if line.underline || line.segments.iter().any(|s| s.underline) {
+                        let uc = parse_css_color(&line.color_hex, ColorRgba8::rgb(0, 0, 0));
+                        let uw = ((line.width.0 as f32) * q26_px).max(2.0);
+                        draw_line_px(
+                            canvas,
+                            lx,
+                            baseline + 1.8 * pt_px,
+                            lx + uw,
+                            baseline + 1.8 * pt_px,
+                            (fsz_px * 0.065).max(0.8),
+                            uc,
+                            budget,
+                        )?;
+                    }
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    let extra_space_px = if line.alignment == TextAlignment::Justified
+        && line.target_width.0 > line.width.0
+        && line.text.contains(' ')
+    {
+        let spaces = line.text.chars().filter(|&c| c == ' ').count();
+        if spaces > 0 {
+            (((line.target_width.0 - line.width.0) as f32) * q26_px) / (spaces as f32)
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+
+    let fallback_seg: [InlineSegment; 1];
+    let segs: &[InlineSegment] = if line.segments.is_empty() {
+        fallback_seg = [InlineSegment::plain(
+            line.text.clone(),
+            line.bold,
+            line.italic,
+            line.underline,
+            line.color_hex.clone(),
+        )];
+        &fallback_seg
+    } else {
+        &line.segments
+    };
+
+    let max_right_px = ((page.width.0 - page.right_margin.0) as f32) * q26_px;
+    let avail_w_px = (max_right_px - lx).max(0.0);
+    let mut est_total_w = 0.0f32;
+    if segs.len() > 1
+        || segs
+            .iter()
+            .any(|s| s.monospace || s.background_hex.is_some())
+    {
+        for seg in segs {
+            let base_seg_fsz = seg
+                .font_size_override
+                .map(|fp| ((fp.0 as f32) * q26_px).max(4.0))
+                .unwrap_or(fsz_px);
+            let eff_fsz = if seg.superscript || seg.subscript {
+                base_seg_fsz * 0.65
+            } else {
+                base_seg_fsz
+            };
+            let eff_family = seg.font_family.as_deref().unwrap_or(&line.font_family);
+            est_total_w += measure_text_run_styled_px(
+                page,
+                &seg.text,
+                eff_fsz,
+                eff_family,
+                seg.bold,
+                seg.italic,
+                seg.monospace,
+                extra_space_px,
+                q26_px,
+                cfg.force_procedural_glyphs,
+            );
+        }
+    }
+    let (fit_scale, eff_extra_space_px) = if avail_w_px > 24.0 && est_total_w > avail_w_px {
+        let target_w = (avail_w_px - 2.0 * pt_px).max(16.0);
+        ((target_w / est_total_w).clamp(0.72, 1.0), 0.0)
+    } else {
+        (1.0, extra_space_px)
+    };
+
+    let mut pen_x = lx;
+    for seg in segs {
+        let seg_start_x = pen_x;
+        let col = parse_css_color(&seg.color_hex, ColorRgba8::rgb(0, 0, 0));
+        let base_seg_fsz = seg
+            .font_size_override
+            .map(|fp| ((fp.0 as f32) * q26_px).max(4.0))
+            .unwrap_or(fsz_px)
+            * fit_scale;
+        let (eff_fsz, eff_baseline) = if seg.superscript {
+            (base_seg_fsz * 0.65, baseline - base_seg_fsz * 0.34)
+        } else if seg.subscript {
+            (base_seg_fsz * 0.65, baseline + base_seg_fsz * 0.16)
+        } else {
+            (base_seg_fsz, baseline)
+        };
+        let eff_family = seg.font_family.as_deref().unwrap_or(&line.font_family);
+        let eff_bold = seg.bold;
+        let eff_italic = seg.italic;
+
+        if let Some(bg_hex) = &seg.background_hex {
+            let bg_col = parse_css_color(bg_hex, ColorRgba8::TRANSPARENT);
+            if bg_col.a > 0 {
+                let seg_w = measure_text_run_styled_px(
+                    page,
+                    &seg.text,
+                    eff_fsz,
+                    eff_family,
+                    eff_bold,
+                    eff_italic,
+                    seg.monospace,
+                    eff_extra_space_px,
+                    q26_px,
+                    cfg.force_procedural_glyphs,
+                );
+                if seg_w > 0.5 {
+                    let pad_x = 1.5 * pt_px;
+                    let rect_y = eff_baseline - eff_fsz * 0.88;
+                    let rect_h = eff_fsz * 1.18;
+                    let max_bg_w = if avail_w_px > 24.0 {
+                        (max_right_px - (seg_start_x - pad_x)).max(0.0)
+                    } else {
+                        seg_w + 2.0 * pad_x
+                    };
+                    let bg_rect = RasterPath2D::rect_px(
+                        seg_start_x - pad_x,
+                        rect_y,
+                        (seg_w + 2.0 * pad_x).min(max_bg_w),
+                        rect_h,
+                    );
+                    canvas.fill_path(
+                        &bg_rect,
+                        FillRule::NonZero,
+                        &PaintShader::Solid(bg_col),
+                        BlendMode::SrcOver,
+                        budget,
+                    )?;
+                }
+            }
+        }
+
+        pen_x = render_text_run_styled(
+            canvas,
+            page,
+            &seg.text,
+            pen_x,
+            eff_baseline,
+            eff_fsz,
+            eff_family,
+            eff_bold,
+            eff_italic,
+            seg.monospace,
+            eff_extra_space_px,
+            col,
+            cfg.force_procedural_glyphs,
+            budget,
+        )?;
+        if seg.underline || line.underline {
+            draw_line_px(
+                canvas,
+                seg_start_x,
+                eff_baseline + 1.8 * pt_px,
+                pen_x,
+                eff_baseline + 1.8 * pt_px,
+                (eff_fsz * 0.065).max(0.8),
+                col,
+                budget,
+            )?;
+        }
+        if seg.strikethrough {
+            draw_line_px(
+                canvas,
+                seg_start_x,
+                eff_baseline - eff_fsz * 0.30,
+                pen_x,
+                eff_baseline - eff_fsz * 0.30,
+                (eff_fsz * 0.075).max(0.85),
+                col,
+                budget,
+            )?;
+        }
+    }
+
+    Ok(())
+}
+
+fn render_shaped_line_from_font(
+    canvas: &mut RasterCanvas,
+    shaped: &pgx2_shaping::ShapedLine,
+    face: &FontFace,
+    registry_opt: Option<&FontRegistry>,
+    line: &PositionedLine,
+    q26_px: f32,
+    budget: &SecurityBudget,
+) -> Result<bool, RasterError> {
+    let q_size = Q26Pt(line.font_size.0);
+    let mut pen_x_q26 = line.x.0;
+    let mut pen_y_q26 = line.baseline_y.0;
+    let mut seg_ranges: Vec<(u32, u32, ColorRgba8, bool)> = Vec::with_capacity(line.segments.len());
+    let mut cur_u16 = line.utf16_start;
+    for seg in &line.segments {
+        let len_u16 = seg.text.encode_utf16().count() as u32;
+        let c = parse_css_color(&seg.color_hex, ColorRgba8::rgb(31, 35, 40));
+        seg_ranges.push((cur_u16, cur_u16 + len_u16, c, seg.italic || line.italic));
+        cur_u16 += len_u16;
+    }
+    let default_col = parse_css_color(&line.color_hex, ColorRgba8::rgb(31, 35, 40));
+    let mut rendered_any = false;
+
+    for g in &shaped.glyphs {
+        let active_face = registry_opt.and_then(|r| r.face(g.face_id)).unwrap_or(face);
+        let gx = Q26Pt(pen_x_q26 + g.x_offset.0);
+        let gy = Q26Pt(pen_y_q26 - g.y_offset.0);
+        let (col, italic) = seg_ranges
+            .iter()
+            .find(|&&(s0, s1, _, _)| g.cluster_utf16 >= s0 && g.cluster_utf16 < s1)
+            .map(|&(_, _, c, it)| (c, it))
+            .unwrap_or((default_col, line.italic));
+
+        let origin = PointQ26::new(gx, gy);
+        let mut drew_color = false;
+        if let Ok(Some(layers)) = active_face.extract_colored_outline_layers(
+            g.glyph_id,
+            0,
+            [col.r, col.g, col.b, col.a],
+            q_size,
+            origin,
+        ) {
+            for layer in layers {
+                if !layer.outline.commands.is_empty() {
+                    let gp = RasterPath2D::from_glyph_outline_px(&layer.outline, q26_px, 0.0, 0.0);
+                    let lc = ColorRgba8::rgba(
+                        layer.rgba[0],
+                        layer.rgba[1],
+                        layer.rgba[2],
+                        layer.rgba[3],
+                    );
+                    canvas.fill_path(
+                        &gp,
+                        FillRule::NonZero,
+                        &PaintShader::Solid(lc),
+                        BlendMode::SrcOver,
+                        budget,
+                    )?;
+                    rendered_any = true;
+                    drew_color = true;
+                }
+            }
+        }
+        if !drew_color {
+            let fsz_px = ((q_size.0 as f32) * q26_px).max(4.0);
+            let target_ppem = (fsz_px.ceil() as u16).clamp(16, 160);
+            if let Some(sbix_img) =
+                decode_sbix_png_cached(active_face, g.glyph_id, target_ppem, budget)
+            {
+                let dst = RectF32::from_xywh(
+                    (gx.0 as f32) * q26_px,
+                    (gy.0 as f32) * q26_px - fsz_px * 0.84,
+                    fsz_px,
+                    fsz_px,
+                );
+                canvas.blit_rgba_image(
+                    &sbix_img,
+                    dst,
+                    None,
+                    ImageFillTechnique::ScaleToFit,
+                    1.0,
+                    None,
+                );
+                rendered_any = true;
+                drew_color = true;
+            }
+        }
+        if !drew_color {
+            if let Ok(outline) =
+                active_face.extract_scaled_outline(g.glyph_id, q_size, origin, italic)
+            {
+                if !outline.commands.is_empty() {
+                    let gp = RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, 0.0);
+                    canvas.fill_path(
+                        &gp,
+                        FillRule::NonZero,
+                        &PaintShader::Solid(col),
+                        BlendMode::SrcOver,
+                        budget,
+                    )?;
+                    rendered_any = true;
+                }
+            }
+        }
+        pen_x_q26 += g.x_advance.0;
+        pen_y_q26 -= g.y_advance.0;
+    }
+
+    Ok(rendered_any || line.text.trim().is_empty())
+}
+
+pub(super) fn wrap_cell_text_px(text: &str, font_size_px: f32, max_width_px: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    let mut cur_w = 0.0f32;
+    for word in text.split_whitespace() {
+        let ww = estimate_text_width_px(word, font_size_px);
+        let sp = if cur.is_empty() {
+            0.0
+        } else {
+            font_size_px * 0.30
+        };
+        if !cur.is_empty() && cur_w + sp + ww > max_width_px {
+            lines.push(std::mem::take(&mut cur));
+            cur_w = 0.0;
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+            cur_w += sp;
+        }
+        cur.push_str(word);
+        cur_w += ww;
+    }
+    if !cur.is_empty() || lines.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+pub(super) fn resolve_char_face_and_gid<'a>(
+    page: &'a PageScene,
+    font_family: &str,
+    bold: bool,
+    italic: bool,
+    monospace: bool,
+    ch: char,
+) -> Option<(&'a FontFace, u16)> {
+    if let Some(reg) = &page.font_registry {
+        if let Some((prim_id, prim_face)) =
+            reg.resolve_font_style(font_family, bold, italic, monospace)
+        {
+            let gid = prim_face.glyph_id(ch);
+            if gid != 0 {
+                return Some((prim_face, gid));
+            }
+            if let Some((fb_id, fb_gid)) = reg.resolve_char_fallback(prim_id, ch) {
+                if let Some(fb_face) = reg.face(fb_id) {
+                    return Some((fb_face, fb_gid));
+                }
+            }
+        }
+    }
+    let single = if bold {
+        page.bold_shaping_face
+            .as_ref()
+            .or(page.shaping_face.as_ref())
+    } else {
+        page.shaping_face.as_ref()
+    };
+    if let Some(f) = single {
+        let gid = f.glyph_id(ch);
+        if gid != 0 {
+            return Some((f, gid));
+        }
+    }
+    if (ch as u32) >= 0x2300 {
+        if let Some(eface) = FontRegistry::shared_emoji_face() {
+            let gid = eface.glyph_id(ch);
+            if gid != 0 {
+                return Some((eface, gid));
+            }
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn measure_text_run_styled_px(
+    page: &PageScene,
+    text: &str,
+    font_size_px: f32,
+    font_family: &str,
+    bold: bool,
+    italic: bool,
+    monospace: bool,
+    extra_space_px: f32,
+    q26_px: f32,
+    force_procedural: bool,
+) -> f32 {
+    let q_size = Q26Pt(((font_size_px / q26_px).round() as i32).max(64));
+    let mut w = 0.0f32;
+    for ch in text.chars() {
+        if ch == '\u{2007}' {
+            w += font_size_px * 0.55;
+            continue;
+        }
+        if (ch as u32) < 0x20 {
+            continue;
+        }
+        if ch == ' ' || ch == '\u{00A0}' {
+            if !force_procedural {
+                if let Some((face, gid)) =
+                    resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ' ')
+                {
+                    w += (face.glyph_advance_q26(gid, q_size).0 as f32) * q26_px + extra_space_px;
+                    continue;
+                }
+            }
+            w += font_size_px * 0.30 + extra_space_px;
+            continue;
+        }
+        if !force_procedural {
+            if let Some((face, gid)) =
+                resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ch)
+            {
+                let adv = if face.sbix.is_some()
+                    && !face.table_mask().has_truetype_outlines()
+                    && !face.table_mask().has_cff_outlines()
+                {
+                    font_size_px * 1.15
+                } else {
+                    (face.glyph_advance_q26(gid, q_size).0 as f32) * q26_px
+                };
+                w += adv;
+                continue;
+            }
+        }
+        w += char_advance_fallback_px(ch, font_size_px);
+    }
+    w
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_text_run_styled(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    text: &str,
+    start_x_px: f32,
+    baseline_y_px: f32,
+    font_size_px: f32,
+    font_family: &str,
+    bold: bool,
+    italic: bool,
+    monospace: bool,
+    extra_space_px: f32,
+    color: ColorRgba8,
+    force_procedural: bool,
+    budget: &SecurityBudget,
+) -> Result<f32, RasterError> {
+    let mut pen_x = start_x_px;
+    let q26_px = canvas.q26_to_px();
+    let q_size = Q26Pt(((font_size_px / q26_px).round() as i32).max(64));
+    let shader = PaintShader::Solid(color);
+    let target_ppem = (font_size_px.ceil() as u16).clamp(16, 160);
+    let mut prev_face_fp: u64 = 0;
+    let mut prev_gid: u16 = 0;
+
+    for ch in text.chars() {
+        if ch == '\u{2007}' {
+            pen_x += font_size_px * 0.55;
+            prev_gid = 0;
+            continue;
+        }
+        if (ch as u32) < 0x20 || ch == '\u{FE0F}' || ch == '\u{FE0E}' || ch == '\u{200D}' {
+            continue;
+        }
+        if ch == ' ' || ch == '\u{00A0}' {
+            if !force_procedural {
+                if let Some((face, gid)) =
+                    resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ' ')
+                {
+                    pen_x +=
+                        (face.glyph_advance_q26(gid, q_size).0 as f32) * q26_px + extra_space_px;
+                    prev_gid = 0;
+                    continue;
+                }
+            }
+            pen_x += font_size_px * 0.30 + extra_space_px;
+            prev_gid = 0;
+            continue;
+        }
+
+        let mut drawn_by_font = false;
+        if !force_procedural {
+            if let Some((face, gid)) =
+                resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ch)
+            {
+                if prev_gid != 0 && prev_face_fp == face.fingerprint {
+                    let kern_units = face.pair_kerning_units(prev_gid, gid);
+                    if kern_units != 0 {
+                        pen_x +=
+                            (face.design_units_to_q26(kern_units as i32, q_size).0 as f32) * q26_px;
+                    }
+                }
+                let origin = PointQ26::new(
+                    Q26Pt((pen_x / q26_px).round() as i32),
+                    Q26Pt((baseline_y_px / q26_px).round() as i32),
+                );
+                if let Ok(Some(layers)) = face.extract_colored_outline_layers(
+                    gid,
+                    0,
+                    [color.r, color.g, color.b, color.a],
+                    q_size,
+                    origin,
+                ) {
+                    for layer in layers {
+                        if !layer.outline.commands.is_empty() {
+                            let gp = RasterPath2D::from_glyph_outline_px(
+                                &layer.outline,
+                                q26_px,
+                                0.0,
+                                0.0,
+                            );
+                            let lc = ColorRgba8::rgba(
+                                layer.rgba[0],
+                                layer.rgba[1],
+                                layer.rgba[2],
+                                layer.rgba[3],
+                            );
+                            canvas.fill_path(
+                                &gp,
+                                FillRule::NonZero,
+                                &PaintShader::Solid(lc),
+                                BlendMode::SrcOver,
+                                budget,
+                            )?;
+                            drawn_by_font = true;
+                        }
+                    }
+                }
+                if !drawn_by_font {
+                    if let Some(sbix_img) = decode_sbix_png_cached(face, gid, target_ppem, budget) {
+                        let em_box = font_size_px * 1.05;
+                        let dst = RectF32::from_xywh(
+                            pen_x,
+                            baseline_y_px - font_size_px * 0.86,
+                            em_box,
+                            em_box,
+                        );
+                        canvas.blit_rgba_image(
+                            &sbix_img,
+                            dst,
+                            None,
+                            ImageFillTechnique::ScaleToFit,
+                            1.0,
+                            None,
+                        );
+                        pen_x += font_size_px * 1.16;
+                        prev_face_fp = face.fingerprint;
+                        prev_gid = gid;
+                        continue;
+                    }
+                }
+                if !drawn_by_font {
+                    if let Ok(outline) = face.extract_scaled_outline(gid, q_size, origin, italic) {
+                        if !outline.commands.is_empty() {
+                            let gp =
+                                RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, 0.0);
+                            canvas.fill_path(
+                                &gp,
+                                FillRule::NonZero,
+                                &shader,
+                                BlendMode::SrcOver,
+                                budget,
+                            )?;
+                            drawn_by_font = true;
+                        }
+                    }
+                }
+                pen_x += (face.glyph_advance_q26(gid, q_size).0 as f32) * q26_px;
+                prev_face_fp = face.fingerprint;
+                prev_gid = gid;
+                if drawn_by_font || ch.is_whitespace() {
+                    continue;
+                }
+            }
+        }
+
+        if !drawn_by_font {
+            let adv = char_advance_fallback_px(ch, font_size_px);
+            let (stroke_path, fill_path) = synthesize_fallback_glyph_paths_px(
+                ch,
+                pen_x,
+                baseline_y_px,
+                adv,
+                font_size_px,
+                italic,
+            );
+            if !fill_path.is_empty() {
+                canvas.fill_path(
+                    &fill_path,
+                    FillRule::NonZero,
+                    &shader,
+                    BlendMode::SrcOver,
+                    budget,
+                )?;
+            }
+            if !stroke_path.is_empty() {
+                let base_sw = (font_size_px * if bold { 0.125 } else { 0.088 }).max(0.85);
+                let mut st = StrokeStylePx::solid(base_sw);
+                st.cap = LineCap::Round;
+                st.join = LineJoin::Round;
+                canvas.stroke_path(&stroke_path, &st, &shader, BlendMode::SrcOver, budget)?;
+            }
+            pen_x += adv;
+            prev_gid = 0;
+        }
+    }
+
+    Ok(pen_x)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_plain_text_run(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    text: &str,
+    x_px: f32,
+    baseline_y_px: f32,
+    font_size_px: f32,
+    bold: bool,
+    italic: bool,
+    color: ColorRgba8,
+    force_procedural: bool,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    let _ = render_text_run_styled(
+        canvas,
+        page,
+        text,
+        x_px,
+        baseline_y_px,
+        font_size_px,
+        "HelveticaNeue",
+        bold,
+        italic,
+        false,
+        0.0,
+        color,
+        force_procedural,
+        budget,
+    )?;
+    Ok(())
+}
+
+#[inline]
+pub fn estimate_text_width_px(text: &str, font_size_px: f32) -> f32 {
+    text.chars()
+        .map(|c| char_advance_fallback_px(c, font_size_px))
+        .sum()
+}
+
+#[inline]
+fn char_advance_fallback_px(ch: char, font_size_px: f32) -> f32 {
+    let u = ch as u32;
+    if ch == ' ' || ch == '\u{00A0}' {
+        font_size_px * 0.31
+    } else if (0xAC00..=0xD7A3).contains(&u)
+        || (0x1100..=0x11FF).contains(&u)
+        || (0x3130..=0x318F).contains(&u)
+        || (0x4E00..=0x9FFF).contains(&u)
+        || u >= 0x1F300
+    {
+        font_size_px * 0.94
+    } else {
+        font_size_px * 0.55
+    }
+}

@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Incremental UTF-16 piece-table editor, `BitRankUtfIndex`, undo/redo history, and batch TX.
+
 pub mod bit_rank;
 
 pub use bit_rank::BitRankUtfIndex;

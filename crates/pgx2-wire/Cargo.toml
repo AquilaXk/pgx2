@@ -1,8 +1,13 @@
 [package]
 name = "pgx2-wire"
-version = "1.0.0"
-edition = "2021"
-license = "MIT"
-
+description = "Zero-dependency IWA protobuf wire codec, column masks, and dirty bitsets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 [dependencies]
-pgx2-snappy = { path = "../pgx2-snappy" }
+pgx2-snappy.workspace = true
+
+[lints]
+workspace = true

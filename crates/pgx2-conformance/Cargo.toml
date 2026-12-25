@@ -1,32 +1,37 @@
 [package]
 name = "pgx2-conformance"
-version = "1.0.0"
-edition = "2021"
-license = "MIT"
-
+description = "Integration conformance test harness and corpus helpers for pgx2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 [dev-dependencies]
-pgx2 = { path = "../pgx2" }
-pgx2-contracts = { path = "../pgx2-contracts" }
-pgx2-crypto = { path = "../pgx2-crypto" }
-pgx2-legacy09 = { path = "../pgx2-legacy09" }
-pgx2-font = { path = "../pgx2-font" }
-pgx2-shaping = { path = "../pgx2-shaping" }
-pgx2-image = { path = "../pgx2-image" }
-pgx2-drawable = { path = "../pgx2-drawable" }
-pgx2-container = { path = "../pgx2-container" }
-pgx2-edit = { path = "../pgx2-edit" }
-pgx2-layout = { path = "../pgx2-layout" }
-pgx2-model = { path = "../pgx2-model" }
-pgx2-query = { path = "../pgx2-query" }
-pgx2-snappy = { path = "../pgx2-snappy" }
-pgx2-wire = { path = "../pgx2-wire" }
-pgx2-calc = { path = "../pgx2-calc" }
-pgx2-table = { path = "../pgx2-table" }
-pgx2-chart = { path = "../pgx2-chart" }
-pgx2-equation = { path = "../pgx2-equation" }
-pgx2-raster = { path = "../pgx2-raster" }
-pgx2-pdf = { path = "../pgx2-pdf" }
-pgx2-interop = { path = "../pgx2-interop" }
-pgx2-ffi = { path = "../pgx2-ffi" }
-pgx2-wasm = { path = "../pgx2-wasm" }
-pgx2-corpus = { path = "../pgx2-corpus" }
+pgx2.workspace = true
+pgx2-contracts.workspace = true
+pgx2-crypto.workspace = true
+pgx2-legacy09.workspace = true
+pgx2-font.workspace = true
+pgx2-shaping.workspace = true
+pgx2-image.workspace = true
+pgx2-drawable.workspace = true
+pgx2-container.workspace = true
+pgx2-edit.workspace = true
+pgx2-layout.workspace = true
+pgx2-model.workspace = true
+pgx2-query.workspace = true
+pgx2-snappy.workspace = true
+pgx2-wire.workspace = true
+pgx2-calc.workspace = true
+pgx2-table.workspace = true
+pgx2-chart.workspace = true
+pgx2-equation.workspace = true
+pgx2-raster.workspace = true
+pgx2-pdf.workspace = true
+pgx2-interop.workspace = true
+pgx2-ffi.workspace = true
+pgx2-wasm.workspace = true
+pgx2-corpus.workspace = true
+
+[lints]
+workspace = true

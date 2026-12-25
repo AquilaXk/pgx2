@@ -1,10 +1,15 @@
 [package]
 name = "pgx2-drawable"
-version = "1.0.0"
-edition = "2021"
-license = "MIT"
-
+description = "Vector Bezier geometry, contour wrap bit-grids, and drawable scene primitives"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 [dependencies]
-pgx2-contracts = { path = "../pgx2-contracts" }
-pgx2-image = { path = "../pgx2-image" }
-pgx2-wire = { path = "../pgx2-wire" }
+pgx2-contracts.workspace = true
+pgx2-image.workspace = true
+pgx2-wire.workspace = true
+
+[lints]
+workspace = true

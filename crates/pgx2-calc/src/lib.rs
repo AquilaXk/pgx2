@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Spreadsheet formula parser, AST evaluator, dependency DAG, and 250+ built-in functions.
+
 pub mod address;
 pub mod bytecode;
 pub mod dag_engine;

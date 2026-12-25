@@ -1,9 +1,14 @@
 [package]
 name = "pgx2-ffi"
-version = "1.0.0"
-edition = "2021"
-license = "MIT"
-
+description = "Handle-arena FFI boundary and C11 header generator for native pgx2 integration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 [dependencies]
-pgx2-contracts = { path = "../pgx2-contracts" }
-pgx2 = { path = "../pgx2" }
+pgx2-contracts.workspace = true
+pgx2.workspace = true
+
+[lints]
+workspace = true

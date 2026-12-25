@@ -1,0 +1,1308 @@
+#![forbid(unsafe_code)]
+
+//! Page primitive, table, drawable, shape, and Bezier path rasterization.
+
+use crate::paint_blend::{BlendMode, PaintShader, RasterCanvas, StrokeStylePx};
+use crate::subpixel_edge::{RasterError, RasterPath2D};
+use pgx2_contracts::{Affine2DQ26, PointQ26, Q26Pt, SecurityBudget};
+use pgx2_drawable::{
+    solve_connector_route, ArrowheadKind, BezierPath, ColorRgba8, DrawableContent, DrawableFill,
+    DrawableNode, DrawableStroke, DropShadowSpec, FillRule, GradientStop, ImageFillTechnique,
+    LineCap, RectF32,
+};
+use pgx2_image::{decode_base64, RasterImage};
+use pgx2_layout::{PagePrimitive, PageScene};
+use pgx2_model::{CellAlign, MasterBorderOrnament, TocLeaderKind};
+use pgx2_shaping::{layout_vertical_paragraph, VerticalLayoutParams};
+use std::collections::BTreeMap;
+
+use super::svg_parity::rasterize_svg_group_fragment;
+use super::text_render::{
+    estimate_text_width_px, render_plain_text_run, render_positioned_line, wrap_cell_text_px,
+};
+use super::tiles::{parse_css_color, RasterConfig, SpatialPageTileBuckets};
+
+pub fn render_page_into_canvas(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    cfg: &RasterConfig,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    let mut media_cache: BTreeMap<String, RasterImage> = BTreeMap::new();
+    render_page_filtered_into_canvas(
+        canvas,
+        page,
+        None,
+        None,
+        None,
+        &mut media_cache,
+        cfg,
+        budget,
+    )
+}
+
+pub(super) fn render_page_tile_bucket_into_canvas(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    buckets: &SpatialPageTileBuckets,
+    tile_idx: usize,
+    media_cache: &mut BTreeMap<String, RasterImage>,
+    cfg: &RasterConfig,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    let under = buckets
+        .under_prim_buckets
+        .get(tile_idx)
+        .map(|v| v.as_slice())
+        .unwrap_or(&[]);
+    let lines = buckets
+        .line_buckets
+        .get(tile_idx)
+        .map(|v| v.as_slice())
+        .unwrap_or(&[]);
+    let over = buckets
+        .over_prim_buckets
+        .get(tile_idx)
+        .map(|v| v.as_slice())
+        .unwrap_or(&[]);
+    render_page_filtered_into_canvas(
+        canvas,
+        page,
+        Some(under),
+        Some(lines),
+        Some(over),
+        media_cache,
+        cfg,
+        budget,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_page_filtered_into_canvas(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    under_indices: Option<&[usize]>,
+    line_indices: Option<&[usize]>,
+    over_indices: Option<&[usize]>,
+    media_cache: &mut BTreeMap<String, RasterImage>,
+    cfg: &RasterConfig,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    let q26_px = canvas.q26_to_px();
+    let pt_px = canvas.pt_to_px();
+    let pw_px = canvas.width as f32;
+    let ph_px = canvas.height as f32;
+    let left_px = (page.left_margin.0 as f32) * q26_px;
+    let right_px = pw_px - (page.right_margin.0 as f32) * q26_px;
+
+    if let Some(mi) = &page.master_info {
+        if let (Some(top_h), Some(bot_h)) =
+            (&mi.backdrop.fill_top_hex, &mi.backdrop.fill_bottom_hex)
+        {
+            let c0 = parse_css_color(top_h, cfg.paper_background);
+            let c1 = parse_css_color(bot_h, cfg.paper_background);
+            if c0 != c1 {
+                let page_rect = RectF32::from_xywh(0.0, 0.0, pw_px, ph_px);
+                let stops = [GradientStop::new(0.0, c0), GradientStop::new(1.0, c1)];
+                let shader = PaintShader::linear_in_rect(page_rect, 90.0, &stops, 1.0);
+                let bg_path = RasterPath2D::rect_px(0.0, 0.0, pw_px, ph_px);
+                canvas.fill_path(
+                    &bg_path,
+                    FillRule::NonZero,
+                    &shader,
+                    BlendMode::SrcOver,
+                    budget,
+                )?;
+            }
+        }
+
+        if !mi.backdrop.is_empty() {
+            render_master_ornaments(canvas, page, &mi.backdrop, budget)?;
+        }
+
+        if let Some(hb) = &mi.header_band {
+            for hl in &hb.lines {
+                render_positioned_line(canvas, page, hl, cfg, budget)?;
+            }
+            if let Some(ry) = hb.rule_y {
+                let y = (ry.0 as f32) * q26_px;
+                let sw = ((hb.rule_thickness.0 as f32) * q26_px).max(0.8);
+                let col = parse_css_color(&hb.rule_color_hex, ColorRgba8::rgb(203, 213, 225));
+                draw_line_px(canvas, left_px, y, right_px, y, sw, col, budget)?;
+            }
+        }
+    } else if !page.header_resolved.is_empty() {
+        let hy = (page.header_y.0 as f32) * q26_px;
+        render_plain_text_run(
+            canvas,
+            page,
+            &page.header_resolved,
+            left_px,
+            hy,
+            9.0 * pt_px,
+            false,
+            false,
+            ColorRgba8::rgb(101, 109, 118),
+            cfg.force_procedural_glyphs,
+            budget,
+        )?;
+        draw_line_px(
+            canvas,
+            left_px,
+            hy + 6.0 * pt_px,
+            right_px,
+            hy + 6.0 * pt_px,
+            1.0,
+            ColorRgba8::rgb(216, 222, 228),
+            budget,
+        )?;
+    }
+
+    let all_prims: Vec<usize>;
+    let under_list: &[usize] = match under_indices {
+        Some(s) => s,
+        None => {
+            all_prims = (0..page.primitives.len()).collect();
+            &all_prims
+        }
+    };
+    for &p_i in under_list {
+        let prim = &page.primitives[p_i];
+        match prim {
+            PagePrimitive::CalloutBox {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let bx = (x.0 as f32) * q26_px;
+                let by = (y.0 as f32) * q26_px;
+                let bw = (width.0 as f32) * q26_px;
+                let bh = (height.0 as f32) * q26_px;
+                let box_p = RasterPath2D::rounded_rect_px(bx, by, bw, bh, 4.0 * pt_px);
+                canvas.fill_path(
+                    &box_p,
+                    FillRule::NonZero,
+                    &PaintShader::Solid(ColorRgba8::rgb(244, 247, 251)),
+                    BlendMode::SrcOver,
+                    budget,
+                )?;
+                canvas.stroke_path(
+                    &box_p,
+                    &StrokeStylePx::solid(1.0 * pt_px),
+                    &PaintShader::Solid(ColorRgba8::rgb(216, 226, 239)),
+                    BlendMode::SrcOver,
+                    budget,
+                )?;
+                let bar = RasterPath2D::rounded_rect_px(bx, by, (4.0 * pt_px).max(3.0), bh, 2.0);
+                canvas.fill_path(
+                    &bar,
+                    FillRule::NonZero,
+                    &PaintShader::Solid(ColorRgba8::rgb(30, 58, 95)),
+                    BlendMode::SrcOver,
+                    budget,
+                )?;
+            }
+            PagePrimitive::ColumnRule { x, y_top, y_bottom } => {
+                let rx = (x.0 as f32) * q26_px;
+                let ry1 = (y_top.0 as f32) * q26_px;
+                let ry2 = (y_bottom.0 as f32) * q26_px;
+                if ry2 > ry1 {
+                    draw_line_px(
+                        canvas,
+                        rx,
+                        ry1,
+                        rx,
+                        ry2,
+                        1.0 * pt_px,
+                        ColorRgba8::rgb(203, 213, 225),
+                        budget,
+                    )?;
+                }
+            }
+            PagePrimitive::TableSlice {
+                x,
+                y,
+                col_widths,
+                rows,
+            } => {
+                let tx = (x.0 as f32) * q26_px;
+                let mut cur_ry = (y.0 as f32) * q26_px;
+                let col_px: Vec<f32> = col_widths.iter().map(|w| (w.0 as f32) * q26_px).collect();
+                let fsz = 10.0 * pt_px;
+
+                for r in rows {
+                    let rh = (r.height.0 as f32) * q26_px;
+                    let mut cur_cx = tx;
+                    for (ci, cell) in r.cells.iter().enumerate() {
+                        let cw = col_px.get(ci).copied().unwrap_or(96.0);
+                        let bg_c = if cell.legacy_style {
+                            if cell.is_header {
+                                ColorRgba8::rgb(188, 188, 188)
+                            } else {
+                                ColorRgba8::WHITE
+                            }
+                        } else if cell.is_header {
+                            ColorRgba8::rgb(235, 238, 242)
+                        } else if cell.shaded {
+                            ColorRgba8::rgb(248, 249, 251)
+                        } else {
+                            ColorRgba8::WHITE
+                        };
+                        let border_c = if cell.legacy_style {
+                            ColorRgba8::rgb(0, 0, 0)
+                        } else {
+                            ColorRgba8::rgb(203, 213, 225)
+                        };
+                        let border_w = if cell.legacy_style {
+                            1.0 * pt_px
+                        } else {
+                            0.75 * pt_px
+                        };
+                        let cell_rect = RasterPath2D::rect_px(cur_cx, cur_ry, cw, rh);
+                        canvas.fill_path(
+                            &cell_rect,
+                            FillRule::NonZero,
+                            &PaintShader::Solid(bg_c),
+                            BlendMode::SrcOver,
+                            budget,
+                        )?;
+                        canvas.stroke_path(
+                            &cell_rect,
+                            &StrokeStylePx::solid(border_w),
+                            &PaintShader::Solid(border_c),
+                            BlendMode::SrcOver,
+                            budget,
+                        )?;
+
+                        if !cell.display.is_empty() {
+                            let fg = ColorRgba8::rgb(0, 0, 0);
+                            let bold = cell.bold || cell.is_header;
+                            let pad = 6.0 * pt_px;
+                            let max_w = (cw - 2.0 * pad).max(8.0);
+                            let cell_lines = wrap_cell_text_px(&cell.display, fsz, max_w);
+                            let line_step = (fsz * 1.15).max(8.0);
+                            let max_visible = ((rh - 4.0) / line_step).floor().max(1.0) as usize;
+                            let vis_count = cell_lines.len().min(max_visible);
+                            let block_h = (vis_count as f32) * line_step;
+                            let first_base = cur_ry + 0.5 * (rh - block_h) + 0.82 * fsz;
+                            for (li, ctext) in cell_lines.iter().take(vis_count).enumerate() {
+                                let est_w = estimate_text_width_px(ctext, fsz);
+                                let tx_pos = match cell.align {
+                                    CellAlign::Right => {
+                                        (cur_cx + cw - pad - est_w).max(cur_cx + 3.0)
+                                    }
+                                    CellAlign::Center => {
+                                        (cur_cx + 0.5 * (cw - est_w)).max(cur_cx + 3.0)
+                                    }
+                                    CellAlign::Auto => cur_cx + pad,
+                                };
+                                render_plain_text_run(
+                                    canvas,
+                                    page,
+                                    ctext,
+                                    tx_pos,
+                                    first_base + (li as f32) * line_step,
+                                    fsz,
+                                    bold,
+                                    false,
+                                    fg,
+                                    cfg.force_procedural_glyphs,
+                                    budget,
+                                )?;
+                            }
+                        }
+                        cur_cx += cw;
+                    }
+                    cur_ry += rh;
+                }
+            }
+            PagePrimitive::ImageBox {
+                x,
+                y,
+                width,
+                height,
+                label,
+                data_uri,
+            } => {
+                let ix = (x.0 as f32) * q26_px;
+                let iy = (y.0 as f32) * q26_px;
+                let iw = ((width.0 as f32) * q26_px).max(2.0);
+                let ih = ((height.0 as f32) * q26_px).max(2.0);
+                let dst = RectF32::from_xywh(ix, iy, iw, ih);
+                let decoded_opt = resolve_inline_or_raw_image(
+                    label,
+                    data_uri.as_deref(),
+                    &page.raw_media_assets,
+                    media_cache,
+                    budget,
+                );
+                if let Some(img) = decoded_opt {
+                    canvas.blit_rgba_image(
+                        img,
+                        dst,
+                        None,
+                        ImageFillTechnique::ScaleToFit,
+                        1.0,
+                        None,
+                    );
+                } else {
+                    let p = RasterPath2D::rounded_rect_px(ix, iy, iw, ih, 4.0 * pt_px);
+                    canvas.fill_path(
+                        &p,
+                        FillRule::NonZero,
+                        &PaintShader::Solid(ColorRgba8::rgb(238, 242, 247)),
+                        BlendMode::SrcOver,
+                        budget,
+                    )?;
+                    canvas.stroke_path(
+                        &p,
+                        &StrokeStylePx::solid(1.0 * pt_px),
+                        &PaintShader::Solid(ColorRgba8::rgb(148, 163, 184)),
+                        BlendMode::SrcOver,
+                        budget,
+                    )?;
+                }
+            }
+            PagePrimitive::FootnoteSeparator { x, y, width } => {
+                let sx = (x.0 as f32) * q26_px;
+                let sy = (y.0 as f32) * q26_px;
+                let sw = (width.0 as f32) * q26_px;
+                draw_line_px(
+                    canvas,
+                    sx,
+                    sy,
+                    sx + sw,
+                    sy,
+                    0.75 * pt_px,
+                    ColorRgba8::rgb(130, 130, 130),
+                    budget,
+                )?;
+            }
+            PagePrimitive::HorizontalRule {
+                x,
+                y,
+                width,
+                thickness,
+                color_hex,
+            } => {
+                let sx = (x.0 as f32) * q26_px;
+                let sy = (y.0 as f32) * q26_px;
+                let sw = (width.0 as f32) * q26_px;
+                let st = ((thickness.0 as f32) * q26_px).max(0.75);
+                let col = parse_css_color(color_hex, ColorRgba8::rgb(110, 110, 110));
+                draw_line_px(canvas, sx, sy, sx + sw, sy, st, col, budget)?;
+            }
+            PagePrimitive::VerticalTextFlow {
+                text,
+                font_size,
+                top_margin,
+                bottom_margin,
+                mode,
+            } => {
+                if let Some(face) = &page.shaping_face {
+                    let q_size = Q26Pt(font_size.0);
+                    let col_w = Q26Pt((q_size.0 * 15) / 10);
+                    let col_gap = Q26Pt((q_size.0 * 7) / 10);
+                    let start_x = if *mode == pgx2_shaping::WritingMode::VerticalRl {
+                        Q26Pt(page.width.0 - page.right_margin.0 - (col_w.0 / 2))
+                    } else {
+                        Q26Pt(page.left_margin.0 + (col_w.0 / 2))
+                    };
+                    let max_h =
+                        Q26Pt((page.height.0 - top_margin.0 - bottom_margin.0).max(q_size.0 * 4));
+                    let vres = layout_vertical_paragraph(
+                        text,
+                        0,
+                        face,
+                        None,
+                        &VerticalLayoutParams {
+                            mode: *mode,
+                            font_size: q_size,
+                            start_x,
+                            top_y: Q26Pt(top_margin.0),
+                            max_column_height: max_h,
+                            column_width: col_w,
+                            column_gap: col_gap,
+                            enable_tate_chu_yoko_2digit: true,
+                        },
+                    );
+                    let shader = PaintShader::Solid(ColorRgba8::rgb(31, 35, 40));
+                    for col in &vres.columns {
+                        for vg in &col.glyphs {
+                            let half_adv = face.glyph_advance_q26(vg.glyph_id, q_size).0 / 2;
+                            if let Ok(outline) = face.extract_scaled_outline(
+                                vg.glyph_id,
+                                q_size,
+                                PointQ26::new(Q26Pt(vg.center_x.0 - half_adv), vg.baseline_y),
+                                false,
+                            ) {
+                                let gp =
+                                    RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, 0.0);
+                                canvas.fill_path(
+                                    &gp,
+                                    FillRule::NonZero,
+                                    &shader,
+                                    BlendMode::SrcOver,
+                                    budget,
+                                )?;
+                            }
+                        }
+                    }
+                }
+            }
+            PagePrimitive::TocBlockSlice(toc_slice) => {
+                if let Some(hl) = &toc_slice.heading_line {
+                    render_positioned_line(canvas, page, hl, cfg, budget)?;
+                }
+                for ent in &toc_slice.entries {
+                    render_positioned_line(canvas, page, &ent.title_line, cfg, budget)?;
+                    render_toc_leader(
+                        canvas,
+                        ent.leader_kind,
+                        (ent.leader_x0.0 as f32) * q26_px,
+                        (ent.leader_x1.0 as f32) * q26_px,
+                        (ent.leader_baseline_y.0 as f32) * q26_px,
+                        (ent.leader_font_size.0 as f32) * q26_px,
+                        parse_css_color(&ent.leader_color_hex, ColorRgba8::rgb(148, 163, 184)),
+                        budget,
+                    )?;
+                    if let Some(nl) = &ent.number_line {
+                        render_positioned_line(canvas, page, nl, cfg, budget)?;
+                    }
+                }
+            }
+            PagePrimitive::VectorChartBox {
+                x, y, svg_group_pt, ..
+            }
+            | PagePrimitive::EquationBox {
+                x, y, svg_group_pt, ..
+            } => {
+                let ox_px = (x.0 as f32) * q26_px;
+                let oy_px = (y.0 as f32) * q26_px;
+                rasterize_svg_group_fragment(
+                    canvas,
+                    page,
+                    svg_group_pt,
+                    ox_px,
+                    oy_px,
+                    pt_px,
+                    cfg.force_procedural_glyphs,
+                    budget,
+                )?;
+            }
+            PagePrimitive::FloatingShapeBox { .. } | PagePrimitive::LinkedTextFrameBox(_) => {}
+        }
+    }
+
+    match line_indices {
+        Some(l_idxs) => {
+            for &li in l_idxs {
+                render_positioned_line(canvas, page, &page.lines[li], cfg, budget)?;
+            }
+        }
+        None => {
+            for line in &page.lines {
+                render_positioned_line(canvas, page, line, cfg, budget)?;
+            }
+        }
+    }
+
+    let all_over: Vec<usize>;
+    let over_list: &[usize] = match over_indices {
+        Some(s) => s,
+        None => {
+            all_over = (0..page.primitives.len()).collect();
+            &all_over
+        }
+    };
+    for &o_i in over_list {
+        let prim = &page.primitives[o_i];
+        match prim {
+            PagePrimitive::FloatingShapeBox {
+                x,
+                y,
+                width,
+                height,
+                corner_radius,
+                fill_hex,
+                stroke_hex,
+                stroke_width,
+                has_shadow,
+                bezier_path,
+                tail_arrow,
+                lines,
+                ..
+            } => {
+                let fx = (x.0 as f32) * q26_px;
+                let fy = (y.0 as f32) * q26_px;
+                let fw = ((width.0 as f32) * q26_px).max(4.0);
+                let fh = ((height.0 as f32) * q26_px).max(4.0);
+                let rx = ((corner_radius.0 as f32) * q26_px).max(0.0);
+                let parsed_custom = bezier_path
+                    .as_deref()
+                    .and_then(|bp| parse_pages_bezier_to_raster_path(bp, fx, fy, pt_px));
+                let (shape_path, is_open_path, tail_seg) = match parsed_custom {
+                    Some((p, open, seg)) => (p, open, seg),
+                    None => (
+                        RasterPath2D::rounded_rect_px(fx, fy, fw, fh, rx),
+                        false,
+                        None,
+                    ),
+                };
+
+                if *has_shadow && !is_open_path {
+                    let sh = DropShadowSpec {
+                        color: ColorRgba8::rgba(15, 23, 42, 72),
+                        angle_deg: 280.0,
+                        offset_pt: 3.0,
+                        blur_radius_pt: 5.0,
+                        opacity: 0.20,
+                    };
+                    canvas.draw_drop_shadow(&shape_path, FillRule::NonZero, &sh, budget)?;
+                }
+                if !is_open_path {
+                    if let Some(fh_str) = fill_hex {
+                        let c = parse_css_color(fh_str, ColorRgba8::TRANSPARENT);
+                        if c.a > 0 {
+                            canvas.fill_path(
+                                &shape_path,
+                                FillRule::NonZero,
+                                &PaintShader::Solid(c),
+                                BlendMode::SrcOver,
+                                budget,
+                            )?;
+                        }
+                    }
+                }
+                if let Some(sh_str) = stroke_hex {
+                    let sc = parse_css_color(sh_str, ColorRgba8::TRANSPARENT);
+                    let sw = ((stroke_width.0 as f32) * q26_px).max(1.0);
+                    if sc.a > 0 && sw > 0.0 {
+                        canvas.stroke_path(
+                            &shape_path,
+                            &StrokeStylePx::solid(sw),
+                            &PaintShader::Solid(sc),
+                            BlendMode::SrcOver,
+                            budget,
+                        )?;
+                        if *tail_arrow {
+                            if let Some((x0, y0, x1, y1)) = tail_seg {
+                                let dx = x0 - x1;
+                                let dy = y0 - y1;
+                                let len = (dx * dx + dy * dy).sqrt();
+                                if len > 1e-3 {
+                                    let ux = dx / len;
+                                    let uy = dy / len;
+                                    let px = -uy;
+                                    let py = ux;
+                                    let head_len = (7.5 * pt_px).max(sw * 4.0);
+                                    let head_half_w = head_len * 0.45;
+                                    let mut arrow = RasterPath2D::new();
+                                    arrow.move_to(x0, y0);
+                                    arrow.line_to(
+                                        x0 - ux * head_len + px * head_half_w,
+                                        y0 - uy * head_len + py * head_half_w,
+                                    );
+                                    arrow.line_to(
+                                        x0 - ux * head_len - px * head_half_w,
+                                        y0 - uy * head_len - py * head_half_w,
+                                    );
+                                    arrow.close();
+                                    canvas.fill_path(
+                                        &arrow,
+                                        FillRule::NonZero,
+                                        &PaintShader::Solid(sc),
+                                        BlendMode::SrcOver,
+                                        budget,
+                                    )?;
+                                }
+                            }
+                        }
+                    }
+                }
+                for fline in lines {
+                    render_positioned_line(canvas, page, fline, cfg, budget)?;
+                }
+            }
+            PagePrimitive::LinkedTextFrameBox(lf) => {
+                let fx = (lf.x.0 as f32) * q26_px;
+                let fy = (lf.y.0 as f32) * q26_px;
+                let fw = ((lf.width.0 as f32) * q26_px).max(4.0);
+                let fh = ((lf.height.0 as f32) * q26_px).max(4.0);
+                let rx = ((lf.corner_radius.0 as f32) * q26_px).max(0.0);
+                let fpath = RasterPath2D::rounded_rect_px(fx, fy, fw, fh, rx);
+
+                if let Some(fh_str) = &lf.fill_hex {
+                    let c = parse_css_color(fh_str, ColorRgba8::TRANSPARENT);
+                    if c.a > 0 {
+                        canvas.fill_path(
+                            &fpath,
+                            FillRule::NonZero,
+                            &PaintShader::Solid(c),
+                            BlendMode::SrcOver,
+                            budget,
+                        )?;
+                    }
+                }
+                if let Some(sh_str) = &lf.stroke_hex {
+                    let sc = parse_css_color(sh_str, ColorRgba8::TRANSPARENT);
+                    let sw = ((lf.stroke_width.0 as f32) * q26_px).max(0.85);
+                    if sc.a > 0 {
+                        canvas.stroke_path(
+                            &fpath,
+                            &StrokeStylePx::solid(sw),
+                            &PaintShader::Solid(sc),
+                            BlendMode::SrcOver,
+                            budget,
+                        )?;
+                    }
+                }
+                for &(cx, cy1, cy2) in &lf.column_rules {
+                    let rx_col = (cx.0 as f32) * q26_px;
+                    let ry1 = (cy1.0 as f32) * q26_px;
+                    let ry2 = (cy2.0 as f32) * q26_px;
+                    if ry2 > ry1 {
+                        draw_line_px(
+                            canvas,
+                            rx_col,
+                            ry1,
+                            rx_col,
+                            ry2,
+                            1.0 * pt_px,
+                            ColorRgba8::rgb(203, 213, 225),
+                            budget,
+                        )?;
+                    }
+                }
+                for fline in &lf.lines {
+                    render_positioned_line(canvas, page, fline, cfg, budget)?;
+                }
+                let badge_c = parse_css_color(&lf.badge_hex, ColorRgba8::PAGES_BLUE);
+                let badge = RasterPath2D::circle_px(fx + 10.0 * pt_px, fy, 5.0 * pt_px);
+                canvas.fill_path(
+                    &badge,
+                    FillRule::NonZero,
+                    &PaintShader::Solid(badge_c),
+                    BlendMode::SrcOver,
+                    budget,
+                )?;
+            }
+            _ => {}
+        }
+    }
+
+    if !page.drawable_scene.nodes.is_empty() {
+        let p_idx = page.page_number.saturating_sub(1) as u32;
+        let frames = page.drawable_scene.page_frame_lookup(p_idx);
+        for dnode in page.drawable_scene.page_nodes_sorted(p_idx) {
+            render_drawable_node(
+                canvas,
+                page,
+                dnode,
+                Affine2DQ26::IDENTITY,
+                1.0,
+                &frames,
+                media_cache,
+                cfg,
+                budget,
+            )?;
+        }
+    }
+
+    if let Some(mi) = &page.master_info {
+        if let Some(fb) = &mi.footer_band {
+            if let Some(ry) = fb.rule_y {
+                let y = (ry.0 as f32) * q26_px;
+                let sw = ((fb.rule_thickness.0 as f32) * q26_px).max(0.8);
+                let col = parse_css_color(&fb.rule_color_hex, ColorRgba8::rgb(203, 213, 225));
+                draw_line_px(canvas, left_px, y, right_px, y, sw, col, budget)?;
+            }
+            for fl in &fb.lines {
+                render_positioned_line(canvas, page, fl, cfg, budget)?;
+            }
+        }
+    } else if !page.footer_resolved.is_empty() {
+        let fy = (page.footer_y.0 as f32) * q26_px;
+        draw_line_px(
+            canvas,
+            left_px,
+            fy - 14.0 * pt_px,
+            right_px,
+            fy - 14.0 * pt_px,
+            1.0,
+            ColorRgba8::rgb(216, 222, 228),
+            budget,
+        )?;
+        let fsz = 9.0 * pt_px;
+        let est = estimate_text_width_px(&page.footer_resolved, fsz);
+        render_plain_text_run(
+            canvas,
+            page,
+            &page.footer_resolved,
+            (right_px - est).max(left_px),
+            fy,
+            fsz,
+            false,
+            false,
+            ColorRgba8::rgb(101, 109, 118),
+            cfg.force_procedural_glyphs,
+            budget,
+        )?;
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_drawable_node(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    node: &DrawableNode,
+    parent_xf: Affine2DQ26,
+    inherited_opacity: f32,
+    frames: &BTreeMap<pgx2_wire::ObjectId, RectF32>,
+    media_cache: &mut BTreeMap<String, RasterImage>,
+    cfg: &RasterConfig,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    let pt_px = canvas.pt_to_px();
+    let world_xf = node.transform.to_world_affine_q26().compose(parent_xf);
+    let eff_opacity = (node.style.opacity * inherited_opacity).clamp(0.0, 1.0);
+    if eff_opacity <= 1.0e-3 {
+        return Ok(());
+    }
+
+    match &node.content {
+        DrawableContent::Group { children } => {
+            for child in children {
+                render_drawable_node(
+                    canvas,
+                    page,
+                    child,
+                    world_xf,
+                    eff_opacity,
+                    frames,
+                    media_cache,
+                    cfg,
+                    budget,
+                )?;
+            }
+        }
+        DrawableContent::VectorShape {
+            path_source,
+            text_caption,
+        } => {
+            let (local_path, fill_rule) = path_source.resolve_local_path(node.transform.frame);
+            let world_bezier = local_path.transformed_affine_q26(world_xf);
+            let rpath = RasterPath2D::from_bezier_path_px(&world_bezier, pt_px, 0.0, 0.0);
+            let bounds_px = rpath.control_bounds_px();
+
+            if let Some(sh) = &node.style.shadow {
+                canvas.draw_drop_shadow(&rpath, fill_rule, sh, budget)?;
+            }
+            if let DrawableFill::ImageFill {
+                asset_name,
+                technique,
+                ..
+            } = &node.style.fill
+            {
+                if let Some(img) = resolve_inline_or_raw_image(
+                    asset_name,
+                    None,
+                    &page.raw_media_assets,
+                    media_cache,
+                    budget,
+                ) {
+                    canvas.push_clip_path(&rpath, fill_rule, budget)?;
+                    canvas.blit_rgba_image(
+                        img,
+                        bounds_px,
+                        None,
+                        *technique,
+                        eff_opacity,
+                        node.style.reflection,
+                    );
+                    canvas.pop_clip();
+                }
+            } else if let Some(shader) =
+                PaintShader::from_drawable_fill(&node.style.fill, bounds_px, eff_opacity)
+            {
+                canvas.fill_path(&rpath, fill_rule, &shader, BlendMode::SrcOver, budget)?;
+            }
+
+            if let Some(st) = &node.style.stroke {
+                let s_px = StrokeStylePx::from_drawable_stroke(st, pt_px);
+                let col = st.color.with_alpha(
+                    ((st.color.a as f32) * eff_opacity)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                );
+                canvas.stroke_path(
+                    &rpath,
+                    &s_px,
+                    &PaintShader::Solid(col),
+                    BlendMode::SrcOver,
+                    budget,
+                )?;
+            }
+
+            if !text_caption.is_empty() {
+                let tbox = path_source
+                    .interior_text_box(node.transform.frame, node.style.text_inset_ltrb_pt);
+                let center_pt = world_xf.transform_point(tbox.center().to_q26());
+                let fsz = 11.0 * pt_px;
+                let est = estimate_text_width_px(text_caption, fsz);
+                let cx = center_pt.x.to_pt_f32() * pt_px - 0.5 * est;
+                let cy = center_pt.y.to_pt_f32() * pt_px + 0.35 * fsz;
+                render_plain_text_run(
+                    canvas,
+                    page,
+                    text_caption,
+                    cx,
+                    cy,
+                    fsz,
+                    true,
+                    false,
+                    ColorRgba8::SLATE_900,
+                    cfg.force_procedural_glyphs,
+                    budget,
+                )?;
+            }
+        }
+        DrawableContent::RasterMedia(media) => {
+            let world_rect_pt =
+                RectF32::from_q26(world_xf.transformed_aabb(node.transform.frame.to_q26()));
+            let dst_px = RectF32::from_xywh(
+                world_rect_pt.min_x * pt_px,
+                world_rect_pt.min_y * pt_px,
+                world_rect_pt.width() * pt_px,
+                world_rect_pt.height() * pt_px,
+            );
+            let (clip_path, fill_rule, crop_opt) = if let Some(mask) = &media.mask {
+                let (mp, fr) = mask.mask_shape.resolve_local_path(node.transform.frame);
+                let wp = mp.transformed_affine_q26(world_xf);
+                (
+                    RasterPath2D::from_bezier_path_px(&wp, pt_px, 0.0, 0.0),
+                    fr,
+                    Some(mask.crop_norm_rect),
+                )
+            } else {
+                let wp = BezierPath::rect(node.transform.frame).transformed_affine_q26(world_xf);
+                (
+                    RasterPath2D::from_bezier_path_px(&wp, pt_px, 0.0, 0.0),
+                    FillRule::NonZero,
+                    None,
+                )
+            };
+
+            if let Some(sh) = &node.style.shadow {
+                canvas.draw_drop_shadow(&clip_path, fill_rule, sh, budget)?;
+            }
+            if let Some(img) = resolve_inline_or_raw_image(
+                &media.asset_name,
+                None,
+                &page.raw_media_assets,
+                media_cache,
+                budget,
+            ) {
+                canvas.push_clip_path(&clip_path, fill_rule, budget)?;
+                canvas.blit_rgba_image(
+                    img,
+                    dst_px,
+                    crop_opt,
+                    ImageFillTechnique::ScaleToFill,
+                    eff_opacity,
+                    node.style.reflection,
+                );
+                canvas.pop_clip();
+            } else {
+                canvas.fill_path(
+                    &clip_path,
+                    fill_rule,
+                    &PaintShader::Solid(ColorRgba8::rgb(226, 232, 240)),
+                    BlendMode::SrcOver,
+                    budget,
+                )?;
+            }
+
+            if let Some(st) = &node.style.stroke {
+                let s_px = StrokeStylePx::from_drawable_stroke(st, pt_px);
+                canvas.stroke_path(
+                    &clip_path,
+                    &s_px,
+                    &PaintShader::Solid(st.color),
+                    BlendMode::SrcOver,
+                    budget,
+                )?;
+            }
+        }
+        DrawableContent::ConnectionLine { start, end, curve } => {
+            let routed =
+                solve_connector_route(*start, *end, *curve, node.style.stroke.as_ref(), frames);
+            let st = node
+                .style
+                .stroke
+                .clone()
+                .unwrap_or_else(|| DrawableStroke::solid(ColorRgba8::SLATE_600, 1.5));
+            let world_line = routed.stroke_path.transformed_affine_q26(parent_xf);
+            let rline = RasterPath2D::from_bezier_path_px(&world_line, pt_px, 0.0, 0.0);
+            let s_px = StrokeStylePx::from_drawable_stroke(&st, pt_px);
+            let shader = PaintShader::Solid(st.color);
+            canvas.stroke_path(&rline, &s_px, &shader, BlendMode::SrcOver, budget)?;
+
+            for (arrow_path, filled) in [&routed.start_marker, &routed.end_marker]
+                .into_iter()
+                .flatten()
+            {
+                let wa = arrow_path.transformed_affine_q26(parent_xf);
+                let ra = RasterPath2D::from_bezier_path_px(&wa, pt_px, 0.0, 0.0);
+                if *filled {
+                    canvas.fill_path(
+                        &ra,
+                        FillRule::NonZero,
+                        &shader,
+                        BlendMode::SrcOver,
+                        budget,
+                    )?;
+                } else {
+                    canvas.stroke_path(&ra, &s_px, &shader, BlendMode::SrcOver, budget)?;
+                }
+            }
+            let _ = ArrowheadKind::None;
+        }
+    }
+    Ok(())
+}
+
+fn resolve_inline_or_raw_image<'a>(
+    asset_name: &str,
+    data_uri: Option<&str>,
+    raw_assets: &BTreeMap<String, Vec<u8>>,
+    cache: &'a mut BTreeMap<String, RasterImage>,
+    budget: &SecurityBudget,
+) -> Option<&'a RasterImage> {
+    let key = if !asset_name.is_empty() {
+        asset_name.to_string()
+    } else {
+        data_uri.unwrap_or("").chars().take(64).collect()
+    };
+    if !cache.contains_key(&key) {
+        let mut decoded: Option<RasterImage> = None;
+        if let Some(raw) = raw_assets
+            .get(asset_name)
+            .or_else(|| raw_assets.get(&format!("Data/{}", asset_name)))
+        {
+            decoded = pgx2_image::decode_image_or_passthrough_placeholder(raw, budget)
+                .ok()
+                .map(|(img, _)| img);
+        }
+        if decoded.is_none() {
+            if let Some(uri) = data_uri {
+                if let Some(comma) = uri.find(',') {
+                    if let Ok(bytes) = decode_base64(&uri[comma + 1..]) {
+                        decoded =
+                            pgx2_image::decode_image_or_passthrough_placeholder(&bytes, budget)
+                                .ok()
+                                .map(|(img, _)| img);
+                    }
+                }
+            }
+        }
+        if let Some(img) = decoded {
+            cache.insert(key.clone(), img);
+        }
+    }
+    cache.get(&key)
+}
+
+fn render_master_ornaments(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    backdrop: &pgx2_layout::StampedMasterBackdrop,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    let q26_px = canvas.q26_to_px();
+    let pw = canvas.width as f32;
+    let ph = canvas.height as f32;
+    let inset = ((backdrop.border_inset.0 as f32) * q26_px).max(4.0);
+    let sw = ((backdrop.border_stroke.0 as f32) * q26_px).max(0.8);
+    let col = parse_css_color(&backdrop.border_color_hex, ColorRgba8::SLATE_600);
+
+    match backdrop.border_ornament {
+        MasterBorderOrnament::None => {}
+        MasterBorderOrnament::SingleHairline => {
+            let r = RasterPath2D::rect_px(
+                inset,
+                inset,
+                (pw - 2.0 * inset).max(8.0),
+                (ph - 2.0 * inset).max(8.0),
+            );
+            canvas.stroke_path(
+                &r,
+                &StrokeStylePx::solid(sw),
+                &PaintShader::Solid(col),
+                BlendMode::SrcOver,
+                budget,
+            )?;
+        }
+        MasterBorderOrnament::DoubleFrame => {
+            let r1 = RasterPath2D::rect_px(
+                inset,
+                inset,
+                (pw - 2.0 * inset).max(8.0),
+                (ph - 2.0 * inset).max(8.0),
+            );
+            let in2 = inset + 4.0 * canvas.pt_to_px();
+            let r2 = RasterPath2D::rect_px(
+                in2,
+                in2,
+                (pw - 2.0 * in2).max(4.0),
+                (ph - 2.0 * in2).max(4.0),
+            );
+            canvas.stroke_path(
+                &r1,
+                &StrokeStylePx::solid(sw),
+                &PaintShader::Solid(col),
+                BlendMode::SrcOver,
+                budget,
+            )?;
+            canvas.stroke_path(
+                &r2,
+                &StrokeStylePx::solid(0.85),
+                &PaintShader::Solid(col),
+                BlendMode::SrcOver,
+                budget,
+            )?;
+        }
+        MasterBorderOrnament::CornerCropMarks => {
+            let arm = 12.0 * canvas.pt_to_px();
+            let x0 = inset;
+            let y0 = inset;
+            let x1 = pw - inset;
+            let y1 = ph - inset;
+            for (cx, cy, dx, dy) in [
+                (x0, y0, arm, arm),
+                (x1, y0, -arm, arm),
+                (x0, y1, arm, -arm),
+                (x1, y1, -arm, -arm),
+            ] {
+                draw_line_px(canvas, cx, cy, cx + dx, cy, 1.0, col, budget)?;
+                draw_line_px(canvas, cx, cy, cx, cy + dy, 1.0, col, budget)?;
+            }
+        }
+        MasterBorderOrnament::AcademicHeaderFooterRules => {
+            let lx = (page.left_margin.0 as f32) * q26_px;
+            let rx = pw - (page.right_margin.0 as f32) * q26_px;
+            let hy = (page.header_y.0 as f32) * q26_px + 8.0 * canvas.pt_to_px();
+            let fy = (page.footer_y.0 as f32) * q26_px - 14.0 * canvas.pt_to_px();
+            draw_line_px(canvas, lx, hy, rx, hy, 1.0, col, budget)?;
+            draw_line_px(canvas, lx, fy, rx, fy, 1.0, col, budget)?;
+        }
+    }
+
+    if let Some(wm) = &backdrop.watermark_text {
+        let fsz = (backdrop.watermark_font_size.0 as f32) * q26_px;
+        let est = estimate_text_width_px(wm, fsz);
+        let mut wc = parse_css_color(
+            &backdrop.watermark_color_hex,
+            ColorRgba8::rgb(148, 163, 184),
+        );
+        wc.a = (backdrop.watermark_opacity.clamp(0.02, 1.0) * 255.0).round() as u8;
+        render_plain_text_run(
+            canvas,
+            page,
+            wm,
+            0.5 * (pw - est),
+            0.5 * (ph + 0.6 * fsz),
+            fsz,
+            true,
+            false,
+            wc,
+            false,
+            budget,
+        )?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_toc_leader(
+    canvas: &mut RasterCanvas,
+    kind: TocLeaderKind,
+    x0: f32,
+    x1: f32,
+    baseline_y: f32,
+    font_px: f32,
+    color: ColorRgba8,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    if kind == TocLeaderKind::None || x1 <= x0 + 6.0 {
+        return Ok(());
+    }
+    let pt_px = canvas.pt_to_px();
+    let mut p = RasterPath2D::with_capacity(2);
+    match kind {
+        TocLeaderKind::SolidRule => {
+            let y = baseline_y - 2.0 * pt_px;
+            p.move_to(x0, y).line_to(x1, y);
+            canvas.stroke_path(
+                &p,
+                &StrokeStylePx::solid(1.0 * pt_px),
+                &PaintShader::Solid(color),
+                BlendMode::SrcOver,
+                budget,
+            )?;
+        }
+        TocLeaderKind::Dashes => {
+            let y = baseline_y - 3.0 * pt_px;
+            p.move_to(x0, y).line_to(x1, y);
+            let mut st = StrokeStylePx::solid(1.0 * pt_px);
+            st.dash_segments_px = vec![4.0 * pt_px, 3.0 * pt_px];
+            canvas.stroke_path(
+                &p,
+                &st,
+                &PaintShader::Solid(color),
+                BlendMode::SrcOver,
+                budget,
+            )?;
+        }
+        TocLeaderKind::Dots | TocLeaderKind::MidDots => {
+            let y = if kind == TocLeaderKind::MidDots {
+                baseline_y - 0.28 * font_px
+            } else {
+                baseline_y - 1.2 * pt_px
+            };
+            p.move_to(x0, y).line_to(x1, y);
+            let mut st = StrokeStylePx::solid(1.4 * pt_px);
+            st.cap = LineCap::Round;
+            st.dash_segments_px = vec![1.2 * pt_px, 4.8 * pt_px];
+            canvas.stroke_path(
+                &p,
+                &st,
+                &PaintShader::Solid(color),
+                BlendMode::SrcOver,
+                budget,
+            )?;
+        }
+        TocLeaderKind::None => {}
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_line_px(
+    canvas: &mut RasterCanvas,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    width_px: f32,
+    color: ColorRgba8,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    let mut p = RasterPath2D::with_capacity(2);
+    p.move_to(x0, y0).line_to(x1, y1);
+    canvas.stroke_path(
+        &p,
+        &StrokeStylePx::solid(width_px.max(0.75)),
+        &PaintShader::Solid(color),
+        BlendMode::SrcOver,
+        budget,
+    )
+}
+
+type ParsedBezierPath = (RasterPath2D, bool, Option<(f32, f32, f32, f32)>);
+
+/// Parses an Apple Pages / SVG-style Bezier path (`M`, `L`, `C`, `Z`) in local
+/// shape point coordinates into a `RasterPath2D`, returning `(path, is_open, last_segment)`.
+fn parse_pages_bezier_to_raster_path(
+    d: &str,
+    fx: f32,
+    fy: f32,
+    pt_px: f32,
+) -> Option<ParsedBezierPath> {
+    let tokens: Vec<&str> = d.split_whitespace().collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    let mut path = RasterPath2D::new();
+    let mut i = 0usize;
+    let mut cmd = "";
+    let mut cur_x = fx;
+    let mut cur_y = fy;
+    let mut has_close = false;
+    let mut has_cubic = false;
+    let mut segment_count = 0usize;
+    let mut last_seg: Option<(f32, f32, f32, f32)> = None;
+
+    while i < tokens.len() {
+        let tok = tokens[i];
+        if matches!(tok, "M" | "L" | "C" | "Z" | "z" | "m" | "l" | "c") {
+            cmd = tok;
+            i += 1;
+            if cmd == "Z" || cmd == "z" {
+                path.close();
+                has_close = true;
+            }
+            continue;
+        }
+        match cmd {
+            "M" | "m" => {
+                let x = tokens.get(i)?.parse::<f32>().ok()?;
+                let y = tokens.get(i + 1)?.parse::<f32>().ok()?;
+                i += 2;
+                let px = fx + x * pt_px;
+                let py = fy + y * pt_px;
+                path.move_to(px, py);
+                cur_x = px;
+                cur_y = py;
+                cmd = "L";
+            }
+            "L" | "l" => {
+                let x = tokens.get(i)?.parse::<f32>().ok()?;
+                let y = tokens.get(i + 1)?.parse::<f32>().ok()?;
+                i += 2;
+                let px = fx + x * pt_px;
+                let py = fy + y * pt_px;
+                last_seg = Some((cur_x, cur_y, px, py));
+                path.line_to(px, py);
+                cur_x = px;
+                cur_y = py;
+                segment_count += 1;
+            }
+            "C" | "c" => {
+                let x1 = tokens.get(i)?.parse::<f32>().ok()?;
+                let y1 = tokens.get(i + 1)?.parse::<f32>().ok()?;
+                let x2 = tokens.get(i + 2)?.parse::<f32>().ok()?;
+                let y2 = tokens.get(i + 3)?.parse::<f32>().ok()?;
+                let x3 = tokens.get(i + 4)?.parse::<f32>().ok()?;
+                let y3 = tokens.get(i + 5)?.parse::<f32>().ok()?;
+                i += 6;
+                let px1 = fx + x1 * pt_px;
+                let py1 = fy + y1 * pt_px;
+                let px2 = fx + x2 * pt_px;
+                let py2 = fy + y2 * pt_px;
+                let px3 = fx + x3 * pt_px;
+                let py3 = fy + y3 * pt_px;
+                last_seg = Some((px2, py2, px3, py3));
+                path.cubic_to(px1, py1, px2, py2, px3, py3);
+                cur_x = px3;
+                cur_y = py3;
+                has_cubic = true;
+                segment_count += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    if segment_count == 0 {
+        return None;
+    }
+    let is_open = !has_close && !has_cubic && segment_count <= 2;
+    if has_cubic && !has_close {
+        path.close();
+    }
+    Some((path, is_open, last_seg))
+}

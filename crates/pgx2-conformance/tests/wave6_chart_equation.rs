@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-use crate::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2::pgx2_chart::{build_curve_svg_path, compute_error_bar_intervals, solve_series_trendline};
 use pgx2::pgx2_equation::{lookup_latex_symbol, map_styled_unicode_string, MathFontVariant};
 use pgx2::prelude::*;
@@ -13,6 +12,7 @@ use pgx2::{
     AxisConfig, EquationError, LabelOccupancyBitGrid, MathStyle, MathStyleLevel, PagePrimitive,
     PhysicalScanStrategy, WaveStatus, TEX_SYMBOL_TABLE,
 };
+use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use std::fs;
 
 #[test]

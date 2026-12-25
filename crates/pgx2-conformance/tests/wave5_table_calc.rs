@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-use crate::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2::pgx2_calc::{
     all_builtin_function_names, builtin_function_count, is_supported_builtin_function,
     parse_formula_ast, ymd_to_serial_days, CalcWorkbook, FormulaParseError,
@@ -17,6 +16,7 @@ use pgx2::{
     export_iwa_to_pages09, migrate_pages09_to_iwa, write_pages09_xml, LogicalPlan,
     PhysicalScanStrategy, WaveStatus,
 };
+use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use std::collections::BTreeSet;
 use std::fs;
 

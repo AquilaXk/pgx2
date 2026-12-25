@@ -1,10 +1,15 @@
 [package]
 name = "pgx2-chart"
-version = "1.0.0"
-edition = "2021"
-license = "MIT"
-
+description = "Vector chart layout solver and SVG/scene compiler for Apple Pages charts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 [dependencies]
-pgx2-contracts = { path = "../pgx2-contracts" }
-pgx2-calc = { path = "../pgx2-calc" }
-pgx2-table = { path = "../pgx2-table" }
+pgx2-contracts.workspace = true
+pgx2-calc.workspace = true
+pgx2-table.workspace = true
+
+[lints]
+workspace = true

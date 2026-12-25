@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Real `.pages` corpus manifest, SHA-256 registry, and fixture indexing utilities.
+
 use pgx2::{
     decode_image_or_passthrough_placeholder, verify_ocf_uncompressed_mimetype, CancelToken, Dpi,
     Editor, ImageFormat, PagesDocument, PagesMaskPreset7, Utf16Offset, IWPV2_DEFAULT_ITERATIONS,

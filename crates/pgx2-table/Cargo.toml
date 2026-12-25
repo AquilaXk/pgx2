@@ -1,10 +1,15 @@
 [package]
 name = "pgx2-table"
-version = "1.0.0"
-edition = "2021"
-license = "MIT"
-
+description = "Bit-packed TST v5 table tiles, cell formats, merge occupancy, and borders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 [dependencies]
-pgx2-contracts = { path = "../pgx2-contracts" }
-pgx2-wire = { path = "../pgx2-wire" }
-pgx2-calc = { path = "../pgx2-calc" }
+pgx2-contracts.workspace = true
+pgx2-wire.workspace = true
+pgx2-calc.workspace = true
+
+[lints]
+workspace = true

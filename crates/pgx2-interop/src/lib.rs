@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+//! Bidirectional DOCX (OOXML+OMML), HTML5 (+MathML/SVG), and EPUB 3.3 importers and exporters.
+
 pub mod docx;
 pub mod epub3;
 pub mod html5;

@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
-use crate::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2::prelude::*;
 use pgx2::CancelToken;
+use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2_ffi::{
     emit_c11_header, FfiHandle, FfiHandleArena, Pgx2StatusCode, PGX2_ABI_VERSION_HEX,
     PGX2_NULL_HANDLE,

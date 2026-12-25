@@ -740,6 +740,10 @@ impl FontRegistry {
                 ],
             ),
             (
+                "/System/Library/Fonts/LucidaGrande.ttc",
+                &["LucidaGrande", "LucidaGrande-Bold"],
+            ),
+            (
                 "/System/Library/Fonts/AppleSDGothicNeo.ttc",
                 &["AppleSDGothicNeo-Regular", "AppleSDGothicNeo-Bold"],
             ),

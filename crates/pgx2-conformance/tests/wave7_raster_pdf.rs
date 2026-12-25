@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-use crate::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2::prelude::*;
 use pgx2::{
     blend_pixel_rgba8, blur_coverage_mask_3pass, compute_ssim_luma_rgba,
@@ -15,6 +14,7 @@ use pgx2::{
     RasterPath2D, RectF32, SecurityBudget, StrokeStylePx, TableCell, TileDirtyBitmask64,
     TrendlineKind, WaveStatus,
 };
+use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2_drawable::ColorRgba8;
 use pgx2_layout::{paginate_document, LayoutConfig};
 use std::fs;
