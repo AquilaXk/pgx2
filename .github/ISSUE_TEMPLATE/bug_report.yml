@@ -1,8 +1,16 @@
 name: Bug Report
-description: Report a reproducible bug in pgx2 (parser, layout, rasterizer, PDF/DOCX/HTML/EPUB export, CLI, or WASM SDK).
+description: Report a reproducible crash, parse/roundtrip defect, CLI/WASM/FFI error, or Rust API bug in pgx2.
 title: "[Bug]: "
-labels: ["bug"]
+labels: ["bug", "triage"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug! **GitHub Issues in this repository are strictly for reproducible bug reports and tracking their fixes.**
+        Every confirmed bug is fixed with a regression test and verified against CI before landing on `main`.
+        For layout, pagination, typography, or pixel-parity defects, please use the **Rendering / Visual Bug** template instead.
+        (한국어 또는 영어로 작성할 수 있습니다. 최소 재현 절차와 비기밀 샘플을 함께 남겨 주시면 빠르게 수정할 수 있습니다.)
+
   - type: dropdown
     id: component
     attributes:
@@ -19,8 +27,9 @@ body:
         - Rasterizer / PDF Export (pgx2-raster, pgx2-pdf)
         - Interop (DOCX / HTML5 / EPUB 3.3)
         - Query / Search (pgx2-query)
+        - Public Rust Facade API (pgx2)
         - CLI (pgx2-cli)
-        - FFI / WASM / Web Studio (web/)
+        - C-ABI FFI / WASM / Local Web Studio (pgx2-ffi, pgx2-wasm, web/)
     validations:
       required: true
 
@@ -28,7 +37,7 @@ body:
     id: version_env
     attributes:
       label: pgx2 Version, OS & Runtime
-      description: OS/architecture, Rust toolchain version, or Node.js / browser runtime version.
+      description: Output of `pgx2-cli --version` (or commit SHA), OS/architecture, Rust toolchain, or Node.js/browser runtime.
       placeholder: "pgx2 1.0.0 / Ubuntu 24.04 x86_64 / Rust 1.88 (or Node 24 / Chrome WASM)"
     validations:
       required: true
@@ -37,11 +46,11 @@ body:
     id: repro
     attributes:
       label: Minimal Reproduction Steps
-      description: Provide the exact CLI command, Rust snippet, or JS/WASM call that reproduces the bug.
+      description: Provide the exact CLI command, Rust snippet, or local Web Studio call that reproduces the bug.
       placeholder: |
         ```bash
         pgx2-cli init-sample -o sample.pages
-        pgx2-cli render-png sample.pages out.png --dpi 96
+        pgx2-cli inspect sample.pages
         ```
     validations:
       required: true
@@ -50,21 +59,27 @@ body:
     id: expected_actual
     attributes:
       label: Expected vs. Actual Behavior
-      description: Describe what you expected to happen and what actually happened (include exit code or diagnostic code).
+      description: Explain what you expected and what happened instead (include exit code or diagnostic code).
+      placeholder: |
+        **Expected:** Clean exit 0 and lossless IWA roundtrip.
+        **Actual:** Fails with `WireError` / `ContainerError` or unexpected output.
     validations:
       required: true
 
   - type: textarea
     id: logs
     attributes:
-      label: Error Output / Visual Diff JSON (Optional)
-      description: Paste output from `pgx2-cli inspect`, `pgx2-cli validate`, or `pgx2-cli render-diff`.
+      label: Error Logs / Diagnostic Output (Optional)
+      description: Paste output from `pgx2-cli inspect`, `pgx2-cli validate`, or `RUST_BACKTRACE=1`.
       render: shell
 
   - type: checkboxes
-    id: checks
+    id: checklist
     attributes:
-      label: Verification
+      label: Verification Checklist
+      description: Do not upload confidential, personal, or copyrighted documents.
       options:
-        - label: I verified this reproduces on the latest commit on `main` or latest release.
+        - label: I confirmed this reproduces on the latest commit on `main` (or latest release).
           required: true
+        - label: I attached or linked a minimal, non-confidential sample file or reproduction case (if applicable).
+          required: false

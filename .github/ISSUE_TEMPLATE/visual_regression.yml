@@ -1,0 +1,81 @@
+name: Rendering / Visual Bug
+description: Report a layout, typography, table, chart, equation, or pixel-parity rendering defect in pgx2.
+title: "[Visual]: "
+labels: ["bug", "visual-parity", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this template to report layout shifts, pagination mismatches, missing glyphs, broken tables/charts/equations, or visual differences across PNG, PDF, HTML5, EPUB, or WASM outputs.
+        (렌더링 깨짐, 줄바꿈·표·수식·차트 오차, 시각적 불일치 버그 제보용 템플릿입니다. 한국어·영어 모두 환영합니다.)
+
+  - type: dropdown
+    id: format
+    attributes:
+      label: Source Format
+      description: Input document format being rendered.
+      options:
+        - Modern IWA (.pages ZIP / Package)
+        - Password-Protected IWA (.pages IWPV2)
+        - Legacy '09 XML (.pages)
+        - Converted Interop Input
+    validations:
+      required: true
+
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Affected Output / Backend
+      description: Where does the visual discrepancy appear?
+      options:
+        - PNG (pgx2-cli render-png)
+        - PDF 1.7 (pgx2-cli export-pdf)
+        - HTML5 / EPUB 3.3 / DOCX Interop
+        - WASM / Local Web Studio (web/)
+        - Native CLI vs. WASM Parity
+    validations:
+      required: true
+
+  - type: input
+    id: version_env
+    attributes:
+      label: pgx2 Version, OS & Fonts
+      description: Version/commit SHA, OS, and bundled/system fonts used during rendering.
+      placeholder: "pgx2 1.0.0 / macOS 15 arm64 / bundled OFL fonts"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Command
+      description: Exact command used to render or compare pages.
+      placeholder: |
+        ```bash
+        pgx2-cli render-png sample.pages out.png --dpi 96
+        pgx2-cli render-diff expected.png out.png
+        ```
+    validations:
+      required: true
+
+  - type: textarea
+    id: visual_details
+    attributes:
+      label: Expected vs. Actual Visual Result
+      description: Describe the layout/visual defect and drag-and-drop non-confidential screenshots or diff PNGs below.
+      placeholder: |
+        **Expected:** Multi-column paragraph and embedded chart align cleanly.
+        **Actual:** Chart overlaps footer (`render-diff` mismatch: 3.4%).
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Verification Checklist
+      description: Do not upload confidential or copyrighted documents.
+      options:
+        - label: I confirmed this reproduces on the latest commit on `main` (or latest release).
+          required: true
+        - label: I attached non-confidential screenshots or a minimal sample file demonstrating the visual bug.
+          required: false

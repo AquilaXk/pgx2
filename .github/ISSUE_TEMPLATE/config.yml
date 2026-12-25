@@ -2,7 +2,13 @@ blank_issues_enabled: false
 contact_links:
   - name: GitHub Discussions (Questions & Ideas)
     url: https://github.com/AquilaXk/pgx2/discussions
-    about: Ask usage questions, share integration notes, or propose ideas before opening an issue.
+    about: Ask usage questions, share integration notes, or propose ideas (Issues are reserved for reproducible bug reports).
   - name: Security Vulnerability (Private Report)
     url: https://github.com/AquilaXk/pgx2/security/advisories/new
-    about: Report a security vulnerability privately through GitHub Security Advisories instead of a public issue.
+    about: Report parser crashes, Snappy/ZIP bombs, crypto, or memory-budget vulnerabilities privately.
+  - name: Documentation & CLI Reference (English)
+    url: https://github.com/AquilaXk/pgx2#readme
+    about: Quick start, Rust API, CLI commands, C-ABI, and local WASM studio guide.
+  - name: 한국어 문서 (README.ko.md)
+    url: https://github.com/AquilaXk/pgx2/blob/main/README.ko.md
+    about: 빠른 시작, 지원 포맷, Rust API, CLI 명령어, 버그 제보 가이드 (한국어).
