@@ -363,3 +363,49 @@ fn pages09_print_info_defaults_and_letter_paper_detection() {
     let mut iwa = migrate_pages09_to_iwa(&doc09).unwrap();
     assert_eq!(iwa.page_setup().unwrap().paper_id, "na-letter");
 }
+
+#[test]
+fn writer09_serializes_annotation_fields_with_nested_inlines_and_reparses() {
+    let mut doc09 = Pages09Document::default();
+    doc09.sections.push(Pages09Section {
+        name: "Annotated Section".to_string(),
+        style_ref: String::new(),
+        start_kind: SectionStartKind::NextPage,
+        layouts: vec![Pages09LayoutBlock {
+            style_ref: String::new(),
+            paragraphs: vec![Pages09Paragraph {
+                style_ref: String::new(),
+                inlines: vec![
+                    Pages09Inline::Text("Before ".to_string()),
+                    Pages09Inline::AnnotationField {
+                        target_id: "ann-1".to_string(),
+                        inlines: vec![
+                            Pages09Inline::Text("annotated".to_string()),
+                            Pages09Inline::Span {
+                                style_ref: "CS-1".to_string(),
+                                text: " bold".to_string(),
+                            },
+                            Pages09Inline::Tab,
+                            Pages09Inline::SoftLineBreak,
+                        ],
+                    },
+                    Pages09Inline::Text(" after".to_string()),
+                ],
+                ..Default::default()
+            }],
+        }],
+    });
+
+    let xml = write_pages09_xml(&doc09);
+    assert!(xml.contains("<sf:annotation-field sf:ranged=\"true\" sfa:ID=\"ann-1\">"));
+    assert!(xml.contains("<sf:span sf:style=\"CS-1\"> bold</sf:span>"));
+    assert!(xml.contains("<sf:tab/>"));
+    assert!(xml.contains("<sf:lnbr/>"));
+    assert!(xml.contains("</sf:annotation-field>"));
+
+    let reparsed = parse_pages09_xml(&xml, &SecurityBudget::strict_default()).unwrap();
+    let iwa = migrate_pages09_to_iwa(&reparsed).unwrap();
+    let text = iwa.read_body_snapshot().unwrap().text;
+    assert!(text.contains("annotated"));
+    assert!(text.contains("bold"));
+}

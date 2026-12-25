@@ -1466,3 +1466,230 @@ impl fmt::Display for BudgetViolation {
 }
 
 impl std::error::Error for BudgetViolation {}
+
+#[cfg(test)]
+mod budget_encapsulation_tests {
+    use super::*;
+
+    #[test]
+    fn all_accessors_and_default_profiles_validate_cleanly() {
+        let strict = SecurityBudget::strict_default();
+        let batch = SecurityBudget::batch_corpus();
+        assert!(strict.validate().is_ok());
+        assert!(batch.validate().is_ok());
+        assert!(batch.max_zip_entries() > strict.max_zip_entries());
+        assert!(batch.max_entry_bytes() > strict.max_entry_bytes());
+        assert!(batch.max_total_bytes() > strict.max_total_bytes());
+        assert!(batch.max_pbkdf2_iterations() >= strict.max_pbkdf2_iterations());
+        assert!(strict.min_pbkdf2_iterations() >= 1);
+        assert!(batch.max_xml_depth() > strict.max_xml_depth());
+        assert!(batch.max_xml_nodes() > strict.max_xml_nodes());
+        assert!(batch.max_xml_attributes_per_node() > strict.max_xml_attributes_per_node());
+        assert!(batch.max_idref_hops() > strict.max_idref_hops());
+        assert!(batch.max_object_graph_nodes() > strict.max_object_graph_nodes());
+        assert!(batch.max_image_dimension_px() > strict.max_image_dimension_px());
+        assert!(batch.max_image_pixels() > strict.max_image_pixels());
+        assert!(batch.max_drawable_group_depth() > strict.max_drawable_group_depth());
+        assert!(batch.max_linked_frame_hops() > strict.max_linked_frame_hops());
+        assert!(batch.max_toc_fixedpoint_passes() >= strict.max_toc_fixedpoint_passes());
+        assert!(batch.max_paginated_pages() > strict.max_paginated_pages());
+        assert!(batch.max_formula_ast_depth() > strict.max_formula_ast_depth());
+        assert!(batch.max_formula_eval_steps() > strict.max_formula_eval_steps());
+        assert!(batch.max_table_cells() > strict.max_table_cells());
+        assert!(batch.max_chart_data_points() > strict.max_chart_data_points());
+        assert!(batch.max_equation_ast_depth() > strict.max_equation_ast_depth());
+        assert!(batch.max_equation_nodes() > strict.max_equation_nodes());
+        assert!(batch.max_raster_framebuffer_pixels() > strict.max_raster_framebuffer_pixels());
+        assert!(batch.max_raster_path_segments() > strict.max_raster_path_segments());
+        assert!(batch.max_pdf_objects() > strict.max_pdf_objects());
+        assert!(batch.max_interop_xml_depth() > strict.max_interop_xml_depth());
+        assert!(batch.max_interop_archive_entries() > strict.max_interop_archive_entries());
+        assert!(batch.max_corpus_posting_entries() > strict.max_corpus_posting_entries());
+    }
+
+    #[test]
+    fn validate_rejects_corrupt_invariants_fail_closed() {
+        let mut bad_zip = SecurityBudget::strict_default();
+        bad_zip.max_entry_bytes = bad_zip.max_total_bytes + 1;
+        let e1 = bad_zip.validate().unwrap_err();
+        assert_eq!(e1.code(), "PGX2-B027");
+        assert!(e1.to_string().contains("zip_bytes"));
+
+        let mut bad_pbkdf = SecurityBudget::strict_default();
+        bad_pbkdf.min_pbkdf2_iterations = bad_pbkdf.max_pbkdf2_iterations + 1;
+        let e2 = bad_pbkdf.validate().unwrap_err();
+        assert_eq!(e2.code(), "PGX2-B027");
+        assert!(e2.to_string().contains("pbkdf2_iterations"));
+
+        let mut bad_limit = SecurityBudget::strict_default();
+        bad_limit.max_pdf_objects = 0;
+        let e3 = bad_limit.validate().unwrap_err();
+        assert_eq!(e3.code(), "PGX2-B027");
+        assert!(e3.to_string().contains("limit"));
+    }
+
+    #[test]
+    fn all_try_with_builders_accept_valid_and_reject_zero() {
+        let b = SecurityBudget::strict_default();
+        assert!(b.try_with_max_zip_entries(0).is_err());
+        assert!(b.try_with_max_entry_bytes(0).is_err());
+        assert!(b.try_with_max_total_bytes(0).is_err());
+        assert!(b.try_with_pbkdf2_bounds(0, 10).is_err());
+        assert!(b.try_with_pbkdf2_bounds(20, 10).is_err());
+        assert!(b.try_with_max_xml_depth(0).is_err());
+        assert!(b.try_with_max_xml_nodes(0).is_err());
+        assert!(b.try_with_max_xml_attributes_per_node(0).is_err());
+        assert!(b.try_with_max_idref_hops(0).is_err());
+        assert!(b.try_with_max_object_graph_nodes(0).is_err());
+        assert!(b.try_with_max_image_dimension_px(0).is_err());
+        assert!(b.try_with_max_image_pixels(0).is_err());
+        assert!(b.try_with_max_drawable_group_depth(0).is_err());
+        assert!(b.try_with_max_linked_frame_hops(0).is_err());
+        assert!(b.try_with_max_toc_fixedpoint_passes(0).is_err());
+        assert!(b.try_with_max_paginated_pages(0).is_err());
+        assert!(b.try_with_max_formula_ast_depth(0).is_err());
+        assert!(b.try_with_max_formula_eval_steps(0).is_err());
+        assert!(b.try_with_max_table_cells(0).is_err());
+        assert!(b.try_with_max_chart_data_points(0).is_err());
+        assert!(b.try_with_max_equation_ast_depth(0).is_err());
+        assert!(b.try_with_max_equation_nodes(0).is_err());
+        assert!(b.try_with_max_raster_framebuffer_pixels(0).is_err());
+        assert!(b.try_with_max_raster_path_segments(0).is_err());
+        assert!(b.try_with_max_pdf_objects(0).is_err());
+        assert!(b.try_with_max_interop_xml_depth(0).is_err());
+        assert!(b.try_with_max_interop_archive_entries(0).is_err());
+        assert!(b.try_with_max_corpus_posting_entries(0).is_err());
+
+        let configured = b
+            .try_with_max_zip_entries(10)
+            .unwrap()
+            .try_with_max_total_bytes(512)
+            .unwrap()
+            .try_with_max_entry_bytes(1024)
+            .unwrap()
+            .try_with_pbkdf2_bounds(50, 500)
+            .unwrap()
+            .try_with_max_xml_depth(12)
+            .unwrap()
+            .try_with_max_xml_nodes(34)
+            .unwrap()
+            .try_with_max_xml_attributes_per_node(16)
+            .unwrap()
+            .try_with_max_idref_hops(5)
+            .unwrap()
+            .try_with_max_object_graph_nodes(99)
+            .unwrap()
+            .try_with_max_image_dimension_px(128)
+            .unwrap()
+            .try_with_max_image_pixels(16_384)
+            .unwrap()
+            .try_with_max_drawable_group_depth(7)
+            .unwrap()
+            .try_with_max_linked_frame_hops(8)
+            .unwrap()
+            .try_with_max_toc_fixedpoint_passes(3)
+            .unwrap()
+            .try_with_max_paginated_pages(9)
+            .unwrap()
+            .try_with_max_formula_ast_depth(11)
+            .unwrap()
+            .try_with_max_formula_eval_steps(120)
+            .unwrap()
+            .try_with_max_table_cells(200)
+            .unwrap()
+            .try_with_max_chart_data_points(300)
+            .unwrap()
+            .try_with_max_equation_ast_depth(13)
+            .unwrap()
+            .try_with_max_equation_nodes(140)
+            .unwrap()
+            .try_with_max_raster_framebuffer_pixels(4096)
+            .unwrap()
+            .try_with_max_raster_path_segments(500)
+            .unwrap()
+            .try_with_max_pdf_objects(600)
+            .unwrap()
+            .try_with_max_interop_xml_depth(14)
+            .unwrap()
+            .try_with_max_interop_archive_entries(15)
+            .unwrap()
+            .try_with_max_corpus_posting_entries(700)
+            .unwrap();
+        assert!(configured.validate().is_ok());
+        assert_eq!(configured.max_entry_bytes(), 1024);
+        assert_eq!(configured.max_total_bytes(), 1024);
+        assert_eq!(configured.min_pbkdf2_iterations(), 50);
+        assert_eq!(configured.max_pbkdf2_iterations(), 500);
+        assert_eq!(configured.max_corpus_posting_entries(), 700);
+    }
+
+    #[test]
+    fn all_clamped_with_builders_preserve_invariants_at_zero_and_positive() {
+        let clamped_zero = SecurityBudget::strict_default()
+            .try_with_pbkdf2_bounds(100, 1000)
+            .unwrap()
+            .with_max_zip_entries(0)
+            .with_max_total_bytes(0)
+            .with_max_entry_bytes(0)
+            .with_max_pbkdf2_iterations(0)
+            .with_max_xml_depth(0)
+            .with_max_xml_nodes(0)
+            .with_max_xml_attributes_per_node(0)
+            .with_max_idref_hops(0)
+            .with_max_image_dimension_px(0)
+            .with_max_image_pixels(0)
+            .with_max_drawable_group_depth(0)
+            .with_max_linked_frame_hops(0)
+            .with_max_toc_fixedpoint_passes(0)
+            .with_max_paginated_pages(0)
+            .with_max_formula_ast_depth(0)
+            .with_max_formula_eval_steps(0)
+            .with_max_table_cells(0)
+            .with_max_chart_data_points(0)
+            .with_max_equation_ast_depth(0)
+            .with_max_equation_nodes(0)
+            .with_max_raster_framebuffer_pixels(0)
+            .with_max_raster_path_segments(0)
+            .with_max_pdf_objects(0)
+            .with_max_interop_xml_depth(0)
+            .with_max_interop_archive_entries(0)
+            .with_max_corpus_posting_entries(0);
+        assert!(clamped_zero.validate().is_ok());
+        assert_eq!(clamped_zero.max_zip_entries(), 1);
+        assert_eq!(clamped_zero.max_entry_bytes(), 1);
+        assert_eq!(clamped_zero.max_total_bytes(), 1);
+        assert_eq!(clamped_zero.min_pbkdf2_iterations(), 1);
+        assert_eq!(clamped_zero.max_pbkdf2_iterations(), 1);
+
+        let raised = clamped_zero
+            .with_max_entry_bytes(2048)
+            .with_max_pbkdf2_iterations(500)
+            .with_max_zip_entries(22)
+            .with_max_xml_depth(23)
+            .with_max_xml_nodes(24)
+            .with_max_xml_attributes_per_node(25)
+            .with_max_idref_hops(26)
+            .with_max_image_dimension_px(27)
+            .with_max_image_pixels(28)
+            .with_max_drawable_group_depth(29)
+            .with_max_linked_frame_hops(30)
+            .with_max_toc_fixedpoint_passes(31)
+            .with_max_paginated_pages(32)
+            .with_max_formula_ast_depth(33)
+            .with_max_formula_eval_steps(34)
+            .with_max_table_cells(35)
+            .with_max_chart_data_points(36)
+            .with_max_equation_ast_depth(37)
+            .with_max_equation_nodes(38)
+            .with_max_raster_framebuffer_pixels(39)
+            .with_max_raster_path_segments(40)
+            .with_max_pdf_objects(41)
+            .with_max_interop_xml_depth(42)
+            .with_max_interop_archive_entries(43)
+            .with_max_corpus_posting_entries(44);
+        assert!(raised.validate().is_ok());
+        assert_eq!(raised.max_entry_bytes(), 2048);
+        assert_eq!(raised.max_total_bytes(), 2048);
+        assert_eq!(raised.max_corpus_posting_entries(), 44);
+    }
+}

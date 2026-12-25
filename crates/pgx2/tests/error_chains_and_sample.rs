@@ -406,3 +406,96 @@ fn extract_quicklook_thumbnail_bytes_enforces_caller_security_budget() {
         err
     );
 }
+
+#[test]
+fn audit_media_diagnostics_and_write_losses_cover_heic_pdf_and_floating_shapes() {
+    let mut editor = pgx2::PagesBuilder::a4_korean()
+        .heading1("Media Audit Coverage")
+        .floating_text_box(|b| {
+            b.rect_pt(72.0, 120.0, 180.0, 60.0)
+                .paragraph("Floating Note");
+        })
+        .build_editor()
+        .expect("build editor");
+
+    let mut heic_placeholder = Vec::new();
+    heic_placeholder.extend_from_slice(&20u32.to_be_bytes());
+    heic_placeholder.extend_from_slice(b"ftypheic\x00\x00\x00\x00mif1");
+    heic_placeholder.extend_from_slice(&20u32.to_be_bytes());
+    heic_placeholder.extend_from_slice(b"ispe\x00\x00\x00\x00");
+    heic_placeholder.extend_from_slice(&64u32.to_be_bytes());
+    heic_placeholder.extend_from_slice(&48u32.to_be_bytes());
+
+    let pdf_vector = b"%PDF-1.7\n1 0 obj\n<< /Type /Page /MediaBox [0 0 80 60] >>\nendobj\n2 0 obj\n<< /Length 28 >>\nstream\n0.2 0.3 0.7 rg 5 5 30 20 re f\nendstream\nendobj\n%%EOF".to_vec();
+    let pdf_placeholder =
+        b"%PDF-1.7\n1 0 obj\n<< /Type /Page /MediaBox [0 0 80 60] >>\nendobj\n%%EOF".to_vec();
+    let jpg_tiny = pgx2_image::encode_jpeg_rgba(4, 4, &[30u8, 90, 180, 255].repeat(16), 85, None)
+        .expect("encode jpeg");
+    let mut pdf_raster = format!(
+        "%PDF-1.7\n1 0 obj\n<< /Type /Page /MediaBox [0 0 80 60] >>\nendobj\n2 0 obj\n<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceRGB /Filter /DCTDecode /Length {} >>\nstream\n",
+        jpg_tiny.len()
+    )
+    .into_bytes();
+    pdf_raster.extend_from_slice(&jpg_tiny);
+    pdf_raster.extend_from_slice(b"\nendstream\nendobj\n%%EOF");
+    let png_ok = pgx2_image::encode_png_rgba(2, 2, &[255u8; 16], None).expect("encode png");
+
+    editor
+        .session
+        .doc
+        .package
+        .raw_assets
+        .insert("Data/photo.heic".to_string(), heic_placeholder);
+    editor
+        .session
+        .doc
+        .package
+        .raw_assets
+        .insert("Data/diagram.pdf".to_string(), pdf_vector);
+    editor
+        .session
+        .doc
+        .package
+        .raw_assets
+        .insert("Data/empty.pdf".to_string(), pdf_placeholder);
+    editor
+        .session
+        .doc
+        .package
+        .raw_assets
+        .insert("Data/raster.pdf".to_string(), pdf_raster);
+    editor
+        .session
+        .doc
+        .package
+        .raw_assets
+        .insert("Data/badge.png".to_string(), png_ok);
+
+    let budget = SecurityBudget::strict_default();
+    let diags = editor
+        .audit_media_diagnostics(&budget)
+        .expect("audit media diagnostics");
+    assert_eq!(diags.len(), 5);
+    assert!(diags.iter().any(|(k, d)| k == "Data/photo.heic"
+        && d.status == pgx2::MediaDecodeStatus::StructuredFallbackPlaceholder));
+    assert!(diags.iter().any(|(k, d)| k == "Data/diagram.pdf"
+        && d.status == pgx2::MediaDecodeStatus::PdfVectorRasterized));
+    assert!(diags.iter().any(|(k, d)| k == "Data/raster.pdf"
+        && d.status == pgx2::MediaDecodeStatus::PdfRasterStreamExtracted));
+    assert!(diags
+        .iter()
+        .any(|(k, d)| k == "Data/badge.png" && d.status == pgx2::MediaDecodeStatus::NativeDecoded));
+
+    let losses = editor
+        .audit_write_losses("html5")
+        .expect("audit write losses");
+    assert!(losses
+        .iter()
+        .any(|l| l.kind == pgx2::PagesWriteLossKind::HeicPassthroughPlaceholder));
+    assert!(losses
+        .iter()
+        .any(|l| l.kind == pgx2::PagesWriteLossKind::PdfVectorPassthroughPlaceholder));
+    assert!(losses
+        .iter()
+        .any(|l| l.kind == pgx2::PagesWriteLossKind::FloatingDrawableAnchoredInReflow));
+}

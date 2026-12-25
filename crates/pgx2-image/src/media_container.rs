@@ -1014,3 +1014,289 @@ pub(crate) fn decode_pdf_with_diagnostics(
     };
     Ok((img, diag))
 }
+
+#[cfg(test)]
+mod media_container_coverage_tests {
+    use super::*;
+    use crate::jpeg::encode_jpeg_rgba;
+    use crate::png::encode_png_rgba;
+    use crate::zlib::zlib_compress;
+
+    fn make_box(btype: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let len = (8 + body.len()) as u32;
+        let mut out = Vec::with_capacity(len as usize);
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(btype);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn make_full_box(btype: &[u8; 4], version: u8, flags: [u8; 3], body: &[u8]) -> Vec<u8> {
+        let mut inner = Vec::with_capacity(4 + body.len());
+        inner.push(version);
+        inner.extend_from_slice(&flags);
+        inner.extend_from_slice(body);
+        make_box(btype, &inner)
+    }
+
+    #[test]
+    fn heif_box_parser_covers_v3_infe_v2_iloc_dimg_av1c_extended_size_and_fallback() {
+        let budget = SecurityBudget::strict_default();
+        assert!(inspect_heif_container(b"short", &budget).is_err());
+
+        let mut ftyp_body = Vec::new();
+        ftyp_body.extend_from_slice(b"avif");
+        ftyp_body.extend_from_slice(&0u32.to_be_bytes());
+        ftyp_body.extend_from_slice(b"mif1");
+        ftyp_body.extend_from_slice(&[0x01, 0x7F, b'A', b'B']);
+        let ftyp = make_box(b"ftyp", &ftyp_body);
+
+        let mut infe_v3_body = Vec::new();
+        infe_v3_body.extend_from_slice(&10u32.to_be_bytes());
+        infe_v3_body.extend_from_slice(&0u16.to_be_bytes());
+        infe_v3_body.extend_from_slice(b"av01");
+        let infe_v3 = make_full_box(b"infe", 3, [0, 0, 0], &infe_v3_body);
+
+        let mut iinf_v1_body = Vec::new();
+        iinf_v1_body.extend_from_slice(&1u32.to_be_bytes());
+        iinf_v1_body.extend_from_slice(&infe_v3);
+        let iinf = make_full_box(b"iinf", 1, [0, 0, 0], &iinf_v1_body);
+
+        let mut dimg_body = Vec::new();
+        dimg_body.extend_from_slice(&10u32.to_be_bytes());
+        dimg_body.extend_from_slice(&4u16.to_be_bytes());
+        dimg_body.extend_from_slice(&1u32.to_be_bytes());
+        let dimg = make_box(b"dimg", &dimg_body);
+        let iref = make_full_box(b"iref", 1, [0, 0, 0], &dimg);
+
+        let av1c = make_box(b"av1C", &[0x81, 0x04, 0x0C, 0x00]);
+        let mut ispe_body = Vec::new();
+        ispe_body.extend_from_slice(&64u32.to_be_bytes());
+        ispe_body.extend_from_slice(&48u32.to_be_bytes());
+        let ispe = make_full_box(b"ispe", 0, [0, 0, 0], &ispe_body);
+        let ipco = make_box(b"ipco", &[av1c, ispe].concat());
+        let iprp = make_box(b"iprp", &ipco);
+
+        let mut iloc_body = Vec::new();
+        iloc_body.push(0x44);
+        iloc_body.push(0x44);
+        iloc_body.extend_from_slice(&1u32.to_be_bytes());
+        iloc_body.extend_from_slice(&10u32.to_be_bytes());
+        iloc_body.extend_from_slice(&0u16.to_be_bytes());
+        iloc_body.extend_from_slice(&0u16.to_be_bytes());
+        iloc_body.extend_from_slice(&0u32.to_be_bytes());
+        iloc_body.extend_from_slice(&1u16.to_be_bytes());
+        iloc_body.extend_from_slice(&0u32.to_be_bytes());
+        iloc_body.extend_from_slice(&0u32.to_be_bytes());
+        iloc_body.extend_from_slice(&8u32.to_be_bytes());
+        let iloc = make_full_box(b"iloc", 2, [0, 0, 0], &iloc_body);
+
+        let meta = make_full_box(b"meta", 0, [0, 0, 0], &[iinf, iref, iprp, iloc].concat());
+
+        let mut ext_box = Vec::new();
+        ext_box.extend_from_slice(&1u32.to_be_bytes());
+        ext_box.extend_from_slice(b"free");
+        ext_box.extend_from_slice(&20u64.to_be_bytes());
+        ext_box.extend_from_slice(&[0u8; 4]);
+
+        let mut eof_box = Vec::new();
+        eof_box.extend_from_slice(&0u32.to_be_bytes());
+        eof_box.extend_from_slice(b"mdat");
+        eof_box.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD]);
+
+        let mut file = Vec::new();
+        file.extend_from_slice(&ftyp);
+        file.extend_from_slice(&meta);
+        file.extend_from_slice(&ext_box);
+        file.extend_from_slice(&eof_box);
+
+        let info = inspect_heif_container(&file, &budget).unwrap();
+        assert_eq!(info.major_brand, "avif");
+        assert_eq!(info.codec_fourcc.as_deref(), Some("av01"));
+        assert_eq!(info.grid_dimensions, Some((4, 1)));
+        assert!(info.compatible_brands.iter().any(|b| b.contains('?')));
+
+        let (img, diag) = decode_heic_with_diagnostics(&file, &budget).unwrap();
+        assert_eq!(img.format, ImageFormat::Heic);
+        assert_eq!(
+            diag.status,
+            MediaDecodeStatus::StructuredFallbackPlaceholder
+        );
+        assert!(diag.is_lossy_or_placeholder());
+        assert_eq!(diag.warning_code, Some("PGX2-W704-HEIC-PASSTHROUGH"));
+    }
+
+    #[test]
+    fn heif_extracts_embedded_png_and_jpeg_previews_via_iloc() {
+        let budget = SecurityBudget::strict_default();
+        let src_rgba = [200u8, 40, 80, 255].repeat(16);
+        let png_bytes = encode_png_rgba(4, 4, &src_rgba, None).unwrap();
+        let jpg_bytes = encode_jpeg_rgba(4, 4, &src_rgba, 85, None).unwrap();
+
+        for (tag, payload) in [(b"png ", png_bytes), (b"jpeg", jpg_bytes)] {
+            let mut ftyp_body = Vec::new();
+            ftyp_body.extend_from_slice(b"heic");
+            ftyp_body.extend_from_slice(&0u32.to_be_bytes());
+            ftyp_body.extend_from_slice(b"mif1");
+            let ftyp = make_box(b"ftyp", &ftyp_body);
+
+            let mut infe_body = Vec::new();
+            infe_body.extend_from_slice(&2u16.to_be_bytes());
+            infe_body.extend_from_slice(&0u16.to_be_bytes());
+            infe_body.extend_from_slice(tag);
+            let infe = make_full_box(b"infe", 2, [0, 0, 0], &infe_body);
+            let mut iinf_body = Vec::new();
+            iinf_body.extend_from_slice(&1u16.to_be_bytes());
+            iinf_body.extend_from_slice(&infe);
+            let iinf = make_full_box(b"iinf", 0, [0, 0, 0], &iinf_body);
+
+            let mut thmb_body = Vec::new();
+            thmb_body.extend_from_slice(&2u16.to_be_bytes());
+            thmb_body.extend_from_slice(&1u16.to_be_bytes());
+            thmb_body.extend_from_slice(&1u16.to_be_bytes());
+            let thmb = make_box(b"thmb", &thmb_body);
+            let iref = make_full_box(b"iref", 0, [0, 0, 0], &thmb);
+
+            let hvcc = make_box(b"hvcC", &[0x01, 0x02, 0x03]);
+            let mut ispe_body = Vec::new();
+            ispe_body.extend_from_slice(&32u32.to_be_bytes());
+            ispe_body.extend_from_slice(&24u32.to_be_bytes());
+            let ispe = make_full_box(b"ispe", 0, [0, 0, 0], &ispe_body);
+            let iprp = make_box(b"iprp", &make_box(b"ipco", &[hvcc, ispe].concat()));
+
+            let build_iloc = |offset: u32, len: u32| -> Vec<u8> {
+                let mut b = Vec::new();
+                b.push(0x44);
+                b.push(0x00);
+                b.extend_from_slice(&1u16.to_be_bytes());
+                b.extend_from_slice(&2u16.to_be_bytes());
+                b.extend_from_slice(&0u16.to_be_bytes());
+                b.extend_from_slice(&1u16.to_be_bytes());
+                b.extend_from_slice(&offset.to_be_bytes());
+                b.extend_from_slice(&len.to_be_bytes());
+                make_full_box(b"iloc", 0, [0, 0, 0], &b)
+            };
+
+            let dummy_meta = make_full_box(
+                b"meta",
+                0,
+                [0, 0, 0],
+                &[
+                    iinf.clone(),
+                    iref.clone(),
+                    iprp.clone(),
+                    build_iloc(0, payload.len() as u32),
+                ]
+                .concat(),
+            );
+            let payload_offset = (ftyp.len() + dummy_meta.len() + 8) as u32;
+            let meta = make_full_box(
+                b"meta",
+                0,
+                [0, 0, 0],
+                &[
+                    iinf,
+                    iref,
+                    iprp,
+                    build_iloc(payload_offset, payload.len() as u32),
+                ]
+                .concat(),
+            );
+            let mdat = make_box(b"mdat", &payload);
+
+            let mut heic = Vec::new();
+            heic.extend_from_slice(&ftyp);
+            heic.extend_from_slice(&meta);
+            heic.extend_from_slice(&mdat);
+
+            let (img, diag) = decode_heic_with_diagnostics(&heic, &budget).unwrap();
+            assert_eq!(img.width, 4);
+            assert_eq!(img.height, 4);
+            assert_eq!(diag.status, MediaDecodeStatus::EmbeddedPreviewExtracted);
+            assert_eq!(diag.warning_code, Some("PGX2-W704-HEIC-PREVIEW"));
+        }
+    }
+
+    #[test]
+    fn pdf_decodes_flate_gray_rgb_cmyk_dct_vectors_and_reports_unsupported_filters() {
+        let budget = SecurityBudget::strict_default();
+
+        let gray_z = zlib_compress(&[10u8, 80, 160, 240]);
+        let rgb_z = zlib_compress(&[255u8, 0, 0, 0, 255, 0, 0, 0, 255, 128, 128, 128]);
+        let cmyk_z = zlib_compress(&[
+            0u8, 255, 255, 0, 255, 0, 255, 0, 255, 255, 0, 0, 0, 0, 0, 255,
+        ]);
+        let jpg = encode_jpeg_rgba(4, 4, &[40u8, 120, 200, 255].repeat(16), 85, None).unwrap();
+
+        let make_img_pdf = |cs: &str, filter: &str, w: u32, h: u32, payload: &[u8]| -> Vec<u8> {
+            let mut out = format!(
+                "%PDF-1.7\n1 0 obj\n<< /Type /Page /MediaBox [0 0 100 100] >>\nendobj\n2 0 obj\n<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {} {} /Length {} >>\nstream\n",
+                w, h, cs, filter, payload.len()
+            )
+            .into_bytes();
+            out.extend_from_slice(payload);
+            out.extend_from_slice(b"\nendstream\nendobj\n%%EOF");
+            out
+        };
+
+        for (cs, filter, w, h, payload) in [
+            (
+                "/DeviceGray",
+                "/Filter /FlateDecode",
+                2u32,
+                2u32,
+                gray_z.as_slice(),
+            ),
+            (
+                "/DeviceRGB",
+                "/Filter /FlateDecode",
+                2u32,
+                2u32,
+                rgb_z.as_slice(),
+            ),
+            (
+                "/DeviceCMYK",
+                "/Filter /FlateDecode",
+                2u32,
+                2u32,
+                cmyk_z.as_slice(),
+            ),
+            (
+                "/DeviceRGB",
+                "/Filter /DCTDecode",
+                4u32,
+                4u32,
+                jpg.as_slice(),
+            ),
+        ] {
+            let pdf = make_img_pdf(cs, filter, w, h, payload);
+            let (img, diag) = decode_pdf_with_diagnostics(&pdf, &budget).unwrap();
+            assert_eq!(img.width, w);
+            assert_eq!(img.height, h);
+            assert_eq!(diag.status, MediaDecodeStatus::PdfRasterStreamExtracted);
+            assert!(!diag.is_lossy_or_placeholder());
+        }
+
+        let vec_ops = "0.1 0.2 0.8 rg 10 10 40 30 re f 0.9 0.1 0.1 RG 0.5 g 0.2 G 5 5 m 60 60 l 15 15 20 20 re B 0 0 10 10 re S 1 1 5 5 re n";
+        let vec_z = zlib_compress(vec_ops.as_bytes());
+        let mut vec_pdf = format!(
+            "%PDF-1.7\n1 0 obj\n<< /Type /Page /CropBox [0 0 80 80] >>\nendobj\n2 0 obj\n<< /Filter /FlateDecode /Length {} >>\nstream\n",
+            vec_z.len()
+        )
+        .into_bytes();
+        vec_pdf.extend_from_slice(&vec_z);
+        vec_pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF");
+        let (vimg, vdiag) = decode_pdf_with_diagnostics(&vec_pdf, &budget).unwrap();
+        assert_eq!(vdiag.status, MediaDecodeStatus::PdfVectorRasterized);
+        assert!(vimg.rgba.iter().any(|&b| b != 255));
+
+        let unsup_pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /Page /MediaBox [0 0 120 90] >>\nendobj\n2 0 obj\n<< /Type /XObject /Subtype /Image /Filter /JPXDecode /Length 4 >>\nstream\n1234\nendstream\nendobj\n3 0 obj\n<< /Type /XObject /Subtype /Image /Filter /JBIG2Decode /Length 4 >>\nstream\n5678\nendstream\nendobj\n%%EOF";
+        let (_, udiag) = decode_pdf_with_diagnostics(unsup_pdf, &budget).unwrap();
+        assert_eq!(
+            udiag.status,
+            MediaDecodeStatus::StructuredFallbackPlaceholder
+        );
+        assert!(udiag.detail.contains("JPXDecode"));
+        assert!(udiag.detail.contains("JBIG2Decode"));
+    }
+}
