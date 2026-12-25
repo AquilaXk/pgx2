@@ -970,24 +970,102 @@ type DecodedBaseEnvelope = (
     DrawableGraphicStyle,
 );
 
-fn decode_base_envelope(dr_bytes: &[u8]) -> Result<DecodedBaseEnvelope, DrawableError> {
+fn try_decode_geometry_strict(bytes: &[u8]) -> Option<DrawableTransformSpec> {
+    let gm = RawMessage::decode(bytes).ok()?;
+    let pb = gm.get_bytes(1)?;
+    let sb = gm.get_bytes(2)?;
+    let pm = RawMessage::decode(pb).ok()?;
+    let sm = RawMessage::decode(sb).ok()?;
+    let x = pm.get_f32(1)?;
+    let y = pm.get_f32(2)?;
+    let w = sm.get_f32(1)?;
+    let h = sm.get_f32(2)?;
+    if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() || w <= 0.5 || h <= 0.5
+    {
+        return None;
+    }
+    let flags = gm.get_varint(3).unwrap_or(3);
+    let rotation_deg = gm.get_f32(4).unwrap_or(0.0);
+    Some(DrawableTransformSpec {
+        frame: RectF32::from_xywh(x, y, w.max(1.0), h.max(1.0)),
+        rotation_deg,
+        flip_x: (flags & 4) != 0,
+        flip_y: (flags & 8) != 0,
+    })
+}
+
+fn decode_base_envelope(
+    dr_bytes: &[u8],
+    is_image: bool,
+) -> Result<DecodedBaseEnvelope, DrawableError> {
     let dr = RawMessage::decode(dr_bytes).map_err(|_| DrawableError::WireDecode("drawable_env"))?;
+    let mut inner_dr: Option<RawMessage> = None;
     let transform = match dr.get_bytes(1) {
-        Some(gb) => DrawableTransformSpec::decode_geometry_bytes(gb)
-            .map_err(|_| DrawableError::WireDecode("geometry"))?,
+        Some(gb) => {
+            if let Some(t) = try_decode_geometry_strict(gb) {
+                t
+            } else if let Ok(nested) = RawMessage::decode(gb) {
+                let nested_t = nested
+                    .get_bytes(1)
+                    .and_then(try_decode_geometry_strict)
+                    .or_else(|| {
+                        let b2 = nested.get_bytes(1)?;
+                        let m2 = RawMessage::decode(b2).ok()?;
+                        try_decode_geometry_strict(m2.get_bytes(1)?)
+                    });
+                inner_dr = Some(nested);
+                match nested_t {
+                    Some(t) => t,
+                    None => DrawableTransformSpec::decode_geometry_bytes(gb)
+                        .map_err(|_| DrawableError::WireDecode("geometry"))?,
+                }
+            } else {
+                DrawableTransformSpec::decode_geometry_bytes(gb)
+                    .map_err(|_| DrawableError::WireDecode("geometry"))?
+            }
+        }
         None => DrawableTransformSpec::default(),
     };
-    let wrap = match dr.get_bytes(4) {
+    let wrap_bytes = dr
+        .get_bytes(4)
+        .or_else(|| inner_dr.as_ref().and_then(|m| m.get_bytes(4)));
+    let wrap = match wrap_bytes {
         Some(wb) => DrawableWrapSpec::decode_exterior_wrap_bytes(wb)
             .map_err(|_| DrawableError::WireDecode("wrap"))?,
         None => DrawableWrapSpec::none_overlay(),
     };
-    let desc = dr.get_str(6).ok().flatten().unwrap_or("").to_string();
-    let locked = dr.get_bool(7).unwrap_or(false);
-    let page_index = dr.get_varint(14).unwrap_or(0) as u32;
-    let z_order = dr.get_varint(15).unwrap_or(0) as u32;
-    let style = match dr.get_bytes(20) {
+    let desc = dr
+        .get_str(6)
+        .ok()
+        .flatten()
+        .or_else(|| inner_dr.as_ref().and_then(|m| m.get_str(6).ok().flatten()))
+        .unwrap_or("")
+        .to_string();
+    let locked = dr
+        .get_bool(7)
+        .or_else(|| inner_dr.as_ref().and_then(|m| m.get_bool(7)))
+        .unwrap_or(false);
+    let page_index = dr
+        .get_varint(14)
+        .or_else(|| inner_dr.as_ref().and_then(|m| m.get_varint(14)))
+        .unwrap_or(0) as u32;
+    let z_order = dr
+        .get_varint(15)
+        .or_else(|| inner_dr.as_ref().and_then(|m| m.get_varint(15)))
+        .unwrap_or(0) as u32;
+    let style = match dr
+        .get_bytes(20)
+        .or_else(|| inner_dr.as_ref().and_then(|m| m.get_bytes(20)))
+    {
         Some(sb) => decode_inline_style(sb)?,
+        None if is_image => DrawableGraphicStyle {
+            fill: DrawableFill::None,
+            stroke: None,
+            opacity: 1.0,
+            shadow: None,
+            reflection: None,
+            text_inset_ltrb_pt: [0.0; 4],
+        },
         None => DrawableGraphicStyle::default(),
     };
     Ok((transform, wrap, desc, locked, page_index, z_order, style))
@@ -1012,8 +1090,9 @@ fn decode_node_recursive(
         Some(b) => b,
         None => return Ok(None),
     };
+    let is_image = obj.primary_type() == Some(MSG_TSD_IMAGE);
     let (transform, wrap, accessibility_description, locked, page_index, z_order, style) =
-        decode_base_envelope(dr_bytes)?;
+        decode_base_envelope(dr_bytes, is_image)?;
 
     let content = match obj.primary_type() {
         Some(MSG_TSD_SHAPE) => {

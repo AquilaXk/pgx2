@@ -2,7 +2,7 @@
 
 //! Paragraph shaping, line wrapping, inline run segmentation, metadata caching, and floating box layout.
 
-use crate::shaping_bridge::shape_and_wrap_paragraph_opentype;
+use crate::shaping_bridge::{greedy_break_from_opportunities, shape_and_wrap_paragraph_opentype};
 use crate::*;
 use pgx2_contracts::{Q26Pt, SecurityBudget};
 use pgx2_drawable::{DrawableContent, DrawableNode, WrapFitMode};
@@ -63,12 +63,13 @@ pub(crate) fn measure_char_q26(ch: char, font_size: FpPt, bold: bool, cfg: &Layo
 pub(crate) fn compute_line_metrics(font_size: FpPt, bold: bool, cfg: &LayoutConfig) -> (i32, i32) {
     if let Some(face) = cfg.active_shaping_face(bold) {
         let lh = if cfg.line_height_ratio_x64 == 78 {
-            let lead_x64 =
-                if face.names.family.contains("Helvetica") || face.typographic_line_gap() > 0 {
-                    62
-                } else {
-                    65
-                };
+            let lead_x64 = if face.names.family.contains("Lucida") {
+                67
+            } else if face.names.family.contains("Helvetica") || face.typographic_line_gap() > 0 {
+                64
+            } else {
+                65
+            };
             face.natural_line_height_q26(Q26Pt(font_size.0), lead_x64).0
         } else {
             (font_size.0 * cfg.line_height_ratio_x64) >> 6
@@ -113,14 +114,22 @@ pub(crate) fn compute_line_metrics_for_style(
         is_mono,
     ) {
         let lh = if cfg.line_height_ratio_x64 == 78 {
-            let lead_x64 = if face.names.family.contains("Helvetica")
-                || style.font_family.contains("Helvetica")
-                || face.typographic_line_gap() > 0
-            {
-                62
-            } else {
-                65
-            };
+            let lead_x64 =
+                if face.names.family.contains("Lucida") || style.font_family.contains("Lucida") {
+                    67
+                } else if (style.font_family == "HelveticaNeue"
+                    || style.font_family == "Helvetica Neue")
+                    && style.font_size_pt <= 12.5
+                {
+                    61
+                } else if face.names.family.contains("Helvetica")
+                    || style.font_family.contains("Helvetica")
+                    || face.typographic_line_gap() > 0
+                {
+                    64
+                } else {
+                    65
+                };
             face.natural_line_height_q26(Q26Pt(font_size.0), lead_x64).0
         } else {
             (font_size.0 * cfg.line_height_ratio_x64) >> 6
@@ -197,6 +206,20 @@ pub(crate) fn shape_paragraph_memoized(
         h ^= b as u64;
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
+    for &b in style.font_family.as_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    for &b in &style.font_size_pt.to_bits().to_le_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h ^= (style.bold_heading as u64) | ((style.italic as u64) << 1);
+    h = h.wrapping_mul(0x0100_0000_01b3);
+    if let Some(ls) = style.line_spacing_multiple {
+        h ^= ls.to_bits() as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
     for &b in &avail_width.to_le_bytes() {
         h ^= b as u64;
         h = h.wrapping_mul(0x0100_0000_01b3);
@@ -242,6 +265,177 @@ pub(crate) fn shape_paragraph_memoized(
     );
     cache.entries.insert(fp, shaped.clone());
     (shaped, fp)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shape_paragraph_with_runs(
+    display_text: &str,
+    para_u16_base: u32,
+    avail_width: i32,
+    style: &ParagraphStyleSummary,
+    char_runs: &[StyleRun],
+    char_styles: &BTreeMap<ObjectId, CharacterStyleSummary>,
+    cfg: &LayoutConfig,
+    cache: &mut LayoutMemoCache,
+) -> (CachedShapedParagraph, u64) {
+    let para_u16_end = para_u16_base + (display_text.encode_utf16().count() as u32);
+    let has_metric_override = !display_text.is_empty()
+        && !char_runs.is_empty()
+        && char_runs.iter().any(|r| {
+            r.utf16_index < para_u16_end
+                && r.style_id
+                    .and_then(|id| char_styles.get(&id))
+                    .is_some_and(|cs| {
+                        cs.monospace
+                            || cs
+                                .font_family
+                                .as_deref()
+                                .is_some_and(|f| !f.is_empty() && f != style.font_family)
+                            || cs
+                                .font_size_pt
+                                .is_some_and(|sz| (sz - style.font_size_pt).abs() > 0.25)
+                            || cs.bold != style.bold_heading
+                            || cs.bold_explicit.is_some_and(|b| b != style.bold_heading)
+                            || cs.background_color.is_some()
+                    })
+        });
+    if !has_metric_override || cfg.glyph_render_mode == GlyphRenderMode::VectorOutlinePaths {
+        return shape_paragraph_memoized(
+            display_text,
+            para_u16_base,
+            avail_width,
+            style,
+            cfg,
+            cache,
+        );
+    }
+
+    let font_fp = FpPt::from_f32(style.font_size_pt);
+    let (mut line_h, mut baseline_off) = compute_line_metrics_for_style(font_fp, style, cfg);
+    if display_text.chars().any(|c| (c as u32) >= 0x1F300) {
+        let emoji_h = ((font_fp.0 as f32) * 1.48).round() as i32;
+        if emoji_h > line_h {
+            baseline_off += (emoji_h - line_h) / 2;
+            line_h = emoji_h;
+        }
+    }
+    let para_mono = style.font_family.contains("Menlo")
+        || style.font_family.contains("Mono")
+        || style.font_family.contains("Courier");
+
+    let chars: Vec<char> = display_text.chars().collect();
+    let mut char_u16_starts = Vec::with_capacity(chars.len() + 1);
+    let mut char_byte_starts = Vec::with_capacity(chars.len() + 1);
+    let mut per_char_adv = Vec::with_capacity(chars.len());
+    let mut cur_u16 = para_u16_base;
+    let mut prev_has_bg = false;
+
+    for (b_off, ch) in display_text.char_indices() {
+        char_byte_starts.push(b_off);
+        char_u16_starts.push(cur_u16);
+        let cs = char_runs
+            .iter()
+            .rev()
+            .find(|r| r.utf16_index <= cur_u16)
+            .and_then(|r| r.style_id)
+            .and_then(|id| char_styles.get(&id));
+        let seg_bold = match cs.and_then(|c| c.bold_explicit) {
+            Some(b) => b,
+            None => style.bold_heading || cs.is_some_and(|c| c.bold),
+        };
+        let seg_italic = match cs.and_then(|c| c.italic_explicit) {
+            Some(it) => it,
+            None => style.italic || cs.is_some_and(|c| c.italic),
+        };
+        let seg_mono = cs.map_or(para_mono, |c| c.monospace || para_mono);
+        let seg_fam = cs
+            .and_then(|c| c.font_family.as_deref())
+            .filter(|f| !f.is_empty())
+            .unwrap_or(&style.font_family);
+        let seg_size_pt = cs
+            .and_then(|c| c.font_size_pt)
+            .filter(|&sz| sz > 1.0)
+            .unwrap_or(style.font_size_pt);
+        let seg_fp = if cs.is_some_and(|c| c.superscript || c.subscript) {
+            FpPt::from_f32(seg_size_pt * 0.65)
+        } else {
+            FpPt::from_f32(seg_size_pt)
+        };
+        let has_bg = cs
+            .and_then(|c| c.background_color)
+            .is_some_and(|c| !(c.r >= 250 && c.g >= 250 && c.b >= 250));
+        let mut adv = if let Some((_, face)) =
+            cfg.resolve_face_for_style(seg_fam, seg_bold, seg_italic, seg_mono)
+        {
+            let gid = face.glyph_id(ch);
+            if gid != 0 {
+                face.glyph_advance_q26(gid, Q26Pt(seg_fp.0)).0
+            } else {
+                measure_char_q26(ch, seg_fp, seg_bold, cfg)
+            }
+        } else {
+            measure_char_q26(ch, seg_fp, seg_bold, cfg)
+        };
+        if has_bg && !prev_has_bg {
+            adv += FpPt::from_f32(3.0).0;
+        }
+        prev_has_bg = has_bg;
+        per_char_adv.push(adv);
+        cur_u16 += ch.len_utf16() as u32;
+    }
+    char_byte_starts.push(display_text.len());
+    char_u16_starts.push(cur_u16);
+
+    let policy = match cfg.wrap_mode {
+        KoreanWrapMode::KeepAllWordBoundary => pgx2_shaping::CjkLineWrapPolicy::KoreanKeepAllWord,
+        KoreanWrapMode::CjkCharacterBoundary => pgx2_shaping::CjkLineWrapPolicy::CjkStrictKinsoku,
+    };
+    let opportunities = pgx2_shaping::analyze_line_break_opportunities(display_text, policy);
+    let total_w: i32 = per_char_adv.iter().copied().sum();
+    let ranges = if total_w <= avail_width {
+        vec![(0usize, chars.len())]
+    } else if cfg.use_knuth_plass {
+        let is_sp: Vec<bool> = chars.iter().map(|&c| c == ' ').collect();
+        pgx2_shaping::solve_knuth_plass_breaks(&per_char_adv, &is_sp, &opportunities, avail_width)
+            .into_iter()
+            .map(|seg| (seg.start_idx, seg.end_idx))
+            .collect()
+    } else {
+        greedy_break_from_opportunities(&chars, &per_char_adv, &opportunities, avail_width)
+    };
+
+    let mut lines = Vec::with_capacity(ranges.len().max(1));
+    for (c_start, c_end) in ranges {
+        let mut trim_end = c_end;
+        while trim_end > c_start && chars[trim_end - 1] == ' ' {
+            trim_end -= 1;
+        }
+        let b0 = char_byte_starts[c_start];
+        let b1 = char_byte_starts[trim_end];
+        let u0 = char_u16_starts[c_start];
+        let u1 = char_u16_starts[c_end];
+        let w: i32 = per_char_adv[c_start..trim_end].iter().copied().sum();
+        lines.push((display_text[b0..b1].to_string(), u0, u1, w));
+    }
+    if lines.is_empty() {
+        lines.push((String::new(), para_u16_base, para_u16_base, 0));
+    }
+    let shaped_lines = vec![None; lines.len()];
+    let mut fp = 0xcbf2_9ce4_8422_2325u64;
+    for &b in display_text.as_bytes() {
+        fp ^= b as u64;
+        fp = fp.wrapping_mul(0x0100_0000_01b3);
+    }
+    fp ^= (avail_width as u64) ^ (style.id.0 << 1);
+    (
+        CachedShapedParagraph {
+            lines,
+            shaped_lines,
+            line_h,
+            baseline_off,
+        },
+        fp,
+    )
 }
 
 pub(crate) fn shape_paragraph_unmemoized(

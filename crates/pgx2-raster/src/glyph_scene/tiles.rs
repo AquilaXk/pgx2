@@ -111,7 +111,19 @@ pub fn render_page_scene_rgba(
     if cfg.dpi == 0 || cfg.dpi > 2400 {
         return Err(RasterError::InvalidDpi(cfg.dpi));
     }
-    let scale_q26 = (cfg.dpi as f32) / (72.0 * 64.0);
+    render_page_scene_rgba_exact_dpi(page, cfg.dpi as f32, cfg, budget)
+}
+
+pub fn render_page_scene_rgba_exact_dpi(
+    page: &PageScene,
+    dpi_f32: f32,
+    cfg: &RasterConfig,
+    budget: &SecurityBudget,
+) -> Result<(RasterImage, PageRasterStats), RasterError> {
+    if !dpi_f32.is_finite() || dpi_f32 < 1.0 || dpi_f32 > 2400.0 {
+        return Err(RasterError::InvalidDpi(dpi_f32.round().max(0.0) as u32));
+    }
+    let scale_q26 = dpi_f32 / (72.0 * 64.0);
     let w_px = (((page.width.0 as f32) * scale_q26).round() as u32).max(1);
     let h_px = (((page.height.0 as f32) * scale_q26).round() as u32).max(1);
 
@@ -121,7 +133,7 @@ pub fn render_page_scene_rgba(
         .and_then(ColorRgba8::from_hex)
         .unwrap_or(cfg.paper_background);
 
-    let mut canvas = RasterCanvas::new_rgba(w_px, h_px, cfg.dpi, bg, budget)?;
+    let mut canvas = RasterCanvas::new_rgba_exact_dpi(w_px, h_px, dpi_f32, bg, budget)?;
     render_page_into_canvas(&mut canvas, page, cfg, budget)?;
 
     let total_tiles = (w_px.div_ceil(TILE_SIZE_PX) * h_px.div_ceil(TILE_SIZE_PX)) as usize;
@@ -129,7 +141,7 @@ pub fn render_page_scene_rgba(
         page_index: page.page_number.saturating_sub(1),
         width_px: w_px,
         height_px: h_px,
-        dpi: cfg.dpi,
+        dpi: canvas.dpi,
         draw_calls: canvas.draw_calls,
         subpixel_aa_pixels: canvas.subpixel_aa_pixels,
         dirty_tiles_rendered: total_tiles,

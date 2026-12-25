@@ -409,3 +409,40 @@ fn writer09_serializes_annotation_fields_with_nested_inlines_and_reparses() {
     assert!(text.contains("annotated"));
     assert!(text.contains("bold"));
 }
+
+#[test]
+fn character_style_font_name_propagates_monospace_to_iwa() {
+    let xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<sl:document xmlns:sl=\"http://developer.apple.com/namespaces/sl\" ",
+        "xmlns:sf=\"http://developer.apple.com/namespaces/sf\" ",
+        "xmlns:sfa=\"http://developer.apple.com/namespaces/sfa\">",
+        "<sf:stylesheet>",
+        "<sf:characterstyle sfa:ID=\"CS-MONO\" sf:ident=\"cs-mono\">",
+        "<sf:property-map>",
+        "<sf:fontName><sf:string sfa:string=\"Courier-BoldOblique\"/></sf:fontName>",
+        "<sf:fontSize><sf:number sfa:number=\"10\" sfa:type=\"f\"/></sf:fontSize>",
+        "</sf:property-map>",
+        "</sf:characterstyle>",
+        "</sf:stylesheet>",
+        "<sf:text-storage><sf:text-body>",
+        "<sf:p><sf:span sf:style=\"CS-MONO\">&lt;key:slide-list&gt;</sf:span></sf:p>",
+        "</sf:text-body></sf:text-storage>",
+        "</sl:document>"
+    );
+    let parsed = parse_pages09_xml(xml, &SecurityBudget::strict_default()).unwrap();
+    let cs = parsed.char_styles.get("CS-MONO").expect("CS-MONO style");
+    assert_eq!(cs.font_name.as_deref(), Some("Courier-BoldOblique"));
+    let mut iwa = migrate_pages09_to_iwa(&parsed).unwrap();
+    let iwa_cs = iwa.character_styles().unwrap();
+    assert!(
+        iwa_cs.values().any(|c| {
+            c.monospace
+                && c.bold
+                && c.italic
+                && c.font_family.as_deref() == Some("Courier-BoldOblique")
+        }),
+        "expected Courier-BoldOblique monospace/bold/italic char style in IWA, got {:?}",
+        iwa_cs
+    );
+}

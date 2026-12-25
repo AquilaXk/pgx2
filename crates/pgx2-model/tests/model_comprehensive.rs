@@ -565,3 +565,51 @@ fn write_body_snapshot_rejects_out_of_bounds_utf16_run_fail_closed() {
     assert!(matches!(err, ModelError::InvalidUtf16RunBounds { .. }));
     let _ = SecurityBudget::strict_default();
 }
+
+#[test]
+fn paragraph_style_field13_linespace_field17_rule_offset_and_shape_f2_vertical_align() {
+    let p_fmt = repo_root().join("fixtures/samples/formatting.pages");
+    let mut doc_fmt = PagesDocument::open_path(&p_fmt).unwrap();
+    let styles = doc_fmt.paragraph_styles().unwrap();
+    let h3 = styles
+        .iter()
+        .find(|s| s.name == "Heading 3")
+        .expect("Heading 3 style");
+    assert!(
+        h3.line_spacing_multiple
+            .is_some_and(|m| (m - 1.2).abs() < 0.01),
+        "expected Heading 3 field 13 line spacing 1.2, got {:?}",
+        h3.line_spacing_multiple
+    );
+    assert!(
+        (h3.border_offset_pt + 3.0).abs() < 0.01,
+        "expected Heading 3 field 17 rule offset -3.0, got {}",
+        h3.border_offset_pt
+    );
+
+    let p_mag = repo_root().join("fixtures/samples/iwaread_go-magnetar.pages");
+    let mut doc_mag = PagesDocument::open_path(&p_mag).unwrap();
+    let mag_styles = doc_mag.paragraph_styles().unwrap();
+    let child = mag_styles
+        .iter()
+        .find(|s| s.id == ObjectId(1_733_723))
+        .expect("child style 1733723");
+    assert!(
+        child
+            .line_spacing_multiple
+            .is_some_and(|m| (m - 1.0).abs() < 0.01),
+        "empty child field 13 must override parent 1.2x back to 1.0x, got {:?}",
+        child.line_spacing_multiple
+    );
+
+    let p_nat =
+        repo_root().join("fixtures/samples/native_pages/native_wp_korean_table_image.pages");
+    let mut doc_nat = PagesDocument::open_path(&p_nat).unwrap();
+    let shapes = doc_nat.floating_shapes().unwrap();
+    assert!(
+        shapes
+            .iter()
+            .any(|sh| sh.vertical_align == VerticalTextAlign::Middle),
+        "expected Callout Shape to decode field 2 VerticalTextAlign::Middle"
+    );
+}

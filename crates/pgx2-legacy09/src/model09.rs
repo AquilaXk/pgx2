@@ -731,6 +731,7 @@ fn parse_char_style(arena: &XmlArena, node: NodeId) -> Pages09CharStyle {
                 "superscript" => {
                     cs.superscript = extract_prop_number(arena, prop).unwrap_or(0.0) > 0.0
                 }
+                "fontName" => cs.font_name = extract_prop_string(arena, prop),
                 "fontSize" => cs.font_size_pt = extract_prop_number(arena, prop),
                 "fontColor" => cs.color = extract_prop_color(arena, prop),
                 _ => {}

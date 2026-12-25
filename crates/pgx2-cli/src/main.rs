@@ -481,7 +481,7 @@ fn run_cli(args: &[String]) -> Result<(), String> {
         Some("render-png" | "render") => {
             let in_p = Path::new(req_arg(args, 2, "in.pages")?);
             let out_p = Path::new(req_arg(args, 3, "out_dir_or_png")?);
-            let mut dpi_num: u16 = 96;
+            let mut dpi_f32: f32 = 96.0;
             let mut parallel_all = false;
             let mut font_dir: Option<PathBuf> = None;
             let mut font_file: Option<PathBuf> = None;
@@ -491,7 +491,7 @@ fn run_cli(args: &[String]) -> Result<(), String> {
                 match args[idx].as_str() {
                     "--dpi" => {
                         if let Some(val) = args.get(idx + 1) {
-                            dpi_num = val.parse().unwrap_or(96);
+                            dpi_f32 = val.parse().unwrap_or(96.0);
                         }
                         idx += 2;
                     }
@@ -516,8 +516,8 @@ fn run_cli(args: &[String]) -> Result<(), String> {
                         idx += 1;
                     }
                     other => {
-                        if let Ok(parsed) = other.parse::<u16>() {
-                            dpi_num = parsed;
+                        if let Ok(parsed) = other.parse::<f32>() {
+                            dpi_f32 = parsed;
                         }
                         idx += 1;
                     }
@@ -526,7 +526,7 @@ fn run_cli(args: &[String]) -> Result<(), String> {
             run_render_png(
                 in_p,
                 out_p,
-                dpi_num,
+                dpi_f32,
                 parallel_all,
                 font_dir.as_deref(),
                 font_file.as_deref(),

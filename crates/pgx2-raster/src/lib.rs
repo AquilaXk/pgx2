@@ -10,8 +10,8 @@ mod subpixel_edge;
 pub use glyph_scene::{
     compute_page_tile_digests, compute_ssim_luma_rgba, count_non_background_pixels,
     estimate_text_width_px, rasterize_svg_group_fragment, render_page_into_canvas,
-    render_plain_text_run, resize_rgba_bilinear, synthesize_fallback_glyph_paths_px,
-    IncrementalPageFramebuffer,
+    render_page_scene_rgba_exact_dpi, render_plain_text_run, resize_rgba_bilinear,
+    synthesize_fallback_glyph_paths_px, IncrementalPageFramebuffer,
 };
 pub use glyph_scene::{
     compute_visual_parity_metrics, render_page_scene_rgba, render_scene_pages_png_parallel,
@@ -187,5 +187,11 @@ mod tests {
         assert_eq!(png_batch.len(), scene_b.pages.len());
         let decoded = decode_png(&png_batch[0].0, &budget).unwrap();
         assert_eq!(decoded.rgba, full_img.rgba);
+
+        let (exact_img, exact_stats) =
+            render_page_scene_rgba_exact_dpi(&scene_b.pages[0], 87.574, &cfg, &budget).unwrap();
+        assert_eq!(exact_img.width, 724);
+        assert_eq!(exact_img.height, 1024);
+        assert!(exact_stats.dirty_tiles_rendered > 0);
     }
 }

@@ -844,6 +844,7 @@ pub struct RasterCanvas {
     pub width: u32,
     pub height: u32,
     pub dpi: u32,
+    dpi_f32: f32,
     pub rgba: Vec<u8>,
     pub scissor: IntRectPx,
     clip_stack: Vec<PixelCoverageMask>,
@@ -862,6 +863,20 @@ impl RasterCanvas {
         if dpi == 0 || dpi > 2400 {
             return Err(RasterError::InvalidDpi(dpi));
         }
+        Self::new_rgba_exact_dpi(width, height, dpi as f32, background, budget)
+    }
+
+    pub fn new_rgba_exact_dpi(
+        width: u32,
+        height: u32,
+        dpi_f32: f32,
+        background: ColorRgba8,
+        budget: &SecurityBudget,
+    ) -> Result<Self, RasterError> {
+        if !dpi_f32.is_finite() || dpi_f32 < 1.0 || dpi_f32 > 2400.0 {
+            return Err(RasterError::InvalidDpi(dpi_f32.round().max(0.0) as u32));
+        }
+        let dpi = (dpi_f32.round() as u32).clamp(1, 2400);
         budget.check_raster_framebuffer(width, height)?;
         let pixel_count = (width as usize) * (height as usize);
         let mut rgba = vec![0u8; pixel_count * 4];
@@ -875,6 +890,7 @@ impl RasterCanvas {
             width,
             height,
             dpi,
+            dpi_f32,
             rgba,
             scissor: IntRectPx::new(0, 0, width as i32, height as i32),
             clip_stack: Vec::new(),
@@ -885,12 +901,12 @@ impl RasterCanvas {
 
     #[inline]
     pub fn pt_to_px(&self) -> f32 {
-        (self.dpi as f32) / 72.0
+        self.dpi_f32 / 72.0
     }
 
     #[inline]
     pub fn q26_to_px(&self) -> f32 {
-        (self.dpi as f32) / (72.0 * 64.0)
+        self.dpi_f32 / (72.0 * 64.0)
     }
 
     pub fn set_scissor(&mut self, rect: IntRectPx) {

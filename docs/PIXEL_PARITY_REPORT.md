@@ -27,28 +27,38 @@ Run locally across the entire corpus with:
 
 ## 3. Multi-Page Reference Viewer Visual Parity Corpus (`regression.yml`)
 
-Every comparison triptych (`[Reference Viewer | pgx2-raster Live | 4x Diff]`) is rendered live across **all pages** by `pgx2-raster` (`render-png --parallel`) and evaluated against exact-geometry native rasterizations of `QuickLook/Preview.pdf` (`pdftoppm -scale-to-x/-scale-to-y`), embedded `preview.jpg`, or `qlmanage` previews in `.github/workflows/regression.yml` without distorting bilinear upscaling. Enforced gates:
+Every comparison triptych (`[Reference Viewer | pgx2-raster Live | 4x Diff]`) is rendered live across **all pages** by `pgx2-raster` (`render-png --parallel`) and evaluated against exact fixed-DPI native rasterizations of `QuickLook/Preview.pdf` (`pdftoppm -png -r <dpi>`), embedded `preview.jpg`, or `qlmanage` previews in `.github/workflows/regression.yml` with **zero bilinear resizing** (tolerating at most `<= 2px` rounding pad/crop). Enforced gates:
 
-- Aggregate multi-page means: `--min-ssim 0.785 --min-fg-ssim 0.255 --min-ink-iou 0.375 --min-w16 88.5 --min-fg-w16 12.8`
-- Per-document and per-page minimum floors: `--min-doc-ssim 0.560 --min-doc-fg-ssim 0.048 --min-doc-ink-iou 0.115 --min-page-ssim 0.560`
-- Aspect-ratio divergence guard: `--max-aspect-delta-pct 2.5` (measured max `0.32%`)
+- Page-count match gate: `100.0%` (`7/7` multi-page oracles, `0` page-count mismatches)
+- Aggregate multi-page means: `--min-ssim 0.825 --min-fg-ssim 0.330 --min-ink-iou 0.445 --min-w16 90.0 --min-fg-w16 15.5`
+- Per-document and per-page minimum floors: `--min-doc-ssim 0.630 --min-doc-fg-ssim 0.065 --min-doc-ink-iou 0.165 --min-page-ssim 0.630`
+- Per-document and per-page regression ratchet (`--baseline docs/visual-baseline.json`): no fixture or page may regress more than `-0.015` SSIM8, `-0.015` fgSSIM8, or `-0.020` Ink IoU below its committed baseline
+- Aspect-ratio divergence guard: `--max-aspect-delta-pct 2.5` (measured max `0.28%`)
 - Distinct variant guard: `--require-distinct-tika-variants` (all 6 header/footer/footnote/comment fixtures produce distinct pixel hashes and ink counts)
 
-| Corpus Fixture Category | Pages Compared | Reference Oracle | SSIM8 (Whole) | fgSSIM8 (Ink) | within16 | fg within16 | MAE (RGB) | Ink IoU |
+| Corpus Fixture | Pages Compared | Reference Oracle | SSIM8 (Whole) | fgSSIM8 (Ink) | within16 | fg within16 | MAE (RGB) | Ink IoU |
 | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `sample-content.pages` | `1/1` | `preview.jpg` | `0.9975` | `0.5304` | `99.78%` | `23.68%` | `0.27` | `0.6160` |
-| Permissive Upstream Sample A | `1/1` | `preview.jpg` | `0.9922` | `0.4468` | `99.37%` | `8.54%` | `0.62` | `0.4593` |
-| `emoji.pages` | `1/1` | `preview.jpg` | `0.9865` | `0.1493` | `99.20%` | `8.54%` | `1.01` | `0.2733` |
-| `native_pages/native_korean_typography.pages` | `1/1` | `preview.jpg` | `0.9789` | `0.6585` | `97.84%` | `18.74%` | `1.69` | `0.6145` |
-| `native_pages/native_page_layout.pages` | `1/1` | `preview.jpg` | `0.9749` | `0.4469` | `98.21%` | `13.47%` | `2.29` | `0.5411` |
-| Permissive Upstream Layout Fixture | `1/1` | `QuickLook/Preview.pdf` | `0.9442` | `0.5380` | `93.89%` | `23.55%` | `3.30` | `0.7986` |
-| `native_pages/native_wp_korean_table_image.pages` | `1/1` | `preview.jpg` | `0.9032` | `0.5444` | `90.71%` | `30.29%` | `6.38` | `0.7038` |
-| `native_pages/native_dir_bundle.pages/` | `1/1` | `preview.jpg` | `0.9032` | `0.5444` | `90.71%` | `30.29%` | `6.38` | `0.7038` |
-| `native_pages/native_wp_legacy09.pages` | `1/1` | `qlmanage` | `0.9028` | `0.5199` | `94.08%` | `54.85%` | `5.91` | `0.7188` |
-| `formatting.pages` | `1/1` | `preview.jpg` | `0.8204` | `0.0997` | `90.41%` | `5.60%` | `11.54` | `0.2109` |
-| `kitchen-sink.pages` | `1/1` | `preview.jpg` | `0.7508` | `0.1220` | `86.70%` | `5.57%` | `15.67` | `0.2339` |
-| `apache_tika/testPagesComments.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.6661` | `0.0680` | `83.93%` | `5.94%` | `21.14` | `0.1456` |
-| **Full 20-fixture / 26-page parity mean** | **`26`** | mixed | **`0.7981`** | **`0.2665`** | **`89.98%`** | **`13.42%`** | **`12.06`** | **`0.3876`** |
+| `sample-content.pages` | `1/1` | `preview.jpg` | `0.9968` | `0.4739` | `99.81%` | `28.98%` | `0.27` | `0.6163` |
+| `swifttext_Sample.pages` | `1/1` | `preview.jpg` | `0.9907` | `0.3836` | `99.50%` | `13.79%` | `0.57` | `0.5165` |
+| `emoji.pages` | `1/1` | `preview.jpg` | `0.9854` | `0.1317` | `99.29%` | `10.98%` | `1.00` | `0.2974` |
+| `native_pages/native_korean_typography.pages` | `1/1` | `preview.jpg` | `0.9785` | `0.6586` | `98.30%` | `25.32%` | `1.61` | `0.6922` |
+| `native_pages/native_page_layout.pages` | `1/1` | `preview.jpg` | `0.9741` | `0.4320` | `98.40%` | `18.40%` | `2.25` | `0.5213` |
+| `apache_tika/testPagesLayout.pages` | `1/1` | `QuickLook/Preview.pdf` | `0.9578` | `0.6281` | `94.95%` | `29.41%` | `2.59` | `0.8614` |
+| `native_pages/native_dir_bundle.pages/` | `1/1` | `preview.jpg` | `0.9174` | `0.5936` | `91.62%` | `32.24%` | `5.60` | `0.7502` |
+| `native_pages/native_wp_korean_table_image.pages` | `1/1` | `preview.jpg` | `0.9174` | `0.5936` | `91.62%` | `32.24%` | `5.60` | `0.7502` |
+| `native_pages/native_wp_legacy09.pages` | `1/1` | `qlmanage` | `0.9097` | `0.5583` | `94.82%` | `58.27%` | `5.52` | `0.7563` |
+| `apache_tika/testPages.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.8273` | `0.4757` | `92.35%` | `22.94%` | `10.67` | `0.5578` |
+| `formatting.pages` | `1/1` | `preview.jpg` | `0.8201` | `0.0772` | `91.38%` | `6.65%` | `11.85` | `0.1847` |
+| `apache_tika/testPagesHeadersFootersRomanLower.pages` | `1/1` | `qlmanage` | `0.7794` | `0.4750` | `80.36%` | `5.84%` | `14.25` | `0.5442` |
+| `apache_tika/testPagesHeadersFootersRomanUpper.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.7591` | `0.2207` | `88.55%` | `8.82%` | `15.27` | `0.3219` |
+| `apache_tika/testPagesHeadersFootersAlphaLower.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.7589` | `0.2206` | `88.55%` | `8.82%` | `15.27` | `0.3219` |
+| `apache_tika/testPagesHeadersFootersAlphaUpper.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.7583` | `0.2201` | `88.53%` | `8.81%` | `15.30` | `0.3215` |
+| `apache_tika/testPagesHeadersFootersFootnotes.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.7575` | `0.2172` | `88.59%` | `9.44%` | `15.26` | `0.3174` |
+| `kitchen-sink.pages` | `1/1` | `preview.jpg` | `0.7464` | `0.1022` | `87.98%` | `6.46%` | `16.28` | `0.2025` |
+| `apache_tika/testPagesComments.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.7416` | `0.1773` | `88.76%` | `8.01%` | `15.54` | `0.2626` |
+| `apache_tika/testPages2013.pages` | `1/1` | `preview.jpg` | `0.6555` | `0.1388` | `84.41%` | `4.39%` | `20.38` | `0.3142` |
+| `iwaread_go-magnetar.pages` | `1/1` | `preview.jpg` | `0.6509` | `0.2144` | `82.20%` | `9.81%` | `19.32` | `0.2473` |
+| **Full 20-fixture / 26-page parity mean (zero resize)** | **`26`** | mixed (`7/7` multi-page match) | **`0.8441`** | **`0.3496`** | **`91.50%`** | **`17.48%`** | **`9.72`** | **`0.4679`** |
 
 ## 4. Hot-Path Benchmarks (`pgx2_hotpaths` & `pgx2-cli bench`)
 
