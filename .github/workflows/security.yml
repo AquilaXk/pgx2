@@ -105,7 +105,9 @@ jobs:
 
       - name: Build & Smoke-Run All 6 libFuzzer Targets
         run: |
+          HOST_TRIPLE="$(rustc +nightly -vV | awk '/^host:/ {print $2}')"
+          echo "Using cargo-fuzz host target: ${HOST_TRIPLE}"
           for target in fuzz_open_pages fuzz_snappy_iwa fuzz_wire_tlv fuzz_legacy09_xml fuzz_image_media fuzz_interop_import; do
             echo "=== Fuzz smoke: ${target} ==="
-            cargo +nightly fuzz run "${target}" -- -max_total_time=5 -max_len=65536
+            cargo +nightly fuzz run --target "${HOST_TRIPLE}" "${target}" -- -max_total_time=5 -max_len=65536
           done
