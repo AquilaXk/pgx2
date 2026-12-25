@@ -1,0 +1,1118 @@
+#![forbid(unsafe_code)]
+
+use crate::bezier::{BezierPath, DrawableError, PointF32, RectF32};
+use crate::connector::{solve_connector_route, ConnectorCurveKind, ConnectorEndpoint};
+use crate::contour_wrap::{ContourObstacle, ContourWrapBitGrid, WrapFitMode, WrapSidePolicy};
+use crate::path_ops::{path_contains_point, path_hits_stroke, FillRule};
+use crate::presets::ParametricPresetSpec;
+use crate::style::{DrawableFill, DrawableGraphicStyle, DrawableStroke, DropShadowSpec};
+use pgx2_contracts::{Affine2DQ26, PointQ26, Q26Pt, RectQ26, SecurityBudget};
+use pgx2_image::{AlphaMaskBitGrid, ImageAdjustments, ImageScaleFit, RasterImage};
+use pgx2_wire::{
+    decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage, WireError,
+};
+use std::collections::BTreeMap;
+
+/// Apple `TSD.ShapeArchive` IWA message identifier.
+pub const MSG_TSD_SHAPE: u32 = 3004;
+/// Apple `TSD.ImageArchive` IWA message identifier (extensions 100..=103 carry `TSWP.EquationInfo`).
+pub const MSG_TSD_IMAGE: u32 = 3005;
+/// Apple `TSD.MaskArchive` IWA message identifier.
+pub const MSG_TSD_MASK: u32 = 3006;
+/// Apple `TSD.GroupArchive` IWA message identifier.
+pub const MSG_TSD_GROUP: u32 = 3008;
+/// Apple `TSD.ConnectionLineArchive` IWA message identifier (`3009`).
+pub const MSG_TSD_CONNECTION_LINE: u32 = 3009;
+pub const MSG_TSD_CONNECTION_LINE_LEGACY: u32 = 3014;
+
+/// Seven standard Apple Pages shape-mask presets for `TSD.MaskArchive`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PagesMaskPreset7 {
+    Rectangle,
+    RoundedRectangle,
+    Oval,
+    Diamond,
+    Polygon,
+    FivePointStar,
+    Callout,
+}
+
+impl PagesMaskPreset7 {
+    pub const ALL_7: [Self; 7] = [
+        Self::Rectangle,
+        Self::RoundedRectangle,
+        Self::Oval,
+        Self::Diamond,
+        Self::Polygon,
+        Self::FivePointStar,
+        Self::Callout,
+    ];
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum VectorPathSource {
+    Preset(ParametricPresetSpec),
+    CustomBezier {
+        path: BezierPath,
+        fill_rule: FillRule,
+    },
+}
+
+impl Default for VectorPathSource {
+    fn default() -> Self {
+        Self::Preset(ParametricPresetSpec::default())
+    }
+}
+
+impl VectorPathSource {
+    pub fn resolve_local_path(&self, frame: RectF32) -> (BezierPath, FillRule) {
+        match self {
+            Self::Preset(spec) => (spec.build_bezier_path(frame), spec.kind.default_fill_rule()),
+            Self::CustomBezier { path, fill_rule } => (path.fit_into_rect(frame), *fill_rule),
+        }
+    }
+
+    pub fn interior_text_box(&self, frame: RectF32, padding_ltrb: [f32; 4]) -> RectF32 {
+        match self {
+            Self::Preset(spec) => spec.interior_text_box(frame, padding_ltrb),
+            Self::CustomBezier { .. } => frame.inset_ltrb(
+                padding_ltrb[0],
+                padding_ltrb[1],
+                padding_ltrb[2],
+                padding_ltrb[3],
+            ),
+        }
+    }
+
+    pub fn encode_bytes(&self) -> Vec<u8> {
+        let mut msg = RawMessage::default();
+        match self {
+            Self::Preset(spec) => {
+                msg.set_varint(1, 0);
+                msg.set_bytes(2, spec.encode_path_source_bytes());
+            }
+            Self::CustomBezier { path, fill_rule } => {
+                msg.set_varint(1, 1);
+                msg.set_str(3, &path.to_svg_d(3));
+                msg.set_varint(
+                    4,
+                    match fill_rule {
+                        FillRule::NonZero => 0,
+                        FillRule::EvenOdd => 1,
+                    },
+                );
+            }
+        }
+        msg.encode()
+    }
+
+    pub fn decode_bytes(bytes: &[u8]) -> Result<Self, DrawableError> {
+        let msg = RawMessage::decode(bytes).map_err(|_| DrawableError::WireDecode("path_src"))?;
+        if msg.get_varint(1).unwrap_or(0) == 1 {
+            let d = msg.get_str(3).ok().flatten().unwrap_or("");
+            let path = BezierPath::parse_svg_d(d)?;
+            let fill_rule = if msg.get_varint(4).unwrap_or(0) == 1 {
+                FillRule::EvenOdd
+            } else {
+                FillRule::NonZero
+            };
+            Ok(Self::CustomBezier { path, fill_rule })
+        } else {
+            let pb = msg.get_bytes(2).unwrap_or(bytes);
+            let spec = ParametricPresetSpec::decode_path_source_bytes(pb)
+                .map_err(|_| DrawableError::WireDecode("preset_spec"))?;
+            Ok(Self::Preset(spec))
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageMaskSpec {
+    pub crop_norm_rect: RectF32,
+    pub mask_shape: VectorPathSource,
+}
+
+impl Default for ImageMaskSpec {
+    fn default() -> Self {
+        Self {
+            crop_norm_rect: RectF32::from_xywh(0.0, 0.0, 1.0, 1.0),
+            mask_shape: VectorPathSource::default(),
+        }
+    }
+}
+
+impl ImageMaskSpec {
+    pub fn from_pages_preset7(preset: PagesMaskPreset7) -> Self {
+        use crate::presets::PresetShapeKind;
+        let kind = match preset {
+            PagesMaskPreset7::Rectangle => PresetShapeKind::Rectangle,
+            PagesMaskPreset7::RoundedRectangle => PresetShapeKind::RoundedRectangle,
+            PagesMaskPreset7::Oval => PresetShapeKind::Ellipse,
+            PagesMaskPreset7::Diamond => PresetShapeKind::Diamond,
+            PagesMaskPreset7::Polygon => PresetShapeKind::RegularPolygon,
+            PagesMaskPreset7::FivePointStar => PresetShapeKind::Star,
+            PagesMaskPreset7::Callout => PresetShapeKind::SpeechBubbleCallout,
+        };
+        Self {
+            crop_norm_rect: RectF32::from_xywh(0.0, 0.0, 1.0, 1.0),
+            mask_shape: VectorPathSource::Preset(ParametricPresetSpec::for_kind(kind)),
+        }
+    }
+
+    pub fn encode_bytes(&self) -> Vec<u8> {
+        let mut msg = RawMessage::default();
+        msg.set_f32(1, self.crop_norm_rect.min_x);
+        msg.set_f32(2, self.crop_norm_rect.min_y);
+        msg.set_f32(3, self.crop_norm_rect.width());
+        msg.set_f32(4, self.crop_norm_rect.height());
+        msg.set_bytes(5, self.mask_shape.encode_bytes());
+        msg.encode()
+    }
+
+    pub fn decode_bytes(bytes: &[u8]) -> Result<Self, DrawableError> {
+        let msg = RawMessage::decode(bytes).map_err(|_| DrawableError::WireDecode("mask"))?;
+        let x = msg.get_f32(1).unwrap_or(0.0).clamp(0.0, 1.0);
+        let y = msg.get_f32(2).unwrap_or(0.0).clamp(0.0, 1.0);
+        let w = msg.get_f32(3).unwrap_or(1.0).clamp(0.01, 1.0);
+        let h = msg.get_f32(4).unwrap_or(1.0).clamp(0.01, 1.0);
+        let mask_shape = match msg.get_bytes(5) {
+            Some(mb) => VectorPathSource::decode_bytes(mb)?,
+            None => VectorPathSource::default(),
+        };
+        Ok(Self {
+            crop_norm_rect: RectF32::from_xywh(x, y, w, h),
+            mask_shape,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RasterMediaSpec {
+    pub asset_name: String,
+    pub data_id: u64,
+    pub natural_pixel_size: Option<(u32, u32)>,
+    pub adjustments: ImageAdjustments,
+    pub scale_fit: ImageScaleFit,
+    pub mask: Option<ImageMaskSpec>,
+}
+
+impl RasterMediaSpec {
+    pub fn new(asset_name: impl Into<String>, data_id: u64) -> Self {
+        Self {
+            asset_name: asset_name.into(),
+            data_id,
+            natural_pixel_size: None,
+            adjustments: ImageAdjustments::default(),
+            scale_fit: ImageScaleFit::ScaleToFillCrop,
+            mask: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DrawableWrapSpec {
+    pub fit_mode: WrapFitMode,
+    pub side_policy: WrapSidePolicy,
+    pub margin_pt: f32,
+}
+
+impl Default for DrawableWrapSpec {
+    fn default() -> Self {
+        Self {
+            fit_mode: WrapFitMode::AroundContour,
+            side_policy: WrapSidePolicy::BothSides,
+            margin_pt: 12.0,
+        }
+    }
+}
+
+impl DrawableWrapSpec {
+    pub fn none_overlay() -> Self {
+        Self {
+            fit_mode: WrapFitMode::NoneOverlay,
+            side_policy: WrapSidePolicy::BothSides,
+            margin_pt: 0.0,
+        }
+    }
+
+    pub fn contour(margin_pt: f32) -> Self {
+        Self {
+            fit_mode: WrapFitMode::AroundContour,
+            side_policy: WrapSidePolicy::BothSides,
+            margin_pt: margin_pt.max(0.0),
+        }
+    }
+
+    pub fn alpha_channel(margin_pt: f32, alpha_threshold: u8) -> Self {
+        Self {
+            fit_mode: WrapFitMode::AroundAlphaChannel { alpha_threshold },
+            side_policy: WrapSidePolicy::BothSides,
+            margin_pt: margin_pt.max(0.0),
+        }
+    }
+
+    pub fn encode_exterior_wrap_bytes(&self) -> Vec<u8> {
+        let mut msg = RawMessage::default();
+        match self.fit_mode {
+            WrapFitMode::NoneOverlay => {
+                msg.set_varint(1, 5);
+                msg.set_varint(2, self.side_policy as u64);
+                msg.set_f32(4, 0.0);
+            }
+            WrapFitMode::AroundBoundingBox => {
+                msg.set_varint(1, 1);
+                msg.set_varint(2, self.side_policy as u64);
+                msg.set_varint(3, 0);
+                msg.set_f32(4, self.margin_pt);
+            }
+            WrapFitMode::AroundContour => {
+                msg.set_varint(1, 2);
+                msg.set_varint(2, self.side_policy as u64);
+                msg.set_varint(3, 1);
+                msg.set_f32(4, self.margin_pt);
+            }
+            WrapFitMode::AroundAlphaChannel { alpha_threshold } => {
+                msg.set_varint(1, 3);
+                msg.set_varint(2, self.side_policy as u64);
+                msg.set_varint(3, 2);
+                msg.set_f32(4, self.margin_pt);
+                msg.set_f32(5, (alpha_threshold as f32) / 255.0);
+            }
+            WrapFitMode::AboveAndBelow => {
+                msg.set_varint(1, 4);
+                msg.set_varint(2, self.side_policy as u64);
+                msg.set_f32(4, self.margin_pt);
+            }
+        }
+        msg.encode()
+    }
+
+    pub fn decode_exterior_wrap_bytes(bytes: &[u8]) -> Result<Self, WireError> {
+        let msg = RawMessage::decode(bytes)?;
+        let kind = msg.get_varint(1).unwrap_or(1);
+        let side_policy = WrapSidePolicy::from_u64(msg.get_varint(2).unwrap_or(0));
+        let fit_sub = msg.get_varint(3).unwrap_or(0);
+        let margin_pt = msg.get_f32(4).unwrap_or(12.0).max(0.0);
+        let alpha_norm = msg.get_f32(5).unwrap_or(0.5).clamp(0.01, 0.99);
+        let alpha_threshold = (alpha_norm * 255.0).round() as u8;
+
+        let fit_mode = match kind {
+            0 | 5 => WrapFitMode::NoneOverlay,
+            2 => WrapFitMode::AroundContour,
+            3 => WrapFitMode::AroundAlphaChannel { alpha_threshold },
+            4 => WrapFitMode::AboveAndBelow,
+            _ => match fit_sub {
+                1 => WrapFitMode::AroundContour,
+                2 => WrapFitMode::AroundAlphaChannel { alpha_threshold },
+                _ => WrapFitMode::AroundBoundingBox,
+            },
+        };
+        Ok(Self {
+            fit_mode,
+            side_policy,
+            margin_pt,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DrawableTransformSpec {
+    pub frame: RectF32,
+    pub rotation_deg: f32,
+    pub flip_x: bool,
+    pub flip_y: bool,
+}
+
+impl Default for DrawableTransformSpec {
+    fn default() -> Self {
+        Self {
+            frame: RectF32::from_xywh(72.0, 72.0, 180.0, 120.0),
+            rotation_deg: 0.0,
+            flip_x: false,
+            flip_y: false,
+        }
+    }
+}
+
+impl DrawableTransformSpec {
+    pub fn from_xywh(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self {
+            frame: RectF32::from_xywh(x, y, w, h),
+            rotation_deg: 0.0,
+            flip_x: false,
+            flip_y: false,
+        }
+    }
+
+    pub fn with_rotation(mut self, deg: f32) -> Self {
+        self.rotation_deg = deg;
+        self
+    }
+
+    pub fn to_world_affine_q26(&self) -> Affine2DQ26 {
+        let center_q26 = self.frame.center().to_q26();
+        let mut xf = Affine2DQ26::IDENTITY;
+        if self.flip_x || self.flip_y {
+            let sx = if self.flip_x { -1.0 } else { 1.0 };
+            let sy = if self.flip_y { -1.0 } else { 1.0 };
+            let to_origin = Affine2DQ26::translate(Q26Pt(-center_q26.x.0), Q26Pt(-center_q26.y.0));
+            let scale = Affine2DQ26::scale(sx, sy);
+            let back = Affine2DQ26::translate(center_q26.x, center_q26.y);
+            xf = to_origin.compose(scale).compose(back);
+        }
+        if self.rotation_deg.abs() > 1.0e-3 {
+            let rot = Affine2DQ26::rotation_deg_around(self.rotation_deg, center_q26);
+            xf = xf.compose(rot);
+        }
+        xf
+    }
+
+    pub fn world_aabb_q26(&self) -> RectQ26 {
+        self.to_world_affine_q26()
+            .transformed_aabb(self.frame.to_q26())
+    }
+
+    pub fn encode_geometry_bytes(&self) -> Vec<u8> {
+        let mut pt = RawMessage::default();
+        pt.set_f32(1, self.frame.min_x);
+        pt.set_f32(2, self.frame.min_y);
+
+        let mut sz = RawMessage::default();
+        sz.set_f32(1, self.frame.width());
+        sz.set_f32(2, self.frame.height());
+
+        let mut flags = 3u64;
+        if self.flip_x {
+            flags |= 4;
+        }
+        if self.flip_y {
+            flags |= 8;
+        }
+
+        let mut gm = RawMessage::default();
+        gm.set_bytes(1, pt.encode());
+        gm.set_bytes(2, sz.encode());
+        gm.set_varint(3, flags);
+        if self.rotation_deg.abs() > 1.0e-4 {
+            gm.set_f32(4, self.rotation_deg);
+        }
+        gm.encode()
+    }
+
+    pub fn decode_geometry_bytes(bytes: &[u8]) -> Result<Self, WireError> {
+        let gm = RawMessage::decode(bytes)?;
+        let (mut x, mut y) = (72.0f32, 72.0f32);
+        let (mut w, mut h) = (180.0f32, 120.0f32);
+        if let Some(pb) = gm.get_bytes(1) {
+            let pm = RawMessage::decode(pb)?;
+            x = pm.get_f32(1).unwrap_or(x);
+            y = pm.get_f32(2).unwrap_or(y);
+        }
+        if let Some(sb) = gm.get_bytes(2) {
+            let sm = RawMessage::decode(sb)?;
+            w = sm.get_f32(1).unwrap_or(w).max(1.0);
+            h = sm.get_f32(2).unwrap_or(h).max(1.0);
+        }
+        let flags = gm.get_varint(3).unwrap_or(3);
+        let rotation_deg = gm.get_f32(4).unwrap_or(0.0);
+        Ok(Self {
+            frame: RectF32::from_xywh(x, y, w, h),
+            rotation_deg,
+            flip_x: (flags & 4) != 0,
+            flip_y: (flags & 8) != 0,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DrawableContent {
+    VectorShape {
+        path_source: VectorPathSource,
+        text_caption: String,
+    },
+    RasterMedia(RasterMediaSpec),
+    Group {
+        children: Vec<DrawableNode>,
+    },
+    ConnectionLine {
+        start: ConnectorEndpoint,
+        end: ConnectorEndpoint,
+        curve: ConnectorCurveKind,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawableNode {
+    pub id: ObjectId,
+    pub page_index: u32,
+    pub z_order: u32,
+    pub transform: DrawableTransformSpec,
+    pub style: DrawableGraphicStyle,
+    pub wrap: DrawableWrapSpec,
+    pub accessibility_description: String,
+    pub locked: bool,
+    pub content: DrawableContent,
+}
+
+impl DrawableNode {
+    pub fn max_group_depth(&self) -> u32 {
+        match &self.content {
+            DrawableContent::Group { children } => {
+                1 + children
+                    .iter()
+                    .map(|c| c.max_group_depth())
+                    .max()
+                    .unwrap_or(0)
+            }
+            _ => 0,
+        }
+    }
+
+    pub fn collect_frame_lookup(
+        &self,
+        parent_xf: Affine2DQ26,
+        map: &mut BTreeMap<ObjectId, RectF32>,
+    ) {
+        let local_xf = self.transform.to_world_affine_q26();
+        let combined = local_xf.compose(parent_xf);
+        let world_rect =
+            RectF32::from_q26(combined.transformed_aabb(self.transform.frame.to_q26()));
+        map.insert(self.id, world_rect);
+        if let DrawableContent::Group { children } = &self.content {
+            for child in children {
+                child.collect_frame_lookup(combined, map);
+            }
+        }
+    }
+
+    pub fn append_wrap_obstacles(
+        &self,
+        parent_xf: Affine2DQ26,
+        alpha_lookup: &dyn Fn(&str, u8) -> Option<AlphaMaskBitGrid>,
+        node_frames: &BTreeMap<ObjectId, RectF32>,
+        out: &mut Vec<ContourObstacle>,
+    ) {
+        if self.wrap.fit_mode == WrapFitMode::NoneOverlay {
+            return;
+        }
+        let world_xf = self.transform.to_world_affine_q26().compose(parent_xf);
+
+        match &self.content {
+            DrawableContent::VectorShape { path_source, .. } => {
+                let (local_path, fill_rule) = path_source.resolve_local_path(self.transform.frame);
+                out.push(ContourObstacle::from_bezier_path(
+                    self.id,
+                    &local_path,
+                    world_xf,
+                    self.wrap.margin_pt,
+                    self.wrap.fit_mode,
+                    self.wrap.side_policy,
+                    fill_rule,
+                ));
+            }
+            DrawableContent::RasterMedia(media) => {
+                if let Some(mask) = &media.mask {
+                    let (mask_path, fill_rule) =
+                        mask.mask_shape.resolve_local_path(self.transform.frame);
+                    let mode = match self.wrap.fit_mode {
+                        WrapFitMode::AroundAlphaChannel { .. } => WrapFitMode::AroundContour,
+                        other => other,
+                    };
+                    out.push(ContourObstacle::from_bezier_path(
+                        self.id,
+                        &mask_path,
+                        world_xf,
+                        self.wrap.margin_pt,
+                        mode,
+                        self.wrap.side_policy,
+                        fill_rule,
+                    ));
+                    return;
+                }
+                if let WrapFitMode::AroundAlphaChannel { alpha_threshold } = self.wrap.fit_mode {
+                    if let Some(grid) = alpha_lookup(&media.asset_name, alpha_threshold) {
+                        out.push(ContourObstacle::from_alpha_mask(
+                            self.id,
+                            &grid,
+                            self.transform.frame.to_q26(),
+                            world_xf,
+                            self.wrap.margin_pt,
+                            alpha_threshold,
+                            self.wrap.side_policy,
+                        ));
+                        return;
+                    }
+                }
+                out.push(ContourObstacle::from_bounding_box(
+                    self.id,
+                    world_xf.transformed_aabb(self.transform.frame.to_q26()),
+                    self.wrap.margin_pt,
+                    self.wrap.fit_mode == WrapFitMode::AboveAndBelow,
+                    self.wrap.side_policy,
+                ));
+            }
+            DrawableContent::Group { children } => {
+                for child in children {
+                    let mut inherited = child.clone();
+                    if inherited.wrap.fit_mode == WrapFitMode::NoneOverlay {
+                        inherited.wrap = self.wrap;
+                    }
+                    inherited.append_wrap_obstacles(world_xf, alpha_lookup, node_frames, out);
+                }
+            }
+            DrawableContent::ConnectionLine { start, end, curve } => {
+                let routed = solve_connector_route(
+                    *start,
+                    *end,
+                    *curve,
+                    self.style.stroke.as_ref(),
+                    node_frames,
+                );
+                out.push(ContourObstacle::from_bezier_path(
+                    self.id,
+                    &routed.full_path,
+                    parent_xf,
+                    self.wrap.margin_pt.max(2.0),
+                    self.wrap.fit_mode,
+                    self.wrap.side_policy,
+                    FillRule::NonZero,
+                ));
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawableHitZone {
+    FillInterior,
+    StrokeOutline,
+    ConnectorLine,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DrawableHitResult {
+    pub drawable_id: ObjectId,
+    pub zone: DrawableHitZone,
+    pub z_order: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DrawableSceneLayer {
+    pub nodes: Vec<DrawableNode>,
+}
+
+impl DrawableSceneLayer {
+    pub fn new() -> Self {
+        Self { nodes: Vec::new() }
+    }
+
+    pub fn push_node(&mut self, node: DrawableNode) {
+        self.nodes.push(node);
+    }
+
+    pub fn validate_budget(&self, budget: &SecurityBudget) -> Result<(), DrawableError> {
+        for n in &self.nodes {
+            let depth = n.max_group_depth();
+            let max_d = budget.max_drawable_group_depth as u32;
+            if depth > max_d {
+                return Err(DrawableError::MaxGroupDepthExceeded {
+                    depth,
+                    max_depth: max_d,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub fn page_nodes_sorted(&self, page_index: u32) -> Vec<&DrawableNode> {
+        let mut list: Vec<&DrawableNode> = self
+            .nodes
+            .iter()
+            .filter(|n| n.page_index == page_index)
+            .collect();
+        list.sort_by_key(|n| (n.z_order, n.id.0));
+        list
+    }
+
+    pub fn page_frame_lookup(&self, page_index: u32) -> BTreeMap<ObjectId, RectF32> {
+        let mut map = BTreeMap::new();
+        for n in self.page_nodes_sorted(page_index) {
+            n.collect_frame_lookup(Affine2DQ26::IDENTITY, &mut map);
+        }
+        map
+    }
+
+    pub fn build_page_contour_wrap_grid(
+        &self,
+        page_index: u32,
+        decoded_images: &BTreeMap<String, RasterImage>,
+    ) -> ContourWrapBitGrid {
+        let frames = self.page_frame_lookup(page_index);
+        let mut obstacles = Vec::new();
+        let alpha_lookup = |name: &str, thresh: u8| -> Option<AlphaMaskBitGrid> {
+            let img = decoded_images
+                .get(name)
+                .or_else(|| decoded_images.get(&format!("Data/{}", name)))?;
+            Some(img.alpha_bitgrid(thresh))
+        };
+        for node in self.page_nodes_sorted(page_index) {
+            node.append_wrap_obstacles(
+                Affine2DQ26::IDENTITY,
+                &alpha_lookup,
+                &frames,
+                &mut obstacles,
+            );
+        }
+        ContourWrapBitGrid::build_from_obstacles(&obstacles)
+    }
+
+    pub fn hit_test_page(&self, page_index: u32, pt: PointF32) -> Option<DrawableHitResult> {
+        let frames = self.page_frame_lookup(page_index);
+        let sorted = self.page_nodes_sorted(page_index);
+        for node in sorted.into_iter().rev() {
+            if let Some(hit) = hit_test_single_node(node, Affine2DQ26::IDENTITY, pt, &frames) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    pub fn hit_test_page_q26(&self, page_index: u32, pt: PointQ26) -> Option<DrawableHitResult> {
+        self.hit_test_page(page_index, PointF32::from_q26(pt))
+    }
+
+    pub fn encode_to_iwa_objects(&self) -> Vec<ArchiveObject> {
+        let mut out = Vec::new();
+        for node in &self.nodes {
+            encode_node_recursive(node, &mut out);
+        }
+        out
+    }
+
+    pub fn decode_from_iwa_objects(objects: &[ArchiveObject]) -> Result<Self, DrawableError> {
+        let mut by_id: BTreeMap<ObjectId, &ArchiveObject> = BTreeMap::new();
+        let mut child_ids = std::collections::BTreeSet::new();
+        for obj in objects {
+            by_id.insert(obj.id, obj);
+            if obj.primary_type() == Some(MSG_TSD_GROUP) {
+                if let Some(msg) = obj.primary_message() {
+                    for cb in msg.get_all_bytes(2) {
+                        if let Ok(cid) = decode_reference(cb) {
+                            child_ids.insert(cid);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut nodes = Vec::new();
+        for obj in objects {
+            if child_ids.contains(&obj.id) {
+                continue;
+            }
+            if matches!(
+                obj.primary_type(),
+                Some(
+                    MSG_TSD_SHAPE
+                        | MSG_TSD_IMAGE
+                        | MSG_TSD_GROUP
+                        | MSG_TSD_CONNECTION_LINE
+                        | MSG_TSD_CONNECTION_LINE_LEGACY
+                )
+            ) {
+                if let Some(node) = decode_node_recursive(obj, &by_id, 0)? {
+                    nodes.push(node);
+                }
+            }
+        }
+        nodes.sort_by_key(|n| (n.page_index, n.z_order, n.id.0));
+        Ok(Self { nodes })
+    }
+}
+
+fn hit_test_single_node(
+    node: &DrawableNode,
+    parent_xf: Affine2DQ26,
+    pt: PointF32,
+    frames: &BTreeMap<ObjectId, RectF32>,
+) -> Option<DrawableHitResult> {
+    let world_xf = node.transform.to_world_affine_q26().compose(parent_xf);
+    let stroke_w = node
+        .style
+        .stroke
+        .as_ref()
+        .map(|s| s.width_pt)
+        .unwrap_or(1.0);
+
+    match &node.content {
+        DrawableContent::Group { children } => {
+            for child in children.iter().rev() {
+                if let Some(hit) = hit_test_single_node(child, world_xf, pt, frames) {
+                    return Some(hit);
+                }
+            }
+            None
+        }
+        DrawableContent::VectorShape { path_source, .. } => {
+            let (local_path, fill_rule) = path_source.resolve_local_path(node.transform.frame);
+            let world_path = local_path.transformed_affine_q26(world_xf);
+            if node.style.fill != DrawableFill::None
+                && path_contains_point(&world_path, pt, fill_rule, 0.35)
+            {
+                return Some(DrawableHitResult {
+                    drawable_id: node.id,
+                    zone: DrawableHitZone::FillInterior,
+                    z_order: node.z_order,
+                });
+            }
+            if node.style.stroke.is_some()
+                && path_hits_stroke(&world_path, pt, stroke_w + 2.0, 0.35)
+            {
+                return Some(DrawableHitResult {
+                    drawable_id: node.id,
+                    zone: DrawableHitZone::StrokeOutline,
+                    z_order: node.z_order,
+                });
+            }
+            None
+        }
+        DrawableContent::RasterMedia(media) => {
+            let (local_path, fill_rule) = match &media.mask {
+                Some(m) => m.mask_shape.resolve_local_path(node.transform.frame),
+                None => (BezierPath::rect(node.transform.frame), FillRule::NonZero),
+            };
+            let world_path = local_path.transformed_affine_q26(world_xf);
+            if path_contains_point(&world_path, pt, fill_rule, 0.35) {
+                Some(DrawableHitResult {
+                    drawable_id: node.id,
+                    zone: DrawableHitZone::FillInterior,
+                    z_order: node.z_order,
+                })
+            } else {
+                None
+            }
+        }
+        DrawableContent::ConnectionLine { start, end, curve } => {
+            let routed =
+                solve_connector_route(*start, *end, *curve, node.style.stroke.as_ref(), frames);
+            let world_path = routed.full_path.transformed_affine_q26(parent_xf);
+            if path_hits_stroke(&world_path, pt, stroke_w.max(2.0) + 4.0, 0.35) {
+                Some(DrawableHitResult {
+                    drawable_id: node.id,
+                    zone: DrawableHitZone::ConnectorLine,
+                    z_order: node.z_order,
+                })
+            } else {
+                None
+            }
+        }
+    }
+}
+
+fn encode_base_drawable_envelope(node: &DrawableNode) -> RawMessage {
+    let mut dr = RawMessage::default();
+    dr.set_bytes(1, node.transform.encode_geometry_bytes());
+    dr.set_bytes(4, node.wrap.encode_exterior_wrap_bytes());
+    if !node.accessibility_description.is_empty() {
+        dr.set_str(6, &node.accessibility_description);
+    }
+    if node.locked {
+        dr.set_bool(7, true);
+    }
+    dr.set_varint(14, node.page_index as u64);
+    dr.set_varint(15, node.z_order as u64);
+    dr.set_bytes(20, encode_inline_style(&node.style));
+    dr
+}
+
+fn encode_inline_style(style: &DrawableGraphicStyle) -> Vec<u8> {
+    let mut sm = RawMessage::default();
+    sm.set_bytes(1, style.fill.encode_tsd_fill_bytes());
+    if let Some(st) = &style.stroke {
+        sm.set_bytes(2, st.encode_tsd_stroke_bytes());
+    }
+    sm.set_f32(3, style.opacity);
+    if let Some(sh) = &style.shadow {
+        sm.set_bytes(4, sh.encode_tsd_shadow_bytes());
+    }
+    sm.set_f32(6, style.text_inset_ltrb_pt[0]);
+    sm.set_f32(7, style.text_inset_ltrb_pt[1]);
+    sm.set_f32(8, style.text_inset_ltrb_pt[2]);
+    sm.set_f32(9, style.text_inset_ltrb_pt[3]);
+    sm.encode()
+}
+
+fn decode_inline_style(bytes: &[u8]) -> Result<DrawableGraphicStyle, DrawableError> {
+    let sm = RawMessage::decode(bytes).map_err(|_| DrawableError::WireDecode("inline_style"))?;
+    let fill = sm
+        .get_bytes(1)
+        .map(DrawableFill::decode_tsd_fill_bytes)
+        .transpose()
+        .map_err(|_| DrawableError::WireDecode("fill"))?
+        .unwrap_or(DrawableFill::None);
+    let stroke = sm
+        .get_bytes(2)
+        .map(DrawableStroke::decode_tsd_stroke_bytes)
+        .transpose()
+        .map_err(|_| DrawableError::WireDecode("stroke"))?
+        .flatten();
+    let opacity = sm.get_f32(3).unwrap_or(1.0).clamp(0.0, 1.0);
+    let shadow = sm
+        .get_bytes(4)
+        .map(DropShadowSpec::decode_tsd_shadow_bytes)
+        .transpose()
+        .map_err(|_| DrawableError::WireDecode("shadow"))?
+        .flatten();
+    Ok(DrawableGraphicStyle {
+        fill,
+        stroke,
+        opacity,
+        shadow,
+        reflection: None,
+        text_inset_ltrb_pt: [
+            sm.get_f32(6).unwrap_or(8.0),
+            sm.get_f32(7).unwrap_or(6.0),
+            sm.get_f32(8).unwrap_or(8.0),
+            sm.get_f32(9).unwrap_or(6.0),
+        ],
+    })
+}
+
+fn encode_node_recursive(node: &DrawableNode, out: &mut Vec<ArchiveObject>) {
+    let dr = encode_base_drawable_envelope(node);
+    match &node.content {
+        DrawableContent::VectorShape {
+            path_source,
+            text_caption,
+        } => {
+            let mut msg = RawMessage::default();
+            msg.set_bytes(1, dr.encode());
+            msg.set_bytes(3, path_source.encode_bytes());
+            if !text_caption.is_empty() {
+                msg.set_str(9, text_caption);
+            }
+            out.push(ArchiveObject::new_single(
+                node.id,
+                MSG_TSD_SHAPE,
+                vec![1, 0, 5],
+                msg,
+            ));
+        }
+        DrawableContent::RasterMedia(media) => {
+            let mut msg = RawMessage::default();
+            msg.set_bytes(1, dr.encode());
+            if media.data_id > 0 {
+                let mut dref = RawMessage::default();
+                dref.set_varint(1, media.data_id);
+                msg.set_bytes(11, dref.encode());
+            }
+            msg.set_str(12, &media.asset_name);
+            if let Some((pw, ph)) = media.natural_pixel_size {
+                let mut nsz = RawMessage::default();
+                nsz.set_f32(1, pw as f32);
+                nsz.set_f32(2, ph as f32);
+                msg.set_bytes(9, nsz.encode());
+            }
+            if let Some(mask) = &media.mask {
+                msg.set_bytes(15, mask.encode_bytes());
+            }
+            out.push(ArchiveObject::new_single(
+                node.id,
+                MSG_TSD_IMAGE,
+                vec![1, 0, 5],
+                msg,
+            ));
+        }
+        DrawableContent::Group { children } => {
+            for c in children {
+                encode_node_recursive(c, out);
+            }
+            let mut msg = RawMessage::default();
+            msg.set_bytes(1, dr.encode());
+            let mut refs = Vec::with_capacity(children.len());
+            let mut ref_blobs = Vec::with_capacity(children.len());
+            for c in children {
+                refs.push(c.id);
+                ref_blobs.push(encode_reference(c.id));
+            }
+            if !ref_blobs.is_empty() {
+                msg.replace_repeated_bytes(2, ref_blobs);
+            }
+            let mut obj = ArchiveObject::new_single(node.id, MSG_TSD_GROUP, vec![1, 0, 5], msg);
+            if !refs.is_empty() {
+                obj.set_object_references(refs);
+            }
+            out.push(obj);
+        }
+        DrawableContent::ConnectionLine { start, end, curve } => {
+            let mut msg = RawMessage::default();
+            msg.set_bytes(1, dr.encode());
+            msg.set_bytes(5, start.encode_bytes());
+            msg.set_bytes(6, end.encode_bytes());
+            msg.set_bytes(7, curve.encode_bytes());
+            out.push(ArchiveObject::new_single(
+                node.id,
+                MSG_TSD_CONNECTION_LINE,
+                vec![1, 0, 5],
+                msg,
+            ));
+        }
+    }
+}
+
+fn decode_base_envelope(
+    dr_bytes: &[u8],
+) -> Result<
+    (
+        DrawableTransformSpec,
+        DrawableWrapSpec,
+        String,
+        bool,
+        u32,
+        u32,
+        DrawableGraphicStyle,
+    ),
+    DrawableError,
+> {
+    let dr = RawMessage::decode(dr_bytes).map_err(|_| DrawableError::WireDecode("drawable_env"))?;
+    let transform = match dr.get_bytes(1) {
+        Some(gb) => DrawableTransformSpec::decode_geometry_bytes(gb)
+            .map_err(|_| DrawableError::WireDecode("geometry"))?,
+        None => DrawableTransformSpec::default(),
+    };
+    let wrap = match dr.get_bytes(4) {
+        Some(wb) => DrawableWrapSpec::decode_exterior_wrap_bytes(wb)
+            .map_err(|_| DrawableError::WireDecode("wrap"))?,
+        None => DrawableWrapSpec::none_overlay(),
+    };
+    let desc = dr.get_str(6).ok().flatten().unwrap_or("").to_string();
+    let locked = dr.get_bool(7).unwrap_or(false);
+    let page_index = dr.get_varint(14).unwrap_or(0) as u32;
+    let z_order = dr.get_varint(15).unwrap_or(0) as u32;
+    let style = match dr.get_bytes(20) {
+        Some(sb) => decode_inline_style(sb)?,
+        None => DrawableGraphicStyle::default(),
+    };
+    Ok((transform, wrap, desc, locked, page_index, z_order, style))
+}
+
+fn decode_node_recursive(
+    obj: &ArchiveObject,
+    by_id: &BTreeMap<ObjectId, &ArchiveObject>,
+    depth: u32,
+) -> Result<Option<DrawableNode>, DrawableError> {
+    if depth > 64 {
+        return Err(DrawableError::MaxGroupDepthExceeded {
+            depth,
+            max_depth: 64,
+        });
+    }
+    let msg = match obj.primary_message() {
+        Some(m) => m,
+        None => return Ok(None),
+    };
+    let dr_bytes = match msg.get_bytes(1) {
+        Some(b) => b,
+        None => return Ok(None),
+    };
+    let (transform, wrap, accessibility_description, locked, page_index, z_order, style) =
+        decode_base_envelope(dr_bytes)?;
+
+    let content = match obj.primary_type() {
+        Some(MSG_TSD_SHAPE) => {
+            let path_source = match msg.get_bytes(3) {
+                Some(pb) => VectorPathSource::decode_bytes(pb)?,
+                None => VectorPathSource::default(),
+            };
+            let text_caption = msg.get_str(9).ok().flatten().unwrap_or("").to_string();
+            DrawableContent::VectorShape {
+                path_source,
+                text_caption,
+            }
+        }
+        Some(MSG_TSD_IMAGE) => {
+            let data_id = msg
+                .get_bytes(11)
+                .and_then(|b| RawMessage::decode(b).ok())
+                .and_then(|m| m.get_varint(1))
+                .unwrap_or(0);
+            let asset_name = msg.get_str(12).ok().flatten().unwrap_or("").to_string();
+            if asset_name.is_empty() && data_id == 0 {
+                return Ok(None);
+            }
+            let natural_pixel_size = msg
+                .get_bytes(9)
+                .and_then(|b| RawMessage::decode(b).ok())
+                .and_then(|m| {
+                    let w = m.get_f32(1)?.round() as u32;
+                    let h = m.get_f32(2)?.round() as u32;
+                    if w > 0 && h > 0 {
+                        Some((w, h))
+                    } else {
+                        None
+                    }
+                });
+            let mask = match msg.get_bytes(15) {
+                Some(mb) => Some(ImageMaskSpec::decode_bytes(mb)?),
+                None => None,
+            };
+            DrawableContent::RasterMedia(RasterMediaSpec {
+                asset_name,
+                data_id,
+                natural_pixel_size,
+                adjustments: ImageAdjustments::default(),
+                scale_fit: ImageScaleFit::ScaleToFillCrop,
+                mask,
+            })
+        }
+        Some(MSG_TSD_GROUP) => {
+            let mut children = Vec::new();
+            for cb in msg.get_all_bytes(2) {
+                if let Ok(cid) = decode_reference(cb) {
+                    if let Some(child_obj) = by_id.get(&cid) {
+                        if let Some(child_node) =
+                            decode_node_recursive(child_obj, by_id, depth + 1)?
+                        {
+                            children.push(child_node);
+                        }
+                    }
+                }
+            }
+            DrawableContent::Group { children }
+        }
+        Some(MSG_TSD_CONNECTION_LINE | MSG_TSD_CONNECTION_LINE_LEGACY) => {
+            let start = msg
+                .get_bytes(5)
+                .map(ConnectorEndpoint::decode_bytes)
+                .transpose()
+                .map_err(|_| DrawableError::WireDecode("conn_start"))?
+                .unwrap_or_default();
+            let end = msg
+                .get_bytes(6)
+                .map(ConnectorEndpoint::decode_bytes)
+                .transpose()
+                .map_err(|_| DrawableError::WireDecode("conn_end"))?
+                .unwrap_or_default();
+            let curve = msg
+                .get_bytes(7)
+                .map(ConnectorCurveKind::decode_bytes)
+                .transpose()
+                .map_err(|_| DrawableError::WireDecode("conn_curve"))?
+                .unwrap_or_default();
+            DrawableContent::ConnectionLine { start, end, curve }
+        }
+        _ => return Ok(None),
+    };
+
+    Ok(Some(DrawableNode {
+        id: obj.id,
+        page_index,
+        z_order,
+        transform,
+        style,
+        wrap,
+        accessibility_description,
+        locked,
+        content,
+    }))
+}

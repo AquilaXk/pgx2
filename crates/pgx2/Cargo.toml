@@ -1,0 +1,32 @@
+[package]
+name = "pgx2"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[features]
+default = []
+serde = []
+
+[dependencies]
+pgx2-contracts = { path = "../pgx2-contracts" }
+pgx2-crypto = { path = "../pgx2-crypto" }
+pgx2-legacy09 = { path = "../pgx2-legacy09" }
+pgx2-font = { path = "../pgx2-font" }
+pgx2-shaping = { path = "../pgx2-shaping" }
+pgx2-image = { path = "../pgx2-image" }
+pgx2-drawable = { path = "../pgx2-drawable" }
+pgx2-snappy = { path = "../pgx2-snappy" }
+pgx2-wire = { path = "../pgx2-wire" }
+pgx2-container = { path = "../pgx2-container" }
+pgx2-model = { path = "../pgx2-model" }
+pgx2-edit = { path = "../pgx2-edit" }
+pgx2-layout = { path = "../pgx2-layout" }
+pgx2-query = { path = "../pgx2-query" }
+pgx2-calc = { path = "../pgx2-calc" }
+pgx2-table = { path = "../pgx2-table" }
+pgx2-chart = { path = "../pgx2-chart" }
+pgx2-equation = { path = "../pgx2-equation" }
+pgx2-raster = { path = "../pgx2-raster" }
+pgx2-pdf = { path = "../pgx2-pdf" }
+pgx2-interop = { path = "../pgx2-interop" }

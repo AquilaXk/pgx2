@@ -1,0 +1,17 @@
+[package]
+name = "pgx2-interop"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+pgx2-contracts = { path = "../pgx2-contracts" }
+pgx2-container = { path = "../pgx2-container" }
+pgx2-wire = { path = "../pgx2-wire" }
+pgx2-image = { path = "../pgx2-image" }
+pgx2-drawable = { path = "../pgx2-drawable" }
+pgx2-calc = { path = "../pgx2-calc" }
+pgx2-table = { path = "../pgx2-table" }
+pgx2-chart = { path = "../pgx2-chart" }
+pgx2-equation = { path = "../pgx2-equation" }
+pgx2-model = { path = "../pgx2-model" }

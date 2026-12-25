@@ -1,0 +1,13 @@
+[package]
+name = "pgx2-legacy09"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+pgx2-contracts = { path = "../pgx2-contracts" }
+pgx2-container = { path = "../pgx2-container" }
+pgx2-wire = { path = "../pgx2-wire" }
+pgx2-chart = { path = "../pgx2-chart" }
+pgx2-equation = { path = "../pgx2-equation" }
+pgx2-model = { path = "../pgx2-model" }

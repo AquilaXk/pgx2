@@ -1,0 +1,11 @@
+[package]
+name = "pgx2-wasm"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+pgx2-contracts = { path = "../pgx2-contracts" }
+pgx2-layout = { path = "../pgx2-layout" }
+pgx2-raster = { path = "../pgx2-raster" }
+pgx2 = { path = "../pgx2" }

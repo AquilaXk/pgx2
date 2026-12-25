@@ -1,0 +1,1224 @@
+#![forbid(unsafe_code)]
+
+use crate::subpixel_edge::{
+    rasterize_path_coverage_4x4_popcnt, IntRectPx, PixelCoverageMask, RasterError, RasterPath2D,
+    RasterVerbPx,
+};
+use pgx2_contracts::SecurityBudget;
+use pgx2_drawable::{
+    ColorRgba8, DashPattern, DrawableFill, DrawableStroke, DropShadowSpec, FillRule, GradientStop,
+    ImageFillTechnique, LineCap, LineJoin, PointF32, RectF32, ReflectionSpec,
+};
+use pgx2_image::{PhysicalDpi, RasterImage};
+use std::f32::consts::{PI, TAU};
+
+#[inline]
+pub const fn div255_u32(v: u32) -> u8 {
+    let t = v + 128;
+    ((t + (t >> 8)) >> 8) as u8
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BlendMode {
+    #[default]
+    SrcOver,
+    Src,
+    Multiply,
+    Screen,
+    Darken,
+    Lighten,
+}
+
+#[derive(Debug, Clone)]
+pub enum PaintShader {
+    Solid(ColorRgba8),
+    LinearGradient256 {
+        x0: f32,
+        y0: f32,
+        dx: f32,
+        dy: f32,
+        inv_len_sq: f32,
+        lut: Box<[[u8; 4]; 256]>,
+    },
+    RadialGradient256 {
+        cx: f32,
+        cy: f32,
+        fx: f32,
+        fy: f32,
+        radius: f32,
+        lut: Box<[[u8; 4]; 256]>,
+    },
+}
+
+impl PaintShader {
+    #[inline]
+    pub fn solid(c: ColorRgba8) -> Self {
+        Self::Solid(c)
+    }
+
+    pub fn build_gradient_lut(stops: &[GradientStop], opacity: f32) -> Box<[[u8; 4]; 256]> {
+        let mut lut = Box::new([[0u8; 4]; 256]);
+        let op = opacity.clamp(0.0, 1.0);
+        if stops.is_empty() {
+            let a = (255.0 * op).round() as u8;
+            for entry in lut.iter_mut() {
+                *entry = [224, 242, 254, a];
+            }
+            return lut;
+        }
+        let mut sorted = stops.to_vec();
+        sorted.sort_by(|a, b| a.fraction.total_cmp(&b.fraction));
+        if sorted.len() == 1 {
+            let c = sorted[0].color;
+            let a = ((c.a as f32) * op).round().clamp(0.0, 255.0) as u8;
+            for entry in lut.iter_mut() {
+                *entry = [c.r, c.g, c.b, a];
+            }
+            return lut;
+        }
+
+        for i in 0..256usize {
+            let t = (i as f32) / 255.0;
+            let color = if t <= sorted[0].fraction {
+                sorted[0].color
+            } else if t >= sorted[sorted.len() - 1].fraction {
+                sorted[sorted.len() - 1].color
+            } else {
+                let mut seg = 0usize;
+                for s_idx in 0..(sorted.len() - 1) {
+                    if t >= sorted[s_idx].fraction && t <= sorted[s_idx + 1].fraction {
+                        seg = s_idx;
+                        break;
+                    }
+                }
+                let s0 = sorted[seg];
+                let s1 = sorted[seg + 1];
+                let span = (s1.fraction - s0.fraction).max(1.0e-6);
+                let mut local = ((t - s0.fraction) / span).clamp(0.0, 1.0);
+                let infl = s0.inflection.clamp(0.05, 0.95);
+                if (infl - 0.5).abs() > 0.01 && local > 0.0 && local < 1.0 {
+                    let gamma = (-std::f32::consts::LN_2) / infl.ln();
+                    local = local.powf(gamma.clamp(0.15, 6.5));
+                }
+                s0.color.lerp(s1.color, local)
+            };
+            let a = ((color.a as f32) * op).round().clamp(0.0, 255.0) as u8;
+            lut[i] = [color.r, color.g, color.b, a];
+        }
+        lut
+    }
+
+    pub fn linear_in_rect(
+        rect_px: RectF32,
+        angle_deg: f32,
+        stops: &[GradientStop],
+        opacity: f32,
+    ) -> Self {
+        let rad = angle_deg.to_radians();
+        let (sin_a, cos_a) = rad.sin_cos();
+        let cx = 0.5 * (rect_px.min_x + rect_px.max_x);
+        let cy = 0.5 * (rect_px.min_y + rect_px.max_y);
+        let hw = 0.5 * rect_px.width().max(1.0);
+        let hh = 0.5 * rect_px.height().max(1.0);
+        let reach = hw * cos_a.abs() + hh * sin_a.abs();
+        let x0 = cx - cos_a * reach;
+        let y0 = cy - sin_a * reach;
+        let x1 = cx + cos_a * reach;
+        let y1 = cy + sin_a * reach;
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let len_sq = (dx * dx + dy * dy).max(1.0e-6);
+        Self::LinearGradient256 {
+            x0,
+            y0,
+            dx,
+            dy,
+            inv_len_sq: 1.0 / len_sq,
+            lut: Self::build_gradient_lut(stops, opacity),
+        }
+    }
+
+    pub fn radial_in_rect(
+        rect_px: RectF32,
+        center_norm: PointF32,
+        focal_norm: PointF32,
+        radius_scale: f32,
+        stops: &[GradientStop],
+        opacity: f32,
+    ) -> Self {
+        let w = rect_px.width().max(1.0);
+        let h = rect_px.height().max(1.0);
+        let cx = rect_px.min_x + center_norm.x * w;
+        let cy = rect_px.min_y + center_norm.y * h;
+        let fx = rect_px.min_x + focal_norm.x * w;
+        let fy = rect_px.min_y + focal_norm.y * h;
+        let radius = (w.hypot(h) * radius_scale.max(0.05)).max(1.0);
+        Self::RadialGradient256 {
+            cx,
+            cy,
+            fx,
+            fy,
+            radius,
+            lut: Self::build_gradient_lut(stops, opacity),
+        }
+    }
+
+    pub fn from_drawable_fill(
+        fill: &DrawableFill,
+        rect_px: RectF32,
+        extra_opacity: f32,
+    ) -> Option<Self> {
+        let op = extra_opacity.clamp(0.0, 1.0);
+        match fill {
+            DrawableFill::None => None,
+            DrawableFill::Solid(c) => {
+                let a = ((c.a as f32) * op).round().clamp(0.0, 255.0) as u8;
+                Some(Self::Solid(c.with_alpha(a)))
+            }
+            DrawableFill::LinearGradient {
+                angle_deg,
+                stops,
+                opacity,
+            } => Some(Self::linear_in_rect(
+                rect_px,
+                *angle_deg,
+                stops,
+                (*opacity) * op,
+            )),
+            DrawableFill::RadialGradient {
+                center_norm,
+                focal_norm,
+                radius_scale,
+                stops,
+                opacity,
+            } => Some(Self::radial_in_rect(
+                rect_px,
+                *center_norm,
+                *focal_norm,
+                *radius_scale,
+                stops,
+                (*opacity) * op,
+            )),
+            DrawableFill::ImageFill { tint, .. } => {
+                let c = tint.unwrap_or(ColorRgba8::rgb(241, 245, 249));
+                let a = ((c.a as f32) * op).round().clamp(0.0, 255.0) as u8;
+                Some(Self::Solid(c.with_alpha(a)))
+            }
+        }
+    }
+
+    #[inline]
+    pub fn sample_rgba(&self, px_x: f32, px_y: f32) -> [u8; 4] {
+        match self {
+            Self::Solid(c) => [c.r, c.g, c.b, c.a],
+            Self::LinearGradient256 {
+                x0,
+                y0,
+                dx,
+                dy,
+                inv_len_sq,
+                lut,
+            } => {
+                let t =
+                    (((px_x - *x0) * (*dx) + (px_y - *y0) * (*dy)) * (*inv_len_sq)).clamp(0.0, 1.0);
+                let idx = (t * 255.0 + 0.5) as usize;
+                lut[idx.min(255)]
+            }
+            Self::RadialGradient256 {
+                cx,
+                cy,
+                fx,
+                fy,
+                radius,
+                lut,
+            } => {
+                let dfx = px_x - *fx;
+                let dfy = px_y - *fy;
+                let dcx = px_x - *cx;
+                let dcy = px_y - *cy;
+                let dist_focal = (dfx * dfx + dfy * dfy).sqrt();
+                let dist_center = (dcx * dcx + dcy * dcy).sqrt();
+                let blended = 0.65 * dist_focal + 0.35 * dist_center;
+                let t = (blended / (*radius)).clamp(0.0, 1.0);
+                let idx = (t * 255.0 + 0.5) as usize;
+                lut[idx.min(255)]
+            }
+        }
+    }
+}
+
+#[inline]
+pub fn blend_pixel_rgba8(dst: &mut [u8], src: [u8; 4], cov_alpha: u8, mode: BlendMode) {
+    if cov_alpha == 0 || src[3] == 0 {
+        return;
+    }
+    let sa = div255_u32((src[3] as u32) * (cov_alpha as u32));
+    if sa == 0 {
+        return;
+    }
+    if mode == BlendMode::Src {
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
+        dst[3] = sa;
+        return;
+    }
+    if mode == BlendMode::SrcOver && sa == 255 {
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
+        dst[3] = 255;
+        return;
+    }
+
+    let da = dst[3];
+    if da == 0 {
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
+        dst[3] = sa;
+        return;
+    }
+
+    let sr_u = src[0] as u32;
+    let sg_u = src[1] as u32;
+    let sb_u = src[2] as u32;
+    let dr_u = dst[0] as u32;
+    let dg_u = dst[1] as u32;
+    let db_u = dst[2] as u32;
+
+    let (mr, mg, mb) = match mode {
+        BlendMode::SrcOver | BlendMode::Src => (sr_u, sg_u, sb_u),
+        BlendMode::Multiply => (
+            div255_u32(sr_u * dr_u) as u32,
+            div255_u32(sg_u * dg_u) as u32,
+            div255_u32(sb_u * db_u) as u32,
+        ),
+        BlendMode::Screen => (
+            255 - (div255_u32((255 - sr_u) * (255 - dr_u)) as u32),
+            255 - (div255_u32((255 - sg_u) * (255 - dg_u)) as u32),
+            255 - (div255_u32((255 - sb_u) * (255 - db_u)) as u32),
+        ),
+        BlendMode::Darken => (sr_u.min(dr_u), sg_u.min(dg_u), sb_u.min(db_u)),
+        BlendMode::Lighten => (sr_u.max(dr_u), sg_u.max(dg_u), sb_u.max(db_u)),
+    };
+
+    let sa_u = sa as u32;
+    let da_u = da as u32;
+    let inv_sa = 255 - sa_u;
+
+    let out_a = sa_u + (div255_u32(da_u * inv_sa) as u32);
+    if out_a == 0 {
+        dst[0] = 0;
+        dst[1] = 0;
+        dst[2] = 0;
+        dst[3] = 0;
+        return;
+    }
+
+    let premul_r = mr * sa_u + (div255_u32(dr_u * da_u) as u32) * inv_sa;
+    let premul_g = mg * sa_u + (div255_u32(dg_u * da_u) as u32) * inv_sa;
+    let premul_b = mb * sa_u + (div255_u32(db_u * da_u) as u32) * inv_sa;
+
+    let denom = out_a.max(1);
+    let half = denom >> 1;
+    dst[0] = ((premul_r + half) / denom).min(255) as u8;
+    dst[1] = ((premul_g + half) / denom).min(255) as u8;
+    dst[2] = ((premul_b + half) / denom).min(255) as u8;
+    dst[3] = out_a.min(255) as u8;
+}
+
+#[derive(Debug, Clone)]
+pub struct StrokeStylePx {
+    pub width_px: f32,
+    pub cap: LineCap,
+    pub join: LineJoin,
+    pub miter_limit: f32,
+    pub dash_segments_px: Vec<f32>,
+}
+
+impl StrokeStylePx {
+    pub fn solid(width_px: f32) -> Self {
+        Self {
+            width_px: width_px.max(0.5),
+            cap: LineCap::Butt,
+            join: LineJoin::Miter,
+            miter_limit: 4.0,
+            dash_segments_px: Vec::new(),
+        }
+    }
+
+    pub fn from_drawable_stroke(st: &DrawableStroke, pt_to_px: f32) -> Self {
+        let width_px = (st.width_pt * pt_to_px).max(0.65);
+        let dash_pt = st.dash.resolve_segments_pt(st.width_pt);
+        let dash_segments_px = dash_pt
+            .into_iter()
+            .map(|d| (d * pt_to_px).max(0.75))
+            .collect();
+        let _ = DashPattern::Solid;
+        Self {
+            width_px,
+            cap: st.cap,
+            join: st.join,
+            miter_limit: st.miter_limit.max(1.0),
+            dash_segments_px,
+        }
+    }
+}
+
+pub fn expand_stroke_to_path_px(
+    src: &RasterPath2D,
+    style: &StrokeStylePx,
+    budget: &SecurityBudget,
+) -> Result<RasterPath2D, RasterError> {
+    if src.is_empty() || style.width_px <= 1.0e-4 {
+        return Ok(RasterPath2D::new());
+    }
+
+    let polylines = extract_subpath_polylines(src, 0.2, budget)?;
+    let half_w = 0.5 * style.width_px.max(0.5);
+    let mut out = RasterPath2D::with_capacity(polylines.len() * 16);
+
+    for (pts, closed) in polylines {
+        if pts.len() < 2 {
+            continue;
+        }
+        if style.dash_segments_px.len() >= 2 {
+            let dashed_runs = slice_polyline_by_dashes(&pts, closed, &style.dash_segments_px);
+            for run in dashed_runs {
+                if run.len() >= 2 {
+                    stroke_single_polyline(&run, false, half_w, style, &mut out);
+                }
+            }
+        } else {
+            stroke_single_polyline(&pts, closed, half_w, style, &mut out);
+        }
+    }
+    Ok(out)
+}
+
+fn extract_subpath_polylines(
+    path: &RasterPath2D,
+    tol_px: f32,
+    budget: &SecurityBudget,
+) -> Result<Vec<(Vec<PointF32>, bool)>, RasterError> {
+    let mut result: Vec<(Vec<PointF32>, bool)> = Vec::new();
+    let mut cur_pts: Vec<PointF32> = Vec::new();
+    let mut cur = PointF32::ZERO;
+    let mut start = PointF32::ZERO;
+
+    for &v in &path.verbs {
+        match v {
+            RasterVerbPx::MoveTo(x, y) => {
+                if cur_pts.len() >= 2 {
+                    result.push((std::mem::take(&mut cur_pts), false));
+                } else {
+                    cur_pts.clear();
+                }
+                cur = PointF32::new(x, y);
+                start = cur;
+                cur_pts.push(cur);
+            }
+            RasterVerbPx::LineTo(x, y) => {
+                let p = PointF32::new(x, y);
+                if cur_pts.is_empty() {
+                    start = cur;
+                    cur_pts.push(cur);
+                }
+                if cur_pts.last().map_or(true, |last| last.dist_sq(p) > 1.0e-6) {
+                    budget.check_raster_path_segments(cur_pts.len() + 1)?;
+                    cur_pts.push(p);
+                }
+                cur = p;
+            }
+            RasterVerbPx::QuadTo(cx, cy, x, y) => {
+                if cur_pts.is_empty() {
+                    start = cur;
+                    cur_pts.push(cur);
+                }
+                let mut tmp = RasterPath2D::with_capacity(2);
+                tmp.move_to(cur.x, cur.y).quad_to(cx, cy, x, y);
+                let segs = tmp.flatten_segments_px(tol_px, false, budget)?;
+                for &(_, _, sx1, sy1) in &segs {
+                    let pt = PointF32::new(sx1, sy1);
+                    if cur_pts
+                        .last()
+                        .map_or(true, |last| last.dist_sq(pt) > 1.0e-6)
+                    {
+                        cur_pts.push(pt);
+                    }
+                }
+                cur = PointF32::new(x, y);
+            }
+            RasterVerbPx::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+                if cur_pts.is_empty() {
+                    start = cur;
+                    cur_pts.push(cur);
+                }
+                let mut tmp = RasterPath2D::with_capacity(2);
+                tmp.move_to(cur.x, cur.y).cubic_to(c1x, c1y, c2x, c2y, x, y);
+                let segs = tmp.flatten_segments_px(tol_px, false, budget)?;
+                for &(_, _, sx1, sy1) in &segs {
+                    let pt = PointF32::new(sx1, sy1);
+                    if cur_pts
+                        .last()
+                        .map_or(true, |last| last.dist_sq(pt) > 1.0e-6)
+                    {
+                        cur_pts.push(pt);
+                    }
+                }
+                cur = PointF32::new(x, y);
+            }
+            RasterVerbPx::Close => {
+                if cur_pts.len() >= 2 {
+                    if let Some(last) = cur_pts.last() {
+                        if last.dist_sq(start) <= 1.0e-5 && cur_pts.len() > 2 {
+                            cur_pts.pop();
+                        }
+                    }
+                    result.push((std::mem::take(&mut cur_pts), true));
+                } else {
+                    cur_pts.clear();
+                }
+                cur = start;
+            }
+        }
+    }
+    if cur_pts.len() >= 2 {
+        result.push((cur_pts, false));
+    }
+    Ok(result)
+}
+
+fn slice_polyline_by_dashes(pts: &[PointF32], closed: bool, pattern: &[f32]) -> Vec<Vec<PointF32>> {
+    let mut out: Vec<Vec<PointF32>> = Vec::new();
+    if pts.len() < 2 || pattern.is_empty() {
+        return out;
+    }
+    let seg_count = if closed { pts.len() } else { pts.len() - 1 };
+    let mut pat_idx = 0usize;
+    let mut pat_rem = pattern[0].max(0.5);
+    let mut draw_on = true;
+    let mut active_run: Vec<PointF32> = Vec::new();
+
+    for s in 0..seg_count {
+        let a = pts[s];
+        let b = pts[(s + 1) % pts.len()];
+        let seg_vec = b.sub(a);
+        let seg_len = seg_vec.length();
+        if seg_len <= 1.0e-5 {
+            continue;
+        }
+        let dir = seg_vec.scale(1.0 / seg_len);
+        let mut consumed = 0.0f32;
+        if draw_on && active_run.is_empty() {
+            active_run.push(a);
+        }
+        while consumed < seg_len {
+            let avail = seg_len - consumed;
+            if pat_rem <= avail + 1.0e-5 {
+                consumed += pat_rem;
+                let cut = a.add(dir.scale(consumed));
+                if draw_on {
+                    active_run.push(cut);
+                    if active_run.len() >= 2 {
+                        out.push(std::mem::take(&mut active_run));
+                    } else {
+                        active_run.clear();
+                    }
+                }
+                pat_idx = (pat_idx + 1) % pattern.len();
+                pat_rem = pattern[pat_idx].max(0.5);
+                draw_on = !draw_on;
+                if draw_on && consumed < seg_len - 1.0e-5 {
+                    active_run.push(cut);
+                }
+            } else {
+                pat_rem -= avail;
+                if draw_on {
+                    active_run.push(b);
+                }
+                break;
+            }
+        }
+    }
+    if draw_on && active_run.len() >= 2 {
+        out.push(active_run);
+    }
+    out
+}
+
+fn stroke_single_polyline(
+    pts: &[PointF32],
+    closed: bool,
+    half_w: f32,
+    style: &StrokeStylePx,
+    out: &mut RasterPath2D,
+) {
+    let n = pts.len();
+    if n < 2 {
+        return;
+    }
+    let seg_count = if closed { n } else { n - 1 };
+    let mut dirs = Vec::with_capacity(seg_count);
+    let mut norms = Vec::with_capacity(seg_count);
+
+    for i in 0..seg_count {
+        let a = pts[i];
+        let b = pts[(i + 1) % n];
+        let d = b.sub(a).normalized();
+        let dir = if d.length_sq() > 0.1 {
+            d
+        } else {
+            PointF32::new(1.0, 0.0)
+        };
+        dirs.push(dir);
+        norms.push(PointF32::new(-dir.y, dir.x));
+    }
+
+    if closed {
+        let mut outer = Vec::with_capacity(n * 3);
+        let mut inner = Vec::with_capacity(n * 3);
+        for i in 0..n {
+            let prev = (i + n - 1) % n;
+            let p = pts[i];
+            append_join_vertices(
+                p,
+                dirs[prev],
+                norms[prev],
+                dirs[i],
+                norms[i],
+                half_w,
+                style.join,
+                style.miter_limit,
+                true,
+                &mut outer,
+            );
+            append_join_vertices(
+                p,
+                dirs[i].scale(-1.0),
+                norms[i].scale(-1.0),
+                dirs[prev].scale(-1.0),
+                norms[prev].scale(-1.0),
+                half_w,
+                style.join,
+                style.miter_limit,
+                true,
+                &mut inner,
+            );
+        }
+        if outer.len() >= 3 {
+            out.move_to(outer[0].x, outer[0].y);
+            for pt in &outer[1..] {
+                out.line_to(pt.x, pt.y);
+            }
+            out.close();
+        }
+        if inner.len() >= 3 {
+            out.move_to(inner[inner.len() - 1].x, inner[inner.len() - 1].y);
+            for pt in inner[..inner.len() - 1].iter().rev() {
+                out.line_to(pt.x, pt.y);
+            }
+            out.close();
+        }
+        return;
+    }
+
+    let mut contour: Vec<PointF32> = Vec::with_capacity(n * 6 + 16);
+    contour.push(pts[0].add(norms[0].scale(half_w)));
+    for i in 1..(n - 1) {
+        append_join_vertices(
+            pts[i],
+            dirs[i - 1],
+            norms[i - 1],
+            dirs[i],
+            norms[i],
+            half_w,
+            style.join,
+            style.miter_limit,
+            true,
+            &mut contour,
+        );
+    }
+    let last_seg = seg_count - 1;
+    let end_pt = pts[n - 1];
+    append_cap_vertices(
+        end_pt,
+        dirs[last_seg],
+        norms[last_seg],
+        half_w,
+        style.cap,
+        &mut contour,
+    );
+    for i in (1..(n - 1)).rev() {
+        append_join_vertices(
+            pts[i],
+            dirs[i].scale(-1.0),
+            norms[i].scale(-1.0),
+            dirs[i - 1].scale(-1.0),
+            norms[i - 1].scale(-1.0),
+            half_w,
+            style.join,
+            style.miter_limit,
+            true,
+            &mut contour,
+        );
+    }
+    append_cap_vertices(
+        pts[0],
+        dirs[0].scale(-1.0),
+        norms[0].scale(-1.0),
+        half_w,
+        style.cap,
+        &mut contour,
+    );
+
+    if contour.len() >= 3 {
+        out.move_to(contour[0].x, contour[0].y);
+        for pt in &contour[1..] {
+            out.line_to(pt.x, pt.y);
+        }
+        out.close();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_join_vertices(
+    vertex: PointF32,
+    dir0: PointF32,
+    n0: PointF32,
+    dir1: PointF32,
+    n1: PointF32,
+    half_w: f32,
+    join: LineJoin,
+    miter_limit: f32,
+    _positive_side: bool,
+    out: &mut Vec<PointF32>,
+) {
+    let p0 = vertex.add(n0.scale(half_w));
+    let p1 = vertex.add(n1.scale(half_w));
+    let cross = dir0.cross(dir1);
+    if cross.abs() <= 1.0e-4 && dir0.dot(dir1) > 0.0 {
+        out.push(p1);
+        return;
+    }
+
+    match join {
+        LineJoin::Bevel => {
+            out.push(p0);
+            out.push(p1);
+        }
+        LineJoin::Round => {
+            let a0 = n0.y.atan2(n0.x);
+            let mut da = n1.y.atan2(n1.x) - a0;
+            while da > PI {
+                da -= TAU;
+            }
+            while da < -PI {
+                da += TAU;
+            }
+            let steps = ((da.abs() / 0.35).ceil() as usize).clamp(2, 12);
+            for s in 0..=steps {
+                let ang = a0 + da * ((s as f32) / (steps as f32));
+                let (sa, ca) = ang.sin_cos();
+                out.push(PointF32::new(
+                    vertex.x + ca * half_w,
+                    vertex.y + sa * half_w,
+                ));
+            }
+        }
+        LineJoin::Miter => {
+            let sum_n = n0.add(n1);
+            let denom = 1.0 + n0.dot(n1);
+            if denom > 1.0e-4 {
+                let miter_scale = 2.0 / denom;
+                let miter_len_ratio = miter_scale.sqrt();
+                if miter_len_ratio <= miter_limit {
+                    let offset = sum_n.scale(0.5 * miter_scale * half_w);
+                    out.push(vertex.add(offset));
+                    return;
+                }
+            }
+            out.push(p0);
+            out.push(p1);
+        }
+    }
+}
+
+fn append_cap_vertices(
+    tip: PointF32,
+    fwd: PointF32,
+    left_norm: PointF32,
+    half_w: f32,
+    cap: LineCap,
+    out: &mut Vec<PointF32>,
+) {
+    let p_left = tip.add(left_norm.scale(half_w));
+    let p_right = tip.sub(left_norm.scale(half_w));
+    match cap {
+        LineCap::Butt => {
+            out.push(p_left);
+            out.push(p_right);
+        }
+        LineCap::Square => {
+            let ext = fwd.scale(half_w);
+            out.push(p_left.add(ext));
+            out.push(p_right.add(ext));
+        }
+        LineCap::Round => {
+            let start_ang = left_norm.y.atan2(left_norm.x);
+            let steps = 8usize;
+            for s in 0..=steps {
+                let ang = start_ang - PI * ((s as f32) / (steps as f32));
+                let (sa, ca) = ang.sin_cos();
+                out.push(PointF32::new(tip.x + ca * half_w, tip.y + sa * half_w));
+            }
+        }
+    }
+}
+
+pub fn blur_coverage_mask_3pass(
+    src: &PixelCoverageMask,
+    radius_px: u32,
+    clip_bounds: IntRectPx,
+) -> PixelCoverageMask {
+    if src.is_empty() || radius_px == 0 {
+        return src.clone();
+    }
+    let r = radius_px.min(48) as i32;
+    let pad = r * 3;
+    let dst_box = src.bounds_px().expand(pad).intersect(clip_bounds);
+    if dst_box.is_empty() {
+        return PixelCoverageMask::empty();
+    }
+    let w = dst_box.width() as usize;
+    let h = dst_box.height() as usize;
+    let mut buf_a = vec![0u8; w * h];
+    let mut buf_b = vec![0u8; w * h];
+
+    for ly in 0..h {
+        let cy = (dst_box.y0 + (ly as i32)) as u32;
+        let row_off = ly * w;
+        for lx in 0..w {
+            let cx = (dst_box.x0 + (lx as i32)) as u32;
+            buf_a[row_off + lx] = src.alpha_at_canvas(cx, cy);
+        }
+    }
+
+    let kernel = (2 * r + 1) as u32;
+    for _ in 0..3 {
+        for y in 0..h {
+            let row = y * w;
+            let mut acc = 0u32;
+            for k in -r..=r {
+                let sx = k.clamp(0, (w as i32) - 1) as usize;
+                acc += buf_a[row + sx] as u32;
+            }
+            for x in 0..w {
+                buf_b[row + x] = ((acc + kernel / 2) / kernel) as u8;
+                let left_x = ((x as i32) - r).clamp(0, (w as i32) - 1) as usize;
+                let right_x = ((x as i32) + r + 1).clamp(0, (w as i32) - 1) as usize;
+                acc = acc + (buf_a[row + right_x] as u32) - (buf_a[row + left_x] as u32);
+            }
+        }
+        for x in 0..w {
+            let mut acc = 0u32;
+            for k in -r..=r {
+                let sy = k.clamp(0, (h as i32) - 1) as usize;
+                acc += buf_b[sy * w + x] as u32;
+            }
+            for y in 0..h {
+                buf_a[y * w + x] = ((acc + kernel / 2) / kernel) as u8;
+                let top_y = ((y as i32) - r).clamp(0, (h as i32) - 1) as usize;
+                let bot_y = ((y as i32) + r + 1).clamp(0, (h as i32) - 1) as usize;
+                acc = acc + (buf_b[bot_y * w + x] as u32) - (buf_b[top_y * w + x] as u32);
+            }
+        }
+    }
+
+    PixelCoverageMask {
+        x0: dst_box.x0.max(0) as u32,
+        y0: dst_box.y0.max(0) as u32,
+        width: dst_box.width(),
+        height: dst_box.height(),
+        alphas: buf_a,
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RasterCanvas {
+    pub width: u32,
+    pub height: u32,
+    pub dpi: u32,
+    pub rgba: Vec<u8>,
+    pub scissor: IntRectPx,
+    clip_stack: Vec<PixelCoverageMask>,
+    pub draw_calls: usize,
+    pub subpixel_aa_pixels: u64,
+}
+
+impl RasterCanvas {
+    pub fn new_rgba(
+        width: u32,
+        height: u32,
+        dpi: u32,
+        background: ColorRgba8,
+        budget: &SecurityBudget,
+    ) -> Result<Self, RasterError> {
+        if dpi == 0 || dpi > 2400 {
+            return Err(RasterError::InvalidDpi(dpi));
+        }
+        budget.check_raster_framebuffer(width, height)?;
+        let pixel_count = (width as usize) * (height as usize);
+        let mut rgba = vec![0u8; pixel_count * 4];
+        for px in rgba.chunks_exact_mut(4) {
+            px[0] = background.r;
+            px[1] = background.g;
+            px[2] = background.b;
+            px[3] = background.a;
+        }
+        Ok(Self {
+            width,
+            height,
+            dpi,
+            rgba,
+            scissor: IntRectPx::new(0, 0, width as i32, height as i32),
+            clip_stack: Vec::new(),
+            draw_calls: 0,
+            subpixel_aa_pixels: 0,
+        })
+    }
+
+    #[inline]
+    pub fn pt_to_px(&self) -> f32 {
+        (self.dpi as f32) / 72.0
+    }
+
+    #[inline]
+    pub fn q26_to_px(&self) -> f32 {
+        (self.dpi as f32) / (72.0 * 64.0)
+    }
+
+    pub fn set_scissor(&mut self, rect: IntRectPx) {
+        let full = IntRectPx::new(0, 0, self.width as i32, self.height as i32);
+        self.scissor = rect.intersect(full);
+    }
+
+    pub fn reset_scissor(&mut self) {
+        self.scissor = IntRectPx::new(0, 0, self.width as i32, self.height as i32);
+    }
+
+    pub fn clear_scissor_region(&mut self, color: ColorRgba8) {
+        if self.scissor.is_empty() {
+            return;
+        }
+        let w = self.width as usize;
+        for py in (self.scissor.y0 as usize)..(self.scissor.y1 as usize) {
+            let row_off = py * w * 4;
+            for px in (self.scissor.x0 as usize)..(self.scissor.x1 as usize) {
+                let idx = row_off + px * 4;
+                self.rgba[idx] = color.r;
+                self.rgba[idx + 1] = color.g;
+                self.rgba[idx + 2] = color.b;
+                self.rgba[idx + 3] = color.a;
+            }
+        }
+    }
+
+    pub fn push_clip_path(
+        &mut self,
+        path: &RasterPath2D,
+        fill_rule: FillRule,
+        budget: &SecurityBudget,
+    ) -> Result<(), RasterError> {
+        let mut mask = rasterize_path_coverage_4x4_popcnt(path, fill_rule, self.scissor, budget)?;
+        if let Some(parent) = self.clip_stack.last() {
+            mask.intersect_with_clip(parent);
+        }
+        self.clip_stack.push(mask);
+        Ok(())
+    }
+
+    pub fn pop_clip(&mut self) {
+        let _ = self.clip_stack.pop();
+    }
+
+    pub fn composite_mask(
+        &mut self,
+        mask: &PixelCoverageMask,
+        shader: &PaintShader,
+        mode: BlendMode,
+    ) {
+        if mask.is_empty() || self.scissor.is_empty() {
+            return;
+        }
+        let target = mask.bounds_px().intersect(self.scissor);
+        if target.is_empty() {
+            return;
+        }
+        self.draw_calls += 1;
+        let canvas_w = self.width as usize;
+        let mask_w = mask.width as usize;
+        let active_clip = self.clip_stack.last();
+
+        for cy_i in target.y0..target.y1 {
+            let cy = cy_i as u32;
+            let m_row = ((cy - mask.y0) as usize) * mask_w;
+            let dst_row = (cy as usize) * canvas_w * 4;
+            let fy = (cy as f32) + 0.5;
+            for cx_i in target.x0..target.x1 {
+                let cx = cx_i as u32;
+                let mut cov = mask.alphas[m_row + ((cx - mask.x0) as usize)];
+                if cov == 0 {
+                    continue;
+                }
+                if let Some(clip) = active_clip {
+                    let ca = clip.alpha_at_canvas(cx, cy);
+                    if ca == 0 {
+                        continue;
+                    }
+                    if ca < 255 {
+                        cov = div255_u32((cov as u32) * (ca as u32));
+                        if cov == 0 {
+                            continue;
+                        }
+                    }
+                }
+                self.subpixel_aa_pixels += 1;
+                let src_px = shader.sample_rgba((cx as f32) + 0.5, fy);
+                let dst_idx = dst_row + (cx as usize) * 4;
+                blend_pixel_rgba8(&mut self.rgba[dst_idx..dst_idx + 4], src_px, cov, mode);
+            }
+        }
+    }
+
+    pub fn fill_path(
+        &mut self,
+        path: &RasterPath2D,
+        fill_rule: FillRule,
+        shader: &PaintShader,
+        mode: BlendMode,
+        budget: &SecurityBudget,
+    ) -> Result<(), RasterError> {
+        if path.is_empty() || self.scissor.is_empty() {
+            return Ok(());
+        }
+        let mask = rasterize_path_coverage_4x4_popcnt(path, fill_rule, self.scissor, budget)?;
+        self.composite_mask(&mask, shader, mode);
+        Ok(())
+    }
+
+    pub fn stroke_path(
+        &mut self,
+        path: &RasterPath2D,
+        stroke: &StrokeStylePx,
+        shader: &PaintShader,
+        mode: BlendMode,
+        budget: &SecurityBudget,
+    ) -> Result<(), RasterError> {
+        if path.is_empty() || self.scissor.is_empty() {
+            return Ok(());
+        }
+        let expanded = expand_stroke_to_path_px(path, stroke, budget)?;
+        self.fill_path(&expanded, FillRule::NonZero, shader, mode, budget)
+    }
+
+    pub fn draw_drop_shadow(
+        &mut self,
+        path: &RasterPath2D,
+        fill_rule: FillRule,
+        shadow: &DropShadowSpec,
+        budget: &SecurityBudget,
+    ) -> Result<(), RasterError> {
+        if path.is_empty() || self.scissor.is_empty() || shadow.opacity <= 1.0e-3 {
+            return Ok(());
+        }
+        let scale = self.pt_to_px();
+        let (dx_pt, dy_pt) = shadow.dx_dy_pt();
+        let shifted = path.translated(dx_pt * scale, dy_pt * scale);
+        let blur_px = ((shadow.blur_radius_pt * scale * 0.45).round() as u32).clamp(1, 24);
+        let expanded_clip = self.scissor.expand((blur_px as i32) * 3);
+        let base_mask =
+            rasterize_path_coverage_4x4_popcnt(&shifted, fill_rule, expanded_clip, budget)?;
+        let blurred = blur_coverage_mask_3pass(&base_mask, blur_px, self.scissor);
+        let base_alpha = (shadow.color.a as f32 / 255.0).max(0.35);
+        let eff_a = (base_alpha * shadow.opacity * 255.0)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let col = shadow.color.with_alpha(eff_a);
+        self.composite_mask(&blurred, &PaintShader::Solid(col), BlendMode::SrcOver);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn blit_rgba_image(
+        &mut self,
+        img: &RasterImage,
+        dst_rect_px: RectF32,
+        crop_norm: Option<RectF32>,
+        technique: ImageFillTechnique,
+        opacity: f32,
+        reflection: Option<ReflectionSpec>,
+    ) {
+        if !dst_rect_px.is_valid()
+            || dst_rect_px.width() < 0.5
+            || dst_rect_px.height() < 0.5
+            || img.width == 0
+            || img.height == 0
+            || self.scissor.is_empty()
+        {
+            return;
+        }
+        let cn = crop_norm.unwrap_or(RectF32::from_xywh(0.0, 0.0, 1.0, 1.0));
+        let sx0 = (cn.min_x.clamp(0.0, 1.0)) * (img.width as f32);
+        let sy0 = (cn.min_y.clamp(0.0, 1.0)) * (img.height as f32);
+        let sw = (cn.width().clamp(0.01, 1.0) * (img.width as f32)).max(1.0);
+        let sh = (cn.height().clamp(0.01, 1.0) * (img.height as f32)).max(1.0);
+
+        let fitted = compute_fitted_image_rect(dst_rect_px, sw, sh, technique);
+        let box_px = IntRectPx::new(
+            fitted.min_x.floor() as i32,
+            fitted.min_y.floor() as i32,
+            fitted.max_x.ceil() as i32,
+            fitted.max_y.ceil() as i32,
+        )
+        .intersect(self.scissor);
+        if box_px.is_empty() {
+            return;
+        }
+
+        self.draw_calls += 1;
+        let op_u8 = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let active_clip = self.clip_stack.last();
+        let canvas_w = self.width as usize;
+        let fw = fitted.width().max(1.0);
+        let fh = fitted.height().max(1.0);
+
+        for cy_i in box_px.y0..box_px.y1 {
+            let cy = cy_i as u32;
+            let v = (((cy as f32) + 0.5 - fitted.min_y) / fh).clamp(0.0, 1.0);
+            let src_y = sy0 + v * (sh - 1.0);
+            let dst_row = (cy as usize) * canvas_w * 4;
+
+            for cx_i in box_px.x0..box_px.x1 {
+                let cx = cx_i as u32;
+                let mut cov = op_u8;
+                if let Some(clip) = active_clip {
+                    let ca = clip.alpha_at_canvas(cx, cy);
+                    if ca == 0 {
+                        continue;
+                    }
+                    cov = div255_u32((cov as u32) * (ca as u32));
+                }
+                if cov == 0 {
+                    continue;
+                }
+                let u = (((cx as f32) + 0.5 - fitted.min_x) / fw).clamp(0.0, 1.0);
+                let src_x = sx0 + u * (sw - 1.0);
+                let tex = sample_bilinear_rgba(img, src_x, src_y);
+                let dst_idx = dst_row + (cx as usize) * 4;
+                blend_pixel_rgba8(
+                    &mut self.rgba[dst_idx..dst_idx + 4],
+                    tex,
+                    cov,
+                    BlendMode::SrcOver,
+                );
+            }
+        }
+
+        if let Some(refl) = reflection {
+            if refl.opacity > 0.01 && refl.fade_height_ratio > 0.02 {
+                let gap_px = refl.gap_pt * self.pt_to_px();
+                let refl_h = (fh * refl.fade_height_ratio.clamp(0.05, 1.0)).max(2.0);
+                let refl_rect = RectF32::from_xywh(fitted.min_x, fitted.max_y + gap_px, fw, refl_h);
+                let rbox = IntRectPx::new(
+                    refl_rect.min_x.floor() as i32,
+                    refl_rect.min_y.floor() as i32,
+                    refl_rect.max_x.ceil() as i32,
+                    refl_rect.max_y.ceil() as i32,
+                )
+                .intersect(self.scissor);
+                for cy_i in rbox.y0..rbox.y1 {
+                    let cy = cy_i as u32;
+                    let t_fade = (((cy as f32) + 0.5 - refl_rect.min_y) / refl_h).clamp(0.0, 1.0);
+                    let fade_a = ((1.0 - t_fade) * refl.opacity * opacity * 255.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    if fade_a == 0 {
+                        continue;
+                    }
+                    let v_mirror = (1.0 - t_fade * refl.fade_height_ratio).clamp(0.0, 1.0);
+                    let src_y = sy0 + v_mirror * (sh - 1.0);
+                    let dst_row = (cy as usize) * canvas_w * 4;
+                    for cx_i in rbox.x0..rbox.x1 {
+                        let cx = cx_i as u32;
+                        let u = (((cx as f32) + 0.5 - refl_rect.min_x) / fw).clamp(0.0, 1.0);
+                        let src_x = sx0 + u * (sw - 1.0);
+                        let tex = sample_bilinear_rgba(img, src_x, src_y);
+                        let dst_idx = dst_row + (cx as usize) * 4;
+                        blend_pixel_rgba8(
+                            &mut self.rgba[dst_idx..dst_idx + 4],
+                            tex,
+                            fade_a,
+                            BlendMode::SrcOver,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn into_raster_image(self) -> Result<RasterImage, RasterError> {
+        let mut img = RasterImage::new_rgba(self.width, self.height, self.rgba)?;
+        img.dpi = PhysicalDpi::sanitized(self.dpi as f32, self.dpi as f32);
+        Ok(img)
+    }
+}
+
+fn compute_fitted_image_rect(
+    dst: RectF32,
+    src_w: f32,
+    src_h: f32,
+    tech: ImageFillTechnique,
+) -> RectF32 {
+    match tech {
+        ImageFillTechnique::Stretch
+        | ImageFillTechnique::ScaleToFill
+        | ImageFillTechnique::Tile => dst,
+        ImageFillTechnique::OriginalSize | ImageFillTechnique::ScaleToFit => {
+            let dw = dst.width().max(1.0);
+            let dh = dst.height().max(1.0);
+            let scale = (dw / src_w).min(dh / src_h);
+            let fw = src_w * scale;
+            let fh = src_h * scale;
+            let ox = dst.min_x + 0.5 * (dw - fw);
+            let oy = dst.min_y + 0.5 * (dh - fh);
+            RectF32::from_xywh(ox, oy, fw, fh)
+        }
+    }
+}
+
+#[inline]
+fn sample_bilinear_rgba(img: &RasterImage, sx: f32, sy: f32) -> [u8; 4] {
+    let x = sx.clamp(0.0, (img.width.saturating_sub(1)) as f32);
+    let y = sy.clamp(0.0, (img.height.saturating_sub(1)) as f32);
+    let x0 = x.floor() as u32;
+    let y0 = y.floor() as u32;
+    let x1 = (x0 + 1).min(img.width.saturating_sub(1));
+    let y1 = (y0 + 1).min(img.height.saturating_sub(1));
+    let fx = x - (x0 as f32);
+    let fy = y - (y0 as f32);
+
+    let p00 = img.pixel_rgba(x0, y0);
+    let p10 = img.pixel_rgba(x1, y0);
+    let p01 = img.pixel_rgba(x0, y1);
+    let p11 = img.pixel_rgba(x1, y1);
+
+    let mut out = [0u8; 4];
+    for c in 0..4 {
+        let top = (p00[c] as f32) + ((p10[c] as f32) - (p00[c] as f32)) * fx;
+        let bot = (p01[c] as f32) + ((p11[c] as f32) - (p01[c] as f32)) * fx;
+        out[c] = (top + (bot - top) * fy).round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}

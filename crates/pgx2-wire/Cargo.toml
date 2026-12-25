@@ -1,0 +1,8 @@
+[package]
+name = "pgx2-wire"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+pgx2-snappy = { path = "../pgx2-snappy" }

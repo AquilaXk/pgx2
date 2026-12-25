@@ -1,0 +1,9 @@
+[package]
+name = "pgx2-edit"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+pgx2-wire = { path = "../pgx2-wire" }
+pgx2-model = { path = "../pgx2-model" }

@@ -1,0 +1,18 @@
+[package]
+name = "pgx2-corpus"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+pgx2-contracts = { path = "../pgx2-contracts" }
+pgx2-snappy = { path = "../pgx2-snappy" }
+pgx2-wire = { path = "../pgx2-wire" }
+pgx2-container = { path = "../pgx2-container" }
+pgx2-crypto = { path = "../pgx2-crypto" }
+pgx2-table = { path = "../pgx2-table" }
+pgx2-interop = { path = "../pgx2-interop" }
+pgx2-legacy09 = { path = "../pgx2-legacy09" }
+pgx2-ffi = { path = "../pgx2-ffi" }
+pgx2-wasm = { path = "../pgx2-wasm" }
+pgx2 = { path = "../pgx2" }

@@ -1,0 +1,1395 @@
+#![forbid(unsafe_code)]
+
+use crate::{
+    ModelError, MSG_DRAWABLE_ATTACHMENT, MSG_STORAGE, MSG_TABLE_DATA_LIST, MSG_TABLE_INFO,
+    MSG_TABLE_MODEL, MSG_TABLE_RICH_PAYLOAD, MSG_TABLE_TILE,
+};
+use pgx2_calc::{CalcValue, CellCoord};
+use pgx2_contracts::{BudgetViolation, SecurityBudget};
+use pgx2_table::bnc_v5::decode_bnc_v1_cell_record;
+use pgx2_table::{
+    BncHorizAlign, BncV5Cursor, BncVertAlign, CellBorderBox, CellDataFormat,
+    ConditionalFormatRuleSet, MergeCellRole, MergeRegion, PackedTableBncArchive, TableDataInterner,
+    TableSheetModel, BNC_EMPTY_SLOT_SENTINEL, BNC_TILE_MAX_ROWS, BNC_TILE_OFFSET_BYTES,
+    BNC_TILE_OFFSET_SLOTS,
+};
+use pgx2_wire::{
+    decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage, WireError,
+};
+use std::collections::BTreeMap;
+
+pub const MSG_TABLE_CELL_STYLE: u32 = 6004;
+pub const MSG_TABLE_HEADER_BUCKET: u32 = 6006;
+pub const MSG_TABLE_STROKE_LAYER: u32 = 6305;
+pub const MSG_TABLE_STROKE_PRESET: u32 = 6306;
+
+pub const TST_TILE_OFFSET_SLOTS: usize = BNC_TILE_OFFSET_SLOTS;
+pub const TST_TILE_OFFSET_BYTES: usize = BNC_TILE_OFFSET_BYTES;
+pub const TST_EMPTY_CELL_SENTINEL: u16 = BNC_EMPTY_SLOT_SENTINEL;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellAlign {
+    Auto = 0,
+    Center = 1,
+    Right = 2,
+}
+
+impl CellAlign {
+    pub fn from_bits(bits: u8) -> Self {
+        match bits & 0x03 {
+            1 => CellAlign::Center,
+            2 => CellAlign::Right,
+            _ => CellAlign::Auto,
+        }
+    }
+
+    pub fn to_bnc_horiz(self) -> BncHorizAlign {
+        match self {
+            CellAlign::Auto => BncHorizAlign::Auto,
+            CellAlign::Center => BncHorizAlign::Center,
+            CellAlign::Right => BncHorizAlign::Right,
+        }
+    }
+
+    pub fn from_bnc_horiz(h: BncHorizAlign) -> Self {
+        match h {
+            BncHorizAlign::Center => CellAlign::Center,
+            BncHorizAlign::Right => CellAlign::Right,
+            BncHorizAlign::Auto | BncHorizAlign::Left => CellAlign::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CellValue {
+    Empty,
+    Text(String),
+    Number(f64),
+    Bool(bool),
+}
+
+impl CellValue {
+    pub fn display_text(&self) -> String {
+        match self {
+            CellValue::Empty => String::new(),
+            CellValue::Text(s) => s.clone(),
+            CellValue::Number(n) => {
+                if (n.fract()).abs() < 1e-9 {
+                    format!("{:.0}", n)
+                } else {
+                    format!("{}", n)
+                }
+            }
+            CellValue::Bool(b) => {
+                if *b {
+                    "TRUE".to_string()
+                } else {
+                    "FALSE".to_string()
+                }
+            }
+        }
+    }
+
+    pub fn to_calc_value(&self) -> CalcValue {
+        match self {
+            CellValue::Empty => CalcValue::Empty,
+            CellValue::Text(s) => CalcValue::Text(s.clone()),
+            CellValue::Number(n) => CalcValue::number(*n),
+            CellValue::Bool(b) => CalcValue::Bool(*b),
+        }
+    }
+
+    pub fn from_calc_value(cv: &CalcValue) -> Self {
+        match cv.scalar() {
+            CalcValue::Empty => CellValue::Empty,
+            CalcValue::Number(n) => CellValue::Number(n),
+            CalcValue::Bool(b) => CellValue::Bool(b),
+            CalcValue::Text(s) => CellValue::Text(s),
+            other => CellValue::Text(other.display_text()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableCell {
+    pub value: CellValue,
+    pub align: CellAlign,
+    pub row_span: u16,
+    pub col_span: u16,
+    pub bold: bool,
+    pub shaded: bool,
+}
+
+impl Default for TableCell {
+    fn default() -> Self {
+        Self {
+            value: CellValue::Empty,
+            align: CellAlign::Auto,
+            row_span: 1,
+            col_span: 1,
+            bold: false,
+            shaded: false,
+        }
+    }
+}
+
+impl TableCell {
+    pub fn text(s: &str) -> Self {
+        Self {
+            value: CellValue::Text(s.to_string()),
+            ..Self::default()
+        }
+    }
+
+    pub fn header(s: &str, align: CellAlign) -> Self {
+        Self {
+            value: CellValue::Text(s.to_string()),
+            align,
+            bold: true,
+            shaded: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn number(n: f64) -> Self {
+        Self {
+            value: CellValue::Number(n),
+            align: CellAlign::Right,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TableRichCellStyle {
+    pub vert_align: BncVertAlign,
+    pub italic: bool,
+    pub bg_rgba: Option<u32>,
+    pub fg_rgba: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TableRichMetadata {
+    pub header_cols: u32,
+    pub footer_rows: u32,
+    pub freeze_header_cols: bool,
+    pub row_heights_pt: Vec<f32>,
+    pub formulas: BTreeMap<(u32, u32), String>,
+    pub formats: BTreeMap<(u32, u32), CellDataFormat>,
+    pub cond_rules: BTreeMap<(u32, u32), ConditionalFormatRuleSet>,
+    pub borders: BTreeMap<(u32, u32), CellBorderBox>,
+    pub rich_styles: BTreeMap<(u32, u32), TableRichCellStyle>,
+    pub typed_values: BTreeMap<(u32, u32), CalcValue>,
+    pub hidden_rows: Vec<u32>,
+    pub extra_tile_ids: Vec<ObjectId>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PagesTable {
+    pub attachment_id: ObjectId,
+    pub table_info_id: ObjectId,
+    pub table_model_id: ObjectId,
+    pub tile_id: ObjectId,
+    pub string_table_id: ObjectId,
+    pub anchor_utf16: u32,
+    pub name: String,
+    pub rows: u32,
+    pub cols: u32,
+    pub header_rows: u32,
+    pub repeat_header_rows: bool,
+    pub col_widths_pt: Vec<f32>,
+    pub default_row_height_pt: f32,
+    pub cells: BTreeMap<(u32, u32), TableCell>,
+    pub ext: TableRichMetadata,
+}
+
+impl PagesTable {
+    pub fn get_cell(&self, row: u32, col: u32) -> TableCell {
+        self.cells.get(&(row, col)).cloned().unwrap_or_default()
+    }
+
+    pub fn set_cell(&mut self, row: u32, col: u32, cell: TableCell) {
+        if row < self.rows && col < self.cols {
+            let cv = cell.value.to_calc_value();
+            if matches!(cv, CalcValue::Empty) {
+                self.ext.typed_values.remove(&(row, col));
+            } else {
+                self.ext.typed_values.insert((row, col), cv);
+            }
+            self.cells.insert((row, col), cell);
+        }
+    }
+
+    pub fn set_formula(&mut self, row: u32, col: u32, formula: &str) {
+        if row < self.rows && col < self.cols {
+            let norm = if formula.trim_start().starts_with('=') {
+                formula.trim().to_string()
+            } else {
+                format!("={}", formula.trim())
+            };
+            self.ext.formulas.insert((row, col), norm);
+            self.cells.entry((row, col)).or_default();
+        }
+    }
+
+    pub fn get_formula(&self, row: u32, col: u32) -> Option<&str> {
+        self.ext.formulas.get(&(row, col)).map(|s| s.as_str())
+    }
+
+    pub fn set_data_format(&mut self, row: u32, col: u32, fmt: CellDataFormat) {
+        if row < self.rows && col < self.cols {
+            self.ext.formats.insert((row, col), fmt);
+        }
+    }
+
+    pub fn set_conditional_rules(&mut self, row: u32, col: u32, rules: ConditionalFormatRuleSet) {
+        if row < self.rows && col < self.cols {
+            self.ext.cond_rules.insert((row, col), rules);
+        }
+    }
+
+    pub fn set_cell_borders(&mut self, row: u32, col: u32, borders: CellBorderBox) {
+        if row < self.rows && col < self.cols {
+            self.ext.borders.insert((row, col), borders);
+        }
+    }
+
+    pub fn set_merge_span(&mut self, row: u32, col: u32, row_span: u16, col_span: u16) {
+        if row < self.rows && col < self.cols {
+            let entry = self.cells.entry((row, col)).or_default();
+            entry.row_span = row_span.max(1);
+            entry.col_span = col_span.max(1);
+        }
+    }
+
+    pub fn to_sheet_model(
+        &self,
+        budget: &SecurityBudget,
+    ) -> Result<TableSheetModel, BudgetViolation> {
+        let mut sheet = TableSheetModel::new(&self.name, self.rows, self.cols, budget)?;
+        sheet.configure_headers_footers(
+            self.header_rows,
+            self.ext.header_cols,
+            self.ext.footer_rows,
+            self.repeat_header_rows,
+            self.ext.freeze_header_cols,
+        );
+        if self.col_widths_pt.len() == (self.cols as usize) {
+            sheet.col_widths_pt = self.col_widths_pt.clone();
+        } else {
+            for (i, &w) in self.col_widths_pt.iter().enumerate() {
+                if i < sheet.col_widths_pt.len() {
+                    sheet.col_widths_pt[i] = w;
+                }
+            }
+        }
+        if self.ext.row_heights_pt.len() == (self.rows as usize) {
+            sheet.row_heights_pt = self.ext.row_heights_pt.clone();
+        } else {
+            sheet.row_heights_pt = vec![self.default_row_height_pt.max(14.0); self.rows as usize];
+            for (i, &h) in self.ext.row_heights_pt.iter().enumerate() {
+                if i < sheet.row_heights_pt.len() {
+                    sheet.row_heights_pt[i] = h;
+                }
+            }
+        }
+
+        for (&(r, c), cell) in &self.cells {
+            let coord = CellCoord::new(r, c);
+            let cv = self
+                .ext
+                .typed_values
+                .get(&(r, c))
+                .cloned()
+                .unwrap_or_else(|| cell.value.to_calc_value());
+            sheet.set_cell_value(coord, cv);
+            let rs = self
+                .ext
+                .rich_styles
+                .get(&(r, c))
+                .copied()
+                .unwrap_or_default();
+            let bg = rs.bg_rgba.or(if cell.shaded && r >= self.header_rows {
+                Some(0xF1F5_F9FF)
+            } else {
+                None
+            });
+            sheet.set_cell_style(
+                coord,
+                cell.align.to_bnc_horiz(),
+                rs.vert_align,
+                cell.bold,
+                rs.italic,
+                bg,
+                rs.fg_rgba,
+            );
+            if let Some(rec) = sheet.cells.get_mut(&coord) {
+                rec.shaded = cell.shaded;
+            }
+            if cell.row_span > 1 || cell.col_span > 1 {
+                let _ =
+                    sheet.add_merge_region(MergeRegion::new(r, c, cell.row_span, cell.col_span));
+            }
+        }
+
+        for (&(r, c), tv) in &self.ext.typed_values {
+            if !self.cells.contains_key(&(r, c)) {
+                sheet.set_cell_value(CellCoord::new(r, c), tv.clone());
+            }
+        }
+
+        for (&(r, c), f_str) in &self.ext.formulas {
+            let coord = CellCoord::new(r, c);
+            let prev_val = sheet.get_value(coord);
+            let _ = sheet.set_cell_formula(coord, f_str.clone(), budget);
+            if !matches!(prev_val, CalcValue::Empty) {
+                if let Some(rec) = sheet.cells.get_mut(&coord) {
+                    rec.value = prev_val;
+                }
+            }
+        }
+
+        for (&(r, c), fmt) in &self.ext.formats {
+            sheet.set_cell_format(CellCoord::new(r, c), fmt.clone());
+        }
+        for (&(r, c), cr) in &self.ext.cond_rules {
+            sheet.set_cell_conditional(CellCoord::new(r, c), cr.clone());
+        }
+        for (&(r, c), bd) in &self.ext.borders {
+            sheet.set_cell_borders(CellCoord::new(r, c), *bd);
+        }
+        for &hr in &self.ext.hidden_rows {
+            sheet.visibility.set_visible(hr, false);
+        }
+
+        Ok(sheet)
+    }
+
+    pub fn sync_from_sheet_model(&mut self, sheet: &TableSheetModel) {
+        self.name = sheet.name.clone();
+        self.rows = sheet.rows;
+        self.cols = sheet.cols;
+        self.header_rows = sheet.header_rows;
+        self.repeat_header_rows = sheet.repeat_header_rows;
+        self.col_widths_pt = sheet.col_widths_pt.clone();
+        self.default_row_height_pt = sheet.row_heights_pt.first().copied().unwrap_or(22.0);
+
+        self.ext.header_cols = sheet.header_cols;
+        self.ext.footer_rows = sheet.footer_rows;
+        self.ext.freeze_header_cols = sheet.freeze_header_cols;
+        self.ext.row_heights_pt = sheet.row_heights_pt.clone();
+
+        self.cells.clear();
+        self.ext.typed_values.clear();
+        self.ext.rich_styles.clear();
+
+        for (&coord, rec) in &sheet.cells {
+            if rec.is_trivially_empty() && !sheet.formulas.contains_key(&coord) {
+                continue;
+            }
+            let (row_span, col_span) = match sheet.merges.role_of(coord) {
+                MergeCellRole::Origin { row_span, col_span } => (row_span, col_span),
+                _ => (rec.row_span.max(1), rec.col_span.max(1)),
+            };
+            if !matches!(rec.value, CalcValue::Empty) {
+                self.ext
+                    .typed_values
+                    .insert((coord.row, coord.col), rec.value.clone());
+            }
+            if rec.italic
+                || rec.bg_rgba.is_some()
+                || rec.fg_rgba.is_some()
+                || rec.vert_align != BncVertAlign::Middle
+            {
+                self.ext.rich_styles.insert(
+                    (coord.row, coord.col),
+                    TableRichCellStyle {
+                        vert_align: rec.vert_align,
+                        italic: rec.italic,
+                        bg_rgba: rec.bg_rgba,
+                        fg_rgba: rec.fg_rgba,
+                    },
+                );
+            }
+            self.cells.insert(
+                (coord.row, coord.col),
+                TableCell {
+                    value: CellValue::from_calc_value(&rec.value),
+                    align: CellAlign::from_bnc_horiz(rec.horiz_align),
+                    row_span,
+                    col_span,
+                    bold: rec.bold,
+                    shaded: rec.shaded || rec.bg_rgba.is_some(),
+                },
+            );
+        }
+
+        self.ext.formulas = sheet
+            .formulas
+            .iter()
+            .map(|(k, v)| ((k.row, k.col), v.clone()))
+            .collect();
+        self.ext.formats = sheet
+            .formats
+            .iter()
+            .map(|(k, v)| ((k.row, k.col), v.clone()))
+            .collect();
+        self.ext.cond_rules = sheet
+            .cond_rules
+            .iter()
+            .map(|(k, v)| ((k.row, k.col), v.clone()))
+            .collect();
+        self.ext.borders = sheet
+            .borders
+            .iter()
+            .map(|(k, v)| ((k.row, k.col), *v))
+            .collect();
+
+        let mut hidden = Vec::new();
+        for r in 0..sheet.rows {
+            if !sheet.visibility.is_visible(r) {
+                hidden.push(r);
+            }
+        }
+        self.ext.hidden_rows = hidden;
+    }
+}
+
+fn encode_datalist_message(entries: &[(u32, String)]) -> RawMessage {
+    let mut raw_entries = Vec::with_capacity(entries.len());
+    for (key, val) in entries {
+        let mut ent = RawMessage::default();
+        ent.set_varint(1, *key as u64);
+        ent.set_varint(2, 1);
+        ent.set_str(3, val);
+        raw_entries.push(ent.encode());
+    }
+    let mut msg = RawMessage::default();
+    msg.set_varint(1, 1);
+    msg.set_varint(2, (entries.len() as u64) + 1);
+    msg.replace_repeated_bytes(3, raw_entries);
+    msg
+}
+
+fn decode_datalist_message(msg: &RawMessage) -> Result<BTreeMap<u32, String>, WireError> {
+    let mut out = BTreeMap::new();
+    for ent_b in msg.get_all_bytes(3) {
+        let ent = RawMessage::decode(ent_b)?;
+        let k = ent.get_varint(1).unwrap_or(0) as u32;
+        let s = ent.get_str(3)?.unwrap_or("").to_string();
+        out.insert(k, s);
+    }
+    Ok(out)
+}
+
+fn resolve_header_bucket_ids(field_bytes: &[u8]) -> Vec<ObjectId> {
+    let mut ids = Vec::new();
+    if let Ok(direct_id) = decode_reference(field_bytes) {
+        ids.push(direct_id);
+    }
+    if let Ok(sub) = RawMessage::decode(field_bytes) {
+        for rb in sub.get_all_bytes(2) {
+            if let Ok(id) = decode_reference(rb) {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    ids
+}
+
+fn decode_header_buckets_6006(
+    bucket_ids: &[ObjectId],
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Result<(BTreeMap<u32, f32>, Vec<u32>), WireError> {
+    let mut size_map = BTreeMap::new();
+    let mut hidden = Vec::new();
+    for bid in bucket_ids {
+        let Some(obj) = all_objs.get(bid) else {
+            continue;
+        };
+        if obj.primary_type() != Some(MSG_TABLE_HEADER_BUCKET) {
+            continue;
+        }
+        let Some(msg) = obj.primary_message() else {
+            continue;
+        };
+        for eb in msg.get_all_bytes(2) {
+            let ent = RawMessage::decode(eb)?;
+            let idx = ent.get_varint(1).unwrap_or(0) as u32;
+            if let Some(sz) = ent.get_f32(2) {
+                if sz.is_finite() && sz > 0.0 {
+                    size_map.insert(idx, sz);
+                }
+            }
+            if ent.get_varint(3).unwrap_or(0) != 0 && !hidden.contains(&idx) {
+                hidden.push(idx);
+            }
+        }
+    }
+    hidden.sort_unstable();
+    Ok((size_map, hidden))
+}
+
+pub fn encode_table_archive_objects(table: &PagesTable) -> Vec<ArchiveObject> {
+    let budget = SecurityBudget::batch_corpus();
+    let packed = match table.to_sheet_model(&budget) {
+        Ok(sh) => sh.pack_bnc_v5_tiles(),
+        Err(_) => PackedTableBncArchive {
+            name: table.name.clone(),
+            rows: table.rows,
+            cols: table.cols,
+            header_rows: table.header_rows,
+            header_cols: table.ext.header_cols,
+            footer_rows: table.ext.footer_rows,
+            repeat_header_rows: table.repeat_header_rows,
+            freeze_header_cols: table.ext.freeze_header_cols,
+            col_widths_pt: table.col_widths_pt.clone(),
+            row_heights_pt: table.ext.row_heights_pt.clone(),
+            tiles: Vec::new(),
+            string_entries: TableDataInterner::default().entries().to_vec(),
+            formula_entries: Vec::new(),
+            format_entries: Vec::new(),
+            cond_rule_entries: Vec::new(),
+            border_entries: Vec::new(),
+            visibility_words: Vec::new(),
+        },
+    };
+
+    let base_aux_id = table
+        .table_model_id
+        .0
+        .saturating_mul(16)
+        .saturating_add(700_000);
+    let col_bucket_id = ObjectId(base_aux_id + 1);
+    let row_bucket_id = ObjectId(base_aux_id + 2);
+    let cell_style_id = ObjectId(base_aux_id + 3);
+    let style_table_id = ObjectId(base_aux_id + 4);
+    let formula_table_id = ObjectId(base_aux_id + 5);
+    let format_table_id = ObjectId(base_aux_id + 6);
+    let cond_table_id = ObjectId(base_aux_id + 7);
+    let stroke_layer_id = ObjectId(base_aux_id + 8);
+    let stroke_preset_id = ObjectId(base_aux_id + 9);
+
+    let data_list_msg = encode_datalist_message(&packed.string_entries);
+    let data_list_obj = ArchiveObject::new_single(
+        table.string_table_id,
+        MSG_TABLE_DATA_LIST,
+        vec![1, 0, 5],
+        data_list_msg,
+    );
+
+    let col_bucket_obj =
+        encode_header_bucket_6006(&col_bucket_id, &packed.col_widths_pt, &[], table.rows);
+    let row_bucket_obj = encode_header_bucket_6006(
+        &row_bucket_id,
+        &packed.row_heights_pt,
+        &table.ext.hidden_rows,
+        table.cols,
+    );
+
+    let mut cell_style_msg = RawMessage::default();
+    let mut style_ident = RawMessage::default();
+    style_ident.set_str(2, "tableCell-0-bodyStyle");
+    cell_style_msg.set_bytes(1, style_ident.encode());
+    cell_style_msg.set_varint(10, 4);
+    let cell_style_obj = ArchiveObject::new_single(
+        cell_style_id,
+        MSG_TABLE_CELL_STYLE,
+        vec![1, 0, 5],
+        cell_style_msg,
+    );
+
+    let mut style_ent = RawMessage::default();
+    style_ent.set_varint(1, 1);
+    style_ent.set_varint(2, 1);
+    style_ent.set_bytes(4, encode_reference(cell_style_id));
+    let mut style_dl_msg = RawMessage::default();
+    style_dl_msg.set_varint(1, 2);
+    style_dl_msg.set_varint(2, 2);
+    style_dl_msg.replace_repeated_bytes(3, vec![style_ent.encode()]);
+    let mut style_dl_obj = ArchiveObject::new_single(
+        style_table_id,
+        MSG_TABLE_DATA_LIST,
+        vec![1, 0, 5],
+        style_dl_msg,
+    );
+    style_dl_obj.set_object_references(vec![cell_style_id]);
+
+    let mut aux_objs = vec![col_bucket_obj, row_bucket_obj, cell_style_obj, style_dl_obj];
+    let mut model_refs = vec![
+        table.string_table_id,
+        col_bucket_id,
+        row_bucket_id,
+        cell_style_id,
+        style_table_id,
+    ];
+
+    let mut tile_objs = Vec::with_capacity(packed.tiles.len().max(1));
+    let mut tile_entries_encoded = Vec::with_capacity(packed.tiles.len().max(1));
+
+    for (ti, bnc_tile) in packed.tiles.iter().enumerate() {
+        let tid = if ti == 0 {
+            table.tile_id
+        } else if let Some(&eid) = table.ext.extra_tile_ids.get(ti - 1) {
+            eid
+        } else {
+            ObjectId(table.tile_id.0 + 10_000 + (ti as u64))
+        };
+        model_refs.push(tid);
+
+        let mut encoded_rows = Vec::new();
+        for local_r in bnc_tile.row_occupancy.iter_occupied_rows() {
+            if let Some(enc_r) = &bnc_tile.rows[local_r as usize] {
+                encoded_rows.push(enc_r.to_wire_row_bytes());
+            }
+        }
+        let tile_row_span = ((bnc_tile.tile_bucket + 1) * (BNC_TILE_MAX_ROWS as u32))
+            .min(table.rows)
+            .saturating_sub(bnc_tile.tile_bucket * (BNC_TILE_MAX_ROWS as u32));
+
+        let mut tile_msg = RawMessage::default();
+        tile_msg.set_varint(1, table.cols.saturating_sub(1) as u64);
+        tile_msg.set_varint(2, tile_row_span.saturating_sub(1) as u64);
+        tile_msg.set_varint(3, table.cells.len() as u64);
+        tile_msg.set_varint(4, tile_row_span as u64);
+        tile_msg.replace_repeated_bytes(5, encoded_rows);
+        tile_msg.set_varint(6, 5);
+        tile_msg.set_varint(7, 1);
+        tile_objs.push(ArchiveObject::new_single(
+            tid,
+            MSG_TABLE_TILE,
+            vec![1, 0, 5],
+            tile_msg,
+        ));
+
+        let mut tile_entry = RawMessage::default();
+        tile_entry.set_varint(1, bnc_tile.tile_bucket as u64);
+        tile_entry.set_bytes(2, encode_reference(tid));
+        tile_entries_encoded.push(tile_entry.encode());
+    }
+
+    if tile_objs.is_empty() {
+        let mut tile_msg = RawMessage::default();
+        tile_msg.set_varint(6, 5);
+        tile_msg.set_varint(7, 1);
+        tile_objs.push(ArchiveObject::new_single(
+            table.tile_id,
+            MSG_TABLE_TILE,
+            vec![1, 0, 5],
+            tile_msg,
+        ));
+        model_refs.push(table.tile_id);
+        let mut tile_entry = RawMessage::default();
+        tile_entry.set_varint(1, 0);
+        tile_entry.set_bytes(2, encode_reference(table.tile_id));
+        tile_entries_encoded.push(tile_entry.encode());
+    }
+
+    let mut row_hdr_storage = RawMessage::default();
+    row_hdr_storage.set_varint(1, (table.header_rows.max(1)) as u64);
+    row_hdr_storage.set_bytes(2, encode_reference(row_bucket_id));
+
+    let mut tile_storage = RawMessage::default();
+    tile_storage.replace_repeated_bytes(1, tile_entries_encoded);
+    tile_storage.set_varint(2, BNC_TILE_MAX_ROWS as u64);
+
+    let mut data_store = RawMessage::default();
+    data_store.set_bytes(1, row_hdr_storage.encode());
+    data_store.set_bytes(2, encode_reference(col_bucket_id));
+    data_store.set_bytes(3, tile_storage.encode());
+    data_store.set_bytes(4, encode_reference(table.string_table_id));
+    data_store.set_bytes(5, encode_reference(style_table_id));
+    data_store.set_varint(14, 4);
+
+    if !packed.formula_entries.is_empty() {
+        let f_obj = ArchiveObject::new_single(
+            formula_table_id,
+            MSG_TABLE_DATA_LIST,
+            vec![1, 0, 5],
+            encode_datalist_message(&packed.formula_entries),
+        );
+        data_store.set_bytes(6, encode_reference(formula_table_id));
+        model_refs.push(formula_table_id);
+        aux_objs.push(f_obj);
+    }
+    if !packed.format_entries.is_empty() {
+        let fmt_obj = ArchiveObject::new_single(
+            format_table_id,
+            MSG_TABLE_DATA_LIST,
+            vec![1, 0, 5],
+            encode_datalist_message(&packed.format_entries),
+        );
+        data_store.set_bytes(11, encode_reference(format_table_id));
+        model_refs.push(format_table_id);
+        aux_objs.push(fmt_obj);
+    }
+    if !packed.cond_rule_entries.is_empty() {
+        let c_obj = ArchiveObject::new_single(
+            cond_table_id,
+            MSG_TABLE_DATA_LIST,
+            vec![1, 0, 5],
+            encode_datalist_message(&packed.cond_rule_entries),
+        );
+        data_store.set_bytes(12, encode_reference(cond_table_id));
+        model_refs.push(cond_table_id);
+        aux_objs.push(c_obj);
+    }
+    if !packed.border_entries.is_empty() {
+        let mut stroke_msg = encode_datalist_message(&packed.border_entries);
+        stroke_msg.set_varint(1, 2);
+        stroke_msg.set_varint(2, table.cols as u64);
+        stroke_msg.set_varint(4, table.rows as u64);
+        let s_layer = ArchiveObject::new_single(
+            stroke_layer_id,
+            MSG_TABLE_STROKE_LAYER,
+            vec![1, 0, 5],
+            stroke_msg,
+        );
+        let mut preset_msg = RawMessage::default();
+        preset_msg.set_bytes(1, encode_reference(stroke_layer_id));
+        let mut s_preset = ArchiveObject::new_single(
+            stroke_preset_id,
+            MSG_TABLE_STROKE_PRESET,
+            vec![1, 0, 5],
+            preset_msg,
+        );
+        s_preset.set_object_references(vec![stroke_layer_id]);
+        data_store.set_bytes(16, encode_reference(stroke_layer_id));
+        model_refs.push(stroke_layer_id);
+        model_refs.push(stroke_preset_id);
+        aux_objs.push(s_layer);
+        aux_objs.push(s_preset);
+    }
+
+    let avg_col_w = if table.col_widths_pt.is_empty() {
+        140.0f64
+    } else {
+        (table.col_widths_pt.iter().sum::<f32>() / (table.col_widths_pt.len() as f32)) as f64
+    };
+
+    let mut model_msg = RawMessage::default();
+    model_msg.set_str(1, &format!("pgx2-table-{}", table.table_model_id.0));
+    model_msg.set_bytes(4, data_store.encode());
+    model_msg.set_varint(6, table.rows as u64);
+    model_msg.set_varint(7, table.cols as u64);
+    model_msg.set_str(8, &table.name);
+    model_msg.set_varint(9, table.header_rows as u64);
+    if table.ext.header_cols > 0 {
+        model_msg.set_varint(10, table.ext.header_cols as u64);
+    }
+    if table.ext.footer_rows > 0 {
+        model_msg.set_varint(11, table.ext.footer_rows as u64);
+    }
+    model_msg.set_bool(12, table.repeat_header_rows);
+    if table.ext.freeze_header_cols {
+        model_msg.set_bool(14, true);
+    }
+    model_msg.set_f64(16, table.default_row_height_pt as f64);
+    model_msg.set_f64(17, avg_col_w);
+    model_msg.set_bytes(18, encode_reference(cell_style_id));
+
+    let mut model_obj = ArchiveObject::new_single(
+        table.table_model_id,
+        MSG_TABLE_MODEL,
+        vec![1, 0, 5],
+        model_msg,
+    );
+    model_obj.set_object_references(model_refs);
+
+    let mut drawable_super = RawMessage::default();
+    drawable_super.set_varint(1, 1);
+    let mut info_msg = RawMessage::default();
+    info_msg.set_bytes(1, drawable_super.encode());
+    info_msg.set_bytes(2, encode_reference(table.table_model_id));
+    let mut info_obj =
+        ArchiveObject::new_single(table.table_info_id, MSG_TABLE_INFO, vec![1, 0, 5], info_msg);
+    info_obj.set_object_references(vec![table.table_model_id]);
+
+    let mut attach_msg = RawMessage::default();
+    attach_msg.set_bytes(1, encode_reference(table.table_info_id));
+    let mut attach_obj = ArchiveObject::new_single(
+        table.attachment_id,
+        MSG_DRAWABLE_ATTACHMENT,
+        vec![1, 0, 5],
+        attach_msg,
+    );
+    attach_obj.set_object_references(vec![table.table_info_id]);
+
+    let mut out = vec![attach_obj, info_obj, model_obj];
+    out.extend(tile_objs);
+    out.push(data_list_obj);
+    out.extend(aux_objs);
+    out
+}
+
+fn encode_header_bucket_6006_ref(
+    bucket_id: &ObjectId,
+    sizes_pt: &[f32],
+    hidden_indices: &[u32],
+    cross_count: u32,
+) -> ArchiveObject {
+    encode_header_bucket_6006(bucket_id, sizes_pt, hidden_indices, cross_count)
+}
+
+fn encode_header_bucket_6006(
+    bucket_id: &ObjectId,
+    sizes_pt: &[f32],
+    hidden_indices: &[u32],
+    cross_count: u32,
+) -> ArchiveObject {
+    let mut entries = Vec::with_capacity(sizes_pt.len());
+    for (idx, &sz) in sizes_pt.iter().enumerate() {
+        let idx_u32 = idx as u32;
+        let hiding = if hidden_indices.contains(&idx_u32) {
+            1u64
+        } else {
+            0u64
+        };
+        let mut ent = RawMessage::default();
+        ent.set_varint(1, idx_u32 as u64);
+        ent.set_f32(2, sz);
+        ent.set_varint(3, hiding);
+        ent.set_varint(4, cross_count as u64);
+        entries.push(ent.encode());
+    }
+    let mut msg = RawMessage::default();
+    msg.set_varint(1, 1);
+    if !entries.is_empty() {
+        msg.replace_repeated_bytes(2, entries);
+    }
+    ArchiveObject::new_single(*bucket_id, MSG_TABLE_HEADER_BUCKET, vec![1, 0, 5], msg)
+}
+
+fn decode_legacy_compact_2b_cell(
+    buf: &[u8],
+    mut pos: usize,
+    strings: &BTreeMap<u32, String>,
+) -> Result<TableCell, WireError> {
+    let flags = buf[pos];
+    pos += 2;
+
+    let kind = flags & 0x07;
+    let align = CellAlign::from_bits(flags >> 3);
+    let has_span = ((flags >> 5) & 1) != 0;
+    let bold = ((flags >> 6) & 1) != 0;
+    let shaded = ((flags >> 7) & 1) != 0;
+
+    let (row_span, col_span) = if has_span {
+        if pos + 4 > buf.len() {
+            return Err(WireError::UnexpectedEof);
+        }
+        let rs = u16::from_le_bytes([buf[pos], buf[pos + 1]]);
+        let cs = u16::from_le_bytes([buf[pos + 2], buf[pos + 3]]);
+        pos += 4;
+        (rs.max(1), cs.max(1))
+    } else {
+        (1, 1)
+    };
+
+    let value = match kind {
+        0 => CellValue::Empty,
+        1 => {
+            if pos + 4 > buf.len() {
+                return Err(WireError::UnexpectedEof);
+            }
+            let key = u32::from_le_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]]);
+            CellValue::Text(strings.get(&key).cloned().unwrap_or_default())
+        }
+        2 => {
+            if pos + 8 > buf.len() {
+                return Err(WireError::UnexpectedEof);
+            }
+            let mut arr = [0u8; 8];
+            arr.copy_from_slice(&buf[pos..pos + 8]);
+            CellValue::Number(f64::from_le_bytes(arr))
+        }
+        3 => {
+            if pos + 1 > buf.len() {
+                return Err(WireError::UnexpectedEof);
+            }
+            CellValue::Bool(buf[pos] != 0)
+        }
+        _ => CellValue::Empty,
+    };
+
+    Ok(TableCell {
+        value,
+        align,
+        row_span,
+        col_span,
+        bold,
+        shaded,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_decoded_bnc_record(
+    row_idx: u32,
+    col_u32: u32,
+    rec: &pgx2_table::BncV5CellRecord,
+    formula_map: &BTreeMap<u32, String>,
+    format_map: &BTreeMap<u32, String>,
+    cond_map: &BTreeMap<u32, String>,
+    border_map: &BTreeMap<u32, String>,
+    out_cells: &mut BTreeMap<(u32, u32), TableCell>,
+    out_ext: &mut TableRichMetadata,
+) {
+    if !matches!(rec.value, CalcValue::Empty) {
+        out_ext
+            .typed_values
+            .insert((row_idx, col_u32), rec.value.clone());
+    }
+    if let Some(fk) = rec.formula_key {
+        if let Some(f_str) = formula_map.get(&fk) {
+            out_ext.formulas.insert((row_idx, col_u32), f_str.clone());
+        }
+    }
+    if let Some(fmk) = rec.format_key {
+        if let Some(spec) = format_map.get(&fmk) {
+            out_ext
+                .formats
+                .insert((row_idx, col_u32), CellDataFormat::decode_spec_string(spec));
+        }
+    }
+    if let Some(ck) = rec.cond_rule_key {
+        if let Some(spec) = cond_map.get(&ck) {
+            out_ext.cond_rules.insert(
+                (row_idx, col_u32),
+                ConditionalFormatRuleSet::decode_spec_string(spec),
+            );
+        }
+    }
+    if let Some(bk) = rec.border_key {
+        if let Some(spec) = border_map.get(&bk) {
+            out_ext
+                .borders
+                .insert((row_idx, col_u32), CellBorderBox::decode_spec_string(spec));
+        }
+    }
+    if rec.italic
+        || rec.bg_rgba.is_some()
+        || rec.fg_rgba.is_some()
+        || rec.vert_align != BncVertAlign::Middle
+    {
+        out_ext.rich_styles.insert(
+            (row_idx, col_u32),
+            TableRichCellStyle {
+                vert_align: rec.vert_align,
+                italic: rec.italic,
+                bg_rgba: rec.bg_rgba,
+                fg_rgba: rec.fg_rgba,
+            },
+        );
+    }
+
+    out_cells.insert(
+        (row_idx, col_u32),
+        TableCell {
+            value: CellValue::from_calc_value(&rec.value),
+            align: CellAlign::from_bnc_horiz(rec.horiz_align),
+            row_span: rec.row_span.max(1),
+            col_span: rec.col_span.max(1),
+            bold: rec.bold,
+            shaded: rec.shaded || rec.bg_rgba.is_some(),
+        },
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_tile_row_into_table(
+    row_bytes: &[u8],
+    row_base_offset: u32,
+    header_rows: u32,
+    strings: &BTreeMap<u32, String>,
+    rich_texts: &BTreeMap<u32, String>,
+    formula_map: &BTreeMap<u32, String>,
+    format_map: &BTreeMap<u32, String>,
+    cond_map: &BTreeMap<u32, String>,
+    border_map: &BTreeMap<u32, String>,
+    out_cells: &mut BTreeMap<(u32, u32), TableCell>,
+    out_ext: &mut TableRichMetadata,
+) -> Result<(), WireError> {
+    let row_msg = RawMessage::decode(row_bytes)?;
+    let row_idx = row_base_offset + (row_msg.get_varint(1).unwrap_or(0) as u32);
+    let (buf, offsets, prefer_v1) = match (row_msg.get_bytes(6), row_msg.get_bytes(7)) {
+        (Some(b6), Some(o7)) if !b6.is_empty() => (b6, o7, false),
+        _ => match (row_msg.get_bytes(3), row_msg.get_bytes(4)) {
+            (Some(b3), Some(o4)) if !b3.is_empty() => (b3, o4, true),
+            _ => return Ok(()),
+        },
+    };
+
+    let slot_count = offsets.len() / 2;
+    let mut active_offsets: Vec<(usize, usize)> = Vec::new();
+    for col in 0..slot_count {
+        let off = u16::from_le_bytes([offsets[col * 2], offsets[col * 2 + 1]]);
+        if off != TST_EMPTY_CELL_SENTINEL {
+            active_offsets.push((col, off as usize));
+        }
+    }
+    let mut sorted_bounds: Vec<usize> = active_offsets.iter().map(|&(_, o)| o).collect();
+    sorted_bounds.push(buf.len());
+    sorted_bounds.sort_unstable();
+    sorted_bounds.dedup();
+
+    for &(col, pos) in &active_offsets {
+        if pos + 2 > buf.len() {
+            return Err(WireError::UnexpectedEof);
+        }
+        let col_u32 = col as u32;
+        if !prefer_v1 && buf[pos] == 5 && pos + 12 <= buf.len() {
+            if let Some(cur) = BncV5Cursor::open(buf, pos) {
+                let rec = cur.decode_record(row_idx < header_rows, strings, rich_texts);
+                apply_decoded_bnc_record(
+                    row_idx,
+                    col_u32,
+                    &rec,
+                    formula_map,
+                    format_map,
+                    cond_map,
+                    border_map,
+                    out_cells,
+                    out_ext,
+                );
+                continue;
+            }
+        }
+
+        let cell_end = sorted_bounds
+            .iter()
+            .copied()
+            .find(|&b| b > pos)
+            .unwrap_or(buf.len());
+        if (1..=4).contains(&buf[pos]) && pos + 12 <= cell_end {
+            if let Some(rec) = decode_bnc_v1_cell_record(
+                buf,
+                pos,
+                cell_end,
+                row_idx < header_rows,
+                strings,
+                rich_texts,
+            ) {
+                apply_decoded_bnc_record(
+                    row_idx,
+                    col_u32,
+                    &rec,
+                    formula_map,
+                    format_map,
+                    cond_map,
+                    border_map,
+                    out_cells,
+                    out_ext,
+                );
+                continue;
+            }
+        }
+
+        let cell = decode_legacy_compact_2b_cell(buf, pos, strings)?;
+        if !matches!(cell.value, CellValue::Empty) {
+            out_ext
+                .typed_values
+                .insert((row_idx, col_u32), cell.value.to_calc_value());
+        }
+        out_cells.insert((row_idx, col_u32), cell);
+    }
+    Ok(())
+}
+
+fn decode_rich_text_datalist(
+    rt_table_id: ObjectId,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Result<BTreeMap<u32, String>, WireError> {
+    let mut out = BTreeMap::new();
+    let rt_obj = match all_objs.get(&rt_table_id) {
+        Some(o) => *o,
+        None => return Ok(out),
+    };
+    let rt_msg = match rt_obj.primary_message() {
+        Some(m) => m,
+        None => return Ok(out),
+    };
+    for ent_b in rt_msg.get_all_bytes(3) {
+        let ent = RawMessage::decode(ent_b)?;
+        let key = ent.get_varint(1).unwrap_or(0) as u32;
+        if let Some(payload_ref_b) = ent.get_bytes(9) {
+            let payload_id = decode_reference(payload_ref_b)?;
+            if let Some(p_obj) = all_objs.get(&payload_id) {
+                let storage_id = if p_obj.primary_type() == Some(MSG_TABLE_RICH_PAYLOAD) {
+                    p_obj
+                        .primary_message()
+                        .and_then(|m| m.get_bytes(1))
+                        .and_then(|b| decode_reference(b).ok())
+                } else if p_obj.primary_type() == Some(MSG_STORAGE) {
+                    Some(payload_id)
+                } else {
+                    None
+                };
+                if let Some(sid) = storage_id {
+                    if let Some(st_obj) = all_objs.get(&sid) {
+                        if let Some(st_msg) = st_obj.primary_message() {
+                            let mut text = String::new();
+                            for ch in st_msg.get_all_bytes(3) {
+                                if let Ok(s) = std::str::from_utf8(ch) {
+                                    text.push_str(s);
+                                }
+                            }
+                            out.insert(key, text);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn decode_referenced_or_inline_datalist(
+    ds_msg: &RawMessage,
+    ref_field: u32,
+    legacy_inline_field: u32,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Result<BTreeMap<u32, String>, WireError> {
+    if let Some(ref_b) = ds_msg.get_bytes(ref_field) {
+        if let Ok(obj_id) = decode_reference(ref_b) {
+            if let Some(obj) = all_objs.get(&obj_id) {
+                if matches!(
+                    obj.primary_type(),
+                    Some(MSG_TABLE_DATA_LIST | MSG_TABLE_STROKE_LAYER | MSG_TABLE_STROKE_PRESET)
+                ) {
+                    if let Some(m) = obj.primary_message() {
+                        let decoded = decode_datalist_message(m)?;
+                        if !decoded.is_empty() {
+                            return Ok(decoded);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(inline_b) = ds_msg.get_bytes(legacy_inline_field) {
+        return decode_datalist_message(&RawMessage::decode(inline_b)?);
+    }
+    Ok(BTreeMap::new())
+}
+
+pub fn decode_table_from_objects(
+    attachment_id: ObjectId,
+    anchor_utf16: u32,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Result<Option<PagesTable>, ModelError> {
+    let attach = match all_objs.get(&attachment_id) {
+        Some(o) if o.primary_type() == Some(MSG_DRAWABLE_ATTACHMENT) => *o,
+        _ => return Ok(None),
+    };
+    let drawable_id = match attach.primary_message().and_then(|m| m.get_bytes(1)) {
+        Some(b) => decode_reference(b)?,
+        None => return Ok(None),
+    };
+    let info_obj = match all_objs.get(&drawable_id) {
+        Some(o) if o.primary_type() == Some(MSG_TABLE_INFO) => *o,
+        _ => return Ok(None),
+    };
+    let model_id = decode_reference(
+        info_obj
+            .primary_message()
+            .and_then(|m| m.get_bytes(2))
+            .ok_or(ModelError::CorruptTableGraph)?,
+    )?;
+    let model_obj = all_objs
+        .get(&model_id)
+        .copied()
+        .ok_or(ModelError::CorruptTableGraph)?;
+    let model_msg = model_obj
+        .primary_message()
+        .ok_or(ModelError::CorruptTableGraph)?;
+
+    let rows = model_msg.get_varint(6).unwrap_or(0) as u32;
+    let cols = model_msg.get_varint(7).unwrap_or(0) as u32;
+    let name = model_msg.get_str(8)?.unwrap_or("").to_string();
+    let explicit_hdr = model_msg.get_varint(9).map(|v| v as u32);
+    let header_cols = model_msg.get_varint(10).unwrap_or(0) as u32;
+    let footer_rows = model_msg.get_varint(11).unwrap_or(0) as u32;
+    let repeat_header_rows = model_msg.get_bool(12).unwrap_or(true);
+    let default_row_height_pt = model_msg.get_f64(16).unwrap_or(22.0).max(18.0) as f32;
+    let default_col_w = model_msg.get_f64(17).unwrap_or(140.0) as f32;
+    let freeze_header_cols = model_msg
+        .get_bool(14)
+        .or_else(|| model_msg.get_bool(92))
+        .unwrap_or(false);
+
+    let ds_msg = RawMessage::decode(
+        model_msg
+            .get_bytes(4)
+            .ok_or(ModelError::CorruptTableGraph)?,
+    )?;
+    let header_rows = match explicit_hdr {
+        Some(v) => v,
+        None => {
+            let hdr_bucket = ds_msg
+                .get_bytes(1)
+                .and_then(|b| RawMessage::decode(b).ok())
+                .and_then(|m| m.get_varint(1))
+                .unwrap_or(0) as u32;
+            if hdr_bucket > 0 {
+                hdr_bucket.min(rows)
+            } else {
+                0
+            }
+        }
+    };
+
+    let col_bucket_ids = ds_msg
+        .get_bytes(2)
+        .map(resolve_header_bucket_ids)
+        .unwrap_or_default();
+    let (real_col_widths, _) = decode_header_buckets_6006(&col_bucket_ids, all_objs)?;
+
+    let row_bucket_ids = ds_msg
+        .get_bytes(1)
+        .map(resolve_header_bucket_ids)
+        .unwrap_or_default();
+    let (real_row_heights, mut hidden_rows) =
+        decode_header_buckets_6006(&row_bucket_ids, all_objs)?;
+
+    let mut col_widths_pt = Vec::with_capacity(cols as usize);
+    let has_explicit_widths = !real_col_widths.is_empty() || model_msg.get_bytes(90).is_some();
+    if !real_col_widths.is_empty() {
+        for c in 0..cols {
+            col_widths_pt.push(real_col_widths.get(&c).copied().unwrap_or(default_col_w));
+        }
+    } else if let Some(cw_bytes) = model_msg.get_bytes(90) {
+        for ch in cw_bytes.chunks_exact(4) {
+            col_widths_pt.push(f32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]]));
+        }
+    }
+    while col_widths_pt.len() < cols as usize {
+        col_widths_pt.push(default_col_w);
+    }
+    let total_w: f32 = col_widths_pt.iter().sum();
+    if !has_explicit_widths && total_w > 486.0 && total_w > 0.0 {
+        let scale = 482.0 / total_w;
+        for w in &mut col_widths_pt {
+            *w *= scale;
+        }
+    }
+
+    let mut row_heights_pt = Vec::new();
+    if !real_row_heights.is_empty() {
+        for r in 0..rows {
+            row_heights_pt.push(
+                real_row_heights
+                    .get(&r)
+                    .copied()
+                    .unwrap_or(default_row_height_pt),
+            );
+        }
+    } else if let Some(rh_bytes) = model_msg.get_bytes(93) {
+        for ch in rh_bytes.chunks_exact(4) {
+            row_heights_pt.push(f32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]]));
+        }
+    }
+    if hidden_rows.is_empty() {
+        if let Some(hid_bytes) = model_msg.get_bytes(94) {
+            for ch in hid_bytes.chunks_exact(4) {
+                hidden_rows.push(u32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]]));
+            }
+        }
+    }
+
+    let _ = encode_header_bucket_6006_ref;
+    let string_table_id =
+        decode_reference(ds_msg.get_bytes(4).ok_or(ModelError::CorruptTableGraph)?)?;
+    let rich_text_table_id = ds_msg.get_bytes(17).and_then(|b| decode_reference(b).ok());
+
+    let formula_map = decode_referenced_or_inline_datalist(&ds_msg, 6, 91, all_objs)?;
+    let format_map = decode_referenced_or_inline_datalist(&ds_msg, 11, 92, all_objs)?;
+    let cond_map = decode_referenced_or_inline_datalist(&ds_msg, 12, 93, all_objs)?;
+    let border_map = decode_referenced_or_inline_datalist(&ds_msg, 16, 94, all_objs)?;
+
+    let tile_storage_msg =
+        RawMessage::decode(ds_msg.get_bytes(3).ok_or(ModelError::CorruptTableGraph)?)?;
+    let tile_entries_raw = tile_storage_msg.get_all_bytes(1);
+    if tile_entries_raw.is_empty() {
+        return Err(ModelError::CorruptTableGraph);
+    }
+    let tile_size = tile_storage_msg.get_varint(2).unwrap_or(256) as u32;
+    let mut tile_refs: Vec<(u32, ObjectId)> = Vec::with_capacity(tile_entries_raw.len());
+    for te_b in tile_entries_raw {
+        let te = RawMessage::decode(te_b)?;
+        let bucket = te.get_varint(1).unwrap_or(0) as u32;
+        let tid = decode_reference(te.get_bytes(2).ok_or(ModelError::CorruptTableGraph)?)?;
+        tile_refs.push((bucket * tile_size, tid));
+    }
+    let primary_tile_id = tile_refs[0].1;
+    let extra_tile_ids: Vec<ObjectId> = tile_refs.iter().skip(1).map(|x| x.1).collect();
+
+    let strings = match all_objs
+        .get(&string_table_id)
+        .and_then(|o| o.primary_message())
+    {
+        Some(st_msg) => decode_datalist_message(st_msg)?,
+        None => BTreeMap::new(),
+    };
+    let rich_texts = match rich_text_table_id {
+        Some(rt_id) => decode_rich_text_datalist(rt_id, all_objs)?,
+        None => BTreeMap::new(),
+    };
+
+    let mut cells = BTreeMap::new();
+    let mut ext = TableRichMetadata {
+        header_cols,
+        footer_rows,
+        freeze_header_cols,
+        row_heights_pt,
+        formulas: BTreeMap::new(),
+        formats: BTreeMap::new(),
+        cond_rules: BTreeMap::new(),
+        borders: BTreeMap::new(),
+        rich_styles: BTreeMap::new(),
+        typed_values: BTreeMap::new(),
+        hidden_rows,
+        extra_tile_ids,
+    };
+
+    for (row_base, tid) in &tile_refs {
+        if let Some(tile_obj) = all_objs.get(tid) {
+            if let Some(t_msg) = tile_obj.primary_message() {
+                for rb in t_msg.get_all_bytes(5) {
+                    decode_tile_row_into_table(
+                        rb,
+                        *row_base,
+                        header_rows,
+                        &strings,
+                        &rich_texts,
+                        &formula_map,
+                        &format_map,
+                        &cond_map,
+                        &border_map,
+                        &mut cells,
+                        &mut ext,
+                    )?;
+                }
+            }
+        }
+    }
+
+    Ok(Some(PagesTable {
+        attachment_id,
+        table_info_id: drawable_id,
+        table_model_id: model_id,
+        tile_id: primary_tile_id,
+        string_table_id,
+        anchor_utf16,
+        name,
+        rows,
+        cols,
+        header_rows,
+        repeat_header_rows,
+        col_widths_pt,
+        default_row_height_pt,
+        cells,
+        ext,
+    }))
+}

@@ -1,0 +1,182 @@
+#![forbid(unsafe_code)]
+
+pub mod glyph_scene;
+pub mod paint_blend;
+pub mod subpixel_edge;
+
+pub use glyph_scene::{
+    compute_page_tile_digests, compute_ssim_luma_rgba, compute_visual_parity_metrics,
+    count_non_background_pixels, estimate_text_width_px, rasterize_svg_group_fragment,
+    render_page_into_canvas, render_page_scene_rgba, render_plain_text_run,
+    render_scene_pages_png_parallel, resize_rgba_bilinear, synthesize_fallback_glyph_paths_px,
+    IncrementalPageFramebuffer, PageRasterStats, RasterConfig, VisualParityMetrics,
+};
+pub use paint_blend::{
+    blend_pixel_rgba8, blur_coverage_mask_3pass, div255_u32, expand_stroke_to_path_px, BlendMode,
+    PaintShader, RasterCanvas, StrokeStylePx,
+};
+pub use subpixel_edge::{
+    naive_point_in_poly_supersample_4x4, rasterize_path_coverage_4x4_popcnt,
+    rasterize_segments_coverage_4x4_popcnt, IntRectPx, PixelCoverageMask, RasterError,
+    RasterPath2D, RasterVerbPx, TileDirtyBitmask64, TILE_SIZE_PX,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pgx2_contracts::SecurityBudget;
+    use pgx2_drawable::{
+        ColorRgba8, FillRule, GradientStop, LineCap, LineJoin, ParametricPresetSpec,
+        PresetShapeKind, RectF32,
+    };
+    use pgx2_image::decode_png;
+    use pgx2_layout::{paginate_document, LayoutConfig};
+    use pgx2_model::PagesDocument;
+
+    #[test]
+    fn subpixel_4x4_popcnt_matches_naive_supersampler_on_polygons_and_evenodd_rings() {
+        let budget = SecurityBudget::strict_default();
+        let clip = IntRectPx::new(0, 0, 128, 128);
+
+        let star = ParametricPresetSpec::with_star(5, 0.44)
+            .build_bezier_path(RectF32::from_xywh(14.3, 12.7, 98.4, 96.2));
+        let rpath = RasterPath2D::from_bezier_path_px(&star, 1.0, 0.0, 0.0);
+        let segs = rpath.flatten_segments_px(0.125, true, &budget).unwrap();
+
+        let fast = rasterize_segments_coverage_4x4_popcnt(&segs, FillRule::NonZero, clip).unwrap();
+        let slow = naive_point_in_poly_supersample_4x4(&segs, FillRule::NonZero, clip);
+        assert_eq!((fast.width, fast.height), (slow.width, slow.height));
+        assert!(fast.non_zero_pixel_count() > 2500);
+
+        let mut max_diff = 0i32;
+        let mut exact_matches = 0usize;
+        for (&a, &b) in fast.alphas.iter().zip(slow.alphas.iter()) {
+            let d = (a as i32 - b as i32).abs();
+            if d == 0 {
+                exact_matches += 1;
+            }
+            max_diff = max_diff.max(d);
+        }
+        let match_ratio = (exact_matches as f64) / (fast.alphas.len().max(1) as f64);
+        assert!(
+            match_ratio > 0.992 && max_diff <= 32,
+            "match_ratio={} max_diff={}",
+            match_ratio,
+            max_diff
+        );
+
+        let donut = ParametricPresetSpec::for_kind(PresetShapeKind::DonutRing)
+            .build_bezier_path(RectF32::from_xywh(16.0, 16.0, 96.0, 96.0));
+        let d_path = RasterPath2D::from_bezier_path_px(&donut, 1.0, 0.0, 0.0);
+        let d_mask =
+            rasterize_path_coverage_4x4_popcnt(&d_path, FillRule::EvenOdd, clip, &budget).unwrap();
+        assert_eq!(d_mask.alpha_at_canvas(64, 64), 0);
+        assert_eq!(d_mask.alpha_at_canvas(24, 64), 255);
+    }
+
+    #[test]
+    fn gradients_strokes_drop_shadows_and_budgets_enforce_invariants() {
+        let mut strict = SecurityBudget::strict_default();
+        strict.max_raster_framebuffer_pixels = 10_000;
+        let err = RasterCanvas::new_rgba(200, 200, 96, ColorRgba8::WHITE, &strict).unwrap_err();
+        assert!(matches!(err, RasterError::Budget(b) if b.code() == "PGX2-B021"));
+
+        let mut seg_budget = SecurityBudget::strict_default();
+        seg_budget.max_raster_path_segments = 4;
+        let circle = RasterPath2D::circle_px(50.0, 50.0, 40.0);
+        let serr = circle
+            .flatten_segments_px(0.05, true, &seg_budget)
+            .unwrap_err();
+        assert!(matches!(serr, RasterError::Budget(b) if b.code() == "PGX2-B022"));
+
+        let budget = SecurityBudget::strict_default();
+        let mut canvas = RasterCanvas::new_rgba(160, 120, 96, ColorRgba8::WHITE, &budget).unwrap();
+        let box_path = RasterPath2D::rounded_rect_px(20.0, 18.0, 110.0, 74.0, 12.0);
+        let grad = PaintShader::linear_in_rect(
+            RectF32::from_xywh(20.0, 18.0, 110.0, 74.0),
+            45.0,
+            &[
+                GradientStop::new(0.0, ColorRgba8::rgb(37, 99, 235)),
+                GradientStop::new(1.0, ColorRgba8::rgb(16, 185, 129)),
+            ],
+            1.0,
+        );
+        canvas
+            .fill_path(
+                &box_path,
+                FillRule::NonZero,
+                &grad,
+                BlendMode::SrcOver,
+                &budget,
+            )
+            .unwrap();
+        let mut st = StrokeStylePx::solid(3.0);
+        st.cap = LineCap::Round;
+        st.join = LineJoin::Round;
+        st.dash_segments_px = vec![8.0, 5.0];
+        canvas
+            .stroke_path(
+                &box_path,
+                &st,
+                &PaintShader::Solid(ColorRgba8::SLATE_900),
+                BlendMode::SrcOver,
+                &budget,
+            )
+            .unwrap();
+
+        let img = canvas.into_raster_image().unwrap();
+        assert!(count_non_background_pixels(&img, ColorRgba8::WHITE, 4) > 7000);
+        assert_ne!(img.pixel_rgba(35, 35), img.pixel_rgba(115, 78));
+    }
+
+    #[test]
+    fn incremental_tile_dirty_bitmask_equals_full_page_render_and_parallel_png_encodes() {
+        let text = (0..18)
+            .map(|i| {
+                format!(
+                    "{}번 문단: 한글과 English 12345 서브픽셀 POPCNT 안티앨리어싱 타일 증분 렌더링 검증.",
+                    i + 1
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut doc = PagesDocument::new_blank_korean_a4(&text).unwrap();
+        let scene_a = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
+
+        let budget = SecurityBudget::strict_default();
+        let cfg = RasterConfig {
+            dpi: 96,
+            force_procedural_glyphs: true,
+            ..RasterConfig::default()
+        };
+        let (mut inc, init_stats) =
+            IncrementalPageFramebuffer::new_for_page(&scene_a.pages[0], &cfg, &budget).unwrap();
+        assert!(init_stats.total_tiles >= 180);
+
+        let mut snap = doc.read_body_snapshot().unwrap();
+        snap.text = snap.text.replacen("1번 문단", "1번 수정됨", 1);
+        doc.write_body_snapshot(&snap).unwrap();
+        let scene_b = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
+
+        let inc_stats = inc
+            .update_page_incremental(&scene_b.pages[0], &cfg, &budget)
+            .unwrap();
+        assert!(
+            inc_stats.dirty_tiles_rendered > 0
+                && inc_stats.dirty_tiles_rendered < inc_stats.total_tiles / 3,
+            "expected localized dirty tiles, got {}/{}",
+            inc_stats.dirty_tiles_rendered,
+            inc_stats.total_tiles
+        );
+
+        let inc_img = inc.snapshot_image().unwrap();
+        let (full_img, _) = render_page_scene_rgba(&scene_b.pages[0], &cfg, &budget).unwrap();
+        assert_eq!(inc_img.rgba, full_img.rgba);
+        assert!((compute_ssim_luma_rgba(&inc_img, &full_img) - 1.0).abs() < 1.0e-9);
+
+        let png_batch = render_scene_pages_png_parallel(&scene_b, &cfg, &budget).unwrap();
+        assert_eq!(png_batch.len(), scene_b.pages.len());
+        let decoded = decode_png(&png_batch[0].0, &budget).unwrap();
+        assert_eq!(decoded.rgba, full_img.rgba);
+    }
+}

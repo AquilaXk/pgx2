@@ -1,0 +1,10 @@
+[package]
+name = "pgx2-chart"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+pgx2-contracts = { path = "../pgx2-contracts" }
+pgx2-calc = { path = "../pgx2-calc" }
+pgx2-table = { path = "../pgx2-table" }

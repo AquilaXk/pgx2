@@ -1,0 +1,612 @@
+#![forbid(unsafe_code)]
+
+use pgx2::{BlockMaxWandCorpusIndex, CancelToken, Dpi, Editor, Pgx2Diagnostic, Utf16Offset};
+use pgx2_contracts::{EngineCapabilityManifest, SecurityBudget};
+use std::sync::RwLock;
+
+/// Frozen `v1.0.0` C-ABI protocol version constant (`0x0100_0000`).
+pub const PGX2_ABI_VERSION_HEX: u32 = 0x0100_0000;
+
+/// Permanently invalid null handle sentinel.
+pub const PGX2_NULL_HANDLE: u64 = 0;
+
+/// Default upper bound on simultaneously live handles in a single `FfiHandleArena`.
+pub const DEFAULT_MAX_LIVE_HANDLES: usize = 16_384;
+
+/// Opaque 64-bit generational handle (`high 32 bits = generation`, `low 32 bits = slot_index`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FfiHandle(pub u64);
+
+impl FfiHandle {
+    #[inline]
+    pub const fn pack(slot_index: u32, generation: u32) -> Self {
+        Self(((generation as u64) << 32) | (slot_index as u64))
+    }
+
+    #[inline]
+    pub const fn slot_index(self) -> u32 {
+        (self.0 & 0xFFFF_FFFF) as u32
+    }
+
+    #[inline]
+    pub const fn generation(self) -> u32 {
+        (self.0 >> 32) as u32
+    }
+
+    #[inline]
+    pub const fn is_null(self) -> bool {
+        self.0 == PGX2_NULL_HANDLE || self.generation() == 0
+    }
+}
+
+/// Stable status codes returned across the zero-unsafe handle boundary.
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Pgx2StatusCode {
+    Ok = 0,
+    NullOrInvalidHandle = 1,
+    StaleGeneration = 2,
+    WrongResourceKind = 3,
+    BudgetViolation = 4,
+    CryptoIntegrityFault = 5,
+    Cancelled = 6,
+    DiagnosticError = 7,
+    ArenaCapacityExceeded = 8,
+}
+
+impl Pgx2StatusCode {
+    pub fn from_diagnostic(diag: &Pgx2Diagnostic) -> Self {
+        if diag.code == "PGX2-B099" {
+            Self::Cancelled
+        } else if diag.code.starts_with("PGX2-B") {
+            Self::BudgetViolation
+        } else if diag.code.starts_with("PGX2-C") {
+            Self::CryptoIntegrityFault
+        } else {
+            Self::DiagnosticError
+        }
+    }
+}
+
+enum FfiResource {
+    Document(Box<Editor>),
+    ByteBuffer(Vec<u8>),
+    CorpusIndex(BlockMaxWandCorpusIndex),
+}
+
+struct ArenaSlot {
+    generation: u32,
+    resource: Option<FfiResource>,
+}
+
+struct ArenaInner {
+    slots: Vec<ArenaSlot>,
+    free_list: Vec<u32>,
+    live_count: usize,
+    max_live_handles: usize,
+    last_diagnostic: Option<Pgx2Diagnostic>,
+}
+
+impl ArenaInner {
+    fn record_err(&mut self, diag: Pgx2Diagnostic) -> Pgx2StatusCode {
+        let status = Pgx2StatusCode::from_diagnostic(&diag);
+        self.last_diagnostic = Some(diag);
+        status
+    }
+
+    fn alloc(&mut self, res: FfiResource) -> Result<FfiHandle, Pgx2StatusCode> {
+        if self.live_count >= self.max_live_handles {
+            return Err(Pgx2StatusCode::ArenaCapacityExceeded);
+        }
+        if let Some(slot_idx) = self.free_list.pop() {
+            let slot = &mut self.slots[slot_idx as usize];
+            slot.resource = Some(res);
+            self.live_count += 1;
+            return Ok(FfiHandle::pack(slot_idx, slot.generation));
+        }
+        let Ok(slot_idx) = u32::try_from(self.slots.len()) else {
+            return Err(Pgx2StatusCode::ArenaCapacityExceeded);
+        };
+        let generation = 1u32;
+        self.slots.push(ArenaSlot {
+            generation,
+            resource: Some(res),
+        });
+        self.live_count += 1;
+        Ok(FfiHandle::pack(slot_idx, generation))
+    }
+
+    fn resolve_mut(&mut self, h: FfiHandle) -> Result<&mut FfiResource, Pgx2StatusCode> {
+        if h.is_null() {
+            return Err(Pgx2StatusCode::NullOrInvalidHandle);
+        }
+        let idx = h.slot_index() as usize;
+        let Some(slot) = self.slots.get_mut(idx) else {
+            return Err(Pgx2StatusCode::NullOrInvalidHandle);
+        };
+        if slot.generation != h.generation() || slot.resource.is_none() {
+            return Err(Pgx2StatusCode::StaleGeneration);
+        }
+        slot.resource
+            .as_mut()
+            .ok_or(Pgx2StatusCode::StaleGeneration)
+    }
+
+    fn resolve_ref(&self, h: FfiHandle) -> Result<&FfiResource, Pgx2StatusCode> {
+        if h.is_null() {
+            return Err(Pgx2StatusCode::NullOrInvalidHandle);
+        }
+        let idx = h.slot_index() as usize;
+        let Some(slot) = self.slots.get(idx) else {
+            return Err(Pgx2StatusCode::NullOrInvalidHandle);
+        };
+        if slot.generation != h.generation() || slot.resource.is_none() {
+            return Err(Pgx2StatusCode::StaleGeneration);
+        }
+        slot.resource
+            .as_ref()
+            .ok_or(Pgx2StatusCode::StaleGeneration)
+    }
+
+    fn release(&mut self, h: FfiHandle) -> Pgx2StatusCode {
+        if h.is_null() {
+            return Pgx2StatusCode::NullOrInvalidHandle;
+        }
+        let idx = h.slot_index() as usize;
+        let Some(slot) = self.slots.get_mut(idx) else {
+            return Pgx2StatusCode::NullOrInvalidHandle;
+        };
+        if slot.generation != h.generation() || slot.resource.is_none() {
+            return Pgx2StatusCode::StaleGeneration;
+        }
+        slot.resource = None;
+        let next_gen = slot.generation.wrapping_add(1);
+        slot.generation = if next_gen == 0 { 1 } else { next_gen };
+        self.free_list.push(h.slot_index());
+        self.live_count = self.live_count.saturating_sub(1);
+        Pgx2StatusCode::Ok
+    }
+}
+
+/// Thread-safe (`Send + Sync`) zero-`unsafe` generational handle table for host language bindings.
+pub struct FfiHandleArena {
+    inner: RwLock<ArenaInner>,
+}
+
+impl Default for FfiHandleArena {
+    fn default() -> Self {
+        Self::new(DEFAULT_MAX_LIVE_HANDLES)
+    }
+}
+
+impl FfiHandleArena {
+    pub fn new(max_live_handles: usize) -> Self {
+        Self {
+            inner: RwLock::new(ArenaInner {
+                slots: Vec::with_capacity(64),
+                free_list: Vec::new(),
+                live_count: 0,
+                max_live_handles: max_live_handles.max(1),
+                last_diagnostic: None,
+            }),
+        }
+    }
+
+    pub const fn abi_version_hex(&self) -> u32 {
+        PGX2_ABI_VERSION_HEX
+    }
+
+    pub fn live_handle_count(&self) -> usize {
+        self.inner.read().map(|g| g.live_count).unwrap_or(0)
+    }
+
+    pub fn contains_valid_handle(&self, h: FfiHandle) -> bool {
+        self.inner
+            .read()
+            .map(|g| g.resolve_ref(h).is_ok())
+            .unwrap_or(false)
+    }
+
+    pub fn last_diagnostic_json(&self) -> String {
+        let Ok(guard) = self.inner.read() else {
+            return "{\"code\":\"PGX2-LOCK\",\"message\":\"poisoned arena lock\"}".to_string();
+        };
+        match &guard.last_diagnostic {
+            Some(d) => format!(
+                "{{\"code\":\"{}\",\"stage\":\"{:?}\",\"message\":\"{}\"}}",
+                d.code,
+                d.stage,
+                d.message.replace('\\', "\\\\").replace('"', "\\\"")
+            ),
+            None => "{\"code\":\"OK\",\"stage\":\"None\",\"message\":\"\"}".to_string(),
+        }
+    }
+
+    pub fn open_document_bytes(
+        &self,
+        bytes: &[u8],
+        budget: &SecurityBudget,
+        cancel: Option<&CancelToken>,
+    ) -> Result<FfiHandle, Pgx2StatusCode> {
+        let editor = match Editor::open_bytes_with_budget_and_cancel(bytes, budget, cancel) {
+            Ok(ed) => ed,
+            Err(diag) => {
+                let mut g = self
+                    .inner
+                    .write()
+                    .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
+                return Err(g.record_err(diag));
+            }
+        };
+        let mut g = self
+            .inner
+            .write()
+            .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
+        g.alloc(FfiResource::Document(Box::new(editor)))
+    }
+
+    pub fn open_encrypted_document_bytes(
+        &self,
+        bytes: &[u8],
+        password: &str,
+    ) -> Result<FfiHandle, Pgx2StatusCode> {
+        let editor = match Editor::open_bytes_with_password(bytes, password) {
+            Ok(ed) => ed,
+            Err(diag) => {
+                let mut g = self
+                    .inner
+                    .write()
+                    .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
+                return Err(g.record_err(diag));
+            }
+        };
+        let mut g = self
+            .inner
+            .write()
+            .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
+        g.alloc(FfiResource::Document(Box::new(editor)))
+    }
+
+    pub fn create_corpus_index(&self) -> Result<FfiHandle, Pgx2StatusCode> {
+        let mut g = self
+            .inner
+            .write()
+            .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
+        g.alloc(FfiResource::CorpusIndex(BlockMaxWandCorpusIndex::new()))
+    }
+
+    pub fn index_document_into_corpus(
+        &self,
+        corpus_h: FfiHandle,
+        doc_key: &str,
+        title: &str,
+        body: &str,
+        budget: &SecurityBudget,
+    ) -> Pgx2StatusCode {
+        let Ok(mut g) = self.inner.write() else {
+            return Pgx2StatusCode::DiagnosticError;
+        };
+        let res = match g.resolve_mut(corpus_h) {
+            Ok(FfiResource::CorpusIndex(idx)) => {
+                idx.index_text_document(doc_key, title, body, budget)
+            }
+            Ok(_) => return Pgx2StatusCode::WrongResourceKind,
+            Err(code) => return code,
+        };
+        match res {
+            Ok(_) => Pgx2StatusCode::Ok,
+            Err(bv) => g.record_err(Pgx2Diagnostic::from(bv)),
+        }
+    }
+
+    pub fn replace_text_utf16(
+        &self,
+        doc_h: FfiHandle,
+        start_u16: u32,
+        end_u16: u32,
+        replacement: &str,
+    ) -> Pgx2StatusCode {
+        let Ok(mut g) = self.inner.write() else {
+            return Pgx2StatusCode::DiagnosticError;
+        };
+        let res = match g.resolve_mut(doc_h) {
+            Ok(FfiResource::Document(ed)) => ed.session.replace_text_utf16(
+                Utf16Offset(start_u16),
+                Utf16Offset(end_u16),
+                replacement,
+                "ffi_replace",
+            ),
+            Ok(_) => return Pgx2StatusCode::WrongResourceKind,
+            Err(code) => return code,
+        };
+        match res {
+            Ok(()) => Pgx2StatusCode::Ok,
+            Err(e) => g.record_err(Pgx2Diagnostic::from(e)),
+        }
+    }
+
+    pub fn undo(&self, doc_h: FfiHandle) -> Pgx2StatusCode {
+        let Ok(mut g) = self.inner.write() else {
+            return Pgx2StatusCode::DiagnosticError;
+        };
+        let res = match g.resolve_mut(doc_h) {
+            Ok(FfiResource::Document(ed)) => ed.undo(),
+            Ok(_) => return Pgx2StatusCode::WrongResourceKind,
+            Err(code) => return code,
+        };
+        match res {
+            Ok(_) => Pgx2StatusCode::Ok,
+            Err(d) => g.record_err(d),
+        }
+    }
+
+    pub fn redo(&self, doc_h: FfiHandle) -> Pgx2StatusCode {
+        let Ok(mut g) = self.inner.write() else {
+            return Pgx2StatusCode::DiagnosticError;
+        };
+        let res = match g.resolve_mut(doc_h) {
+            Ok(FfiResource::Document(ed)) => ed.redo(),
+            Ok(_) => return Pgx2StatusCode::WrongResourceKind,
+            Err(code) => return code,
+        };
+        match res {
+            Ok(_) => Pgx2StatusCode::Ok,
+            Err(d) => g.record_err(d),
+        }
+    }
+
+    pub fn snapshot_text_buffer(&self, doc_h: FfiHandle) -> Result<FfiHandle, Pgx2StatusCode> {
+        let mut g = self
+            .inner
+            .write()
+            .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
+        let bytes = match g.resolve_ref(doc_h)? {
+            FfiResource::Document(ed) => ed.session.snapshot().text.as_bytes().to_vec(),
+            _ => return Err(Pgx2StatusCode::WrongResourceKind),
+        };
+        g.alloc(FfiResource::ByteBuffer(bytes))
+    }
+
+    pub fn save_pages_buffer(&self, doc_h: FfiHandle) -> Result<FfiHandle, Pgx2StatusCode> {
+        let mut g = self
+            .inner
+            .write()
+            .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
+        let res = match g.resolve_ref(doc_h)? {
+            FfiResource::Document(ed) => ed.save_pages_bytes(),
+            _ => return Err(Pgx2StatusCode::WrongResourceKind),
+        };
+        match res {
+            Ok(bytes) => g.alloc(FfiResource::ByteBuffer(bytes)),
+            Err(d) => Err(g.record_err(d)),
+        }
+    }
+
+    pub fn export_pdf_buffer(
+        &self,
+        doc_h: FfiHandle,
+        title: Option<&str>,
+    ) -> Result<FfiHandle, Pgx2StatusCode> {
+        let mut g = self
+            .inner
+            .write()
+            .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
+        let res = match g.resolve_mut(doc_h)? {
+            FfiResource::Document(ed) => ed.export_pdf_bytes(title).map(|(b, _, _)| b),
+            _ => return Err(Pgx2StatusCode::WrongResourceKind),
+        };
+        match res {
+            Ok(bytes) => g.alloc(FfiResource::ByteBuffer(bytes)),
+            Err(d) => Err(g.record_err(d)),
+        }
+    }
+
+    pub fn export_docx_buffer(
+        &self,
+        doc_h: FfiHandle,
+        title: Option<&str>,
+    ) -> Result<FfiHandle, Pgx2StatusCode> {
+        let mut g = self
+            .inner
+            .write()
+            .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
+        let res = match g.resolve_mut(doc_h)? {
+            FfiResource::Document(ed) => ed.export_docx_bytes(title).map(|(b, _)| b),
+            _ => return Err(Pgx2StatusCode::WrongResourceKind),
+        };
+        match res {
+            Ok(bytes) => g.alloc(FfiResource::ByteBuffer(bytes)),
+            Err(d) => Err(g.record_err(d)),
+        }
+    }
+
+    pub fn export_html5_buffer(
+        &self,
+        doc_h: FfiHandle,
+        title: Option<&str>,
+    ) -> Result<FfiHandle, Pgx2StatusCode> {
+        let mut g = self
+            .inner
+            .write()
+            .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
+        let res = match g.resolve_mut(doc_h)? {
+            FfiResource::Document(ed) => ed.export_html5(title).map(|(h, _)| h.into_bytes()),
+            _ => return Err(Pgx2StatusCode::WrongResourceKind),
+        };
+        match res {
+            Ok(bytes) => g.alloc(FfiResource::ByteBuffer(bytes)),
+            Err(d) => Err(g.record_err(d)),
+        }
+    }
+
+    pub fn export_epub3_buffer(
+        &self,
+        doc_h: FfiHandle,
+        title: Option<&str>,
+    ) -> Result<FfiHandle, Pgx2StatusCode> {
+        let mut g = self
+            .inner
+            .write()
+            .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
+        let res = match g.resolve_mut(doc_h)? {
+            FfiResource::Document(ed) => ed.export_epub3_bytes(title).map(|(b, _)| b),
+            _ => return Err(Pgx2StatusCode::WrongResourceKind),
+        };
+        match res {
+            Ok(bytes) => g.alloc(FfiResource::ByteBuffer(bytes)),
+            Err(d) => Err(g.record_err(d)),
+        }
+    }
+
+    pub fn render_page_png_buffer(
+        &self,
+        doc_h: FfiHandle,
+        page_index: usize,
+        dpi: Dpi,
+    ) -> Result<FfiHandle, Pgx2StatusCode> {
+        let mut g = self
+            .inner
+            .write()
+            .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
+        let res = match g.resolve_mut(doc_h)? {
+            FfiResource::Document(ed) => ed.render_page_png_bytes(page_index, dpi).map(|(b, _)| b),
+            _ => return Err(Pgx2StatusCode::WrongResourceKind),
+        };
+        match res {
+            Ok(bytes) => g.alloc(FfiResource::ByteBuffer(bytes)),
+            Err(d) => Err(g.record_err(d)),
+        }
+    }
+
+    pub fn read_byte_buffer(&self, buf_h: FfiHandle) -> Result<Vec<u8>, Pgx2StatusCode> {
+        let g = self
+            .inner
+            .read()
+            .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
+        match g.resolve_ref(buf_h)? {
+            FfiResource::ByteBuffer(b) => Ok(b.clone()),
+            _ => Err(Pgx2StatusCode::WrongResourceKind),
+        }
+    }
+
+    pub fn release_handle(&self, h: FfiHandle) -> Pgx2StatusCode {
+        let Ok(mut g) = self.inner.write() else {
+            return Pgx2StatusCode::DiagnosticError;
+        };
+        g.release(h)
+    }
+}
+
+/// Linear scan reference baseline for benchmarking `O(1)` generational slot resolution.
+pub fn naive_linear_handle_scan(table: &[(u64, u64)], needle: u64) -> Option<u64> {
+    for &(k, v) in table {
+        if k == needle {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// Generates a deterministic C11 header (`pgx2.h`) describing the handle-isolated ABI contract.
+pub fn emit_c11_header() -> String {
+    let manifest = EngineCapabilityManifest::current();
+    let mut h = String::with_capacity(2400);
+    h.push_str("#ifndef PGX2_CLEANROOM_FFI_H\n");
+    h.push_str("#define PGX2_CLEANROOM_FFI_H\n\n");
+    h.push_str("#include <stddef.h>\n");
+    h.push_str("#include <stdint.h>\n\n");
+    h.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
+    h.push_str(&format!(
+        "#define PGX2_ENGINE_VERSION_STR \"{}\"\n",
+        manifest.engine_version
+    ));
+    h.push_str(&format!(
+        "#define PGX2_ABI_VERSION_HEX 0x{:08X}U\n",
+        manifest.abi_version_hex
+    ));
+    h.push_str("#define PGX2_NULL_HANDLE ((uint64_t)0ULL)\n\n");
+    h.push_str("typedef uint64_t pgx2_handle_t;\n\n");
+    h.push_str("typedef enum pgx2_status_t {\n");
+    h.push_str("    PGX2_STATUS_OK = 0,\n");
+    h.push_str("    PGX2_STATUS_NULL_OR_INVALID_HANDLE = 1,\n");
+    h.push_str("    PGX2_STATUS_STALE_GENERATION = 2,\n");
+    h.push_str("    PGX2_STATUS_WRONG_RESOURCE_KIND = 3,\n");
+    h.push_str("    PGX2_STATUS_BUDGET_VIOLATION = 4,\n");
+    h.push_str("    PGX2_STATUS_CRYPTO_INTEGRITY_FAULT = 5,\n");
+    h.push_str("    PGX2_STATUS_CANCELLED = 6,\n");
+    h.push_str("    PGX2_STATUS_DIAGNOSTIC_ERROR = 7,\n");
+    h.push_str("    PGX2_STATUS_ARENA_CAPACITY_EXCEEDED = 8\n");
+    h.push_str("} pgx2_status_t;\n\n");
+    h.push_str("uint32_t pgx2_abi_version(void);\n");
+    h.push_str("pgx2_status_t pgx2_doc_open_bytes(uint64_t arena_id, const uint8_t *data, size_t len, pgx2_handle_t *out_doc);\n");
+    h.push_str("pgx2_status_t pgx2_doc_replace_utf16(uint64_t arena_id, pgx2_handle_t doc, uint32_t start_u16, uint32_t end_u16, const uint8_t *utf8_ptr, size_t utf8_len);\n");
+    h.push_str("pgx2_status_t pgx2_doc_undo(uint64_t arena_id, pgx2_handle_t doc);\n");
+    h.push_str("pgx2_status_t pgx2_doc_redo(uint64_t arena_id, pgx2_handle_t doc);\n");
+    h.push_str("pgx2_status_t pgx2_doc_save_pages(uint64_t arena_id, pgx2_handle_t doc, pgx2_handle_t *out_buf);\n");
+    h.push_str("pgx2_status_t pgx2_doc_export_pdf(uint64_t arena_id, pgx2_handle_t doc, pgx2_handle_t *out_buf);\n");
+    h.push_str("pgx2_status_t pgx2_doc_export_docx(uint64_t arena_id, pgx2_handle_t doc, pgx2_handle_t *out_buf);\n");
+    h.push_str("pgx2_status_t pgx2_doc_export_html5(uint64_t arena_id, pgx2_handle_t doc, pgx2_handle_t *out_buf);\n");
+    h.push_str("pgx2_status_t pgx2_doc_export_epub3(uint64_t arena_id, pgx2_handle_t doc, pgx2_handle_t *out_buf);\n");
+    h.push_str("pgx2_status_t pgx2_handle_release(uint64_t arena_id, pgx2_handle_t handle);\n\n");
+    h.push_str("#ifdef __cplusplus\n}\n#endif\n\n");
+    h.push_str("#endif\n");
+    h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pgx2::DocumentBuilder;
+
+    #[test]
+    fn generational_handle_aba_isolation_and_c11_header_emission() {
+        let mut built = DocumentBuilder::a4_korean()
+            .heading1("FFI 세대형 핸들 격리 검증")
+            .paragraph("Zero-unsafe handle arena roundtrip.")
+            .build_editor()
+            .unwrap();
+        let raw_pages = built.flush_and_save_pages_bytes().unwrap();
+
+        let arena = FfiHandleArena::new(4);
+        let budget = SecurityBudget::strict_default();
+        let h1 = arena
+            .open_document_bytes(&raw_pages, &budget, None)
+            .unwrap();
+        assert_eq!(h1.slot_index(), 0);
+        assert_eq!(h1.generation(), 1);
+        assert_eq!(arena.live_handle_count(), 1);
+
+        assert_eq!(
+            arena.replace_text_utf16(h1, 0, 0, "[FFI] "),
+            Pgx2StatusCode::Ok
+        );
+        let txt_buf = arena.snapshot_text_buffer(h1).unwrap();
+        let txt = String::from_utf8(arena.read_byte_buffer(txt_buf).unwrap()).unwrap();
+        assert!(txt.starts_with("[FFI] "));
+        assert_eq!(arena.release_handle(txt_buf), Pgx2StatusCode::Ok);
+
+        assert_eq!(arena.release_handle(h1), Pgx2StatusCode::Ok);
+        assert_eq!(arena.release_handle(h1), Pgx2StatusCode::StaleGeneration);
+
+        let h2 = arena
+            .open_document_bytes(&raw_pages, &budget, None)
+            .unwrap();
+        assert_eq!(h2.slot_index(), 0);
+        assert_eq!(h2.generation(), 2);
+        assert_eq!(
+            arena.snapshot_text_buffer(h1),
+            Err(Pgx2StatusCode::StaleGeneration)
+        );
+
+        let pdf_buf = arena.export_pdf_buffer(h2, Some("FFI PDF")).unwrap();
+        let pdf_bytes = arena.read_byte_buffer(pdf_buf).unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-1.7\n"));
+        assert_eq!(arena.release_handle(pdf_buf), Pgx2StatusCode::Ok);
+        assert_eq!(arena.release_handle(h2), Pgx2StatusCode::Ok);
+        assert_eq!(arena.live_handle_count(), 0);
+
+        let hdr = emit_c11_header();
+        assert!(hdr.contains("typedef uint64_t pgx2_handle_t;"));
+        assert!(hdr.contains("PGX2_STATUS_STALE_GENERATION = 2"));
+    }
+}

@@ -1,0 +1,102 @@
+name: Regression & Apple Pages Visual Parity
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pgx2-regression-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos-quicklook-parity:
+    name: macOS QuickLook & Embedded Preview Visual Parity
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install poppler (pdftoppm) for QuickLook/Preview.pdf rasterization
+        run: brew install poppler
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Verify Corpus SHA-256 Manifest
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib, sys
+          root = pathlib.Path(".")
+          manifest = root / "fixtures/samples/MANIFEST.sha256.tsv"
+          checked = 0
+          for i, line in enumerate(manifest.read_text(encoding="utf-8").splitlines(), 1):
+              if not line.strip() or line.startswith("#") or (i == 1 and "sha256" in line.lower()):
+                  continue
+              cols = line.split("\t")
+              expected_sha, rel = cols[0].strip(), cols[1].strip()
+              p = root / rel
+              if not p.is_file():
+                  sys.exit(f"MISSING fixture: {rel}")
+              actual = hashlib.sha256(p.read_bytes()).hexdigest()
+              if actual != expected_sha:
+                  sys.exit(f"SHA-256 mismatch for {rel}: {actual} != {expected_sha}")
+              checked += 1
+          print(f"OK: verified {checked} .pages corpus fixtures")
+          PY
+
+      - name: Build Release pgx2-cli
+        run: cargo build --release -p pgx2-cli --locked
+
+      - name: Run Conformance & Visual Parity vs Apple Pages Previews / QuickLook
+        run: |
+          cargo test --release -p pgx2-conformance -p pgx2-corpus -p pgx2 --locked -- --nocapture
+          python3 scripts/visual_parity_apple_pages.py \
+            --cli ./target/release/pgx2-cli \
+            --fixtures fixtures/samples \
+            --out-dir target/visual-regression \
+            --dpi 96
+
+      - name: Upload Visual Parity Report
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: pgx2-macos-visual-parity
+          path: target/visual-regression/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  linux-corpus-roundtrip:
+    name: Linux Headless Corpus & Font-Dir Parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Reference Fonts & Poppler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            poppler-utils fonts-liberation fonts-dejavu-core fonts-noto-cjk
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run Conformance & Corpus Suite on Linux
+        env:
+          PGX2_FONT_DIR: /usr/share/fonts/truetype
+        run: cargo test --release -p pgx2-conformance -p pgx2-corpus --locked

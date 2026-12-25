@@ -1,0 +1,17 @@
+[package]
+name = "pgx2-raster"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+pgx2-contracts = { path = "../pgx2-contracts" }
+pgx2-wire = { path = "../pgx2-wire" }
+pgx2-image = { path = "../pgx2-image" }
+pgx2-drawable = { path = "../pgx2-drawable" }
+pgx2-font = { path = "../pgx2-font" }
+pgx2-shaping = { path = "../pgx2-shaping" }
+pgx2-model = { path = "../pgx2-model" }
+pgx2-chart = { path = "../pgx2-chart" }
+pgx2-equation = { path = "../pgx2-equation" }
+pgx2-layout = { path = "../pgx2-layout" }

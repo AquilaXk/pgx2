@@ -1,0 +1,13 @@
+/target/
+*.swp
+*.swo
+*~
+.DS_Store
+.env
+*.tmp
+/dist/
+/release-assets/
+/visual-regression/
+/.audit/
+__pycache__/
+*.pyc

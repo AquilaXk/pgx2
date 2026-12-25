@@ -1,0 +1,36 @@
+[workspace]
+members = [
+    "crates/pgx2-contracts",
+    "crates/pgx2-crypto",
+    "crates/pgx2-legacy09",
+    "crates/pgx2-font",
+    "crates/pgx2-shaping",
+    "crates/pgx2-image",
+    "crates/pgx2-drawable",
+    "crates/pgx2-calc",
+    "crates/pgx2-table",
+    "crates/pgx2-chart",
+    "crates/pgx2-equation",
+    "crates/pgx2-raster",
+    "crates/pgx2-pdf",
+    "crates/pgx2-interop",
+    "crates/pgx2-snappy",
+    "crates/pgx2-wire",
+    "crates/pgx2-container",
+    "crates/pgx2-model",
+    "crates/pgx2-edit",
+    "crates/pgx2-layout",
+    "crates/pgx2-query",
+    "crates/pgx2",
+    "crates/pgx2-ffi",
+    "crates/pgx2-wasm",
+    "crates/pgx2-corpus",
+    "crates/pgx2-cli",
+    "crates/pgx2-conformance",
+]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
