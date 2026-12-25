@@ -2,35 +2,43 @@
 
 //! TST v5 bit-packed table archive codec, merges, conditional formats, and BID128 decimal engine.
 
+#[doc(hidden)]
 pub mod bnc_v5;
-pub mod format_cond;
-pub mod merge_border;
-pub mod page_slicer;
-pub mod sort_filter;
+mod format_cond;
+mod merge_border;
+mod page_slicer;
+mod sort_filter;
 
+#[doc(hidden)]
 pub use bnc_v5::{
-    encode_bnc_v5_cell, BncCellKind, BncControlWidget, BncEncodedRow, BncHorizAlign, BncTile256,
-    BncV5CellRecord, BncV5Cursor, BncVertAlign, Decimal128Payload, TableDataInterner,
-    TileRowOccupancy256, BNC_EMPTY_SLOT_SENTINEL, BNC_FLAG_BG_RGBA, BNC_FLAG_BORDER_KEY,
-    BNC_FLAG_COMMENT_KEY, BNC_FLAG_COND_RULE_KEY, BNC_FLAG_DATE_OR_DUR_F64, BNC_FLAG_DECIMAL128,
-    BNC_FLAG_FG_RGBA, BNC_FLAG_FORMAT_KEY, BNC_FLAG_FORMULA_KEY, BNC_FLAG_NUMBER_F64,
-    BNC_FLAG_RICH_TEXT_KEY, BNC_FLAG_STRING_KEY, BNC_FLAG_STYLE_KEY, BNC_TILE_MAX_ROWS,
-    BNC_TILE_OFFSET_BYTES, BNC_TILE_OFFSET_SLOTS, BNC_V5_HEADER_BYTES, BNC_V5_MAGIC_VERSION,
+    encode_bnc_v5_cell, BncCellKind, BncControlWidget, BncEncodedRow, BncTile256, BncV5CellRecord,
+    BncV5Cursor, Decimal128Payload, TableDataInterner, TileRowOccupancy256,
+    BNC_EMPTY_SLOT_SENTINEL, BNC_FLAG_BG_RGBA, BNC_FLAG_BORDER_KEY, BNC_FLAG_COMMENT_KEY,
+    BNC_FLAG_COND_RULE_KEY, BNC_FLAG_DATE_OR_DUR_F64, BNC_FLAG_DECIMAL128, BNC_FLAG_FG_RGBA,
+    BNC_FLAG_FORMAT_KEY, BNC_FLAG_FORMULA_KEY, BNC_FLAG_NUMBER_F64, BNC_FLAG_RICH_TEXT_KEY,
+    BNC_FLAG_STRING_KEY, BNC_FLAG_STYLE_KEY, BNC_TILE_MAX_ROWS, BNC_TILE_OFFSET_BYTES,
+    BNC_TILE_OFFSET_SLOTS, BNC_V5_HEADER_BYTES, BNC_V5_MAGIC_VERSION,
 };
+pub use bnc_v5::{BncHorizAlign, BncVertAlign};
+pub use format_cond::CellDataFormat;
+#[doc(hidden)]
 pub use format_cond::{
-    CellDataFormat, ColumnNumericSummary, ConditionalFormatRule, ConditionalFormatRuleSet,
+    ColumnNumericSummary, ConditionalFormatRule, ConditionalFormatRuleSet,
     ConditionalRulePredicate, ConditionalStylePatch, DateDisplayPattern, DurationDisplayUnit,
     FormattedCellDisplay, NegativeNumberStyle, COLOR_NEGATIVE_RED_RGBA,
 };
+#[doc(hidden)]
 pub use merge_border::{
     collapse_priority_winner, resolve_grid_border_segments, BorderLineStyle, BorderStroke,
-    CellBorderBox, MergeCellRole, MergeConflictError, MergeOccupancyMap, MergeRegion,
-    ResolvedLineSegment,
+    MergeCellRole, MergeConflictError, MergeOccupancyMap, ResolvedLineSegment,
 };
+pub use merge_border::{CellBorderBox, MergeRegion};
+#[doc(hidden)]
 pub use page_slicer::{
-    evaluate_tables_with_calc_dag, snap_pt_to_ppi, PackedTableBncArchive, TablePageSlice,
-    TableSheetModel, MAX_HEADER_FOOTER_COUNT,
+    evaluate_tables_with_calc_dag, snap_pt_to_ppi, PackedTableBncArchive, MAX_HEADER_FOOTER_COUNT,
 };
+pub use page_slicer::{TablePageSlice, TableSheetModel};
+#[doc(hidden)]
 pub use sort_filter::{
     build_category_subtotals, compute_body_row_sort_permutation, CategoryBucketSummary,
     CategorySummaryOp, FilterCombineMode, RowVisibilityBitset, SortColumnKey, TableFilterClause,

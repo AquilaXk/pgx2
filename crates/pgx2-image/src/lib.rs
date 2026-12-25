@@ -2,49 +2,62 @@
 
 //! Pure-Rust PNG, JPEG, GIF, TIFF, WebP, HEIC/ISOBMFF header probing and decoding.
 
-pub mod alpha_mask;
-pub mod base64_uri;
-pub mod bmp;
-pub mod color_ops;
-pub mod exif;
-pub mod gif;
-pub mod header;
-pub mod jpeg;
-pub mod media_container;
-pub mod png;
-pub mod resample;
-pub mod tiff;
-pub mod zlib;
+mod alpha_mask;
+mod base64_uri;
+mod bmp;
+mod color_ops;
+mod exif;
+mod gif;
+mod header;
+mod jpeg;
+mod media_container;
+mod png;
+mod resample;
+mod tiff;
+mod zlib;
 
+#[doc(hidden)]
 pub use alpha_mask::{
     naive_alpha_row_bounds_rgba, rdp_simplify_closed_polygon_q26, AlphaMaskBitGrid,
 };
+#[doc(hidden)]
 pub use base64_uri::{
     decode_base64, encode_base64, format_data_uri, raw_bytes_to_svg_data_uri_fast,
 };
+#[doc(hidden)]
 pub use bmp::{decode_bmp, encode_bmp_rgba};
+#[doc(hidden)]
 pub use color_ops::{
     apply_image_adjustments, compute_psnr_rgba_db, pixel_fingerprint_fnv1a64,
     premultiply_alpha_in_place, unpremultiply_alpha_in_place, ImageAdjustments,
 };
+#[doc(hidden)]
 pub use exif::{
     apply_exif_orientation_rgba, build_minimal_exif_tiff_orientation, parse_exif_tiff_block,
     ExifMetadata,
 };
+#[doc(hidden)]
 pub use gif::{decode_gif, decode_gif_animation, encode_gif_rgba, GifFrame};
+pub use header::{probe_image_header, ImageError, ImageFormat, ImageHeader};
+#[doc(hidden)]
 pub use header::{
-    probe_image_header, sniff_image_format, ChromaSubsampling, ColorModel, ExifOrientation,
-    ImageError, ImageFormat, ImageHeader, PhysicalDpi, PNG_SIGNATURE,
+    sniff_image_format, ChromaSubsampling, ColorModel, ExifOrientation, PhysicalDpi, PNG_SIGNATURE,
 };
+#[doc(hidden)]
 pub use jpeg::{decode_jpeg, encode_jpeg_rgba};
-pub use media_container::{
-    inspect_heif_container, HeifContainerInfo, MediaContainerDiagnostic, MediaDecodeStatus,
-};
-pub use png::{decode_png, encode_png_rgba};
+#[doc(hidden)]
+pub use media_container::{inspect_heif_container, HeifContainerInfo};
+pub use media_container::{MediaContainerDiagnostic, MediaDecodeStatus};
+#[doc(hidden)]
+pub use png::decode_png;
+pub use png::encode_png_rgba;
+#[doc(hidden)]
 pub use resample::{
     crop_rgba_image, resample_rgba_image, solve_fitted_rect_pt, ImageScaleFit, ResampleFilter,
 };
+#[doc(hidden)]
 pub use tiff::{decode_tiff, encode_tiff_rgba, TiffCompression};
+#[doc(hidden)]
 pub use zlib::{
     adler32_fast, crc32_png, crc32_png_pair, deflate_compress, inflate_deflate, zlib_compress,
     zlib_decompress,

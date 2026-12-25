@@ -2,32 +2,38 @@
 
 //! Bidirectional DOCX (OOXML+OMML), HTML5 (+MathML/SVG), and EPUB 3.3 importers and exporters.
 
-pub mod docx;
-pub mod epub3;
-pub mod html5;
-pub mod ir;
+mod docx;
+mod epub3;
+mod html5;
+mod ir;
 pub(crate) mod xml_pull;
 
+#[doc(hidden)]
 pub use docx::{
-    export_ir_to_docx, export_pages_to_docx, import_docx_to_pages, omml_node_to_latex,
-    write_omml_math_node, DocxExportStats, DocxInspectionReport, DocxInspector,
+    export_ir_to_docx, omml_node_to_latex, write_omml_math_node, DocxInspectionReport,
+    DocxInspector,
 };
+pub use docx::{export_pages_to_docx, import_docx_to_pages, DocxExportStats};
+#[doc(hidden)]
 pub use epub3::{
-    export_ir_to_epub3, export_pages_to_epub3, import_epub3_to_pages,
-    verify_ocf_uncompressed_mimetype, Epub3ExportStats, Epub3InspectionReport, Epub3Inspector,
+    export_ir_to_epub3, verify_ocf_uncompressed_mimetype, Epub3InspectionReport, Epub3Inspector,
 };
+pub use epub3::{export_pages_to_epub3, import_epub3_to_pages, Epub3ExportStats};
+#[doc(hidden)]
 pub use html5::{
-    build_html5_stylesheet, export_ir_to_html5, export_pages_to_html5, import_html5_to_pages,
-    parse_html_or_xhtml_into_ir, render_ir_blocks_xhtml, Html5ExportStats,
+    build_html5_stylesheet, export_ir_to_html5, parse_html_or_xhtml_into_ir, render_ir_blocks_xhtml,
 };
+pub use html5::{export_pages_to_html5, import_html5_to_pages, Html5ExportStats};
+#[doc(hidden)]
 pub use ir::{
     InteropBlock, InteropChart, InteropDocumentIr, InteropEquation, InteropFootnote, InteropImage,
     InteropSpan, InteropTable, InteropTableCell,
 };
+pub use xml_pull::InteropError;
+#[doc(hidden)]
 pub use xml_pull::{
     decode_xml_entities, escape_xml_attr, escape_xml_text, read_opc_ocf_zip, split_qname,
-    write_opc_ocf_zip, InteropError, XmlArena, XmlNode, XmlNodeId, XmlNodeKind, XmlWriter,
-    ZipOutEntry,
+    write_opc_ocf_zip, XmlArena, XmlNode, XmlNodeId, XmlNodeKind, XmlWriter, ZipOutEntry,
 };
 
 #[cfg(test)]

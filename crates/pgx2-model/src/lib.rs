@@ -2,70 +2,83 @@
 
 //! IWA (`.pages`) semantic document model (objects, styles, tables, charts, and drawables).
 
-pub mod chart_equation;
-pub mod linked_thread;
-pub mod markdown;
-pub mod media_drawable;
-pub mod page_master;
-pub mod rich;
-pub mod section;
-pub mod shape;
-pub mod table;
-pub mod toc_endnote;
+mod chart_equation;
+mod linked_thread;
+mod markdown;
+mod media_drawable;
+mod page_master;
+mod rich;
+mod section;
+mod shape;
+mod table;
+mod toc_endnote;
 
+#[doc(hidden)]
 pub use chart_equation::{
     decode_all_charts, decode_all_equations, encode_chart_archive_objects,
-    encode_equation_archive_objects, PagesChart, PagesEquation, MSG_CHART_ARCHIVE,
-    MSG_EQUATION_ARCHIVE,
+    encode_equation_archive_objects, MSG_CHART_ARCHIVE, MSG_EQUATION_ARCHIVE,
 };
+pub use chart_equation::{PagesChart, PagesEquation};
+#[doc(hidden)]
 pub use linked_thread::{
     decode_linked_thread_graph_object, encode_linked_thread_graph_object, CanvasPageSpec,
     FrameColumnSpec, FrameInsetPadding, LinkedTextFrame, LinkedTextThreadGraph, ThreadColorTag,
     ThreadInlineLink, ThreadParagraphStyle, ThreadStoryParagraphView, ThreadStoryStorage,
     MSG_CANVAS_PAGE_ARCHIVE, MSG_LINKED_THREAD_ARCHIVE,
 };
+#[doc(hidden)]
 pub use markdown::render_document_markdown;
+#[doc(hidden)]
 pub use media_drawable::{floating_shape_to_drawable_node, EmbeddedMediaAsset};
+#[doc(hidden)]
 pub use page_master::{
     decode_facing_pages_fields, decode_section_master_object, encode_facing_pages_fields,
     encode_section_master_object, expand_smart_field_template, expand_smart_field_tokens,
-    parse_smart_field_template, resolve_section_master_chain, DocumentMode, FacingPagesSpec,
+    parse_smart_field_template, resolve_section_master_chain, FacingPagesSpec,
     HeaderFooterSlotSpec, HeaderFooterTriad, MasterBackgroundWatermark, MasterBorderOrnament,
-    MasterCapabilityMask64, PageNumberFormat, PageNumberStartMode, PageOrientation, PageParity,
-    PaperPreset, ResolvedHorizontalMarginsQ26, SectionMasterSet, SectionPageNumbering,
-    SmartFieldContext, SmartFieldToken, MSG_PAGE_MASTER,
+    MasterCapabilityMask64, PageNumberFormat, PageNumberStartMode, PageParity,
+    ResolvedHorizontalMarginsQ26, SectionMasterSet, SectionPageNumbering, SmartFieldContext,
+    SmartFieldToken, MSG_PAGE_MASTER,
 };
+pub use page_master::{DocumentMode, PageOrientation, PaperPreset};
+pub use rich::RgbaColor;
+#[doc(hidden)]
 pub use rich::{
     build_character_style_object, build_comment_objects, build_footnote_objects,
     build_hyperlink_object, build_inline_image_objects, build_list_style_object,
     decode_character_style, decode_comments_for_runs, decode_inline_image, decode_list_style_kind,
     decode_para_data_table, decode_tracked_changes, encode_para_data_table, paired_object_spans,
     slice_utf16_range, strip_leading_footnote_mark, CharacterStyleSummary, CommentScope,
-    CommentSpan, FootnoteEntry, HyperlinkSpan, InlineImage, ListKind, ParaDataEntry, RgbaColor,
+    CommentSpan, FootnoteEntry, HyperlinkSpan, InlineImage, ListKind, ParaDataEntry,
     TrackedChangeKind, TrackedChangeSpan,
 };
+#[doc(hidden)]
 pub use section::{
     build_column_style_object, build_section_object, decode_column_styles_resolved,
     decode_section_background_color, decode_section_object, set_section_object_background_color,
     ColumnLayoutSpec, ColumnStyleSummary, PagesSection, SectionStartKind, SECTION_BREAK_CHAR,
 };
+#[doc(hidden)]
 pub use shape::{
     build_floating_drawables_archive, build_shape_style_object, decode_all_floating_shapes,
     encode_floating_shape_objects, FloatingShape, ShapeAnchor, TextWrapMode, VerticalTextAlign,
 };
+#[doc(hidden)]
 pub use table::{
     decode_table_from_info_object, decode_table_from_objects, encode_table_archive_objects,
-    CellAlign, CellValue, PagesTable, TableCell, TableRichCellStyle, TableRichMetadata,
-    TST_EMPTY_CELL_SENTINEL, TST_TILE_OFFSET_BYTES,
+    TableRichCellStyle, TableRichMetadata, TST_EMPTY_CELL_SENTINEL, TST_TILE_OFFSET_BYTES,
 };
+pub use table::{CellAlign, CellValue, PagesTable, TableCell};
+pub use toc_endnote::FootnotePlacementKind;
+#[doc(hidden)]
 pub use toc_endnote::{
     assign_hierarchical_prefixes, decode_footnote_policy_object, decode_toc_definition_object,
     encode_footnote_policy_object, encode_toc_definition_object, filter_candidates_for_toc,
     harvest_toc_candidates, infer_style_heading_level, write_footnote_policy_into_settings_msg,
-    FootnoteLayoutPolicy, FootnoteMarkFormat, FootnoteNumberingRestart, FootnotePlacementKind,
-    HeadingSourceOrigin, TocCandidateHeading, TocDefinition, TocLeaderKind, TocLevelRule,
-    TocNumberPosition, TocResolvedEntry, TocScope, MSG_ENDNOTE_CONFIG, MSG_ENDNOTE_CONFIG_LEGACY,
-    MSG_TOC_ENTRY, MSG_TOC_INFO,
+    FootnoteLayoutPolicy, FootnoteMarkFormat, FootnoteNumberingRestart, HeadingSourceOrigin,
+    TocCandidateHeading, TocDefinition, TocLeaderKind, TocLevelRule, TocNumberPosition,
+    TocResolvedEntry, TocScope, MSG_ENDNOTE_CONFIG, MSG_ENDNOTE_CONFIG_LEGACY, MSG_TOC_ENTRY,
+    MSG_TOC_INFO,
 };
 
 mod doc_core;
@@ -74,12 +87,13 @@ mod doc_styles;
 mod doc_types;
 
 pub use doc_core::{known_iwa_message_name, IwaObjectCoverageReport, UnknownIwaTypeStat};
+#[doc(hidden)]
 pub use doc_styles::{build_paragraph_style_full, build_paragraph_style_rich};
 pub(crate) use doc_types::ParaBorderSpec;
+#[doc(hidden)]
 pub use doc_types::{
     decode_object_attribute_table, encode_object_attribute_table, AnnotationAuthorInfo,
-    BodyStorageSnapshot, ModelError, PageSetup, PagesDocument, ParagraphBreakPolicy,
-    ParagraphStyleSummary, StyleRun, TextAlignment, MSG_ANNOTATION_AUTHOR,
+    ParagraphBreakPolicy, ParagraphStyleSummary, StyleRun, MSG_ANNOTATION_AUTHOR,
     MSG_ANNOTATION_AUTHOR_LEGACY, MSG_CHANGE, MSG_CHAR_STYLE, MSG_COLUMN_STYLE, MSG_COMMENT,
     MSG_COMMENT_STORAGE, MSG_DRAWABLE_ATTACHMENT, MSG_FLOATING_DRAWABLES, MSG_FOOTNOTE_ATTACHMENT,
     MSG_HEADER_FOOTER_FRAGMENT, MSG_HYPERLINK_FIELD, MSG_IMAGE, MSG_LIST_STYLE,
@@ -88,6 +102,7 @@ pub use doc_types::{
     MSG_TABLE_RICH_PAYLOAD, MSG_TABLE_TILE, MSG_TP_DOCUMENT, MSG_TP_SETTINGS,
     OBJECT_REPLACEMENT_CHAR,
 };
+pub use doc_types::{BodyStorageSnapshot, ModelError, PageSetup, PagesDocument, TextAlignment};
 
 #[cfg(test)]
 mod tests {

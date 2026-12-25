@@ -9,33 +9,40 @@
 //! assert_eq!(hex.len(), 64);
 //! ```
 
-pub mod aes;
-pub mod iwpv2;
-pub mod sha1;
-pub mod sha256;
+mod aes;
+mod iwpv2;
+mod sha1;
+mod sha256;
 
+#[doc(hidden)]
 pub use aes::{
     aes128_cbc_decrypt_pkcs7, aes128_cbc_decrypt_raw, aes128_cbc_encrypt_pkcs7,
     aes128_cbc_encrypt_raw, aes128_key_unwrap, aes128_key_wrap, aes256_cbc_decrypt_pkcs7,
     aes256_cbc_encrypt_pkcs7, aes256_key_unwrap, aes256_key_wrap, pkcs7_pad_16,
     pkcs7_unpad_16_in_place, Aes128, Aes256, RFC3394_DEFAULT_IV,
 };
+#[doc(hidden)]
 pub use iwpv2::{
-    decode_hex, decrypt_iwpv2_member, decrypt_iwpv2_member_with_password, decrypt_zip_entries_all,
+    decode_hex, decrypt_iwpv2_member, decrypt_iwpv2_member_with_password,
     decrypt_zip_entries_selective, encode_hex_lower, encrypt_iwpv2_member_chunked_seeded,
-    encrypt_iwpv2_member_os_random, encrypt_iwpv2_member_seeded, encrypt_zip_entries_os_random,
-    encrypt_zip_entries_seeded, fill_os_csprng, inspect_encrypted_zip_entries,
-    is_cleartext_passthrough_member, set_host_entropy_seed, DecryptionStats,
-    EncryptedArchiveSummary, Iwpv2Verifier, IWPV2_CHUNK_PLAINTEXT_LEN, IWPV2_DEFAULT_ITERATIONS,
-    IWPV2_VERIFIER_LEN, LEGACY09_DEFAULT_ITERATIONS, LEGACY09_FIXED_SALT,
+    encrypt_iwpv2_member_os_random, encrypt_iwpv2_member_seeded, encrypt_zip_entries_seeded,
+    fill_os_csprng, is_cleartext_passthrough_member, set_host_entropy_seed, Iwpv2Verifier,
+    IWPV2_CHUNK_PLAINTEXT_LEN, IWPV2_VERIFIER_LEN, LEGACY09_DEFAULT_ITERATIONS,
+    LEGACY09_FIXED_SALT,
 };
+pub use iwpv2::{
+    decrypt_zip_entries_all, encrypt_zip_entries_os_random, inspect_encrypted_zip_entries,
+    DecryptionStats, EncryptedArchiveSummary, IWPV2_DEFAULT_ITERATIONS,
+};
+#[doc(hidden)]
 pub use sha1::{
     hmac_sha1_naive, pbkdf2_hmac_sha1_midstate, pbkdf2_hmac_sha1_naive, sha1_digest, Sha1,
     Sha1MidstateHmac,
 };
+pub use sha256::sha256_digest;
+#[doc(hidden)]
 pub use sha256::{
-    ct_eq_bytes, hmac_sha256, pbkdf2_hmac_sha256_midstate, sha256_digest, Sha256,
-    Sha256MidstateHmac,
+    ct_eq_bytes, hmac_sha256, pbkdf2_hmac_sha256_midstate, Sha256, Sha256MidstateHmac,
 };
 
 use pgx2_contracts::BudgetViolation;

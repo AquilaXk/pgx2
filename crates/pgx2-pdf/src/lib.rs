@@ -2,19 +2,20 @@
 
 //! Pure-Rust PDF 1.7 document writer, ToUnicode CMap/CID font embedding, and xref inspector.
 
-pub mod content_stream;
-pub mod font_cmap;
-pub mod objects;
-pub mod writer;
+mod content_stream;
+mod font_cmap;
+mod objects;
+mod writer;
 
+#[doc(hidden)]
 pub use content_stream::{estimate_pdf_text_width_pt, PdfContentStream};
+#[doc(hidden)]
 pub use font_cmap::{
     ascii_char_width_1000, unicode_char_width_1000, Base14FontSlot, PdfEncodedSpan, PdfFontTable,
 };
-pub use objects::{
-    Pdf17InspectionReport, Pdf17Inspector, PdfDocumentBuilder, PdfError, PdfObjId, PdfObjectBody,
-    PdfValue,
-};
+pub use objects::{Pdf17InspectionReport, Pdf17Inspector, PdfError};
+#[doc(hidden)]
+pub use objects::{PdfDocumentBuilder, PdfObjId, PdfObjectBody, PdfValue};
 pub use writer::{export_scene_to_pdf17, PdfExportConfig, PdfExportStats};
 
 #[cfg(test)]

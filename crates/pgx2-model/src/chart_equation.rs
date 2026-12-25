@@ -401,13 +401,6 @@ pub fn encode_chart_archive_objects(chart: &PagesChart) -> Vec<ArchiveObject> {
     }
 }
 
-pub fn count_chart_preset_models(all_objs: &BTreeMap<ObjectId, &ArchiveObject>) -> usize {
-    all_objs
-        .values()
-        .filter(|o| o.primary_type() == Some(MSG_CHART_PRESET_MODEL))
-        .count()
-}
-
 pub fn decode_all_charts(
     attachment_anchors: &BTreeMap<ObjectId, u32>,
     all_objs: &BTreeMap<ObjectId, &ArchiveObject>,

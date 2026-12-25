@@ -2,46 +2,60 @@
 
 //! OpenType GSUB/GPOS/BiDi/CJK shaping engine, vertical writing mode, and word shaping cache.
 
-pub mod bidi;
-pub mod complex_scripts;
-pub mod gpos;
-pub mod gsub;
-pub mod hyphen_justify;
-pub mod linebreak;
-pub mod otl_common;
-pub mod shaper;
-pub mod unicode_props;
-pub mod vertical;
+mod bidi;
+mod complex_scripts;
+mod gpos;
+mod gsub;
+mod hyphen_justify;
+mod linebreak;
+mod otl_common;
+mod shaper;
+mod unicode_props;
+mod vertical;
 
-pub use bidi::{bidi_mirror_char, BidiClass, BidiParagraph, ParagraphDirection, VisualBidiRun};
+pub use bidi::ParagraphDirection;
+#[doc(hidden)]
+pub use bidi::{bidi_mirror_char, BidiClass, BidiParagraph, VisualBidiRun};
+#[doc(hidden)]
 pub use complex_scripts::{
     compose_hangul_nfd_preserving_utf16, compose_nfd_with_filter_preserving_utf16,
     compute_cjk_optical_spacings_q26, decompose_hangul_syllable_nfd, CjkOpticalSpacingConfig,
     NormalizedTextMapping, YakumonoClass,
 };
+#[doc(hidden)]
 pub use gpos::{apply_gpos_table, GlyphPosAdjust};
+#[doc(hidden)]
 pub use gsub::{apply_gsub_table, ShapingSlot};
+#[doc(hidden)]
 pub use hyphen_justify::{
     find_word_hyphenation_points, justify_shaped_line_multi_priority, HyphenBreakCandidate,
     JustificationPriority, JustifiedGlyphPosition,
 };
+#[doc(hidden)]
 pub use linebreak::{
     analyze_line_break_opportunities, query_pair_break, solve_knuth_plass_breaks, BreakClass,
     BreakKind, CjkLineWrapPolicy, OptimalBreakSegment, PairBreakRule,
 };
+#[doc(hidden)]
 pub use otl_common::{
     class_of_inline, coverage_index_inline, ClassDefTable, ClassRange, CoverageRange,
     CoverageTable, GdefTable, GlyphClass, LookupFlags, LookupRecordMeta, OtlHeader,
 };
-pub use shaper::{OpenTypeFeatureSet, ShapedGlyph, ShapedLine, ShapingWordCache, TextShaper};
+#[doc(hidden)]
+pub use shaper::ShapingWordCache;
+pub use shaper::{OpenTypeFeatureSet, ShapedGlyph, ShapedLine, TextShaper};
+pub use unicode_props::Script;
+#[doc(hidden)]
 pub use unicode_props::{
     compute_arabic_joining_forms, resolve_script_runs, segment_grapheme_clusters,
-    ArabicJoiningType, ArabicPositionalForm, GraphemeClusterSpan, GraphemeProp, Script,
+    ArabicJoiningType, ArabicPositionalForm, GraphemeClusterSpan, GraphemeProp,
     VerticalOrientation,
 };
+pub use vertical::WritingMode;
+#[doc(hidden)]
 pub use vertical::{
     layout_vertical_paragraph, render_vertical_layout_svg, VerticalColumn, VerticalGlyphPlacement,
-    VerticalLayoutParams, VerticalLayoutResult, VerticalPositionedGlyph, WritingMode,
+    VerticalLayoutParams, VerticalLayoutResult, VerticalPositionedGlyph,
 };
 
 #[cfg(test)]

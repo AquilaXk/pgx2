@@ -2,30 +2,37 @@
 
 //! 14-kind vector chart layout engine, LTTB downsampling, trendlines, and SVG emitter.
 
-pub mod geometry;
-pub mod model;
-pub mod scale_ticks;
-pub mod stats_trend;
-pub mod svg_emitter;
+mod geometry;
+mod model;
+mod scale_ticks;
+mod stats_trend;
+mod svg_emitter;
 
+#[doc(hidden)]
 pub use geometry::{
-    naive_pairwise_place_labels, solve_chart_layout, BarPrimitive, ChartBoxF32, ChartLayoutPlan,
-    ErrorWhiskerPrimitive, GridTickLine, LabelOccupancyBitGrid, LegendItemPrimitive,
-    LineAreaPrimitive, PieWedgePrimitive, PlacedTextLabel, PointMarkerPrimitive, RadarWebPrimitive,
+    naive_pairwise_place_labels, BarPrimitive, ChartBoxF32, ErrorWhiskerPrimitive, GridTickLine,
+    LabelOccupancyBitGrid, LegendItemPrimitive, LineAreaPrimitive, PieWedgePrimitive,
+    PlacedTextLabel, PointMarkerPrimitive, RadarWebPrimitive,
 };
+pub use geometry::{solve_chart_layout, ChartLayoutPlan};
+#[doc(hidden)]
 pub use model::{
-    AxisConfig, ChartAxisRole, ChartDigest64, ChartKind, ChartPalette, ChartSeries, ChartSpec,
-    ComboSeriesGlyph, CurveInterpolation, ErrorBarSpec, LegendPlacement, MarkerSymbol,
-    SheetCellSpan, TrendlineKind,
+    AxisConfig, ChartAxisRole, ChartDigest64, ComboSeriesGlyph, CurveInterpolation, ErrorBarSpec,
+    MarkerSymbol, SheetCellSpan, TrendlineKind,
 };
+pub use model::{ChartKind, ChartPalette, ChartSeries, ChartSpec, LegendPlacement};
+#[doc(hidden)]
 pub use scale_ticks::{
     compute_axis_value_bounds, decimate_lttb_with_extrema_bitset, solve_log10_axis,
     solve_nice_linear_axis, solve_synchronized_dual_y_axes, ExtremaKeepBitset, ResolvedAxisScale,
 };
+#[doc(hidden)]
 pub use stats_trend::{
     build_curve_svg_path, compute_error_bar_intervals, solve_series_trendline, ComputedTrendline,
 };
-pub use svg_emitter::{render_chart_group_svg, render_chart_standalone_svg, rgba_to_hex_and_alpha};
+pub use svg_emitter::render_chart_standalone_svg;
+#[doc(hidden)]
+pub use svg_emitter::{render_chart_group_svg, rgba_to_hex_and_alpha};
 
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_table::TableSheetModel;

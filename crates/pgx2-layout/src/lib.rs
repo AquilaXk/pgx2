@@ -2,51 +2,64 @@
 
 //! IWA (`.pages`) layout engine: shaping, column pagination, text wrap, TOC, and SVG scene graphs.
 
-pub mod frame_threader;
-pub mod keep_widow_solver;
-pub mod master_header_footer;
-pub mod opentype;
-pub mod pixel_grid;
-pub mod shaping_bridge;
-pub mod svg_canvas;
-pub mod table_paginator;
-pub mod toc_paginator;
+mod frame_threader;
+mod keep_widow_solver;
+mod master_header_footer;
+mod opentype;
+mod pixel_grid;
+mod shaping_bridge;
+mod svg_canvas;
+mod table_paginator;
+mod toc_paginator;
 pub(crate) mod wave4_orchestrator;
-pub mod wrap_bitgrid;
+mod wrap_bitgrid;
 
+#[doc(hidden)]
 pub use table_paginator::RichTablePaginatedPlan;
 
+#[doc(hidden)]
 pub use frame_threader::{
     LaidOutLinkedFrame, LinkedFrameCapacityMask64, LinkedThreadFlowEngine, LinkedThreadHitResult,
     LinkedThreadLayoutResult, ThreadCaretLocation, ThreadLayoutSummary,
 };
+#[doc(hidden)]
 pub use keep_widow_solver::{
     solve_paragraph_line_split, BalancedColumnAssignment, BalancedColumnSolver, BreakChainBitset,
     EndnoteSectionBundle, FootnoteEndnotePaginator, FootnotePageSlice, ParagraphBreakFlags64,
     ParagraphMetricDescriptor, ParagraphSplitDecision, PreShapedFootnoteInput,
 };
+#[doc(hidden)]
 pub use master_header_footer::{
     expand_triad_into_band, finalize_page_masters_on_pages, horizontal_margins_for_page,
     render_facing_spreads_svg, section_requires_blank_parity_page, FacingSpreadSlot,
     ResolvedHeaderFooterBand, ResolvedPageMasterInfo, SpreadLayoutPlan, StampedMasterBackdrop,
 };
+#[doc(hidden)]
 pub use opentype::{OpenTypeMetrics, OpenTypeMetricsError};
-pub use pixel_grid::{distribute_justify_glue_q26, Dpi};
+#[doc(hidden)]
+pub use pixel_grid::distribute_justify_glue_q26;
+pub use pixel_grid::Dpi;
+pub use shaping_bridge::GlyphRenderMode;
+#[doc(hidden)]
 pub use shaping_bridge::{
     emit_shaped_line_vector_svg, render_vertical_body_page_svg_fragment,
-    shape_and_wrap_paragraph_opentype, GlyphRenderMode,
+    shape_and_wrap_paragraph_opentype,
 };
+#[doc(hidden)]
 pub use svg_canvas::{
     emit_embedded_page_into_svg, render_single_page_svg, render_workspace_canvas_svg,
 };
+#[doc(hidden)]
 pub use toc_paginator::{
     LaidOutTocEntryLine, LaidOutTocPageSlice, TocConvergenceReport, TocFixedPointSolver,
     TocNavigationHit, TocPageDigest64,
 };
+#[doc(hidden)]
 pub use wave4_orchestrator::{
     compute_page_digests_fnv64, compute_single_page_digest_fnv64, enhance_word_processing_scene,
     paginate_page_layout_mode,
 };
+#[doc(hidden)]
 pub use wrap_bitgrid::{naive_resolve_band_scan, BandPlacement, FloatingWrapBitGrid, WrapObstacle};
 
 mod fast_relayout;
@@ -56,15 +69,19 @@ mod paginator_objects;
 mod scene_types;
 mod shaping_wrap;
 
-pub use fast_relayout::{
-    paginate_document, paginate_document_cached, try_fast_single_block_relayout_in_place,
-};
+pub use fast_relayout::paginate_document;
+#[doc(hidden)]
+pub use fast_relayout::{paginate_document_cached, try_fast_single_block_relayout_in_place};
+#[doc(hidden)]
 pub use paginator::paginate_snapshot_cached;
+#[doc(hidden)]
 pub use scene_types::{
     BlockLayoutMetric, CachedDocMetadata, CachedShapedParagraph, FloatingHitRect,
-    FloatingLayoutMetric, FpPt, HitRect, HitTarget, InlineSegment, KoreanWrapMode, LayoutConfig,
-    LayoutMemoCache, PagePrimitive, PageScene, PositionedLine, RenderedTableCell, RenderedTableRow,
-    SceneGraph,
+    FloatingLayoutMetric, FpPt, HitRect, InlineSegment, LayoutMemoCache, PositionedLine,
+    RenderedTableCell, RenderedTableRow,
+};
+pub use scene_types::{
+    HitTarget, KoreanWrapMode, LayoutConfig, PagePrimitive, PageScene, SceneGraph,
 };
 pub(crate) use shaping_wrap::{
     build_rendered_table_row, fallback_para_style, layout_floating_shape_box,

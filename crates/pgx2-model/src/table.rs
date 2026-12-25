@@ -11,7 +11,6 @@ use pgx2_table::{
     BncHorizAlign, BncV5Cursor, BncVertAlign, CellBorderBox, CellDataFormat,
     ConditionalFormatRuleSet, MergeCellRole, MergeRegion, PackedTableBncArchive, TableDataInterner,
     TableSheetModel, BNC_EMPTY_SLOT_SENTINEL, BNC_TILE_MAX_ROWS, BNC_TILE_OFFSET_BYTES,
-    BNC_TILE_OFFSET_SLOTS,
 };
 use pgx2_wire::{
     decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage, WireError,
@@ -23,7 +22,6 @@ pub const MSG_TABLE_HEADER_BUCKET: u32 = 6006;
 pub const MSG_TABLE_STROKE_LAYER: u32 = 6305;
 pub const MSG_TABLE_STROKE_PRESET: u32 = 6306;
 
-pub const TST_TILE_OFFSET_SLOTS: usize = BNC_TILE_OFFSET_SLOTS;
 pub const TST_TILE_OFFSET_BYTES: usize = BNC_TILE_OFFSET_BYTES;
 pub const TST_EMPTY_CELL_SENTINEL: u16 = BNC_EMPTY_SLOT_SENTINEL;
 

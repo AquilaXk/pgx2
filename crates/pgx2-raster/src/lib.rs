@@ -2,25 +2,32 @@
 
 //! Subpixel 4x4 POPCNT anti-aliased rasterizer, Porter-Duff blending, dirty tiles, and SSIM metrics.
 
-pub mod glyph_scene;
-pub mod paint_blend;
-pub mod subpixel_edge;
+mod glyph_scene;
+mod paint_blend;
+mod subpixel_edge;
 
+#[doc(hidden)]
 pub use glyph_scene::{
-    compute_page_tile_digests, compute_ssim_luma_rgba, compute_visual_parity_metrics,
-    count_non_background_pixels, estimate_text_width_px, rasterize_svg_group_fragment,
-    render_page_into_canvas, render_page_scene_rgba, render_plain_text_run,
-    render_scene_pages_png_parallel, resize_rgba_bilinear, synthesize_fallback_glyph_paths_px,
-    IncrementalPageFramebuffer, PageRasterStats, RasterConfig, VisualParityMetrics,
+    compute_page_tile_digests, compute_ssim_luma_rgba, count_non_background_pixels,
+    estimate_text_width_px, rasterize_svg_group_fragment, render_page_into_canvas,
+    render_plain_text_run, resize_rgba_bilinear, synthesize_fallback_glyph_paths_px,
+    IncrementalPageFramebuffer,
 };
+pub use glyph_scene::{
+    compute_visual_parity_metrics, render_page_scene_rgba, render_scene_pages_png_parallel,
+    PageRasterStats, RasterConfig, VisualParityMetrics,
+};
+#[doc(hidden)]
 pub use paint_blend::{
     blend_pixel_rgba8, blur_coverage_mask_3pass, div255_u32, expand_stroke_to_path_px, BlendMode,
     PaintShader, RasterCanvas, StrokeStylePx,
 };
+pub use subpixel_edge::RasterError;
+#[doc(hidden)]
 pub use subpixel_edge::{
     naive_point_in_poly_supersample_4x4, rasterize_path_coverage_4x4_popcnt,
-    rasterize_segments_coverage_4x4_popcnt, IntRectPx, PixelCoverageMask, RasterError,
-    RasterPath2D, RasterVerbPx, TileDirtyBitmask64, TILE_SIZE_PX,
+    rasterize_segments_coverage_4x4_popcnt, IntRectPx, PixelCoverageMask, RasterPath2D,
+    RasterVerbPx, TileDirtyBitmask64, TILE_SIZE_PX,
 };
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 //! IWA (`.pages`) ZIP/directory container topology, CRC32, and bounded DEFLATE codecs.
 
 pub(crate) mod crc32_fast;
-pub mod deflate;
+mod deflate;
 
 pub use crc32_fast::{crc32_ieee_fast as crc32_ieee, fnv1a_64};
 pub use deflate::{inflate_raw_deflate, DeflateError};

@@ -2,43 +2,54 @@
 
 //! Pure-Rust SFNT/TrueType/OpenType/TTC font parser, outline decoder, `sbix` bitmap cache, and registry.
 
-pub mod aat;
-pub mod cff;
-pub mod cmap;
-pub mod colr_cpal;
-pub mod gvar_subset;
-pub mod metrics;
-pub mod outline;
-pub mod registry;
-pub mod sfnt;
-pub mod truetype;
-pub mod varfont;
+mod aat;
+mod cff;
+mod cmap;
+mod colr_cpal;
+mod gvar_subset;
+mod metrics;
+mod outline;
+mod registry;
+mod sfnt;
+mod truetype;
+mod varfont;
 
+#[doc(hidden)]
 pub use aat::{KernPair, KernTable, MorxTable};
+#[doc(hidden)]
 pub use cff::{CffFontMeta, CffIndex};
+#[doc(hidden)]
 pub use cmap::{
     CmapGroup12, CmapSegment4, GlyphMap, UvsDefaultRange, UvsLookup, UvsNonDefaultMap,
     UvsSelectorRecord,
 };
+#[doc(hidden)]
 pub use colr_cpal::{
     BgraColorRecord, ColoredOutlineLayer, ColrLayerRecord, ColrTable, CpalTable, SbixGlyphBitmap,
     SbixStrikeInfo, SbixTable,
 };
+#[doc(hidden)]
 pub use gvar_subset::{assemble_sfnt_binary, GvarTable};
+#[doc(hidden)]
 pub use metrics::{
     HeadTable, HheaTable, HmtxTable, MaxpTable, NameTable, Os2Table, PostTable, TrakTable,
     TrakTrackEntry, UnicodeRangeMask128, VheaTable, VmtxTable, VorgTable,
 };
-pub use outline::{
-    DesignGlyphOutline, DesignOutlineCmd, DesignPoint, GlyphOutline, OutlineCommand,
-};
-pub use registry::{canonical_font_key, FallbackScriptGroup, FontFace, FontRegistry};
+pub use outline::GlyphOutline;
+#[doc(hidden)]
+pub use outline::{DesignGlyphOutline, DesignOutlineCmd, DesignPoint, OutlineCommand};
+#[doc(hidden)]
+pub use registry::{canonical_font_key, FallbackScriptGroup};
+pub use registry::{FontFace, FontRegistry};
+#[doc(hidden)]
 pub use sfnt::{
     be_i16_at, be_i32_at, be_u16_at, be_u24_at, be_u32_at, compute_sfnt_table_checksum,
-    BinaryCursor, FontError, FontTableBitmask64, SfntDirectory, SfntFlavor, SfntTableRecord,
-    SfntTag, TtcDirectory,
+    BinaryCursor, FontTableBitmask64, SfntDirectory, SfntFlavor, SfntTableRecord, TtcDirectory,
 };
+pub use sfnt::{FontError, SfntTag};
+#[doc(hidden)]
 pub use truetype::{decode_truetype_glyph, LocaFormat, LocaTable};
+#[doc(hidden)]
 pub use varfont::{AvarTable, FvarTable, HvarTable, NamedVariationInstance, VariationAxis};
 
 #[cfg(test)]

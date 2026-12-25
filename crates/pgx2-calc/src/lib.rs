@@ -13,42 +13,53 @@
 //! assert_eq!(wb.get_value(sheet, CellCoord::new(0, 1)), CalcValue::Number(42.0));
 //! ```
 
-pub mod address;
-pub mod bytecode;
-pub mod dag_engine;
-pub mod fn_finance_eng;
-pub mod fn_logic_lookup;
-pub mod fn_math;
-pub mod fn_stats;
-pub mod fn_text_date;
-pub mod lexer_parser;
-pub mod value;
+mod address;
+mod bytecode;
+mod dag_engine;
+mod fn_finance_eng;
+mod fn_logic_lookup;
+mod fn_math;
+mod fn_stats;
+mod fn_text_date;
+mod lexer_parser;
+mod value;
 
+pub use address::CellCoord;
+#[doc(hidden)]
 pub use address::{
-    col_index_to_letters, col_letters_to_index, CellCoord, CellRef, FullAxisRef, RangeRef,
-    MAX_CALC_COLS, MAX_CALC_ROWS,
+    col_index_to_letters, col_letters_to_index, CellRef, FullAxisRef, RangeRef, MAX_CALC_COLS,
+    MAX_CALC_ROWS,
 };
+#[doc(hidden)]
 pub use bytecode::{
     dispatch_builtin_function, BytecodeOp, CellResolver, CompiledFormula, DependencyFootprint,
 };
-pub use dag_engine::{
-    CalcCellSlot, CalcTableSheet, CalcWorkbook, DirtyCellBitset, RecalcStats, WorkbookNodeId,
-};
+#[doc(hidden)]
+pub use dag_engine::{CalcCellSlot, CalcTableSheet, DirtyCellBitset, WorkbookNodeId};
+pub use dag_engine::{CalcWorkbook, RecalcStats};
+#[doc(hidden)]
 pub use fn_finance_eng::{eval_finance_eng_function, FINANCE_ENG_FUNCTION_NAMES};
+#[doc(hidden)]
 pub use fn_logic_lookup::{eval_logic_lookup_function, LOGIC_LOOKUP_FUNCTION_NAMES};
+#[doc(hidden)]
 pub use fn_math::{eval_math_function, MATH_FUNCTION_NAMES};
+#[doc(hidden)]
 pub use fn_stats::{eval_stats_function, STATS_FUNCTION_NAMES};
+#[doc(hidden)]
 pub use fn_text_date::{eval_text_date_function, TEXT_DATE_FUNCTION_NAMES};
+pub use lexer_parser::FormulaParseError;
+#[doc(hidden)]
 pub use lexer_parser::{
-    parse_formula_ast, tokenize_formula, BinaryOp, FormulaExpr, FormulaParseError, FormulaToken,
-    UnaryOp,
+    parse_formula_ast, tokenize_formula, BinaryOp, FormulaExpr, FormulaToken, UnaryOp,
 };
+#[doc(hidden)]
 pub use value::{
     apple_2001_seconds_to_serial_days, format_clean_f64, format_duration_human,
     parse_numeric_string, serial_days_to_apple_2001_seconds, serial_days_to_ymdhms,
-    ymd_to_serial_days, ymdhms_to_serial_days, CalcError, CalcMatrix, CalcValue, CmpOp,
-    CriteriaPredicate, APPLE_2001_TO_EXCEL_1900_DAYS, SECONDS_PER_DAY,
+    ymd_to_serial_days, ymdhms_to_serial_days, CalcMatrix, CmpOp, CriteriaPredicate,
+    APPLE_2001_TO_EXCEL_1900_DAYS, SECONDS_PER_DAY,
 };
+pub use value::{CalcError, CalcValue};
 
 pub fn all_builtin_function_names() -> Vec<&'static str> {
     let total = MATH_FUNCTION_NAMES.len()

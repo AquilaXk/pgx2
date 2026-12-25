@@ -2,24 +2,28 @@
 
 //! Legacy `'09` `.pages` XML (`index.xml.gz`) parser, GZIP codec, and bidirectional IWA bridge.
 
-pub mod bridge;
-pub mod gzip;
-pub mod model09;
+mod bridge;
+mod gzip;
+mod model09;
 mod model09_parse;
 mod model09_types;
-pub mod writer09;
-pub mod xml_arena;
+mod writer09;
+mod xml_arena;
 
 pub use bridge::{export_iwa_to_pages09, migrate_pages09_to_iwa};
+#[doc(hidden)]
 pub use gzip::{deflate_compress_fast, gunzip_bytes, gzip_compress_bytes, GzipError};
+pub use model09::{open_pages09_dir, open_pages09_zip_bytes, Pages09Document};
+#[doc(hidden)]
 pub use model09::{
-    open_pages09_dir, open_pages09_zip_bytes, parse_pages09_xml, Pages09Cell, Pages09CharStyle,
-    Pages09Chart, Pages09Document, Pages09Equation, Pages09FloatingShape, Pages09Footnote,
-    Pages09GraphicStyle, Pages09Inline, Pages09InlineImage, Pages09LayoutBlock, Pages09LayoutStyle,
-    Pages09ListStyle, Pages09Metadata, Pages09ParaStyle, Pages09Paragraph, Pages09PrintInfo,
-    Pages09Section, Pages09Table,
+    parse_pages09_xml, Pages09Cell, Pages09CharStyle, Pages09Chart, Pages09Equation,
+    Pages09FloatingShape, Pages09Footnote, Pages09GraphicStyle, Pages09Inline, Pages09InlineImage,
+    Pages09LayoutBlock, Pages09LayoutStyle, Pages09ListStyle, Pages09Metadata, Pages09ParaStyle,
+    Pages09Paragraph, Pages09PrintInfo, Pages09Section, Pages09Table,
 };
+#[doc(hidden)]
 pub use writer09::{write_pages09_xml, write_pages09_zip_bytes};
+#[doc(hidden)]
 pub use xml_arena::{
     escape_xml_attr, escape_xml_text, unescape_xml_entities, NodeId, XmlArena, XmlAttr,
     XmlNodeKind, XmlParseError,

@@ -11,9 +11,9 @@
 //! assert_eq!(PgMicroPt::ONE_INCH.to_pixels_round(96), 96);
 //! ```
 
-pub mod budget;
-pub mod geometry;
-pub mod manifest;
+mod budget;
+mod geometry;
+mod manifest;
 
 pub use budget::{BudgetViolation, SecurityBudget};
 pub use geometry::{

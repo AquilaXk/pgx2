@@ -2,33 +2,39 @@
 
 //! Vector drawable scene graph, Bezier paths, arrowheads, gradients, shadows, and contour wrap.
 
-pub mod bezier;
-pub mod connector;
-pub mod contour_wrap;
-pub mod node;
-pub mod path_ops;
-pub mod presets;
-pub mod style;
-pub mod svg_emit;
+mod bezier;
+mod connector;
+mod contour_wrap;
+mod node;
+mod path_ops;
+mod presets;
+mod style;
+mod svg_emit;
 
+#[doc(hidden)]
 pub use bezier::{
-    ArcLengthSample, BezierPath, CubicSegment, DrawableError, PathArcLengthTable, PathVerb,
-    PointF32, RectF32, SubpathPolyline, KAPPA_CIRCLE_CUBIC,
+    ArcLengthSample, BezierPath, CubicSegment, PathArcLengthTable, PathVerb, SubpathPolyline,
+    KAPPA_CIRCLE_CUBIC,
 };
+pub use bezier::{DrawableError, PointF32, RectF32};
+#[doc(hidden)]
 pub use connector::{
     solve_connector_route, ConnectorCurveKind, ConnectorEndpoint, MagnetAnchor,
     RoutedConnectorGeometry,
 };
+#[doc(hidden)]
 pub use contour_wrap::{
     naive_polygon_line_wrap, ContourBandPlacement, ContourObstacle, ContourWrapBitGrid,
     WrapChordQ26, WrapFitMode, WrapSidePolicy,
 };
+#[doc(hidden)]
 pub use node::{
-    DrawableContent, DrawableHitResult, DrawableHitZone, DrawableNode, DrawableSceneLayer,
-    DrawableTransformSpec, DrawableWrapSpec, ImageMaskSpec, PagesMaskPreset7, RasterMediaSpec,
-    VectorPathSource, MSG_TSD_CONNECTION_LINE, MSG_TSD_GROUP, MSG_TSD_IMAGE, MSG_TSD_MASK,
-    MSG_TSD_SHAPE,
+    DrawableContent, DrawableHitResult, DrawableHitZone, DrawableTransformSpec, DrawableWrapSpec,
+    ImageMaskSpec, RasterMediaSpec, VectorPathSource, MSG_TSD_CONNECTION_LINE, MSG_TSD_GROUP,
+    MSG_TSD_IMAGE, MSG_TSD_MASK, MSG_TSD_SHAPE,
 };
+pub use node::{DrawableNode, DrawableSceneLayer, PagesMaskPreset7};
+#[doc(hidden)]
 pub use path_ops::{
     clip_polygon_to_rect_sutherland_hodgman, closest_point_on_segment, convex_hull_monotone_chain,
     ensure_ccw_screen, ensure_clockwise_screen, offset_closed_polygon_outward,
@@ -37,11 +43,15 @@ pub use path_ops::{
     scanline_x_chords_for_polygons, segment_intersection, winding_number_polygon, FillRule,
     OffsetJoinStyle,
 };
+#[doc(hidden)]
 pub use presets::{ParametricPresetSpec, PresetShapeKind};
+pub use style::ColorRgba8;
+#[doc(hidden)]
 pub use style::{
-    ArrowheadKind, ColorRgba8, DashPattern, DrawableFill, DrawableGraphicStyle, DrawableStroke,
-    DropShadowSpec, GradientStop, ImageFillTechnique, LineCap, LineJoin, ReflectionSpec,
+    ArrowheadKind, DashPattern, DrawableFill, DrawableGraphicStyle, DrawableStroke, DropShadowSpec,
+    GradientStop, ImageFillTechnique, LineCap, LineJoin, ReflectionSpec,
 };
+#[doc(hidden)]
 pub use svg_emit::{preview_style_summary, render_standalone_drawable_svg, DrawableSvgEmitter};
 
 #[cfg(test)]

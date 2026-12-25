@@ -2,26 +2,30 @@
 
 //! Cost-based incremental layout planner, Bloom256, and Block-Max WAND search engine.
 
-pub mod bloom_wand;
-pub mod cost_model;
+mod bloom_wand;
+mod cost_model;
 mod optimizer;
 mod plan_types;
 
+#[doc(hidden)]
 pub use bloom_wand::{
-    hash_token_pair, naive_linear_token_contains_all, tokenize_multilingual_bm25,
-    BlockMaxWandCorpusIndex, Bloom256, CorpusDocEntry, CorpusSearchHit, WandExecutionMetrics,
-    WandPostingBlock64, WandPostingList, WAND_BLOCK_DOCS,
+    hash_token_pair, naive_linear_token_contains_all, tokenize_multilingual_bm25, Bloom256,
+    CorpusDocEntry, WandExecutionMetrics, WandPostingBlock64, WandPostingList, WAND_BLOCK_DOCS,
 };
+pub use bloom_wand::{BlockMaxWandCorpusIndex, CorpusSearchHit};
+pub use cost_model::OptimizationGoal;
+#[doc(hidden)]
 pub use cost_model::{
-    CorpusScanStrategy, CostBasedQueryPlanner, CostModel, OptimizationGoal, PlannedQueryStats,
-    QueryPlan, QueryPredicate, StrategyCostEstimate,
+    CorpusScanStrategy, CostBasedQueryPlanner, CostModel, PlannedQueryStats, QueryPlan,
+    QueryPredicate, StrategyCostEstimate,
 };
 pub use optimizer::QueryOptimizer;
+#[doc(hidden)]
 pub use plan_types::{
-    fuse_edit_intervals, set_host_clock_ns, BlockZoneMap, CatalogStats, ExplainAnalyzeReport,
-    FloatingShapeZoneMap, LogicalPlan, PageDirtyMask256, PhysicalPlan, PhysicalScanStrategy,
-    SPARSE_SCAN_SELECTIVITY_THRESHOLD,
+    fuse_edit_intervals, set_host_clock_ns, BlockZoneMap, CatalogStats, FloatingShapeZoneMap,
+    LogicalPlan, PageDirtyMask256, PhysicalScanStrategy, SPARSE_SCAN_SELECTIVITY_THRESHOLD,
 };
+pub use plan_types::{ExplainAnalyzeReport, PhysicalPlan};
 
 #[cfg(test)]
 mod tests {

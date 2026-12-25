@@ -8,10 +8,9 @@ use crate::model09_parse::{
 };
 pub use crate::model09_types::{
     Pages09Annotation, Pages09Cell, Pages09CharStyle, Pages09Chart, Pages09Document,
-    Pages09Equation, Pages09FloatingShape, Pages09Footnote, Pages09GraphicStyle,
-    Pages09HeaderFooterMaster, Pages09Inline, Pages09InlineImage, Pages09LayoutBlock,
-    Pages09LayoutStyle, Pages09ListStyle, Pages09Metadata, Pages09ParaStyle, Pages09Paragraph,
-    Pages09PrintInfo, Pages09Section, Pages09Table,
+    Pages09Equation, Pages09FloatingShape, Pages09Footnote, Pages09GraphicStyle, Pages09Inline,
+    Pages09InlineImage, Pages09LayoutBlock, Pages09LayoutStyle, Pages09ListStyle, Pages09Metadata,
+    Pages09ParaStyle, Pages09Paragraph, Pages09PrintInfo, Pages09Section, Pages09Table,
 };
 
 use crate::gzip::gunzip_bytes;

@@ -13,27 +13,31 @@
 //! assert!(render_equation_standalone_svg(&eq.typeset, None, 0x0F17_2AFF).contains("<svg"));
 //! ```
 
-pub mod latex_parser;
-pub mod mathml;
-pub mod svg_renderer;
-pub mod symbols;
-pub mod tex_box_layout;
+mod latex_parser;
+mod mathml;
+mod svg_renderer;
+mod symbols;
+mod tex_box_layout;
 
-pub use latex_parser::{
-    parse_latex_equation, strip_outer_math_delimiters, EquationError, MathNode, MatrixEnvKind,
-};
+#[doc(hidden)]
+pub use latex_parser::{parse_latex_equation, strip_outer_math_delimiters, MatrixEnvKind};
+pub use latex_parser::{EquationError, MathNode};
+#[doc(hidden)]
 pub use mathml::{escape_mathml_text, math_node_to_mathml, parse_mathml_equation};
-pub use svg_renderer::{
-    render_equation_at_baseline_svg, render_equation_group_svg, render_equation_standalone_svg,
-};
+pub use svg_renderer::render_equation_standalone_svg;
+#[doc(hidden)]
+pub use svg_renderer::{render_equation_at_baseline_svg, render_equation_group_svg};
+#[doc(hidden)]
 pub use symbols::{
     build_radical_sign_svg_path, build_stretchy_delimiter_svg_path, classify_ascii_math_char,
     lookup_latex_symbol, map_styled_unicode_string, AccentKind, AtomClass, DelimiterKind,
     MathFontVariant, ResolvedTexSymbol, TEX_SYMBOL_TABLE,
 };
+pub use tex_box_layout::TypesetEquation;
+#[doc(hidden)]
 pub use tex_box_layout::{
     lookup_atom_spacing_mu_bitlut, naive_atom_spacing_mu, typeset_math_node, EquationPrimitive,
-    LocalMathCmd, MathStyle, MathStyleLevel, TypesetEquation, TEX_ATOM_SPACING_BITLUT,
+    LocalMathCmd, MathStyle, MathStyleLevel, TEX_ATOM_SPACING_BITLUT,
 };
 
 use pgx2_contracts::{fnv1a64_fingerprint, SecurityBudget};

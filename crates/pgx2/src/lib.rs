@@ -76,10 +76,11 @@
 mod builder;
 mod builder_build;
 mod editor;
-pub mod query_exec;
+mod query_exec;
 pub use builder::{ChartBuilder, FloatingBoxBuilder, Span, TableBuilder};
 pub use builder_build::DocumentBuilder;
 pub use editor::{BatchTx, Editor};
+#[doc(hidden)]
 pub use query_exec::{
     execute_bnc_column_projection_f64, execute_incremental_page_raster,
     execute_incremental_workbook_recalc, execute_memoized_chart_layout,
@@ -87,65 +88,91 @@ pub use query_exec::{
     ExecutionMemoCache,
 };
 
+#[doc(hidden)]
 pub use pgx2_container;
+#[doc(hidden)]
 pub use pgx2_contracts;
+#[doc(hidden)]
 pub use pgx2_crypto;
+#[doc(hidden)]
 pub use pgx2_drawable;
+#[doc(hidden)]
 pub use pgx2_edit;
+#[doc(hidden)]
 pub use pgx2_font;
+#[doc(hidden)]
 pub use pgx2_image;
+#[doc(hidden)]
 pub use pgx2_layout;
+#[doc(hidden)]
 pub use pgx2_legacy09;
+#[doc(hidden)]
 pub use pgx2_model;
+#[doc(hidden)]
 pub use pgx2_query;
+#[doc(hidden)]
 pub use pgx2_shaping;
+#[doc(hidden)]
 pub use pgx2_snappy;
+#[doc(hidden)]
 pub use pgx2_wire;
 
+#[doc(hidden)]
 pub use pgx2_calc;
 pub use pgx2_calc::{CalcValue, CellCoord, RecalcStats};
+#[doc(hidden)]
 pub use pgx2_chart;
+#[doc(hidden)]
 pub use pgx2_chart::{
     bind_and_render_chart_svg, decimate_lttb_with_extrema_bitset, naive_pairwise_place_labels,
     render_chart_group_svg, render_chart_standalone_svg, solve_chart_layout,
-    solve_synchronized_dual_y_axes, AxisConfig, ChartAxisRole, ChartDigest64, ChartKind,
-    ChartLayoutPlan, ChartPalette, ChartSeries, ChartSpec, ComboSeriesGlyph, CurveInterpolation,
-    ErrorBarSpec, ExtremaKeepBitset, LabelOccupancyBitGrid, LegendPlacement, MarkerSymbol,
-    SheetCellSpan, TrendlineKind,
+    solve_synchronized_dual_y_axes, AxisConfig, ChartAxisRole, ChartDigest64, ChartLayoutPlan,
+    ComboSeriesGlyph, CurveInterpolation, ErrorBarSpec, ExtremaKeepBitset, LabelOccupancyBitGrid,
+    MarkerSymbol, SheetCellSpan, TrendlineKind,
 };
+pub use pgx2_chart::{ChartKind, ChartPalette, ChartSeries, ChartSpec, LegendPlacement};
+#[doc(hidden)]
 pub use pgx2_equation;
+#[doc(hidden)]
 pub use pgx2_equation::{
     compile_latex_equation, compile_mathml_equation, lookup_atom_spacing_mu_bitlut,
     math_node_to_mathml, naive_atom_spacing_mu, parse_latex_equation, parse_mathml_equation,
     render_equation_at_baseline_svg, render_equation_group_svg, render_equation_standalone_svg,
-    typeset_math_node, AtomClass, CompiledEquationBundle, EquationDigest64, EquationError,
-    MathNode, MathStyle, MathStyleLevel, TypesetEquation, TEX_ATOM_SPACING_BITLUT,
-    TEX_SYMBOL_TABLE,
+    typeset_math_node, AtomClass, EquationDigest64, MathNode, MathStyle, MathStyleLevel,
+    TEX_ATOM_SPACING_BITLUT, TEX_SYMBOL_TABLE,
 };
+pub use pgx2_equation::{CompiledEquationBundle, EquationError, TypesetEquation};
+#[doc(hidden)]
 pub use pgx2_pdf;
+#[doc(hidden)]
 pub use pgx2_pdf::{
-    export_scene_to_pdf17, Pdf17InspectionReport, Pdf17Inspector, PdfContentStream,
-    PdfDocumentBuilder, PdfError, PdfExportConfig, PdfExportStats, PdfFontTable,
+    export_scene_to_pdf17, Pdf17Inspector, PdfContentStream, PdfDocumentBuilder, PdfFontTable,
 };
+pub use pgx2_pdf::{Pdf17InspectionReport, PdfError, PdfExportConfig, PdfExportStats};
+#[doc(hidden)]
 pub use pgx2_raster;
+#[doc(hidden)]
 pub use pgx2_raster::{
     blend_pixel_rgba8, blur_coverage_mask_3pass, compute_ssim_luma_rgba,
     compute_visual_parity_metrics, count_non_background_pixels,
     naive_point_in_poly_supersample_4x4, rasterize_path_coverage_4x4_popcnt,
     rasterize_segments_coverage_4x4_popcnt, render_page_scene_rgba,
     render_scene_pages_png_parallel, resize_rgba_bilinear, BlendMode, IncrementalPageFramebuffer,
-    IntRectPx, PageRasterStats, PaintShader, PixelCoverageMask, RasterCanvas, RasterConfig,
-    RasterError, RasterPath2D, StrokeStylePx, TileDirtyBitmask64, VisualParityMetrics,
+    IntRectPx, PageRasterStats, PaintShader, PixelCoverageMask, RasterCanvas, RasterPath2D,
+    StrokeStylePx, TileDirtyBitmask64,
 };
+pub use pgx2_raster::{RasterConfig, RasterError, VisualParityMetrics};
+#[doc(hidden)]
 pub use pgx2_table;
+#[doc(hidden)]
 pub use pgx2_table::{
     BncHorizAlign, BncV5Cursor, BncVertAlign, CellBorderBox, CellDataFormat,
     ConditionalFormatRuleSet, MergeCellRole, MergeRegion, PackedTableBncArchive, TablePageSlice,
     TableSheetModel,
 };
 
-pub mod diagnostics;
-pub mod interop_dx;
+mod diagnostics;
+mod interop_dx;
 
 pub use diagnostics::{DiagnosticStage, EncryptedQueryError, Pgx2Diagnostic};
 /// Ergonomic alias for structured actionable `pgx2` diagnostics with stage, code, and hint context.
@@ -222,15 +249,21 @@ pub use interop_dx::{
     TabStopSpec,
 };
 pub use pgx2_container::{classify_container_bytes, classify_container_path};
+#[doc(hidden)]
+pub use pgx2_contracts::{Affine2DQ26, PgMicroPt, PointQ26, Q26Pt, RectQ26, SizeQ26, WorkCapsule};
 pub use pgx2_contracts::{
-    Affine2DQ26, BudgetViolation, ContainerFormatKind, EngineCapabilityManifest, PgMicroPt,
-    PointQ26, Q26Pt, RectQ26, SecurityBudget, SizeQ26, WaveDescriptor, WaveStatus, WorkCapsule,
+    BudgetViolation, ContainerFormatKind, EngineCapabilityManifest, SecurityBudget, WaveDescriptor,
+    WaveStatus,
 };
+#[doc(hidden)]
 pub use pgx2_crypto::{
     decrypt_zip_entries_all, decrypt_zip_entries_selective, encrypt_zip_entries_os_random,
-    encrypt_zip_entries_seeded, inspect_encrypted_zip_entries, sha256_digest, CryptoError,
-    DecryptionStats, EncryptedArchiveSummary, Iwpv2Verifier, IWPV2_DEFAULT_ITERATIONS,
+    encrypt_zip_entries_seeded, inspect_encrypted_zip_entries, sha256_digest, Iwpv2Verifier,
 };
+pub use pgx2_crypto::{
+    CryptoError, DecryptionStats, EncryptedArchiveSummary, IWPV2_DEFAULT_ITERATIONS,
+};
+#[doc(hidden)]
 pub use pgx2_drawable::{
     clip_polygon_to_rect_sutherland_hodgman, convex_hull_monotone_chain, naive_polygon_line_wrap,
     offset_closed_polygon_outward, offset_path_outward_polygons, path_contains_point,
@@ -248,19 +281,20 @@ pub use pgx2_drawable::{
     SubpathPolyline, VectorPathSource, WrapChordQ26, WrapFitMode, WrapSidePolicy,
     MSG_TSD_CONNECTION_LINE, MSG_TSD_GROUP, MSG_TSD_IMAGE, MSG_TSD_MASK, MSG_TSD_SHAPE,
 };
-pub use pgx2_edit::{
-    BitRankUtfIndex, EditorSession, FusedReplaceInterval, ParagraphSpanIndex, Utf16Offset,
-    Utf8Offset,
-};
+#[doc(hidden)]
+pub use pgx2_edit::{BitRankUtfIndex, FusedReplaceInterval, ParagraphSpanIndex};
+pub use pgx2_edit::{EditorSession, Utf16Offset, Utf8Offset};
+#[doc(hidden)]
 pub use pgx2_font::{
     assemble_sfnt_binary, AvarTable, BgraColorRecord, ColoredOutlineLayer, ColrLayerRecord,
     ColrTable, CpalTable, DesignGlyphOutline, DesignOutlineCmd, DesignPoint, FallbackScriptGroup,
-    FontError, FontFace, FontRegistry, FontTableBitmask64, FvarTable, GlyphMap, GlyphOutline,
-    GvarTable, HeadTable, HheaTable, HmtxTable, HvarTable, KernTable, MaxpTable, MorxTable,
-    NameTable, NamedVariationInstance, Os2Table, OutlineCommand, PostTable, SbixTable,
-    SfntDirectory, SfntFlavor, SfntTag, TrakTable, TtcDirectory, UnicodeRangeMask128, UvsLookup,
-    VariationAxis, VheaTable, VmtxTable, VorgTable,
+    FontTableBitmask64, FvarTable, GlyphMap, GlyphOutline, GvarTable, HeadTable, HheaTable,
+    HmtxTable, HvarTable, KernTable, MaxpTable, MorxTable, NameTable, NamedVariationInstance,
+    Os2Table, OutlineCommand, PostTable, SbixTable, SfntDirectory, SfntFlavor, SfntTag, TrakTable,
+    TtcDirectory, UnicodeRangeMask128, UvsLookup, VariationAxis, VheaTable, VmtxTable, VorgTable,
 };
+pub use pgx2_font::{FontError, FontFace, FontRegistry};
+#[doc(hidden)]
 pub use pgx2_image::{
     adler32_fast, apply_exif_orientation_rgba, apply_image_adjustments,
     build_minimal_exif_tiff_orientation, compute_psnr_rgba_db, crc32_png, crc32_png_pair,
@@ -273,61 +307,75 @@ pub use pgx2_image::{
     rdp_simplify_closed_polygon_q26, resample_rgba_image, sniff_image_format, solve_fitted_rect_pt,
     unpremultiply_alpha_in_place, zlib_compress, zlib_decompress, AlphaMaskBitGrid,
     ChromaSubsampling, ColorModel, ExifMetadata, ExifOrientation, GifFrame, ImageAdjustments,
-    ImageError, ImageFormat, ImageHeader, ImageScaleFit, PhysicalDpi, RasterImage, ResampleFilter,
-    TiffCompression, PNG_SIGNATURE,
+    ImageScaleFit, PhysicalDpi, ResampleFilter, TiffCompression, PNG_SIGNATURE,
 };
+pub use pgx2_image::{
+    ImageError, ImageFormat, ImageHeader, MediaContainerDiagnostic, MediaDecodeStatus, RasterImage,
+};
+#[doc(hidden)]
 pub use pgx2_interop;
+#[doc(hidden)]
 pub use pgx2_interop::{
     export_ir_to_docx, export_ir_to_epub3, export_ir_to_html5, export_pages_to_docx,
     export_pages_to_epub3, export_pages_to_html5, import_docx_to_pages, import_epub3_to_pages,
-    import_html5_to_pages, omml_node_to_latex, verify_ocf_uncompressed_mimetype, DocxExportStats,
-    DocxInspectionReport, DocxInspector, Epub3ExportStats, Epub3InspectionReport, Epub3Inspector,
-    Html5ExportStats, InteropBlock, InteropDocumentIr, InteropError, InteropSpan, InteropTable,
-    InteropTableCell,
+    import_html5_to_pages, omml_node_to_latex, verify_ocf_uncompressed_mimetype,
+    DocxInspectionReport, DocxInspector, Epub3InspectionReport, Epub3Inspector, InteropBlock,
+    InteropDocumentIr, InteropSpan, InteropTable, InteropTableCell,
 };
+pub use pgx2_interop::{DocxExportStats, Epub3ExportStats, Html5ExportStats, InteropError};
+#[doc(hidden)]
 pub use pgx2_layout::{
     compute_page_digests_fnv64, compute_single_page_digest_fnv64, render_facing_spreads_svg,
     solve_paragraph_line_split, BalancedColumnAssignment, BalancedColumnSolver, BandPlacement,
-    BreakChainBitset, Dpi, EndnoteSectionBundle, FacingSpreadSlot, FloatingWrapBitGrid,
+    BreakChainBitset, EndnoteSectionBundle, FacingSpreadSlot, FloatingWrapBitGrid,
     FootnoteEndnotePaginator, FootnotePageSlice, FpPt, GlyphRenderMode, HitTarget, KoreanWrapMode,
-    LaidOutLinkedFrame, LaidOutTocEntryLine, LaidOutTocPageSlice, LayoutConfig,
-    LinkedFrameCapacityMask64, LinkedThreadFlowEngine, LinkedThreadHitResult,
-    LinkedThreadLayoutResult, OpenTypeMetrics, PagePrimitive, PageScene, ParagraphBreakFlags64,
-    ParagraphSplitDecision, ResolvedHeaderFooterBand, ResolvedPageMasterInfo,
-    RichTablePaginatedPlan, SceneGraph, SpreadLayoutPlan, StampedMasterBackdrop,
+    LaidOutLinkedFrame, LaidOutTocEntryLine, LaidOutTocPageSlice, LinkedFrameCapacityMask64,
+    LinkedThreadFlowEngine, LinkedThreadHitResult, LinkedThreadLayoutResult, OpenTypeMetrics,
+    PagePrimitive, ParagraphBreakFlags64, ParagraphSplitDecision, ResolvedHeaderFooterBand,
+    ResolvedPageMasterInfo, RichTablePaginatedPlan, SpreadLayoutPlan, StampedMasterBackdrop,
     ThreadCaretLocation, ThreadLayoutSummary, TocConvergenceReport, TocFixedPointSolver,
     TocNavigationHit, TocPageDigest64, WrapObstacle,
 };
+pub use pgx2_layout::{Dpi, LayoutConfig, PageScene, SceneGraph};
+pub use pgx2_legacy09::Legacy09Error;
+#[doc(hidden)]
 pub use pgx2_legacy09::{
     export_iwa_to_pages09, gunzip_bytes, gzip_compress_bytes, migrate_pages09_to_iwa,
     open_pages09_dir, open_pages09_zip_bytes, parse_pages09_xml, write_pages09_xml,
-    write_pages09_zip_bytes, Legacy09Error, Pages09Document,
+    write_pages09_zip_bytes, Pages09Document,
 };
+#[doc(hidden)]
 pub use pgx2_model::{
     expand_smart_field_template, floating_shape_to_drawable_node, harvest_toc_candidates,
-    parse_smart_field_template, AnnotationAuthorInfo, CanvasPageSpec, CellAlign, CellValue,
-    CharacterStyleSummary, ColumnLayoutSpec, ColumnStyleSummary, CommentScope, CommentSpan,
-    DocumentMode, EmbeddedMediaAsset, FacingPagesSpec, FloatingShape, FootnoteEntry,
-    FootnoteLayoutPolicy, FootnoteMarkFormat, FootnoteNumberingRestart, FootnotePlacementKind,
-    FrameColumnSpec, FrameInsetPadding, HeaderFooterSlotSpec, HeaderFooterTriad,
-    HeadingSourceOrigin, HyperlinkSpan, InlineImage, LinkedTextFrame, LinkedTextThreadGraph,
-    ListKind, MasterBackgroundWatermark, MasterBorderOrnament, MasterCapabilityMask64,
-    PageNumberFormat, PageNumberStartMode, PageOrientation, PageParity, PageSetup, PagesChart,
-    PagesDocument, PagesEquation, PagesSection, PagesTable, PaperPreset, ParaDataEntry,
-    ParagraphBreakPolicy, RgbaColor, SectionMasterSet, SectionPageNumbering, SectionStartKind,
-    ShapeAnchor, SmartFieldContext, SmartFieldToken, StyleRun, TableCell, TableRichCellStyle,
-    TableRichMetadata, TextAlignment, TextWrapMode, ThreadColorTag, ThreadInlineLink,
-    ThreadParagraphStyle, ThreadStoryStorage, TocCandidateHeading, TocDefinition, TocLeaderKind,
-    TocLevelRule, TocNumberPosition, TocResolvedEntry, TocScope, TrackedChangeKind,
+    parse_smart_field_template, AnnotationAuthorInfo, CanvasPageSpec, CharacterStyleSummary,
+    ColumnLayoutSpec, ColumnStyleSummary, CommentScope, CommentSpan, EmbeddedMediaAsset,
+    FacingPagesSpec, FloatingShape, FootnoteEntry, FootnoteLayoutPolicy, FootnoteMarkFormat,
+    FootnoteNumberingRestart, FrameColumnSpec, FrameInsetPadding, HeaderFooterSlotSpec,
+    HeaderFooterTriad, HeadingSourceOrigin, HyperlinkSpan, InlineImage, LinkedTextFrame,
+    LinkedTextThreadGraph, ListKind, MasterBackgroundWatermark, MasterBorderOrnament,
+    MasterCapabilityMask64, PageNumberFormat, PageNumberStartMode, PageParity, PagesChart,
+    PagesEquation, PagesSection, PagesTable, ParaDataEntry, ParagraphBreakPolicy, SectionMasterSet,
+    SectionPageNumbering, SectionStartKind, ShapeAnchor, SmartFieldContext, SmartFieldToken,
+    StyleRun, TableRichCellStyle, TableRichMetadata, TextWrapMode, ThreadColorTag,
+    ThreadInlineLink, ThreadParagraphStyle, ThreadStoryStorage, TocCandidateHeading, TocDefinition,
+    TocLeaderKind, TocLevelRule, TocNumberPosition, TocResolvedEntry, TocScope, TrackedChangeKind,
     TrackedChangeSpan, VerticalTextAlign,
 };
+pub use pgx2_model::{
+    CellAlign, CellValue, DocumentMode, FootnotePlacementKind, IwaObjectCoverageReport,
+    PageOrientation, PageSetup, PagesDocument, PaperPreset, RgbaColor, TableCell, TextAlignment,
+    UnknownIwaTypeStat,
+};
+#[doc(hidden)]
 pub use pgx2_query::{
     BlockMaxWandCorpusIndex, BlockZoneMap, Bloom256, CatalogStats, CorpusDocEntry,
-    CorpusScanStrategy, CorpusSearchHit, CostBasedQueryPlanner, CostModel, ExplainAnalyzeReport,
-    FloatingShapeZoneMap, LogicalPlan, OptimizationGoal, PageDirtyMask256, PhysicalPlan,
-    PhysicalScanStrategy, PlannedQueryStats, QueryOptimizer, QueryPlan, QueryPredicate,
-    StrategyCostEstimate, WandExecutionMetrics,
+    CorpusScanStrategy, CorpusSearchHit, CostBasedQueryPlanner, CostModel, FloatingShapeZoneMap,
+    LogicalPlan, PageDirtyMask256, PhysicalScanStrategy, PlannedQueryStats, QueryPlan,
+    QueryPredicate, StrategyCostEstimate, WandExecutionMetrics,
 };
+pub use pgx2_query::{ExplainAnalyzeReport, OptimizationGoal, PhysicalPlan, QueryOptimizer};
+pub use pgx2_shaping::WritingMode;
+#[doc(hidden)]
 pub use pgx2_shaping::{
     analyze_line_break_opportunities, bidi_mirror_char, compose_hangul_nfd_preserving_utf16,
     compute_arabic_joining_forms, compute_cjk_optical_spacings_q26, decompose_hangul_syllable_nfd,
@@ -339,8 +387,9 @@ pub use pgx2_shaping::{
     HyphenBreakCandidate, JustificationPriority, JustifiedGlyphPosition, NormalizedTextMapping,
     OpenTypeFeatureSet, OptimalBreakSegment, ParagraphDirection, Script, ShapedGlyph, ShapedLine,
     ShapingWordCache, TextShaper, VerticalColumn, VerticalGlyphPlacement, VerticalLayoutParams,
-    VerticalLayoutResult, VerticalOrientation, VisualBidiRun, WritingMode, YakumonoClass,
+    VerticalLayoutResult, VerticalOrientation, VisualBidiRun, YakumonoClass,
 };
+#[doc(hidden)]
 pub use pgx2_wire::{ColumnMask, ObjectId};
 
 use pgx2_container::{write_stored_zip, ContainerError, PagesPackage};
@@ -354,35 +403,41 @@ use std::path::Path;
 /// Commonly used types and builders re-exported for ergonomic facade usage.
 pub mod prelude {
     pub use crate::{
-        AlphaMaskBitGrid, ArrowheadKind, BezierPath, CalcValue, CancelToken, CanvasPageSpec,
-        CellAlign, CellBorderBox, CellCoord, CellDataFormat, CellValue, ChartAxisRole,
-        ChartBuilder, ChartInspectionItem, ChartInspectionReport, ChartKind, ChartPalette,
-        ChartSeries, ChartSpec, ColorRgba8, ColumnLayoutSpec, ComboSeriesGlyph,
-        ConditionalFormatRuleSet, ConnectorCurveKind, ConnectorEndpoint, ContainerFormatKind,
-        ContourWrapBitGrid, CurveInterpolation, DecryptionStats, DiagnosticStage, DocumentBuilder,
-        DocumentMode, Dpi, DrawableContent, DrawableFill, DrawableGraphicStyle, DrawableNode,
-        DrawableSceneLayer, DrawableStroke, DrawableTransformSpec, DrawableWrapSpec, Editor,
-        EmbeddedMediaAsset, EncryptedArchiveSummary, EncryptedQueryError, EngineCapabilityManifest,
-        EquationInspectionItem, EquationInspectionReport, ErrorBarSpec, ExifOrientation,
-        ExplainAnalyzeReport, FacingPagesSpec, FacingSpreadSlot, FillRule, FloatingBoxBuilder,
-        FontFace, FontRegistry, FootnoteLayoutPolicy, FootnoteMarkFormat, FootnoteNumberingRestart,
-        FootnotePlacementKind, FrameColumnSpec, FrameInsetPadding, GlyphRenderMode,
-        HeaderFooterTriad, HitTarget, ImageAdjustments, ImageFormat, ImageHeader, ImageMaskSpec,
-        ImageScaleFit, KoreanWrapMode, LayoutInspectionReport, LegendPlacement, LinkedTextFrame,
-        LinkedTextThreadGraph, MagnetAnchor, MasterBackgroundWatermark, MasterBorderOrnament,
-        MergeRegion, OpenTypeFeatureSet, PageDirtyMask256, PageNumberFormat, PageNumberStartMode,
-        PageOrientation, PageParity, PagesBuilder, PagesChart, PagesEquation, PagesWriteLoss,
-        PagesWriteLossKind, PagesWriteReport, PaperPreset, ParagraphBreakPolicy,
-        ParagraphDirection, ParametricPresetSpec, Pgx2Diagnostic, PgxError, PointF32,
-        PresetShapeKind, RasterImage, RasterMediaSpec, RecalcStats, RectF32, RenderOptions,
-        ResampleFilter, RgbaColor, RichTablePaginatedPlan, SectionMasterSet, SectionPageNumbering,
-        SectionStartKind, SecurityBudget, SfntTag, ShapeAnchor, ShapedLine, ShapingWordCache,
-        SheetCellSpan, Span, SpreadLayoutPlan, TabStopLeaderKind, TabStopSpec, TableBuilder,
-        TableCell, TableInspectionItem, TableInspectionReport, TablePageSlice, TableRichMetadata,
-        TableSheetModel, TextAlignment, TextShaper, TextWrapMode, ThreadColorTag,
-        ThreadParagraphStyle, TiffCompression, TocConvergenceReport, TocDefinition, TocLeaderKind,
-        TocScope, TrendlineKind, Utf16Offset, VectorPathSource, VerticalTextAlign, WrapFitMode,
-        WrapSidePolicy, WritingMode,
+        CalcValue, CancelToken, CellAlign, CellCoord, CellValue, ChartBuilder, ChartInspectionItem,
+        ChartInspectionReport, ChartKind, ChartPalette, ChartSeries, ChartSpec,
+        ContainerFormatKind, DecryptionStats, DiagnosticStage, DocumentBuilder, DocumentMode, Dpi,
+        Editor, EncryptedArchiveSummary, EncryptedQueryError, EngineCapabilityManifest,
+        EquationInspectionItem, EquationInspectionReport, ExplainAnalyzeReport, FloatingBoxBuilder,
+        FontFace, FontRegistry, FootnotePlacementKind, ImageFormat, ImageHeader,
+        IwaObjectCoverageReport, LayoutConfig, LayoutInspectionReport, LegendPlacement,
+        MediaContainerDiagnostic, MediaDecodeStatus, PageOrientation, PageSetup, PagesBuilder,
+        PagesDocument, PagesWriteLoss, PagesWriteLossKind, PagesWriteReport, PaperPreset,
+        PdfExportConfig, PdfExportStats, Pgx2Diagnostic, PgxError, RasterConfig, RasterImage,
+        RecalcStats, RenderOptions, RgbaColor, SceneGraph, SecurityBudget, Span, TabStopLeaderKind,
+        TabStopSpec, TableBuilder, TableCell, TableInspectionItem, TableInspectionReport,
+        TextAlignment, UnknownIwaTypeStat, Utf16Offset, WritingMode,
+    };
+
+    #[doc(hidden)]
+    pub use crate::{
+        AlphaMaskBitGrid, ArrowheadKind, BezierPath, CanvasPageSpec, CellBorderBox, CellDataFormat,
+        ChartAxisRole, ColorRgba8, ColumnLayoutSpec, ComboSeriesGlyph, ConditionalFormatRuleSet,
+        ConnectorCurveKind, ConnectorEndpoint, ContourWrapBitGrid, CurveInterpolation,
+        DrawableContent, DrawableFill, DrawableGraphicStyle, DrawableNode, DrawableSceneLayer,
+        DrawableStroke, DrawableTransformSpec, DrawableWrapSpec, EmbeddedMediaAsset, ErrorBarSpec,
+        ExifOrientation, FacingPagesSpec, FacingSpreadSlot, FillRule, FootnoteLayoutPolicy,
+        FootnoteMarkFormat, FootnoteNumberingRestart, FrameColumnSpec, FrameInsetPadding,
+        GlyphRenderMode, HeaderFooterTriad, HitTarget, ImageAdjustments, ImageMaskSpec,
+        ImageScaleFit, KoreanWrapMode, LinkedTextFrame, LinkedTextThreadGraph, MagnetAnchor,
+        MasterBackgroundWatermark, MasterBorderOrnament, MergeRegion, OpenTypeFeatureSet,
+        PageDirtyMask256, PageNumberFormat, PageNumberStartMode, PageParity, PagesChart,
+        PagesEquation, ParagraphBreakPolicy, ParagraphDirection, ParametricPresetSpec, PointF32,
+        PresetShapeKind, RasterMediaSpec, RectF32, ResampleFilter, RichTablePaginatedPlan,
+        SectionMasterSet, SectionPageNumbering, SectionStartKind, SfntTag, ShapeAnchor, ShapedLine,
+        ShapingWordCache, SheetCellSpan, SpreadLayoutPlan, TablePageSlice, TableRichMetadata,
+        TableSheetModel, TextShaper, TextWrapMode, ThreadColorTag, ThreadParagraphStyle,
+        TiffCompression, TocConvergenceReport, TocDefinition, TocLeaderKind, TocScope,
+        TrendlineKind, VectorPathSource, VerticalTextAlign, WrapFitMode, WrapSidePolicy,
     };
 }
 
