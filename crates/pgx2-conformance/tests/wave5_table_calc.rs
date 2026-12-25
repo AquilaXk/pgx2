@@ -825,7 +825,7 @@ fn suite_100_wave5_capability_manifest_v090_contract() {
     assert!(manifest.forbid_unsafe_code);
     assert!(manifest.commands.iter().any(|c| c.name == "inspect-table"));
 
-    for w in 0..=(manifest.active_wave as usize) {
-        assert_eq!(manifest.waves[w].status, WaveStatus::Completed);
+    for wave in &manifest.waves[..=(manifest.active_wave as usize)] {
+        assert_eq!(wave.status, WaveStatus::Completed);
     }
 }

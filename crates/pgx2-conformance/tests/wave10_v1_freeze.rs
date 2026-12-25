@@ -92,9 +92,9 @@ fn suite_154_wave10_v100_production_freeze_27_crates_mit_and_specs_audit() {
     assert_eq!(manifest.total_waves, 10);
     assert!(manifest.zero_external_crates);
     assert!(manifest.forbid_unsafe_code);
-    for w in 0..=10usize {
+    for (w, wave) in manifest.waves.iter().enumerate().take(11) {
         assert_eq!(
-            manifest.waves[w].status,
+            wave.status,
             WaveStatus::Completed,
             "wave {} not marked Completed in v1.0.0",
             w

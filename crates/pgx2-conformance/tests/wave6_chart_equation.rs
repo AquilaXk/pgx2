@@ -677,7 +677,7 @@ fn suite_116_wave6_capability_manifest_v0100_contract() {
         .iter()
         .any(|c| c.name == "render-equation"));
 
-    for w in 0..=(manifest.active_wave as usize) {
-        assert_eq!(manifest.waves[w].status, WaveStatus::Completed);
+    for wave in &manifest.waves[..=(manifest.active_wave as usize)] {
+        assert_eq!(wave.status, WaveStatus::Completed);
     }
 }

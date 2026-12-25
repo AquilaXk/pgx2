@@ -601,7 +601,7 @@ fn suite_132_wave7_capability_manifest_v0110_contract() {
     assert!(manifest.commands.iter().any(|c| c.name == "render-png"));
     assert!(manifest.commands.iter().any(|c| c.name == "export-pdf"));
 
-    for w in 0..=(manifest.active_wave as usize) {
-        assert_eq!(manifest.waves[w].status, WaveStatus::Completed);
+    for wave in &manifest.waves[..=(manifest.active_wave as usize)] {
+        assert_eq!(wave.status, WaveStatus::Completed);
     }
 }
