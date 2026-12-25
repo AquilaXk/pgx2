@@ -11,10 +11,16 @@ The `fuzz/` package is intentionally excluded from the root Cargo workspace (`ex
 - `fuzz_image_media` — Pure-Rust PNG/JPEG/GIF/TIFF/BMP/HEIC/ISOBMFF/PDF media probing and decoding
 - `fuzz_interop_import` — Untrusted OOXML `.docx`, HTML5, and EPUB 3.3 importers
 
+## Seed Corpora & CI Schedule
+
+Each target ships a minimized seed corpus under `fuzz/corpus/<target>/`:
+- Push / PR (`security.yml`): replays all seeds + runs `-max_total_time=5` per target.
+- Weekly schedule / `workflow_dispatch`: runs `-max_total_time=60` per target with the committed seed corpus.
+
 ## Running Locally
 
 ```bash
 rustup toolchain install nightly
 cargo install cargo-fuzz
-cargo +nightly fuzz run fuzz_open_pages -- -max_total_time=60
+cargo +nightly fuzz run fuzz_open_pages fuzz/corpus/fuzz_open_pages -- -max_total_time=60
 ```

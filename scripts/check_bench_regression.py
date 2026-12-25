@@ -42,8 +42,8 @@ def main() -> int:
     )
     parser.add_argument("--baseline", type=pathlib.Path, required=True)
     parser.add_argument("--current", type=pathlib.Path, required=True)
-    parser.add_argument("--max-regression-factor", type=float, default=3.5)
-    parser.add_argument("--noise-floor-us", type=float, default=2500.0)
+    parser.add_argument("--max-regression-factor", type=float, default=2.0)
+    parser.add_argument("--noise-floor-us", type=float, default=2000.0)
     parser.add_argument(
         "--strict-local",
         action="store_true",
@@ -70,30 +70,21 @@ def main() -> int:
         if b < 128:
             failures.append(f"export.{fmt}.bytes unexpectedly small ({b})")
 
+    def stage_us(node: dict[str, Any]) -> float:
+        if "medianUs" in node:
+            return float(node["medianUs"])
+        if "avgUs" in node:
+            return float(node["avgUs"])
+        return float(node["avgMs"]) * 1000.0
+
     stages = [
-        ("parse", float(base["parse"]["avgUs"]), float(cur["parse"]["avgUs"])),
-        ("layout", float(base["layout"]["avgUs"]), float(cur["layout"]["avgUs"])),
-        ("query", float(base["query"]["avgUs"]), float(cur["query"]["avgUs"])),
-        (
-            "export.png96dpi",
-            float(base["export"]["png96dpi"]["avgMs"]) * 1000.0,
-            float(cur["export"]["png96dpi"]["avgMs"]) * 1000.0,
-        ),
-        (
-            "export.pdf",
-            float(base["export"]["pdf"]["avgMs"]) * 1000.0,
-            float(cur["export"]["pdf"]["avgMs"]) * 1000.0,
-        ),
-        (
-            "export.docx",
-            float(base["export"]["docx"]["avgMs"]) * 1000.0,
-            float(cur["export"]["docx"]["avgMs"]) * 1000.0,
-        ),
-        (
-            "export.html5",
-            float(base["export"]["html5"]["avgMs"]) * 1000.0,
-            float(cur["export"]["html5"]["avgMs"]) * 1000.0,
-        ),
+        ("parse", stage_us(base["parse"]), stage_us(cur["parse"])),
+        ("layout", stage_us(base["layout"]), stage_us(cur["layout"])),
+        ("query", stage_us(base["query"]), stage_us(cur["query"])),
+        ("export.png96dpi", stage_us(base["export"]["png96dpi"]), stage_us(cur["export"]["png96dpi"])),
+        ("export.pdf", stage_us(base["export"]["pdf"]), stage_us(cur["export"]["pdf"])),
+        ("export.docx", stage_us(base["export"]["docx"]), stage_us(cur["export"]["docx"])),
+        ("export.html5", stage_us(base["export"]["html5"]), stage_us(cur["export"]["html5"])),
     ]
 
     print(

@@ -206,7 +206,7 @@ const fn is_zero_width_char(ch: char) -> bool {
     (u >= 0x0300 && u <= 0x036F) || (u >= 0x200B && u <= 0x200F) || u == 0xFEFF
 }
 
-fn greedy_break_from_opportunities(
+pub(crate) fn greedy_break_from_opportunities(
     chars: &[char],
     advs: &[i32],
     opps: &[BreakKind],

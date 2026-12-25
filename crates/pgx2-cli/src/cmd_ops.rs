@@ -9,7 +9,7 @@ use pgx2::{
     decode_image, render_standalone_drawable_svg, sha256_digest, NameTable, PointQ26, Q26Pt,
     SfntDirectory, TtcDirectory, WaveStatus,
 };
-use pgx2::{pgx2_font, pgx2_layout};
+use pgx2::{pgx2_font, pgx2_layout, pgx2_raster};
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
@@ -78,12 +78,17 @@ pub(crate) fn map_cli_dpi(dpi_num: u16) -> Dpi {
 pub(crate) fn run_render_png(
     path: &Path,
     out_target: &Path,
-    dpi_num: u16,
+    dpi_f32: f32,
     parallel_all: bool,
     font_dir: Option<&Path>,
     font_file: Option<&Path>,
     no_system_fonts: bool,
 ) -> Result<(), String> {
+    if !dpi_f32.is_finite() || dpi_f32 < 1.0 || dpi_f32 > 2400.0 {
+        return Err(format!("invalid DPI: {}", dpi_f32));
+    }
+    let dpi_num = (dpi_f32.round() as u16).clamp(36, 2400);
+    let is_fractional_dpi = (dpi_f32 - (dpi_num as f32)).abs() > 1.0e-3 || dpi_f32 < 36.0;
     let mut ed = Editor::open_path(path).map_err(|e| e.to_string())?;
     if no_system_fonts {
         ed.layout_cfg = pgx2_layout::LayoutConfig::default();
@@ -141,9 +146,20 @@ pub(crate) fn run_render_png(
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
         }
-        let (png_bytes, stats) = ed
-            .render_page_png_bytes(0, dpi)
-            .map_err(|e| e.to_string())?;
+        let (png_bytes, stats) = if is_fractional_dpi {
+            let budget = SecurityBudget::strict_default();
+            let (scene, _) = ed.layout(dpi).map_err(|e| e.to_string())?;
+            let page = scene.pages.first().ok_or("document produced 0 pages")?;
+            let rcfg = pgx2_raster::RasterConfig::with_dpi(dpi_num as u32);
+            let (img, st) =
+                pgx2_raster::render_page_scene_rgba_exact_dpi(page, dpi_f32, &rcfg, &budget)
+                    .map_err(|e| e.to_string())?;
+            let png = img.to_png_bytes().map_err(|e| e.to_string())?;
+            (png, st)
+        } else {
+            ed.render_page_png_bytes(0, dpi)
+                .map_err(|e| e.to_string())?
+        };
         fs::write(out_target, &png_bytes).map_err(|e| e.to_string())?;
         println!(
             "RENDER_PNG_OK file={} out={} dpi={} px={}x{} bytes={} draw_calls={} aa_pixels={}",
@@ -158,9 +174,23 @@ pub(crate) fn run_render_png(
         );
     } else {
         fs::create_dir_all(out_target).map_err(|e| e.to_string())?;
-        let batch = ed
-            .render_all_pages_png_parallel(dpi)
-            .map_err(|e| e.to_string())?;
+        let batch = if is_fractional_dpi {
+            let budget = SecurityBudget::strict_default();
+            let (scene, _) = ed.layout(dpi).map_err(|e| e.to_string())?;
+            let rcfg = pgx2_raster::RasterConfig::with_dpi(dpi_num as u32);
+            let mut out = Vec::with_capacity(scene.pages.len());
+            for page in &scene.pages {
+                let (img, st) =
+                    pgx2_raster::render_page_scene_rgba_exact_dpi(page, dpi_f32, &rcfg, &budget)
+                        .map_err(|e| e.to_string())?;
+                let png = img.to_png_bytes().map_err(|e| e.to_string())?;
+                out.push((png, st));
+            }
+            out
+        } else {
+            ed.render_all_pages_png_parallel(dpi)
+                .map_err(|e| e.to_string())?
+        };
         let mut total_bytes = 0usize;
         for (idx, (png_bytes, stats)) in batch.iter().enumerate() {
             let page_file = out_target.join(format!("page_{:03}.png", idx + 1));

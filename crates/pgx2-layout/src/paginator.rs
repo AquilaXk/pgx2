@@ -13,7 +13,7 @@ use crate::paginator_objects::{
 use crate::shaping_wrap::{
     build_inline_segments_from_runs, compute_line_metrics, ensure_doc_metadata,
     fallback_para_style, measure_char_q26, pack_single_line_from_tokens,
-    resolve_sections_for_snapshot, shape_paragraph_memoized, tokenize_line_units,
+    resolve_sections_for_snapshot, shape_paragraph_with_runs, tokenize_line_units,
 };
 use crate::wave4_orchestrator::{enhance_word_processing_scene, paginate_page_layout_mode};
 use crate::*;
@@ -63,7 +63,7 @@ pub fn paginate_snapshot_cached(
         && setup.top_margin_pt <= setup.header_margin_pt + 12.0
     {
         header_y = FpPt(header_y.0 + FpPt::from_f32(9.5).0);
-        top_m = FpPt(top_m.0.max(FpPt::from_f32(setup.header_margin_pt + 13.0).0));
+        top_m = FpPt(top_m.0.max(FpPt::from_f32(setup.header_margin_pt + 10.5).0));
     }
 
     let base_avail_w_init = (page_w.0 - left_m.0 - right_m.0).max(FpPt::SCALE * 40);
@@ -562,11 +562,13 @@ pub fn paginate_snapshot_cached(
         let (_, cur_col_base_w) = cols_geom[cur_col];
         let base_para_avail_w = (cur_col_base_w - left_indent - callout_pad).max(FpPt::SCALE * 32);
 
-        let (shaped_memo, fp) = shape_paragraph_memoized(
+        let (shaped_memo, fp) = shape_paragraph_with_runs(
             &clean_para,
             para_content_u16_base,
             base_para_avail_w,
             active_style,
+            &snap.char_runs,
+            &meta.char_styles,
             cfg,
             cache,
         );
@@ -980,6 +982,13 @@ pub fn paginate_snapshot_cached(
                         Some(meta.tracked_change_color_hex.clone())
                     } else if has_comment {
                         Some("#d97706".to_string())
+                    } else if (active_style.border_sides & 4) != 0 && !l_text.trim().is_empty() {
+                        Some(
+                            active_style
+                                .border_color
+                                .map(|c| c.to_css_hex())
+                                .unwrap_or_else(|| "#333333".to_string()),
+                        )
                     } else {
                         None
                     },
@@ -1212,6 +1221,8 @@ pub fn paginate_snapshot_cached(
                             || s.italic != active_style.italic
                     });
 
+                let has_left_border =
+                    (active_style.border_sides & 4) != 0 && !l_text.trim().is_empty();
                 cur_lines.push(PositionedLine {
                     text: l_text,
                     utf16_start: u_start,
@@ -1233,6 +1244,13 @@ pub fn paginate_snapshot_cached(
                         Some(meta.tracked_change_color_hex.clone())
                     } else if has_comment {
                         Some("#d97706".to_string())
+                    } else if has_left_border {
+                        Some(
+                            active_style
+                                .border_color
+                                .map(|c| c.to_css_hex())
+                                .unwrap_or_else(|| "#333333".to_string()),
+                        )
                     } else {
                         None
                     },

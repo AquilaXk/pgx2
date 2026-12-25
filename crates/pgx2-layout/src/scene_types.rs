@@ -81,7 +81,7 @@ impl Default for LayoutConfig {
             writing_mode: WritingMode::HorizontalTb,
             glyph_render_mode: GlyphRenderMode::NativeSvgText,
             use_knuth_plass: false,
-            show_comments: true,
+            show_comments: false,
         }
     }
 }

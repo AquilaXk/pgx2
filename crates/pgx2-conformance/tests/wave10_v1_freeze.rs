@@ -8,7 +8,8 @@ use pgx2_conformance::{
 };
 use pgx2_corpus::{
     audit_real_pages_differential, run_deterministic_fuzz_campaign, run_host_integration_audit,
-    verify_iwa_structural_roundtrip_editor, SEMANTIC_TOKEN_MIN_MATCH_PCT,
+    verify_iwa_structural_roundtrip_editor, verify_structural_ast_roundtrip_editor,
+    ORDERED_PARAGRAPH_MIN_MATCH_PCT, SEMANTIC_TOKEN_MIN_MATCH_PCT,
 };
 use std::fs;
 
@@ -159,6 +160,20 @@ fn suite_155_expanded_real_corpus_differential_and_structural_roundtrip() {
             "{} structural IWA roundtrip failed",
             sample_name
         );
+        if !rep.structural_ast_roundtrip_ok {
+            let mut diag_ed =
+                Editor::open_bytes_with_budget(&raw, &SecurityBudget::strict_default()).unwrap();
+            let diag = verify_structural_ast_roundtrip_editor(
+                sample_name,
+                &mut diag_ed,
+                &SecurityBudget::strict_default(),
+            )
+            .unwrap();
+            panic!(
+                "{} ordered structural AST roundtrip failed: {:?}",
+                sample_name, diag
+            );
+        }
         assert!(
             rep.edit_undo_exact_match,
             "{} edit/undo mismatch",
@@ -166,23 +181,39 @@ fn suite_155_expanded_real_corpus_differential_and_structural_roundtrip() {
         );
         assert!(
             rep.docx_roundtrip_ok,
-            "{} docx roundtrip below {}% ({}%)",
-            sample_name, SEMANTIC_TOKEN_MIN_MATCH_PCT, rep.docx_token_match_pct
+            "{} docx roundtrip below {}%/{}% (tok={}%, ord_para={}%)",
+            sample_name,
+            SEMANTIC_TOKEN_MIN_MATCH_PCT,
+            ORDERED_PARAGRAPH_MIN_MATCH_PCT,
+            rep.docx_token_match_pct,
+            rep.docx_ordered_para_pct
         );
         assert!(
             rep.html5_roundtrip_ok,
-            "{} html5 roundtrip below {}% ({}%)",
-            sample_name, SEMANTIC_TOKEN_MIN_MATCH_PCT, rep.html5_token_match_pct
+            "{} html5 roundtrip below {}%/{}% (tok={}%, ord_para={}%)",
+            sample_name,
+            SEMANTIC_TOKEN_MIN_MATCH_PCT,
+            ORDERED_PARAGRAPH_MIN_MATCH_PCT,
+            rep.html5_token_match_pct,
+            rep.html5_ordered_para_pct
         );
         assert!(
             rep.epub3_roundtrip_ok,
-            "{} epub3 roundtrip below {}% ({}%)",
-            sample_name, SEMANTIC_TOKEN_MIN_MATCH_PCT, rep.epub3_token_match_pct
+            "{} epub3 roundtrip below {}%/{}% (tok={}%, ord_para={}%)",
+            sample_name,
+            SEMANTIC_TOKEN_MIN_MATCH_PCT,
+            ORDERED_PARAGRAPH_MIN_MATCH_PCT,
+            rep.epub3_token_match_pct,
+            rep.epub3_ordered_para_pct
         );
         assert!(
             rep.pages09_roundtrip_ok,
-            "{} pages09 roundtrip below {}% ({}%)",
-            sample_name, SEMANTIC_TOKEN_MIN_MATCH_PCT, rep.pages09_token_match_pct
+            "{} pages09 roundtrip below {}%/{}% (tok={}%, ord_para={}%)",
+            sample_name,
+            SEMANTIC_TOKEN_MIN_MATCH_PCT,
+            ORDERED_PARAGRAPH_MIN_MATCH_PCT,
+            rep.pages09_token_match_pct,
+            rep.pages09_ordered_para_pct
         );
         assert!(
             rep.pdf17_embedded_font_ok,
@@ -206,6 +237,17 @@ fn suite_155_expanded_real_corpus_differential_and_structural_roundtrip() {
         dir_rep.is_valid(),
         "directory bundle structural IWA roundtrip failed: {:?}",
         dir_rep
+    );
+    let dir_ast = verify_structural_ast_roundtrip_editor(
+        REAL_DIR_BUNDLE_FIXTURE,
+        &mut dir_ed,
+        &SecurityBudget::strict_default(),
+    )
+    .unwrap();
+    assert!(
+        dir_ast.is_exact_match(),
+        "directory bundle structural AST roundtrip failed: {:?}",
+        dir_ast
     );
 }
 

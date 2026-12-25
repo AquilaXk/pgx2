@@ -66,7 +66,25 @@ jobs:
       - name: Run Workspace Benchmarks
         run: cargo bench --workspace --locked
 
-      - name: Run Conformance & Enforced Visual Parity Gate vs Reference Previews / QuickLook
+      - name: Run Fail-Closed IWA / QuickLook / Archive Reopen Gate (macOS)
+        run: |
+          mkdir -p target/reopen-gate/ql
+          ./target/release/pgx2-cli init-sample -o target/reopen-gate/init_sample.pages
+          ./target/release/pgx2-cli roundtrip fixtures/samples/sample-content.pages target/reopen-gate/rt_sample_content.pages
+          ./target/release/pgx2-cli roundtrip fixtures/samples/native_pages/native_korean_typography.pages target/reopen-gate/rt_native_korean.pages
+          ./target/release/pgx2-cli roundtrip fixtures/samples/native_pages/native_wp_korean_table_image.pages target/reopen-gate/rt_native_table_img.pages
+          ./target/release/pgx2-cli roundtrip fixtures/samples/kitchen-sink.pages target/reopen-gate/rt_kitchen_sink.pages
+          for f in target/reopen-gate/*.pages; do
+            ./target/release/pgx2-cli validate "$f" --strict --json
+          done
+          for f in target/reopen-gate/rt_*.pages; do
+            base="$(basename "$f")"
+            python3 -c 'import subprocess, sys; subprocess.run(sys.argv[1:], check=True, timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)' qlmanage -t -s 800 -o target/reopen-gate/ql "$f"
+            test -s "target/reopen-gate/ql/${base}.png"
+          done
+          echo "OK: macOS fail-closed IWA + QuickLook reopen gate verified"
+
+      - name: Run Conformance & Enforced Zero-Resize Visual Parity Ratchet vs Reference Previews / QuickLook
         run: |
           cargo test --release -p pgx2-conformance -p pgx2-corpus -p pgx2 --locked -- --nocapture
           python3 scripts/visual_parity_apple_pages.py \
@@ -74,15 +92,16 @@ jobs:
             --fixtures fixtures/samples \
             --out-dir target/visual-regression \
             --dpi 96 \
-            --min-ssim 0.785 \
-            --min-fg-ssim 0.255 \
-            --min-ink-iou 0.375 \
-            --min-w16 88.5 \
-            --min-fg-w16 12.8 \
-            --min-doc-ssim 0.560 \
-            --min-doc-fg-ssim 0.048 \
-            --min-doc-ink-iou 0.115 \
-            --min-page-ssim 0.560 \
+            --baseline docs/visual-baseline.json \
+            --min-ssim 0.825 \
+            --min-fg-ssim 0.330 \
+            --min-ink-iou 0.445 \
+            --min-w16 90.0 \
+            --min-fg-w16 15.5 \
+            --min-doc-ssim 0.630 \
+            --min-doc-fg-ssim 0.065 \
+            --min-doc-ink-iou 0.165 \
+            --min-page-ssim 0.630 \
             --max-aspect-delta-pct 2.5 \
             --require-distinct-tika-variants
 
@@ -113,7 +132,17 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Run Conformance & Corpus Suite on Linux
+      - name: Run Conformance, Structural AST & Archive Reopen Suite on Linux
         env:
           PGX2_FONT_DIR: /usr/share/fonts/truetype
-        run: cargo test --release -p pgx2-conformance -p pgx2-corpus --locked
+        run: |
+          cargo build --release -p pgx2-cli --locked
+          mkdir -p target/reopen-gate-linux
+          ./target/release/pgx2-cli init-sample -o target/reopen-gate-linux/init_sample.pages
+          ./target/release/pgx2-cli roundtrip fixtures/samples/sample-content.pages target/reopen-gate-linux/rt_sample_content.pages
+          ./target/release/pgx2-cli roundtrip fixtures/samples/native_pages/native_wp_korean_table_image.pages target/reopen-gate-linux/rt_native_table_img.pages
+          ./target/release/pgx2-cli roundtrip fixtures/samples/kitchen-sink.pages target/reopen-gate-linux/rt_kitchen_sink.pages
+          for f in target/reopen-gate-linux/*.pages; do
+            ./target/release/pgx2-cli validate "$f" --strict --json
+          done
+          cargo test --release -p pgx2-conformance -p pgx2-corpus --locked

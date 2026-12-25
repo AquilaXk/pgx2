@@ -185,8 +185,9 @@ impl PagesDocument {
                     let after_opt = props_msg.get_f32(20);
                     let before_opt = props_msg.get_f32(21);
 
+                    let linespace_present = props_msg.get_bytes(13).is_some();
                     let linespace_opt = props_msg
-                        .get_bytes(17)
+                        .get_bytes(13)
                         .and_then(|b| RawMessage::decode(b).ok())
                         .and_then(|ls| {
                             let mode = ls.get_varint(1).unwrap_or(0);
@@ -196,11 +197,12 @@ impl PagesDocument {
                             } else {
                                 None
                             }
-                        });
+                        })
+                        .or(if linespace_present { Some(1.0) } else { None });
 
                     let border_sides_opt = props_msg.get_varint(15).map(|v| (v & 0x0F) as u8);
                     let border_offset = props_msg
-                        .get_bytes(13)
+                        .get_bytes(17)
                         .and_then(|b| RawMessage::decode(b).ok())
                         .and_then(|ro| ro.get_f32(2).or_else(|| ro.get_f32(1)))
                         .unwrap_or(0.0);
@@ -1005,7 +1007,7 @@ pub fn build_paragraph_style_rich(
             let mut ls_msg = RawMessage::default();
             ls_msg.set_varint(1, 0);
             ls_msg.set_f32(2, ls);
-            para_props.set_bytes(17, ls_msg.encode());
+            para_props.set_bytes(13, ls_msg.encode());
         }
     }
     para_props.set_f32(20, space_after_pt);

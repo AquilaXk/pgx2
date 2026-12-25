@@ -83,6 +83,7 @@ pub struct Pages09CharStyle {
     pub underline: bool,
     pub strikethru: bool,
     pub superscript: bool,
+    pub font_name: Option<String>,
     pub font_size_pt: Option<f32>,
     pub color: Option<RgbaColor>,
 }

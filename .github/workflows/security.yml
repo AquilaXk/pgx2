@@ -103,11 +103,23 @@ jobs:
         with:
           tool: cargo-fuzz
 
-      - name: Build & Smoke-Run All 6 libFuzzer Targets
+      - name: Build & Run All 6 Seeded libFuzzer Targets (60s on schedule/dispatch, seed replay + 5s on push/PR)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           HOST_TRIPLE="$(rustc +nightly -vV | awk '/^host:/ {print $2}')"
           echo "Using cargo-fuzz host target: ${HOST_TRIPLE}"
+          FUZZ_SECONDS=5
+          if [[ "${EVENT_NAME}" == "schedule" || "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            FUZZ_SECONDS=60
+          fi
+          echo "Fuzz budget per target: ${FUZZ_SECONDS}s (event=${EVENT_NAME})"
           for target in fuzz_open_pages fuzz_snappy_iwa fuzz_wire_tlv fuzz_legacy09_xml fuzz_image_media fuzz_interop_import; do
-            echo "=== Fuzz smoke: ${target} ==="
-            cargo +nightly fuzz run --target "${HOST_TRIPLE}" "${target}" -- -max_total_time=5 -max_len=65536
+            CORPUS_DIR="fuzz/corpus/${target}"
+            if [[ ! -d "${CORPUS_DIR}" ]] || [[ -z "$(ls -A "${CORPUS_DIR}")" ]]; then
+              echo "ERROR: Missing or empty seed corpus directory: ${CORPUS_DIR}" >&2
+              exit 1
+            fi
+            echo "=== Fuzz run: ${target} (seeds=$(ls -1 "${CORPUS_DIR}" | wc -l | tr -d ' '), time=${FUZZ_SECONDS}s) ==="
+            cargo +nightly fuzz run --target "${HOST_TRIPLE}" "${target}" "${CORPUS_DIR}" -- -max_total_time="${FUZZ_SECONDS}" -max_len=65536
           done

@@ -136,17 +136,31 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
     let mut char_style_map: BTreeMap<String, ObjectId> = BTreeMap::new();
     for cs in doc09.char_styles.values() {
         let cid = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
+        let font_family = cs.font_name.clone();
+        let monospace = font_family.as_deref().is_some_and(|f| {
+            f.contains("Courier")
+                || f.contains("Menlo")
+                || f.contains("Monaco")
+                || f.contains("Mono")
+                || f.contains("Consolas")
+        });
+        let bold_from_font = font_family.as_deref().is_some_and(|f| f.contains("Bold"));
+        let italic_from_font = font_family
+            .as_deref()
+            .is_some_and(|f| f.contains("Italic") || f.contains("Oblique"));
         let cobj = build_character_style_object(
             cid,
             doc.stylesheet_id,
             &CharacterStyleSummary {
                 id: cid,
-                bold: cs.bold,
-                italic: cs.italic,
+                bold: cs.bold || bold_from_font,
+                italic: cs.italic || italic_from_font,
                 underline: cs.underline,
                 strikethru: cs.strikethru,
                 superscript: cs.superscript,
+                monospace,
                 font_size_pt: cs.font_size_pt,
+                font_family,
                 color: cs.color,
                 ..CharacterStyleSummary::default()
             },
@@ -1226,6 +1240,7 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
                 underline: cs.underline,
                 strikethru: cs.strikethru,
                 superscript: cs.superscript,
+                font_name: cs.font_family.clone(),
                 font_size_pt: cs.font_size_pt,
                 color: cs.color,
             },

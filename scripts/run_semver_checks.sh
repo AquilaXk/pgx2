@@ -119,6 +119,25 @@ resolve_unpublished_baseline() {
     exit 1
   fi
 
+  local changelog="${REPO_ROOT}/CHANGELOG.md"
+  if [[ ! -f "${changelog}" ]]; then
+    echo "ERROR: CHANGELOG.md not found; required for SemVer baseline governance." >&2
+    exit 1
+  fi
+  local short_rev="${rev:0:7}"
+  if ! grep -Fq "${short_rev}" "${changelog}"; then
+    echo "ERROR: SemVer governance violation: docs/api/semver-baseline.txt (${rev}) has no matching baseline/version/breaking-change record (${short_rev}) in CHANGELOG.md (no silent baseline resets)." >&2
+    exit 1
+  fi
+  if [[ -n "${GITHUB_BASE_REF:-}" ]] && git rev-parse --verify --quiet "origin/${GITHUB_BASE_REF}^{commit}" >/dev/null; then
+    if ! git diff --quiet "origin/${GITHUB_BASE_REF}" -- docs/api/semver-baseline.txt; then
+      if git diff --quiet "origin/${GITHUB_BASE_REF}" -- CHANGELOG.md; then
+        echo "ERROR: SemVer governance violation: docs/api/semver-baseline.txt changed relative to origin/${GITHUB_BASE_REF} without updating CHANGELOG.md." >&2
+        exit 1
+      fi
+    fi
+  fi
+
   echo "semver-baseline.txt ${rev}"
 }
 

@@ -143,18 +143,22 @@ pub struct FloatingShape {
 
 #[derive(Debug, Clone)]
 struct DecodedShapeStyle {
+    parent_id: Option<ObjectId>,
     fill_color: Option<RgbaColor>,
     stroke_color: Option<RgbaColor>,
     stroke_width_pt: f32,
     has_shadow: bool,
     padding_pt: [f32; 4],
+    has_explicit_padding: bool,
     vertical_align: VerticalTextAlign,
+    has_explicit_vertical_align: bool,
     internal_columns: ColumnLayoutSpec,
 }
 
 impl Default for DecodedShapeStyle {
     fn default() -> Self {
         Self {
+            parent_id: None,
             fill_color: Some(RgbaColor {
                 r: 248,
                 g: 250,
@@ -170,7 +174,9 @@ impl Default for DecodedShapeStyle {
             stroke_width_pt: 1.0,
             has_shadow: false,
             padding_pt: [10.0, 8.0, 10.0, 8.0],
+            has_explicit_padding: false,
             vertical_align: VerticalTextAlign::Top,
+            has_explicit_vertical_align: false,
             internal_columns: ColumnLayoutSpec::single(),
         }
     }
@@ -230,7 +236,7 @@ pub fn build_shape_style_object(
     pad_msg.set_f32(4, shape.padding_pt[3]);
 
     let mut tswp_props = RawMessage::default();
-    tswp_props.set_varint(1, shape.vertical_align as u64);
+    tswp_props.set_varint(2, shape.vertical_align as u64);
     tswp_props.set_bytes(4, shape.internal_columns.encode_columns_archive());
     tswp_props.set_bytes(6, pad_msg.encode());
 
@@ -258,6 +264,11 @@ fn decode_shape_style(obj: &ArchiveObject) -> Result<Option<DecodedShapeStyle>, 
 
     if let Some(tsd_b) = msg.get_bytes(1) {
         let tsd = RawMessage::decode(tsd_b)?;
+        if let Some(sup_b) = tsd.get_bytes(1) {
+            if let Ok(sup) = RawMessage::decode(sup_b) {
+                out.parent_id = sup.get_bytes(3).and_then(|b| decode_reference(b).ok());
+            }
+        }
         if let Some(tp_b) = tsd.get_bytes(11) {
             let tp = RawMessage::decode(tp_b)?;
             if let Some(fb) = tp.get_bytes(1) {
@@ -297,10 +308,9 @@ fn decode_shape_style(obj: &ArchiveObject) -> Result<Option<DecodedShapeStyle>, 
     if let Some(wp_b) = msg.get_bytes(11) {
         if !wp_b.is_empty() {
             let wp = RawMessage::decode(wp_b)?;
-            if let Some(va) = wp.get_varint(1) {
+            if let Some(va) = wp.get_varint(2) {
                 out.vertical_align = VerticalTextAlign::from_u64(va);
-            } else if out.fill_color.is_some() {
-                out.vertical_align = VerticalTextAlign::Middle;
+                out.has_explicit_vertical_align = true;
             }
             if let Some(col_b) = wp.get_bytes(4) {
                 out.internal_columns = ColumnLayoutSpec::decode_columns_archive(col_b)?;
@@ -313,10 +323,9 @@ fn decode_shape_style(obj: &ArchiveObject) -> Result<Option<DecodedShapeStyle>, 
                     pm.get_f32(3).unwrap_or(8.0),
                     pm.get_f32(4).unwrap_or(6.0),
                 ];
+                out.has_explicit_padding = true;
             }
         }
-    } else if out.fill_color.is_some() {
-        out.vertical_align = VerticalTextAlign::Middle;
     }
 
     Ok(Some(out))
@@ -630,6 +639,42 @@ pub fn decode_all_floating_shapes(
             if let Some(ds) = decode_shape_style(obj)? {
                 style_cache.insert(oid, ds);
             }
+        }
+    }
+    let raw_styles = style_cache.clone();
+    for (&oid, ds) in &mut style_cache {
+        let mut cur = ds.parent_id;
+        let mut hops = 0usize;
+        while let Some(pid) = cur {
+            if pid == oid || hops >= 16 {
+                break;
+            }
+            let Some(p) = raw_styles.get(&pid) else {
+                break;
+            };
+            if ds.fill_color.is_none() {
+                ds.fill_color = p.fill_color;
+            }
+            if ds.stroke_color.is_none() {
+                ds.stroke_color = p.stroke_color;
+                ds.stroke_width_pt = p.stroke_width_pt;
+            }
+            if !ds.has_shadow {
+                ds.has_shadow = p.has_shadow;
+            }
+            if !ds.has_explicit_padding && p.has_explicit_padding {
+                ds.padding_pt = p.padding_pt;
+                ds.has_explicit_padding = true;
+            }
+            if !ds.has_explicit_vertical_align && p.has_explicit_vertical_align {
+                ds.vertical_align = p.vertical_align;
+                ds.has_explicit_vertical_align = true;
+            }
+            cur = p.parent_id;
+            hops += 1;
+        }
+        if !ds.has_explicit_vertical_align && ds.fill_color.is_some() {
+            ds.vertical_align = VerticalTextAlign::Middle;
         }
     }
 

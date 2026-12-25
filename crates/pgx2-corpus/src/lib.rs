@@ -249,6 +249,455 @@ pub fn run_deterministic_fuzz_campaign(
 /// Minimum semantic token preservation percentage enforced across all differential roundtrips.
 pub const SEMANTIC_TOKEN_MIN_MATCH_PCT: u32 = 90;
 
+/// Minimum ordered non-empty paragraph subsequence match percentage for cross-format interop.
+pub const ORDERED_PARAGRAPH_MIN_MATCH_PCT: u32 = 80;
+
+/// Summary of inline formatting runs extracted from a document AST.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InlineFormattingSummary {
+    pub bold_runs: usize,
+    pub italic_runs: usize,
+    pub underline_runs: usize,
+    pub font_size_pts_tenths: Vec<u16>,
+}
+
+/// Ordered structural summary of a single table (dimensions + non-empty cells in row-major order).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableAstSummary {
+    pub rows: usize,
+    pub cols: usize,
+    pub cell_texts: Vec<String>,
+}
+
+/// Ordered structural AST snapshot of a `.pages` document for strict differential auditing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StructuralAstSnapshot {
+    pub paragraphs: Vec<String>,
+    pub heading_levels: Vec<u8>,
+    pub formatting: InlineFormattingSummary,
+    pub tables: Vec<TableAstSummary>,
+    pub list_items: Vec<String>,
+    pub floating_shapes: Vec<String>,
+    pub headers_footers: Vec<String>,
+    pub footnotes: Vec<String>,
+    pub comment_count: usize,
+    pub hyperlinks: Vec<String>,
+}
+
+/// Comparison result between two ordered `StructuralAstSnapshot` instances.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructuralAstDiffReport {
+    pub paragraph_count_before: usize,
+    pub paragraph_count_after: usize,
+    pub paragraph_sequence_exact: bool,
+    pub ordered_paragraph_match_pct: u32,
+    pub heading_levels_exact: bool,
+    pub heading_count_before: usize,
+    pub heading_count_after: usize,
+    pub formatting_exact: bool,
+    pub bold_preserved: bool,
+    pub italic_preserved: bool,
+    pub underline_preserved: bool,
+    pub font_sizes_preserved: bool,
+    pub tables_exact: bool,
+    pub table_dims_and_cells_preserved: bool,
+    pub list_items_exact: bool,
+    pub list_items_preserved: bool,
+    pub floating_shapes_exact: bool,
+    pub headers_footers_exact: bool,
+    pub headers_footers_preserved: bool,
+    pub footnotes_exact: bool,
+    pub footnotes_preserved: bool,
+    pub comment_count_match: bool,
+    pub hyperlinks_exact: bool,
+    pub hyperlinks_preserved: bool,
+}
+
+impl StructuralAstDiffReport {
+    /// Returns `true` when every ordered structural AST dimension matches identically.
+    pub fn is_exact_match(&self) -> bool {
+        self.paragraph_count_before == self.paragraph_count_after
+            && self.paragraph_sequence_exact
+            && self.heading_levels_exact
+            && self.formatting_exact
+            && self.tables_exact
+            && self.list_items_exact
+            && self.floating_shapes_exact
+            && self.headers_footers_exact
+            && self.footnotes_exact
+            && self.comment_count_match
+            && self.hyperlinks_exact
+    }
+
+    /// Returns `true` when ordered structural invariants pass cross-format interop tolerances.
+    pub fn is_interop_structurally_valid(&self) -> bool {
+        self.ordered_paragraph_match_pct >= ORDERED_PARAGRAPH_MIN_MATCH_PCT
+            && self.table_dims_and_cells_preserved
+            && self.hyperlinks_preserved
+    }
+}
+
+fn normalize_ast_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_ws = true;
+    for ch in raw.chars() {
+        if ch == '\u{FFFC}' || (ch.is_control() && !ch.is_whitespace()) {
+            continue;
+        }
+        if ch.is_whitespace() || ch == '\u{00A0}' {
+            if !prev_ws {
+                out.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            out.push(ch);
+            prev_ws = false;
+        }
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+fn ordered_paragraph_subsequence_pct(expected: &[String], actual: &[String]) -> u32 {
+    if expected.is_empty() {
+        return 100;
+    }
+    if actual.is_empty() {
+        return 0;
+    }
+    let actual_lower: Vec<String> = actual.iter().map(|s| s.to_lowercase()).collect();
+    let mut matched = 0usize;
+    let mut cursor = 0usize;
+    for exp in expected {
+        let needle = exp.to_lowercase();
+        let probe: String = needle.chars().take(48).collect();
+        if let Some(rel) = actual_lower[cursor..].iter().position(|cand| {
+            cand == &needle
+                || (!probe.is_empty() && cand.contains(&probe))
+                || (cand.chars().count() >= 8 && needle.contains(cand.as_str()))
+        }) {
+            matched += 1;
+            cursor += rel + 1;
+        } else if let Some(rel) = actual_lower
+            .iter()
+            .position(|cand| cand == &needle || (!probe.is_empty() && cand.contains(&probe)))
+        {
+            if rel + 1 >= cursor {
+                matched += 1;
+                cursor = rel + 1;
+            }
+        }
+    }
+    ((matched * 100) / expected.len()) as u32
+}
+
+fn classify_heading_level(style: &pgx2::pgx2_model::ParagraphStyleSummary) -> Option<u8> {
+    if let Some(lv) = style.heading_level {
+        if (1..=6).contains(&lv) {
+            return Some(lv);
+        }
+    }
+    let id_low = style.identifier.to_ascii_lowercase();
+    let nm_low = style.name.to_ascii_lowercase();
+    if id_low.contains("paragraphstyle-title")
+        || nm_low == "title"
+        || nm_low == "titel"
+        || nm_low == "제목"
+    {
+        return Some(1);
+    }
+    for lv in (1..=6u8).rev() {
+        let pat_h = format!("heading {}", lv);
+        let pat_d = format!("heading-{}", lv);
+        let pat_u = format!("überschrift {}", lv);
+        let pat_k = format!("제목 {}", lv);
+        if id_low.contains(&pat_h)
+            || id_low.contains(&pat_d)
+            || nm_low == pat_h
+            || nm_low == pat_u
+            || nm_low == pat_k
+        {
+            return Some(lv);
+        }
+    }
+    if id_low.contains("heading") || nm_low == "heading" || nm_low.starts_with("überschrift") {
+        return Some(1);
+    }
+    None
+}
+
+/// Extracts an ordered `StructuralAstSnapshot` directly from an open `Editor`.
+pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot {
+    let snap = ed.session.snapshot().clone();
+    let para_styles_vec = ed.session.doc.paragraph_styles().unwrap_or_default();
+    let para_styles: std::collections::BTreeMap<
+        pgx2_wire::ObjectId,
+        pgx2::pgx2_model::ParagraphStyleSummary,
+    > = para_styles_vec.into_iter().map(|s| (s.id, s)).collect();
+    let char_styles = ed.session.doc.character_styles().unwrap_or_default();
+    let list_styles = ed.session.doc.list_styles().unwrap_or_default();
+
+    let mut paragraphs = Vec::new();
+    let mut heading_levels = Vec::new();
+    let mut list_items = Vec::new();
+    let mut font_sizes: Vec<u16> = Vec::new();
+
+    let mut u16_cursor = 0u32;
+    for raw_para in snap.text.split('\n') {
+        let norm = normalize_ast_text(raw_para);
+        let p_style = snap
+            .para_runs
+            .iter()
+            .rev()
+            .find(|r| r.utf16_index <= u16_cursor)
+            .and_then(|r| r.style_id)
+            .and_then(|id| para_styles.get(&id));
+        let l_kind = snap
+            .list_runs
+            .iter()
+            .rev()
+            .find(|r| r.utf16_index <= u16_cursor)
+            .and_then(|r| r.style_id)
+            .and_then(|id| list_styles.get(&id))
+            .copied()
+            .unwrap_or(pgx2::pgx2_model::ListKind::None);
+
+        if !norm.is_empty() {
+            paragraphs.push(norm.clone());
+            if let Some(ps) = p_style {
+                if let Some(lvl) = classify_heading_level(ps) {
+                    heading_levels.push(lvl);
+                }
+                if ps.font_size_pt > 1.0 {
+                    font_sizes.push((ps.font_size_pt * 10.0).round() as u16);
+                }
+            }
+            if l_kind != pgx2::pgx2_model::ListKind::None {
+                list_items.push(norm);
+            }
+        }
+        u16_cursor += (raw_para.encode_utf16().count() as u32) + 1;
+    }
+
+    let mut bold_runs = 0usize;
+    let mut italic_runs = 0usize;
+    let mut underline_runs = 0usize;
+    for run in &snap.char_runs {
+        if let Some(cs) = run.style_id.and_then(|id| char_styles.get(&id)) {
+            if cs.bold {
+                bold_runs += 1;
+            }
+            if cs.italic {
+                italic_runs += 1;
+            }
+            if cs.underline {
+                underline_runs += 1;
+            }
+            if let Some(sz) = cs.font_size_pt {
+                if sz > 1.0 {
+                    font_sizes.push((sz * 10.0).round() as u16);
+                }
+            }
+        }
+    }
+    for ps in para_styles.values() {
+        if ps.bold_heading && snap.para_runs.iter().any(|r| r.style_id == Some(ps.id)) {
+            bold_runs += 1;
+        }
+        if ps.italic && snap.para_runs.iter().any(|r| r.style_id == Some(ps.id)) {
+            italic_runs += 1;
+        }
+    }
+    font_sizes.sort_unstable();
+    font_sizes.dedup();
+
+    let tables: Vec<TableAstSummary> = ed
+        .session
+        .doc
+        .tables()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| {
+            let mut cell_texts = Vec::new();
+            for r in 0..t.rows {
+                for c in 0..t.cols {
+                    if let Some(cell) = t.cells.get(&(r, c)) {
+                        let txt = normalize_ast_text(&cell.value.display_text());
+                        if !txt.is_empty() {
+                            cell_texts.push(txt);
+                        }
+                    }
+                }
+            }
+            TableAstSummary {
+                rows: t.rows as usize,
+                cols: t.cols as usize,
+                cell_texts,
+            }
+        })
+        .collect();
+
+    let floating_shapes: Vec<String> = ed
+        .session
+        .doc
+        .floating_shapes()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| normalize_ast_text(&s.text))
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let mut headers_footers = Vec::new();
+    if let Ok(ps) = ed.session.doc.page_setup() {
+        let h = normalize_ast_text(&ps.header_text);
+        if !h.is_empty() {
+            headers_footers.push(h);
+        }
+        let f = normalize_ast_text(&ps.footer_text);
+        if !f.is_empty() {
+            headers_footers.push(f);
+        }
+    }
+
+    let footnotes: Vec<String> = ed
+        .session
+        .doc
+        .footnotes()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|f| normalize_ast_text(&f.text))
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let comment_count = ed
+        .session
+        .doc
+        .comments()
+        .map(|c| c.len())
+        .unwrap_or(0)
+        .max(snap.comment_runs.len());
+
+    let hyperlinks: Vec<String> = ed
+        .session
+        .doc
+        .hyperlinks()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|h| h.url.trim().to_string())
+        .filter(|u| !u.is_empty())
+        .collect();
+
+    StructuralAstSnapshot {
+        paragraphs,
+        heading_levels,
+        formatting: InlineFormattingSummary {
+            bold_runs,
+            italic_runs,
+            underline_runs,
+            font_size_pts_tenths: font_sizes,
+        },
+        tables,
+        list_items,
+        floating_shapes,
+        headers_footers,
+        footnotes,
+        comment_count,
+        hyperlinks,
+    }
+}
+
+/// Compares two ordered `StructuralAstSnapshot` values across every AST dimension.
+pub fn compare_structural_ast(
+    before: &StructuralAstSnapshot,
+    after: &StructuralAstSnapshot,
+) -> StructuralAstDiffReport {
+    let mut actual_blocks = after.paragraphs.clone();
+    actual_blocks.extend(after.floating_shapes.iter().cloned());
+    let ordered_paragraph_match_pct =
+        ordered_paragraph_subsequence_pct(&before.paragraphs, &actual_blocks);
+    let bold_preserved = before.formatting.bold_runs == 0 || after.formatting.bold_runs > 0;
+    let italic_preserved = before.formatting.italic_runs == 0 || after.formatting.italic_runs > 0;
+    let underline_preserved =
+        before.formatting.underline_runs == 0 || after.formatting.underline_runs > 0;
+    let font_sizes_preserved = before.formatting.font_size_pts_tenths.is_empty()
+        || !after.formatting.font_size_pts_tenths.is_empty();
+    let table_dims_and_cells_preserved = if before.tables.is_empty() {
+        true
+    } else if after.tables.len() < before.tables.len() {
+        false
+    } else {
+        before.tables.iter().zip(after.tables.iter()).all(|(b, a)| {
+            b.rows == a.rows
+                && b.cols == a.cols
+                && ordered_paragraph_subsequence_pct(&b.cell_texts, &a.cell_texts)
+                    >= SEMANTIC_TOKEN_MIN_MATCH_PCT
+        })
+    };
+    let list_items_preserved = before.list_items.is_empty()
+        || ordered_paragraph_subsequence_pct(&before.list_items, &after.list_items)
+            >= ORDERED_PARAGRAPH_MIN_MATCH_PCT;
+    let headers_footers_preserved = before.headers_footers.is_empty()
+        || ordered_paragraph_subsequence_pct(&before.headers_footers, &after.headers_footers)
+            >= ORDERED_PARAGRAPH_MIN_MATCH_PCT;
+    let footnotes_preserved = before.footnotes.is_empty()
+        || ordered_paragraph_subsequence_pct(&before.footnotes, &after.footnotes)
+            >= ORDERED_PARAGRAPH_MIN_MATCH_PCT;
+    let hyperlinks_preserved = before.hyperlinks.is_empty()
+        || before
+            .hyperlinks
+            .iter()
+            .all(|u| after.hyperlinks.iter().any(|au| au == u));
+
+    StructuralAstDiffReport {
+        paragraph_count_before: before.paragraphs.len(),
+        paragraph_count_after: after.paragraphs.len(),
+        paragraph_sequence_exact: before.paragraphs == after.paragraphs,
+        ordered_paragraph_match_pct,
+        heading_levels_exact: before.heading_levels == after.heading_levels,
+        heading_count_before: before.heading_levels.len(),
+        heading_count_after: after.heading_levels.len(),
+        formatting_exact: before.formatting == after.formatting,
+        bold_preserved,
+        italic_preserved,
+        underline_preserved,
+        font_sizes_preserved,
+        tables_exact: before.tables == after.tables,
+        table_dims_and_cells_preserved,
+        list_items_exact: before.list_items == after.list_items,
+        list_items_preserved,
+        floating_shapes_exact: before.floating_shapes == after.floating_shapes,
+        headers_footers_exact: before.headers_footers == after.headers_footers,
+        headers_footers_preserved,
+        footnotes_exact: before.footnotes == after.footnotes,
+        footnotes_preserved,
+        comment_count_match: before.comment_count == after.comment_count,
+        hyperlinks_exact: before.hyperlinks == after.hyperlinks,
+        hyperlinks_preserved,
+    }
+}
+
+/// Verifies ordered structural AST invariance across a save->reopen `.pages` roundtrip.
+pub fn verify_structural_ast_roundtrip_editor(
+    sample_name: &str,
+    ed: &mut Editor,
+    budget: &SecurityBudget,
+) -> Result<StructuralAstDiffReport, CorpusAuditError> {
+    let err = |detail: String| CorpusAuditError::SampleFailure {
+        sample: sample_name.to_string(),
+        detail,
+    };
+    let before = capture_structural_ast_snapshot(ed);
+    let saved = ed
+        .flush_and_save_pages_bytes()
+        .map_err(|e| err(format!("ast roundtrip save failed: {}", e)))?;
+    let mut reopened = Editor::open_bytes_with_budget(&saved, budget)
+        .map_err(|e| err(format!("ast roundtrip reopen failed: {}", e)))?;
+    let after = capture_structural_ast_snapshot(&mut reopened);
+    Ok(compare_structural_ast(&before, &after))
+}
+
 /// Structural write->reopen IWA wire, Snappy framing, and archive integrity report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IwaStructuralRoundtripReport {
@@ -443,13 +892,18 @@ pub struct SampleDifferentialReport {
     pub clean_iwa_components_preserved: usize,
     pub edit_undo_exact_match: bool,
     pub structural_roundtrip_ok: bool,
+    pub structural_ast_roundtrip_ok: bool,
     pub iwa_coverage_bps: u32,
     pub unknown_iwa_type_count: usize,
     pub page_count: usize,
     pub docx_token_match_pct: u32,
+    pub docx_ordered_para_pct: u32,
     pub html5_token_match_pct: u32,
+    pub html5_ordered_para_pct: u32,
     pub epub3_token_match_pct: u32,
+    pub epub3_ordered_para_pct: u32,
     pub pages09_token_match_pct: u32,
+    pub pages09_ordered_para_pct: u32,
     pub docx_roundtrip_ok: bool,
     pub html5_roundtrip_ok: bool,
     pub epub3_roundtrip_ok: bool,
@@ -535,6 +989,9 @@ pub fn audit_real_pages_differential(
     let orig_text = ed.session.snapshot().text.clone();
     let probe_tokens = extract_semantic_probe_tokens(&orig_text);
 
+    let ast_before = capture_structural_ast_snapshot(&mut ed);
+    let ast_rt_rep = verify_structural_ast_roundtrip_editor(sample_name, &mut ed, &budget)?;
+    let structural_ast_roundtrip_ok = ast_rt_rep.is_exact_match();
     let structural_rep = verify_iwa_structural_roundtrip_editor(sample_name, &mut ed, &budget)?;
     let structural_roundtrip_ok = structural_rep.is_valid();
 
@@ -549,46 +1006,75 @@ pub fn audit_real_pages_differential(
     let (docx_bytes, _) = ed
         .export_docx_bytes(Some(sample_name))
         .map_err(|e| err(e.to_string()))?;
-    let docx_token_match_pct = Editor::import_docx_bytes(&docx_bytes)
-        .map(|imported| semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text))
-        .unwrap_or(0);
-    let docx_roundtrip_ok = docx_token_match_pct >= SEMANTIC_TOKEN_MIN_MATCH_PCT;
+    let (docx_token_match_pct, docx_ordered_para_pct) = Editor::import_docx_bytes(&docx_bytes)
+        .map(|mut imported| {
+            let tok = semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text);
+            let ast_after = capture_structural_ast_snapshot(&mut imported);
+            let para_pct =
+                compare_structural_ast(&ast_before, &ast_after).ordered_paragraph_match_pct;
+            (tok, para_pct)
+        })
+        .unwrap_or((0, 0));
+    let docx_roundtrip_ok = docx_token_match_pct >= SEMANTIC_TOKEN_MIN_MATCH_PCT
+        && docx_ordered_para_pct >= ORDERED_PARAGRAPH_MIN_MATCH_PCT;
 
     let (html5_str, _) = ed
         .export_html5(Some(sample_name))
         .map_err(|e| err(e.to_string()))?;
-    let html5_token_match_pct = if html5_str.contains("<html") {
+    let (html5_token_match_pct, html5_ordered_para_pct) = if html5_str.contains("<html") {
         Editor::import_html5(&html5_str)
-            .map(|imported| {
-                semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text)
+            .map(|mut imported| {
+                let tok =
+                    semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text);
+                let ast_after = capture_structural_ast_snapshot(&mut imported);
+                let para_pct =
+                    compare_structural_ast(&ast_before, &ast_after).ordered_paragraph_match_pct;
+                (tok, para_pct)
             })
-            .unwrap_or(0)
+            .unwrap_or((0, 0))
     } else {
-        0
+        (0, 0)
     };
-    let html5_roundtrip_ok = html5_token_match_pct >= SEMANTIC_TOKEN_MIN_MATCH_PCT;
+    let html5_roundtrip_ok = html5_token_match_pct >= SEMANTIC_TOKEN_MIN_MATCH_PCT
+        && html5_ordered_para_pct >= ORDERED_PARAGRAPH_MIN_MATCH_PCT;
 
     let (epub_bytes, _) = ed
         .export_epub3_bytes(Some(sample_name))
         .map_err(|e| err(e.to_string()))?;
-    let epub3_token_match_pct = if verify_ocf_uncompressed_mimetype(&epub_bytes) {
-        Editor::import_epub3_bytes(&epub_bytes)
-            .map(|imported| {
-                semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text)
-            })
-            .unwrap_or(0)
-    } else {
-        0
-    };
-    let epub3_roundtrip_ok = epub3_token_match_pct >= SEMANTIC_TOKEN_MIN_MATCH_PCT;
+    let (epub3_token_match_pct, epub3_ordered_para_pct) =
+        if verify_ocf_uncompressed_mimetype(&epub_bytes) {
+            Editor::import_epub3_bytes(&epub_bytes)
+                .map(|mut imported| {
+                    let tok =
+                        semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text);
+                    let ast_after = capture_structural_ast_snapshot(&mut imported);
+                    let para_pct =
+                        compare_structural_ast(&ast_before, &ast_after).ordered_paragraph_match_pct;
+                    (tok, para_pct)
+                })
+                .unwrap_or((0, 0))
+        } else {
+            (0, 0)
+        };
+    let epub3_roundtrip_ok = epub3_token_match_pct >= SEMANTIC_TOKEN_MIN_MATCH_PCT
+        && epub3_ordered_para_pct >= ORDERED_PARAGRAPH_MIN_MATCH_PCT;
 
     let pages09_zip = ed
         .export_pages09_zip_bytes(true)
         .map_err(|e| err(e.to_string()))?;
-    let pages09_token_match_pct = Editor::open_bytes_with_budget(&pages09_zip, &budget)
-        .map(|imported| semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text))
-        .unwrap_or(0);
-    let pages09_roundtrip_ok = pages09_token_match_pct >= SEMANTIC_TOKEN_MIN_MATCH_PCT;
+    let (pages09_token_match_pct, pages09_ordered_para_pct) =
+        Editor::open_bytes_with_budget(&pages09_zip, &budget)
+            .map(|mut imported| {
+                let tok =
+                    semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text);
+                let ast_after = capture_structural_ast_snapshot(&mut imported);
+                let para_pct =
+                    compare_structural_ast(&ast_before, &ast_after).ordered_paragraph_match_pct;
+                (tok, para_pct)
+            })
+            .unwrap_or((0, 0));
+    let pages09_roundtrip_ok = pages09_token_match_pct >= SEMANTIC_TOKEN_MIN_MATCH_PCT
+        && pages09_ordered_para_pct >= ORDERED_PARAGRAPH_MIN_MATCH_PCT;
 
     let (pdf_bytes, _, _) = ed
         .export_pdf_bytes(Some(sample_name))
@@ -651,13 +1137,18 @@ pub fn audit_real_pages_differential(
         clean_iwa_components_preserved: clean_count,
         edit_undo_exact_match,
         structural_roundtrip_ok,
+        structural_ast_roundtrip_ok,
         iwa_coverage_bps: structural_rep.iwa_coverage_bps,
         unknown_iwa_type_count: structural_rep.unknown_iwa_type_count,
         page_count: structural_rep.page_count_before,
         docx_token_match_pct,
+        docx_ordered_para_pct,
         html5_token_match_pct,
+        html5_ordered_para_pct,
         epub3_token_match_pct,
+        epub3_ordered_para_pct,
         pages09_token_match_pct,
+        pages09_ordered_para_pct,
         docx_roundtrip_ok,
         html5_roundtrip_ok,
         epub3_roundtrip_ok,

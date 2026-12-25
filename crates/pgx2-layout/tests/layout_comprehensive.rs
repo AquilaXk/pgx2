@@ -423,3 +423,23 @@ fn opentype_metrics_rejects_missing_path_and_invalid_bytes_with_structured_error
     let e2 = OpenTypeMetrics::from_bytes(b"invalid", "").unwrap_err();
     assert!(matches!(e2, OpenTypeMetricsError::Font(_)));
 }
+
+#[test]
+fn layout_config_hides_comments_by_default_and_shapes_inline_monospace_runs() {
+    let cfg = LayoutConfig::default();
+    assert!(!cfg.show_comments);
+
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf();
+    let mag_path = root.join("fixtures/samples/iwaread_go-magnetar.pages");
+    let mut doc = PagesDocument::open_path(&mag_path).unwrap();
+    let scene = paginate_document(&mut doc, &cfg).unwrap();
+    assert!(!scene.pages.is_empty());
+    assert!(
+        scene.pages[0].lines.iter().any(|l| !l.segments.is_empty()),
+        "expected inline segmented runs on iwaread_go-magnetar"
+    );
+}

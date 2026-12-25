@@ -16,6 +16,6 @@ pub use svg_parity::{
 };
 pub use text_render::{estimate_text_width_px, render_plain_text_run};
 pub use tiles::{
-    compute_page_tile_digests, render_page_scene_rgba, render_scene_pages_png_parallel,
-    IncrementalPageFramebuffer, PageRasterStats, RasterConfig,
+    compute_page_tile_digests, render_page_scene_rgba, render_page_scene_rgba_exact_dpi,
+    render_scene_pages_png_parallel, IncrementalPageFramebuffer, PageRasterStats, RasterConfig,
 };

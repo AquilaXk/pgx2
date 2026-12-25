@@ -50,9 +50,87 @@ fn real_pages_differential_audit_passes_on_fixtures_and_rejects_corrupt_bytes() 
     let raw = std::fs::read(&sample).unwrap();
     let report = audit_real_pages_differential("formatting.pages", &raw).unwrap();
     assert_eq!(report.sample_name, "formatting.pages");
+    assert!(report.structural_roundtrip_ok);
+    assert!(report.structural_ast_roundtrip_ok);
     assert!(report.edit_undo_exact_match);
     assert!(report.docx_roundtrip_ok);
+    assert!(report.docx_ordered_para_pct >= ORDERED_PARAGRAPH_MIN_MATCH_PCT);
 
     let err = audit_real_pages_differential("bad.pages", b"not a pages archive").unwrap_err();
     assert!(!err.to_string().is_empty());
+}
+
+#[test]
+fn ordered_structural_ast_audit_verifies_rich_document_elements_strictly() {
+    use pgx2::prelude::*;
+
+    let italic_span = Span {
+        text: "italic ".to_string(),
+        bold: false,
+        italic: true,
+        underline: false,
+        url: None,
+    };
+    let mut rich_ed = DocumentBuilder::a4_korean()
+        .header_footer("AST Audit Header", "AST Audit Footer")
+        .heading1("Primary Section Heading")
+        .heading2("Secondary Subsection")
+        .rich_paragraph(vec![
+            Span::plain("Opening "),
+            Span::bold("bold "),
+            italic_span,
+            Span::link("reference", "https://example.org/pgx2-ast"),
+        ])
+        .bullet_list(&["First ordered list entry", "Second ordered list entry"])
+        .table(2, |t| {
+            t.header_row(&[("Metric", CellAlign::Auto), ("Value", CellAlign::Right)])
+                .row_strings(&["Latency", "12ms"])
+                .row_strings(&["Accuracy", "99.9%"]);
+        })
+        .paragraph_with_footnote(
+            "Closing paragraph with ",
+            "Structured footnote body",
+            " verification.",
+            TextAlignment::Left,
+        )
+        .build_editor()
+        .unwrap();
+
+    let budget = SecurityBudget::strict_default();
+    let before = capture_structural_ast_snapshot(&mut rich_ed);
+    assert!(before.paragraphs.len() >= 5);
+    assert!(before.heading_levels.len() >= 2);
+    assert!(before.formatting.bold_runs >= 1);
+    assert!(before.formatting.italic_runs >= 1);
+    assert!(before.formatting.underline_runs >= 1);
+    assert!(!before.formatting.font_size_pts_tenths.is_empty());
+    assert_eq!(before.tables.len(), 1);
+    assert_eq!(before.tables[0].rows, 3);
+    assert_eq!(before.tables[0].cols, 2);
+    assert!(before.tables[0].cell_texts.iter().any(|c| c == "99.9%"));
+    assert_eq!(before.list_items.len(), 2);
+    assert_eq!(
+        before.headers_footers,
+        vec![
+            "AST Audit Header".to_string(),
+            "AST Audit Footer".to_string()
+        ]
+    );
+    assert_eq!(before.footnotes.len(), 1);
+    assert_eq!(
+        before.hyperlinks,
+        vec!["https://example.org/pgx2-ast".to_string()]
+    );
+
+    let ast_rt =
+        verify_structural_ast_roundtrip_editor("rich_ast.pages", &mut rich_ed, &budget).unwrap();
+    assert!(ast_rt.is_exact_match(), "exact AST mismatch: {:?}", ast_rt);
+    assert!(ast_rt.is_interop_structurally_valid());
+
+    let mut reordered = before.clone();
+    reordered.paragraphs.reverse();
+    let diff_reordered = compare_structural_ast(&before, &reordered);
+    assert!(!diff_reordered.paragraph_sequence_exact);
+    assert!(!diff_reordered.is_exact_match());
+    assert!(diff_reordered.ordered_paragraph_match_pct < 100);
 }

@@ -1,0 +1,720 @@
+{
+  "schema_version": 1,
+  "dpi": 96,
+  "zero_resampling": true,
+  "max_dim_delta_px": 2,
+  "summary": {
+    "fixtures_checked": 20,
+    "total_pages_compared": 26,
+    "multipage_oracles_checked": 7,
+    "page_count_match_pct": 100.0,
+    "mean_window_ssim_8x8": 0.8441,
+    "mean_fg_window_ssim_8x8": 0.3496,
+    "mean_within16_pct": 91.498,
+    "mean_fg_within16_pct": 17.482,
+    "mean_mae_rgb": 9.72,
+    "mean_ink_iou": 0.4679,
+    "min_doc_ssim_8x8": 0.6509,
+    "min_doc_fg_ssim_8x8": 0.0772,
+    "min_doc_ink_iou": 0.1847,
+    "min_page_ssim_8x8": 0.6509
+  },
+  "fixtures": {
+    "apache_tika/testPages.pages": {
+      "oracle": "QuickLook/Preview.pdf",
+      "oracle_multipage": true,
+      "gen_page_count": 2,
+      "ref_page_count": 2,
+      "window_ssim_8x8": 0.8273,
+      "fg_window_ssim_8x8": 0.4757,
+      "within16_pct": 92.35,
+      "fg_within16_pct": 22.943,
+      "mae_rgb": 10.674,
+      "ink_iou": 0.5578,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.6677,
+          "fg_window_ssim_8x8": 0.1128,
+          "ink_iou": 0.3054,
+          "within16_pct": 86.534,
+          "fg_within16_pct": 16.526,
+          "gen_dims": [
+            793,
+            1123
+          ],
+          "ref_dims": [
+            794,
+            1123
+          ]
+        },
+        {
+          "page": 2,
+          "window_ssim_8x8": 0.9868,
+          "fg_window_ssim_8x8": 0.8385,
+          "ink_iou": 0.8102,
+          "within16_pct": 98.165,
+          "fg_within16_pct": 29.36,
+          "gen_dims": [
+            793,
+            1123
+          ],
+          "ref_dims": [
+            794,
+            1123
+          ]
+        }
+      ]
+    },
+    "apache_tika/testPages2013.pages": {
+      "oracle": "preview.jpg",
+      "oracle_multipage": false,
+      "gen_page_count": 2,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.6555,
+      "fg_window_ssim_8x8": 0.1388,
+      "within16_pct": 84.411,
+      "fg_within16_pct": 4.387,
+      "mae_rgb": 20.383,
+      "ink_iou": 0.3142,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.6555,
+          "fg_window_ssim_8x8": 0.1388,
+          "ink_iou": 0.3142,
+          "within16_pct": 84.411,
+          "fg_within16_pct": 4.387,
+          "gen_dims": [
+            722,
+            1022
+          ],
+          "ref_dims": [
+            724,
+            1022
+          ]
+        }
+      ]
+    },
+    "apache_tika/testPagesComments.pages": {
+      "oracle": "QuickLook/Preview.pdf",
+      "oracle_multipage": true,
+      "gen_page_count": 2,
+      "ref_page_count": 2,
+      "window_ssim_8x8": 0.7416,
+      "fg_window_ssim_8x8": 0.1773,
+      "within16_pct": 88.764,
+      "fg_within16_pct": 8.006,
+      "mae_rgb": 15.536,
+      "ink_iou": 0.2626,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.7486,
+          "fg_window_ssim_8x8": 0.2871,
+          "ink_iou": 0.3813,
+          "within16_pct": 87.593,
+          "fg_within16_pct": 11.18,
+          "gen_dims": [
+            793,
+            1123
+          ],
+          "ref_dims": [
+            794,
+            1123
+          ]
+        },
+        {
+          "page": 2,
+          "window_ssim_8x8": 0.7345,
+          "fg_window_ssim_8x8": 0.0675,
+          "ink_iou": 0.1438,
+          "within16_pct": 89.935,
+          "fg_within16_pct": 4.832,
+          "gen_dims": [
+            793,
+            1123
+          ],
+          "ref_dims": [
+            794,
+            1123
+          ]
+        }
+      ]
+    },
+    "apache_tika/testPagesHeadersFootersAlphaLower.pages": {
+      "oracle": "QuickLook/Preview.pdf",
+      "oracle_multipage": true,
+      "gen_page_count": 2,
+      "ref_page_count": 2,
+      "window_ssim_8x8": 0.7589,
+      "fg_window_ssim_8x8": 0.2206,
+      "within16_pct": 88.546,
+      "fg_within16_pct": 8.819,
+      "mae_rgb": 15.274,
+      "ink_iou": 0.3219,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.7432,
+          "fg_window_ssim_8x8": 0.2786,
+          "ink_iou": 0.3763,
+          "within16_pct": 87.558,
+          "fg_within16_pct": 10.221,
+          "gen_dims": [
+            793,
+            1123
+          ],
+          "ref_dims": [
+            795,
+            1123
+          ]
+        },
+        {
+          "page": 2,
+          "window_ssim_8x8": 0.7746,
+          "fg_window_ssim_8x8": 0.1626,
+          "ink_iou": 0.2674,
+          "within16_pct": 89.533,
+          "fg_within16_pct": 7.418,
+          "gen_dims": [
+            793,
+            1123
+          ],
+          "ref_dims": [
+            795,
+            1123
+          ]
+        }
+      ]
+    },
+    "apache_tika/testPagesHeadersFootersAlphaUpper.pages": {
+      "oracle": "QuickLook/Preview.pdf",
+      "oracle_multipage": true,
+      "gen_page_count": 2,
+      "ref_page_count": 2,
+      "window_ssim_8x8": 0.7583,
+      "fg_window_ssim_8x8": 0.2201,
+      "within16_pct": 88.531,
+      "fg_within16_pct": 8.809,
+      "mae_rgb": 15.297,
+      "ink_iou": 0.3215,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.7426,
+          "fg_window_ssim_8x8": 0.278,
+          "ink_iou": 0.376,
+          "within16_pct": 87.547,
+          "fg_within16_pct": 10.212,
+          "gen_dims": [
+            793,
+            1123
+          ],
+          "ref_dims": [
+            795,
+            1123
+          ]
+        },
+        {
+          "page": 2,
+          "window_ssim_8x8": 0.774,
+          "fg_window_ssim_8x8": 0.1622,
+          "ink_iou": 0.267,
+          "within16_pct": 89.516,
+          "fg_within16_pct": 7.407,
+          "gen_dims": [
+            793,
+            1123
+          ],
+          "ref_dims": [
+            795,
+            1123
+          ]
+        }
+      ]
+    },
+    "apache_tika/testPagesHeadersFootersFootnotes.pages": {
+      "oracle": "QuickLook/Preview.pdf",
+      "oracle_multipage": true,
+      "gen_page_count": 2,
+      "ref_page_count": 2,
+      "window_ssim_8x8": 0.7575,
+      "fg_window_ssim_8x8": 0.2172,
+      "within16_pct": 88.593,
+      "fg_within16_pct": 9.443,
+      "mae_rgb": 15.255,
+      "ink_iou": 0.3174,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.7444,
+          "fg_window_ssim_8x8": 0.2792,
+          "ink_iou": 0.3727,
+          "within16_pct": 87.656,
+          "fg_within16_pct": 11.064,
+          "gen_dims": [
+            793,
+            1123
+          ],
+          "ref_dims": [
+            794,
+            1123
+          ]
+        },
+        {
+          "page": 2,
+          "window_ssim_8x8": 0.7707,
+          "fg_window_ssim_8x8": 0.1551,
+          "ink_iou": 0.2621,
+          "within16_pct": 89.529,
+          "fg_within16_pct": 7.822,
+          "gen_dims": [
+            793,
+            1123
+          ],
+          "ref_dims": [
+            794,
+            1123
+          ]
+        }
+      ]
+    },
+    "apache_tika/testPagesHeadersFootersRomanLower.pages": {
+      "oracle": "qlmanage",
+      "oracle_multipage": false,
+      "gen_page_count": 2,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.7794,
+      "fg_window_ssim_8x8": 0.475,
+      "within16_pct": 80.364,
+      "fg_within16_pct": 5.841,
+      "mae_rgb": 14.251,
+      "ink_iou": 0.5442,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.7794,
+          "fg_window_ssim_8x8": 0.475,
+          "ink_iou": 0.5442,
+          "within16_pct": 80.364,
+          "fg_within16_pct": 5.841,
+          "gen_dims": [
+            362,
+            512
+          ],
+          "ref_dims": [
+            361,
+            512
+          ]
+        }
+      ]
+    },
+    "apache_tika/testPagesHeadersFootersRomanUpper.pages": {
+      "oracle": "QuickLook/Preview.pdf",
+      "oracle_multipage": true,
+      "gen_page_count": 2,
+      "ref_page_count": 2,
+      "window_ssim_8x8": 0.7591,
+      "fg_window_ssim_8x8": 0.2207,
+      "within16_pct": 88.548,
+      "fg_within16_pct": 8.819,
+      "mae_rgb": 15.271,
+      "ink_iou": 0.3219,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.7434,
+          "fg_window_ssim_8x8": 0.2786,
+          "ink_iou": 0.3764,
+          "within16_pct": 87.563,
+          "fg_within16_pct": 10.221,
+          "gen_dims": [
+            793,
+            1123
+          ],
+          "ref_dims": [
+            795,
+            1123
+          ]
+        },
+        {
+          "page": 2,
+          "window_ssim_8x8": 0.7748,
+          "fg_window_ssim_8x8": 0.1627,
+          "ink_iou": 0.2674,
+          "within16_pct": 89.533,
+          "fg_within16_pct": 7.418,
+          "gen_dims": [
+            793,
+            1123
+          ],
+          "ref_dims": [
+            795,
+            1123
+          ]
+        }
+      ]
+    },
+    "apache_tika/testPagesLayout.pages": {
+      "oracle": "QuickLook/Preview.pdf",
+      "oracle_multipage": true,
+      "gen_page_count": 1,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.9578,
+      "fg_window_ssim_8x8": 0.6281,
+      "within16_pct": 94.946,
+      "fg_within16_pct": 29.414,
+      "mae_rgb": 2.587,
+      "ink_iou": 0.8614,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.9578,
+          "fg_window_ssim_8x8": 0.6281,
+          "ink_iou": 0.8614,
+          "within16_pct": 94.946,
+          "fg_within16_pct": 29.414,
+          "gen_dims": [
+            816,
+            1056
+          ],
+          "ref_dims": [
+            816,
+            1056
+          ]
+        }
+      ]
+    },
+    "emoji.pages": {
+      "oracle": "preview.jpg",
+      "oracle_multipage": false,
+      "gen_page_count": 1,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.9854,
+      "fg_window_ssim_8x8": 0.1317,
+      "within16_pct": 99.286,
+      "fg_within16_pct": 10.979,
+      "mae_rgb": 0.996,
+      "ink_iou": 0.2974,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.9854,
+          "fg_window_ssim_8x8": 0.1317,
+          "ink_iou": 0.2974,
+          "within16_pct": 99.286,
+          "fg_within16_pct": 10.979,
+          "gen_dims": [
+            724,
+            1024
+          ],
+          "ref_dims": [
+            724,
+            1024
+          ]
+        }
+      ]
+    },
+    "formatting.pages": {
+      "oracle": "preview.jpg",
+      "oracle_multipage": false,
+      "gen_page_count": 2,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.8201,
+      "fg_window_ssim_8x8": 0.0772,
+      "within16_pct": 91.38,
+      "fg_within16_pct": 6.652,
+      "mae_rgb": 11.85,
+      "ink_iou": 0.1847,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.8201,
+          "fg_window_ssim_8x8": 0.0772,
+          "ink_iou": 0.1847,
+          "within16_pct": 91.38,
+          "fg_within16_pct": 6.652,
+          "gen_dims": [
+            724,
+            1024
+          ],
+          "ref_dims": [
+            724,
+            1024
+          ]
+        }
+      ]
+    },
+    "iwaread_go-magnetar.pages": {
+      "oracle": "preview.jpg",
+      "oracle_multipage": false,
+      "gen_page_count": 8,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.6509,
+      "fg_window_ssim_8x8": 0.2144,
+      "within16_pct": 82.203,
+      "fg_within16_pct": 9.811,
+      "mae_rgb": 19.32,
+      "ink_iou": 0.2473,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.6509,
+          "fg_window_ssim_8x8": 0.2144,
+          "ink_iou": 0.2473,
+          "within16_pct": 82.203,
+          "fg_within16_pct": 9.811,
+          "gen_dims": [
+            724,
+            1024
+          ],
+          "ref_dims": [
+            724,
+            1024
+          ]
+        }
+      ]
+    },
+    "kitchen-sink.pages": {
+      "oracle": "preview.jpg",
+      "oracle_multipage": false,
+      "gen_page_count": 2,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.7464,
+      "fg_window_ssim_8x8": 0.1022,
+      "within16_pct": 87.976,
+      "fg_within16_pct": 6.464,
+      "mae_rgb": 16.28,
+      "ink_iou": 0.2025,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.7464,
+          "fg_window_ssim_8x8": 0.1022,
+          "ink_iou": 0.2025,
+          "within16_pct": 87.976,
+          "fg_within16_pct": 6.464,
+          "gen_dims": [
+            724,
+            1024
+          ],
+          "ref_dims": [
+            724,
+            1024
+          ]
+        }
+      ]
+    },
+    "native_pages/native_dir_bundle.pages": {
+      "oracle": "preview.jpg",
+      "oracle_multipage": false,
+      "gen_page_count": 1,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.9174,
+      "fg_window_ssim_8x8": 0.5936,
+      "within16_pct": 91.617,
+      "fg_within16_pct": 32.245,
+      "mae_rgb": 5.601,
+      "ink_iou": 0.7502,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.9174,
+          "fg_window_ssim_8x8": 0.5936,
+          "ink_iou": 0.7502,
+          "within16_pct": 91.617,
+          "fg_within16_pct": 32.245,
+          "gen_dims": [
+            724,
+            1024
+          ],
+          "ref_dims": [
+            724,
+            1024
+          ]
+        }
+      ]
+    },
+    "native_pages/native_korean_typography.pages": {
+      "oracle": "preview.jpg",
+      "oracle_multipage": false,
+      "gen_page_count": 1,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.9785,
+      "fg_window_ssim_8x8": 0.6586,
+      "within16_pct": 98.297,
+      "fg_within16_pct": 25.321,
+      "mae_rgb": 1.607,
+      "ink_iou": 0.6922,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.9785,
+          "fg_window_ssim_8x8": 0.6586,
+          "ink_iou": 0.6922,
+          "within16_pct": 98.297,
+          "fg_within16_pct": 25.321,
+          "gen_dims": [
+            724,
+            1024
+          ],
+          "ref_dims": [
+            724,
+            1024
+          ]
+        }
+      ]
+    },
+    "native_pages/native_page_layout.pages": {
+      "oracle": "preview.jpg",
+      "oracle_multipage": false,
+      "gen_page_count": 1,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.9741,
+      "fg_window_ssim_8x8": 0.432,
+      "within16_pct": 98.404,
+      "fg_within16_pct": 18.399,
+      "mae_rgb": 2.251,
+      "ink_iou": 0.5213,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.9741,
+          "fg_window_ssim_8x8": 0.432,
+          "ink_iou": 0.5213,
+          "within16_pct": 98.404,
+          "fg_within16_pct": 18.399,
+          "gen_dims": [
+            724,
+            1024
+          ],
+          "ref_dims": [
+            724,
+            1024
+          ]
+        }
+      ]
+    },
+    "native_pages/native_wp_korean_table_image.pages": {
+      "oracle": "preview.jpg",
+      "oracle_multipage": false,
+      "gen_page_count": 1,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.9174,
+      "fg_window_ssim_8x8": 0.5936,
+      "within16_pct": 91.617,
+      "fg_within16_pct": 32.245,
+      "mae_rgb": 5.601,
+      "ink_iou": 0.7502,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.9174,
+          "fg_window_ssim_8x8": 0.5936,
+          "ink_iou": 0.7502,
+          "within16_pct": 91.617,
+          "fg_within16_pct": 32.245,
+          "gen_dims": [
+            724,
+            1024
+          ],
+          "ref_dims": [
+            724,
+            1024
+          ]
+        }
+      ]
+    },
+    "native_pages/native_wp_legacy09.pages": {
+      "oracle": "qlmanage",
+      "oracle_multipage": false,
+      "gen_page_count": 1,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.9097,
+      "fg_window_ssim_8x8": 0.5583,
+      "within16_pct": 94.82,
+      "fg_within16_pct": 58.273,
+      "mae_rgb": 5.522,
+      "ink_iou": 0.7563,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.9097,
+          "fg_window_ssim_8x8": 0.5583,
+          "ink_iou": 0.7563,
+          "within16_pct": 94.82,
+          "fg_within16_pct": 58.273,
+          "gen_dims": [
+            724,
+            1024
+          ],
+          "ref_dims": [
+            724,
+            1024
+          ]
+        }
+      ]
+    },
+    "sample-content.pages": {
+      "oracle": "preview.jpg",
+      "oracle_multipage": false,
+      "gen_page_count": 4,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.9968,
+      "fg_window_ssim_8x8": 0.4739,
+      "within16_pct": 99.809,
+      "fg_within16_pct": 28.98,
+      "mae_rgb": 0.267,
+      "ink_iou": 0.6163,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.9968,
+          "fg_window_ssim_8x8": 0.4739,
+          "ink_iou": 0.6163,
+          "within16_pct": 99.809,
+          "fg_within16_pct": 28.98,
+          "gen_dims": [
+            724,
+            1024
+          ],
+          "ref_dims": [
+            724,
+            1024
+          ]
+        }
+      ]
+    },
+    "swifttext_Sample.pages": {
+      "oracle": "preview.jpg",
+      "oracle_multipage": false,
+      "gen_page_count": 1,
+      "ref_page_count": 1,
+      "window_ssim_8x8": 0.9907,
+      "fg_window_ssim_8x8": 0.3836,
+      "within16_pct": 99.495,
+      "fg_within16_pct": 13.786,
+      "mae_rgb": 0.575,
+      "ink_iou": 0.5165,
+      "pages": [
+        {
+          "page": 1,
+          "window_ssim_8x8": 0.9907,
+          "fg_window_ssim_8x8": 0.3836,
+          "ink_iou": 0.5165,
+          "within16_pct": 99.495,
+          "fg_within16_pct": 13.786,
+          "gen_dims": [
+            724,
+            1024
+          ],
+          "ref_dims": [
+            724,
+            1024
+          ]
+        }
+      ]
+    }
+  }
+}

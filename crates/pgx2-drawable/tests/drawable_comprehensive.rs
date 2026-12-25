@@ -288,3 +288,39 @@ fn contour_wrap_bitgrid_excludes_interior_of_rotated_box() {
     let placement = grid.resolve_band(col_x, col_w, y0, line_h, min_w);
     assert!(!matches!(placement, ContourBandPlacement::Unobstructed));
 }
+
+#[test]
+fn tsd_image_with_nested_media_geometry_defaults_to_no_border_or_fill() {
+    use pgx2_wire::{ArchiveObject, RawMessage};
+
+    let mut pos = RawMessage::default();
+    pos.set_f32(1, 72.0);
+    pos.set_f32(2, 120.0);
+    let mut sz = RawMessage::default();
+    sz.set_f32(1, 240.0);
+    sz.set_f32(2, 160.0);
+    let mut geom = RawMessage::default();
+    geom.set_bytes(1, pos.encode());
+    geom.set_bytes(2, sz.encode());
+
+    let mut drawable_arch = RawMessage::default();
+    drawable_arch.set_bytes(1, geom.encode());
+    let mut media_arch = RawMessage::default();
+    media_arch.set_bytes(1, drawable_arch.encode());
+
+    let mut data_ref = RawMessage::default();
+    data_ref.set_varint(1, 555);
+    let mut img_msg = RawMessage::default();
+    img_msg.set_bytes(1, media_arch.encode());
+    img_msg.set_bytes(11, data_ref.encode());
+    img_msg.set_str(12, "photo.png");
+
+    let obj = ArchiveObject::new_single(ObjectId(808), MSG_TSD_IMAGE, vec![1, 0, 5], img_msg);
+    let layer = DrawableSceneLayer::decode_from_iwa_objects(&[obj]).unwrap();
+    assert_eq!(layer.nodes.len(), 1);
+    let node = &layer.nodes[0];
+    assert_eq!(node.style.fill, DrawableFill::None);
+    assert!(node.style.stroke.is_none());
+    assert!((node.transform.frame.min_x - 72.0).abs() < 0.1);
+    assert!((node.transform.frame.width() - 240.0).abs() < 0.1);
+}
