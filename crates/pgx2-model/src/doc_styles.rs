@@ -131,9 +131,8 @@ impl PagesDocument {
                                         }
                                     }
                                     pgx2_wire::FieldValue::LengthDelimited(packed) => {
-                                        for ch in packed.chunks_exact(4) {
-                                            let v =
-                                                f32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]]);
+                                        for ch in packed.as_chunks::<4>().0 {
+                                            let v = f32::from_le_bytes(*ch);
                                             if v.is_finite() {
                                                 dst.push(v);
                                             }
