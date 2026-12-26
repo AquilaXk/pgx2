@@ -264,7 +264,13 @@ fn cli_render_diff_resize_highlight_threshold_and_error_paths() {
     );
     let resize_out = String::from_utf8_lossy(&r_resize.stdout);
     assert!(resize_out.contains("\"report\":{"));
+    assert!(resize_out.contains("\"dimensions_matched\":false"));
+    assert!(resize_out.contains("\"resampled\":true"));
+    assert!(resize_out.contains("\"exact_mismatched_pixels\":"));
+    assert!(resize_out.contains("\"exact_match_percent\":"));
     assert!(resize_out.contains("\"psnr\":"));
+    assert!(String::from_utf8_lossy(&r_resize.stderr)
+        .contains("WARNING: render-diff dimension mismatch"));
     assert!(diff_resize.is_file());
     assert!(std::fs::read(&diff_resize)
         .expect("read resize diff")

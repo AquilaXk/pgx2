@@ -790,6 +790,31 @@ impl FontRegistry {
                 "/System/Library/Fonts/Menlo.ttc",
                 &["Menlo-Regular", "Menlo-Bold"],
             ),
+            (
+                "/System/Library/Fonts/Courier.ttc",
+                &[
+                    "Courier",
+                    "Courier-Bold",
+                    "Courier-Oblique",
+                    "Courier-BoldOblique",
+                ],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Courier New.ttf",
+                &["CourierNewPSMT"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Courier New Bold.ttf",
+                &["CourierNewPS-BoldMT"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Courier New Italic.ttf",
+                &["CourierNewPS-ItalicMT"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Courier New Bold Italic.ttf",
+                &["CourierNewPS-BoldItalicMT"],
+            ),
             ("/System/Library/Fonts/Supplemental/Arial.ttf", &["ArialMT"]),
             (
                 "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
@@ -849,6 +874,14 @@ impl FontRegistry {
                 &["TimesNewRomanPSMT", "Times"],
             ),
             ("C:\\Windows\\Fonts\\consola.ttf", &["Consolas"]),
+            (
+                "C:\\Windows\\Fonts\\cour.ttf",
+                &["CourierNewPSMT", "Courier"],
+            ),
+            (
+                "C:\\Windows\\Fonts\\courbd.ttf",
+                &["CourierNewPS-BoldMT", "Courier"],
+            ),
             (
                 "C:\\Windows\\Fonts\\malgun.ttf",
                 &["MalgunGothic", "Malgun"],
@@ -1321,12 +1354,23 @@ fn map_pages_postscript_alias_styled(
     monospace: bool,
 ) -> String {
     let base = strip_style_suffix(canon);
-    if monospace
-        || matches!(
-            base,
-            "courier" | "couriernew" | "menlo" | "monaco" | "consolas"
-        )
-    {
+    if base == "courier" {
+        return match (bold, italic) {
+            (true, true) => "courierboldoblique".to_string(),
+            (true, false) => "courierbold".to_string(),
+            (false, true) => "courieroblique".to_string(),
+            (false, false) => "courier".to_string(),
+        };
+    }
+    if base == "couriernew" || base == "couriernewps" {
+        return match (bold, italic) {
+            (true, true) => "couriernewpsbolditalicmt".to_string(),
+            (true, false) => "couriernewpsboldmt".to_string(),
+            (false, true) => "couriernewpsitalicmt".to_string(),
+            (false, false) => "couriernewpsmt".to_string(),
+        };
+    }
+    if monospace || matches!(base, "menlo" | "monaco" | "consolas") {
         return if bold {
             "menlobold".to_string()
         } else {
@@ -1392,7 +1436,21 @@ fn map_pages_postscript_alias(canon: &str, bold: bool) -> String {
                 "applesdgothicneoregular".to_string()
             }
         }
-        "courier" | "couriernew" | "menlo" | "monaco" => "menloregular".to_string(),
+        "courier" => {
+            if bold {
+                "courierbold".to_string()
+            } else {
+                "courier".to_string()
+            }
+        }
+        "couriernew" | "couriernewpsmt" => {
+            if bold {
+                "couriernewpsboldmt".to_string()
+            } else {
+                "couriernewpsmt".to_string()
+            }
+        }
+        "menlo" | "monaco" => "menloregular".to_string(),
         _ => {
             if bold && !canon.ends_with("bold") {
                 format!("{}bold", canon)

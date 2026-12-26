@@ -11,15 +11,82 @@ impl PagesDocument {
     pub fn character_styles(
         &mut self,
     ) -> Result<BTreeMap<ObjectId, CharacterStyleSummary>, ModelError> {
-        let mut out = BTreeMap::new();
+        let mut raw = BTreeMap::new();
+        let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
         for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
             if let Some(slot) = self.package.iwa_components.get_mut(comp) {
                 for o in slot.ensure_decoded()? {
                     if let Some(cs) = decode_character_style(o)? {
-                        out.insert(cs.id, cs);
+                        if let Some(pid) = o
+                            .primary_message()
+                            .and_then(|m| m.get_bytes(1))
+                            .and_then(|b| RawMessage::decode(b).ok())
+                            .and_then(|sup| sup.get_bytes(3).map(|x| x.to_vec()))
+                            .and_then(|pb| decode_reference(&pb).ok())
+                        {
+                            parents.insert(cs.id, pid);
+                        }
+                        raw.insert(cs.id, cs);
                     }
                 }
             }
+        }
+        let mut out = BTreeMap::new();
+        for (&id, base) in &raw {
+            let mut merged = base.clone();
+            let mut cur = parents.get(&id).copied();
+            let mut hops = 0usize;
+            while let Some(pid) = cur {
+                if pid == id || hops >= 16 {
+                    break;
+                }
+                if let Some(p) = raw.get(&pid) {
+                    if merged.bold_explicit.is_none() {
+                        if let Some(pb) = p.bold_explicit {
+                            merged.bold_explicit = Some(pb);
+                            merged.bold = pb;
+                        } else if p.bold {
+                            merged.bold = true;
+                        }
+                    }
+                    if merged.italic_explicit.is_none() {
+                        if let Some(pi) = p.italic_explicit {
+                            merged.italic_explicit = Some(pi);
+                            merged.italic = pi;
+                        } else if p.italic {
+                            merged.italic = true;
+                        }
+                    }
+                    if !merged.underline && p.underline {
+                        merged.underline = true;
+                    }
+                    if !merged.strikethru && p.strikethru {
+                        merged.strikethru = true;
+                    }
+                    if !merged.superscript && !merged.subscript {
+                        merged.superscript = p.superscript;
+                        merged.subscript = p.subscript;
+                    }
+                    if !merged.monospace && p.monospace {
+                        merged.monospace = true;
+                    }
+                    if merged.font_size_pt.is_none() {
+                        merged.font_size_pt = p.font_size_pt;
+                    }
+                    if merged.font_family.is_none() {
+                        merged.font_family = p.font_family.clone();
+                    }
+                    if merged.color.is_none() {
+                        merged.color = p.color;
+                    }
+                    if merged.background_color.is_none() {
+                        merged.background_color = p.background_color;
+                    }
+                }
+                cur = parents.get(&pid).copied();
+                hops += 1;
+            }
+            out.insert(id, merged);
         }
         Ok(out)
     }

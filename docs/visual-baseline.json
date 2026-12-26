@@ -8,7 +8,18 @@
     "macos": {
       "summary": {
         "fixtures_checked": 20,
+        "unique_fixtures_checked": 19,
+        "duplicate_fixtures": [
+          {
+            "fixture": "native_pages/native_wp_korean_table_image.pages",
+            "duplicate_of": "native_pages/native_dir_bundle.pages"
+          }
+        ],
+        "total_pages_generated": 41,
         "total_pages_compared": 26,
+        "uncompared_pages": 15,
+        "exact_dim_matches": 12,
+        "exact_dim_match_pct": 46.15,
         "physical_page_size_checked": 20,
         "physical_page_size_passed": 20,
         "multipage_oracles_checked": 7,
@@ -16,21 +27,33 @@
         "single_image_thumbnail_fixtures": 13,
         "single_image_plist_checked": 11,
         "single_image_plist_matches": 11,
-        "mean_window_ssim_8x8": 0.8753,
-        "mean_fg_window_ssim_8x8": 0.4789,
-        "mean_within16_pct": 92.658,
-        "mean_fg_within16_pct": 22.855,
-        "mean_mae_rgb": 7.778,
-        "mean_ink_iou": 0.5792,
-        "min_doc_ssim_8x8": 0.6328,
-        "min_doc_fg_ssim_8x8": 0.0779,
+        "mean_exact_pct": 86.049,
+        "mean_fg_exact_pct": 7.181,
+        "mean_window_ssim_8x8": 0.8757,
+        "mean_fg_window_ssim_8x8": 0.4801,
+        "mean_within16_pct": 92.673,
+        "mean_fg_within16_pct": 22.923,
+        "mean_mae_rgb": 7.755,
+        "mean_ink_iou": 0.58,
+        "unique_mean_exact_pct": 86.251,
+        "unique_mean_fg_exact_pct": 6.574,
+        "unique_mean_window_ssim_8x8": 0.8731,
+        "unique_mean_fg_window_ssim_8x8": 0.4722,
+        "unique_mean_within16_pct": 92.642,
+        "unique_mean_fg_within16_pct": 21.739,
+        "unique_mean_mae_rgb": 7.917,
+        "unique_mean_ink_iou": 0.5701,
+        "min_doc_ssim_8x8": 0.633,
+        "min_doc_fg_ssim_8x8": 0.0783,
         "min_doc_ink_iou": 0.2654,
-        "min_page_ssim_8x8": 0.6328
+        "min_page_ssim_8x8": 0.633
       },
       "fixtures": {
         "apache_tika/testPages.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -38,20 +61,28 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 2,
+          "pages_compared": 2,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 0,
+          "exact_pct": 90.698,
+          "fg_exact_pct": 7.126,
           "window_ssim_8x8": 0.831,
-          "fg_window_ssim_8x8": 0.4785,
-          "within16_pct": 92.415,
-          "fg_within16_pct": 21.983,
-          "mae_rgb": 10.48,
-          "ink_iou": 0.5588,
+          "fg_window_ssim_8x8": 0.4786,
+          "within16_pct": 92.416,
+          "fg_within16_pct": 21.994,
+          "mae_rgb": 10.476,
+          "ink_iou": 0.5587,
           "pages": [
             {
               "page": 1,
-              "window_ssim_8x8": 0.6758,
-              "fg_window_ssim_8x8": 0.1251,
-              "ink_iou": 0.317,
-              "within16_pct": 86.732,
-              "fg_within16_pct": 16.807,
+              "exact_pct": 83.826,
+              "fg_exact_pct": 2.095,
+              "dim_delta_px": 1,
+              "window_ssim_8x8": 0.6757,
+              "fg_window_ssim_8x8": 0.1253,
+              "ink_iou": 0.3167,
+              "within16_pct": 86.735,
+              "fg_within16_pct": 16.83,
               "gen_dims": [
                 793,
                 1123
@@ -63,6 +94,9 @@
             },
             {
               "page": 2,
+              "exact_pct": 97.57,
+              "fg_exact_pct": 12.157,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.9863,
               "fg_window_ssim_8x8": 0.8319,
               "ink_iou": 0.8007,
@@ -80,8 +114,10 @@
           ]
         },
         "apache_tika/testPages2013.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": true,
           "ref_archive_pt": [
             595.0,
@@ -89,20 +125,28 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 1,
-          "window_ssim_8x8": 0.6328,
-          "fg_window_ssim_8x8": 0.0779,
-          "within16_pct": 85.549,
-          "fg_within16_pct": 13.852,
-          "mae_rgb": 20.898,
-          "ink_iou": 0.2699,
+          "pages_compared": 1,
+          "uncompared_pages": 1,
+          "exact_dim_pages": 0,
+          "exact_pct": 74.988,
+          "fg_exact_pct": 0.26,
+          "window_ssim_8x8": 0.633,
+          "fg_window_ssim_8x8": 0.0783,
+          "within16_pct": 85.56,
+          "fg_within16_pct": 13.849,
+          "mae_rgb": 20.888,
+          "ink_iou": 0.2701,
           "pages": [
             {
               "page": 1,
-              "window_ssim_8x8": 0.6328,
-              "fg_window_ssim_8x8": 0.0779,
-              "ink_iou": 0.2699,
-              "within16_pct": 85.549,
-              "fg_within16_pct": 13.852,
+              "exact_pct": 74.988,
+              "fg_exact_pct": 0.26,
+              "dim_delta_px": 2,
+              "window_ssim_8x8": 0.633,
+              "fg_window_ssim_8x8": 0.0783,
+              "ink_iou": 0.2701,
+              "within16_pct": 85.56,
+              "fg_within16_pct": 13.849,
               "gen_dims": [
                 722,
                 1022
@@ -115,8 +159,10 @@
           ]
         },
         "apache_tika/testPagesComments.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -124,20 +170,28 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 2,
-          "window_ssim_8x8": 0.8334,
-          "fg_window_ssim_8x8": 0.3851,
-          "within16_pct": 90.926,
-          "fg_within16_pct": 13.407,
-          "mae_rgb": 11.034,
-          "ink_iou": 0.4833,
+          "pages_compared": 2,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 0,
+          "exact_pct": 89.659,
+          "fg_exact_pct": 5.024,
+          "window_ssim_8x8": 0.8343,
+          "fg_window_ssim_8x8": 0.388,
+          "within16_pct": 90.957,
+          "fg_within16_pct": 13.493,
+          "mae_rgb": 10.97,
+          "ink_iou": 0.4858,
           "pages": [
             {
               "page": 1,
-              "window_ssim_8x8": 0.8145,
-              "fg_window_ssim_8x8": 0.4599,
-              "ink_iou": 0.5377,
-              "within16_pct": 89.313,
-              "fg_within16_pct": 14.751,
+              "exact_pct": 87.812,
+              "fg_exact_pct": 6.55,
+              "dim_delta_px": 1,
+              "window_ssim_8x8": 0.8165,
+              "fg_window_ssim_8x8": 0.4655,
+              "ink_iou": 0.5426,
+              "within16_pct": 89.375,
+              "fg_within16_pct": 14.922,
               "gen_dims": [
                 793,
                 1123
@@ -149,6 +203,9 @@
             },
             {
               "page": 2,
+              "exact_pct": 91.506,
+              "fg_exact_pct": 3.499,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.8522,
               "fg_window_ssim_8x8": 0.3104,
               "ink_iou": 0.4289,
@@ -166,8 +223,10 @@
           ]
         },
         "apache_tika/testPagesHeadersFootersAlphaLower.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -175,20 +234,28 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 2,
-          "window_ssim_8x8": 0.8328,
-          "fg_window_ssim_8x8": 0.4274,
-          "within16_pct": 90.578,
-          "fg_within16_pct": 14.53,
-          "mae_rgb": 11.088,
-          "ink_iou": 0.5072,
+          "pages_compared": 2,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 0,
+          "exact_pct": 89.191,
+          "fg_exact_pct": 5.807,
+          "window_ssim_8x8": 0.8343,
+          "fg_window_ssim_8x8": 0.4318,
+          "within16_pct": 90.648,
+          "fg_within16_pct": 14.912,
+          "mae_rgb": 10.992,
+          "ink_iou": 0.5102,
           "pages": [
             {
               "page": 1,
-              "window_ssim_8x8": 0.8213,
-              "fg_window_ssim_8x8": 0.472,
-              "ink_iou": 0.542,
-              "within16_pct": 89.719,
-              "fg_within16_pct": 16.725,
+              "exact_pct": 88.124,
+              "fg_exact_pct": 7.56,
+              "dim_delta_px": 1,
+              "window_ssim_8x8": 0.8242,
+              "fg_window_ssim_8x8": 0.4806,
+              "ink_iou": 0.5479,
+              "within16_pct": 89.858,
+              "fg_within16_pct": 17.488,
               "gen_dims": [
                 793,
                 1123
@@ -200,6 +267,9 @@
             },
             {
               "page": 2,
+              "exact_pct": 90.257,
+              "fg_exact_pct": 4.055,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.8443,
               "fg_window_ssim_8x8": 0.3829,
               "ink_iou": 0.4725,
@@ -217,8 +287,10 @@
           ]
         },
         "apache_tika/testPagesHeadersFootersAlphaUpper.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -226,20 +298,28 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 2,
-          "window_ssim_8x8": 0.8322,
-          "fg_window_ssim_8x8": 0.4266,
-          "within16_pct": 90.564,
-          "fg_within16_pct": 14.511,
-          "mae_rgb": 11.11,
-          "ink_iou": 0.5066,
+          "pages_compared": 2,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 0,
+          "exact_pct": 89.175,
+          "fg_exact_pct": 5.8,
+          "window_ssim_8x8": 0.8337,
+          "fg_window_ssim_8x8": 0.4309,
+          "within16_pct": 90.633,
+          "fg_within16_pct": 14.893,
+          "mae_rgb": 11.014,
+          "ink_iou": 0.5095,
           "pages": [
             {
               "page": 1,
-              "window_ssim_8x8": 0.8207,
-              "fg_window_ssim_8x8": 0.4712,
-              "ink_iou": 0.5415,
-              "within16_pct": 89.707,
-              "fg_within16_pct": 16.708,
+              "exact_pct": 88.112,
+              "fg_exact_pct": 7.553,
+              "dim_delta_px": 1,
+              "window_ssim_8x8": 0.8236,
+              "fg_window_ssim_8x8": 0.4797,
+              "ink_iou": 0.5473,
+              "within16_pct": 89.846,
+              "fg_within16_pct": 17.471,
               "gen_dims": [
                 793,
                 1123
@@ -251,6 +331,9 @@
             },
             {
               "page": 2,
+              "exact_pct": 90.238,
+              "fg_exact_pct": 4.047,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.8438,
               "fg_window_ssim_8x8": 0.382,
               "ink_iou": 0.4717,
@@ -268,8 +351,10 @@
           ]
         },
         "apache_tika/testPagesHeadersFootersFootnotes.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -277,20 +362,28 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 2,
-          "window_ssim_8x8": 0.8151,
-          "fg_window_ssim_8x8": 0.3807,
-          "within16_pct": 90.199,
-          "fg_within16_pct": 13.209,
-          "mae_rgb": 11.905,
-          "ink_iou": 0.4726,
+          "pages_compared": 2,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 0,
+          "exact_pct": 88.834,
+          "fg_exact_pct": 4.962,
+          "window_ssim_8x8": 0.816,
+          "fg_window_ssim_8x8": 0.3835,
+          "within16_pct": 90.23,
+          "fg_within16_pct": 13.293,
+          "mae_rgb": 11.84,
+          "ink_iou": 0.4749,
           "pages": [
             {
               "page": 1,
-              "window_ssim_8x8": 0.8075,
-              "fg_window_ssim_8x8": 0.4384,
-              "ink_iou": 0.5155,
-              "within16_pct": 89.233,
-              "fg_within16_pct": 14.261,
+              "exact_pct": 87.738,
+              "fg_exact_pct": 6.202,
+              "dim_delta_px": 1,
+              "window_ssim_8x8": 0.8094,
+              "fg_window_ssim_8x8": 0.444,
+              "ink_iou": 0.5202,
+              "within16_pct": 89.295,
+              "fg_within16_pct": 14.43,
               "gen_dims": [
                 793,
                 1123
@@ -302,6 +395,9 @@
             },
             {
               "page": 2,
+              "exact_pct": 89.93,
+              "fg_exact_pct": 3.721,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.8226,
               "fg_window_ssim_8x8": 0.3229,
               "ink_iou": 0.4297,
@@ -319,8 +415,10 @@
           ]
         },
         "apache_tika/testPagesHeadersFootersRomanLower.pages": {
+          "duplicate_of": null,
           "oracle": "qlmanage",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -328,20 +426,28 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 1,
-          "window_ssim_8x8": 0.7432,
-          "fg_window_ssim_8x8": 0.3994,
-          "within16_pct": 79.883,
-          "fg_within16_pct": 5.621,
-          "mae_rgb": 15.293,
-          "ink_iou": 0.5094,
+          "pages_compared": 1,
+          "uncompared_pages": 1,
+          "exact_dim_pages": 0,
+          "exact_pct": 51.306,
+          "fg_exact_pct": 0.0,
+          "window_ssim_8x8": 0.7448,
+          "fg_window_ssim_8x8": 0.4026,
+          "within16_pct": 79.909,
+          "fg_within16_pct": 5.643,
+          "mae_rgb": 15.259,
+          "ink_iou": 0.5111,
           "pages": [
             {
               "page": 1,
-              "window_ssim_8x8": 0.7432,
-              "fg_window_ssim_8x8": 0.3994,
-              "ink_iou": 0.5094,
-              "within16_pct": 79.883,
-              "fg_within16_pct": 5.621,
+              "exact_pct": 51.306,
+              "fg_exact_pct": 0.0,
+              "dim_delta_px": 1,
+              "window_ssim_8x8": 0.7448,
+              "fg_window_ssim_8x8": 0.4026,
+              "ink_iou": 0.5111,
+              "within16_pct": 79.909,
+              "fg_within16_pct": 5.643,
               "gen_dims": [
                 362,
                 512
@@ -354,8 +460,10 @@
           ]
         },
         "apache_tika/testPagesHeadersFootersRomanUpper.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -363,20 +471,28 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 2,
-          "window_ssim_8x8": 0.833,
-          "fg_window_ssim_8x8": 0.4278,
-          "within16_pct": 90.579,
-          "fg_within16_pct": 14.529,
-          "mae_rgb": 11.084,
-          "ink_iou": 0.5073,
+          "pages_compared": 2,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 0,
+          "exact_pct": 89.192,
+          "fg_exact_pct": 5.808,
+          "window_ssim_8x8": 0.8345,
+          "fg_window_ssim_8x8": 0.432,
+          "within16_pct": 90.649,
+          "fg_within16_pct": 14.911,
+          "mae_rgb": 10.988,
+          "ink_iou": 0.5102,
           "pages": [
             {
               "page": 1,
-              "window_ssim_8x8": 0.8215,
-              "fg_window_ssim_8x8": 0.4723,
-              "ink_iou": 0.5422,
-              "within16_pct": 89.722,
-              "fg_within16_pct": 16.726,
+              "exact_pct": 88.128,
+              "fg_exact_pct": 7.562,
+              "dim_delta_px": 1,
+              "window_ssim_8x8": 0.8244,
+              "fg_window_ssim_8x8": 0.4808,
+              "ink_iou": 0.548,
+              "within16_pct": 89.861,
+              "fg_within16_pct": 17.49,
               "gen_dims": [
                 793,
                 1123
@@ -388,6 +504,9 @@
             },
             {
               "page": 2,
+              "exact_pct": 90.256,
+              "fg_exact_pct": 4.054,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.8445,
               "fg_window_ssim_8x8": 0.3833,
               "ink_iou": 0.4725,
@@ -405,8 +524,10 @@
           ]
         },
         "apache_tika/testPagesLayout.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             612.0,
@@ -414,6 +535,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 93.143,
+          "fg_exact_pct": 4.344,
           "window_ssim_8x8": 0.9612,
           "fg_window_ssim_8x8": 0.6491,
           "within16_pct": 95.004,
@@ -423,6 +549,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 93.143,
+              "fg_exact_pct": 4.344,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9612,
               "fg_window_ssim_8x8": 0.6491,
               "ink_iou": 0.8758,
@@ -440,8 +569,10 @@
           ]
         },
         "emoji.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": false,
           "ref_archive_pt": [
             595.28,
@@ -449,6 +580,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 98.879,
+          "fg_exact_pct": 9.964,
           "window_ssim_8x8": 0.9929,
           "fg_window_ssim_8x8": 0.5358,
           "within16_pct": 99.492,
@@ -458,6 +594,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 98.879,
+              "fg_exact_pct": 9.964,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9929,
               "fg_window_ssim_8x8": 0.5358,
               "ink_iou": 0.6036,
@@ -475,8 +614,10 @@
           ]
         },
         "formatting.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": true,
           "ref_archive_pt": [
             595.28,
@@ -484,6 +625,11 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 1,
+          "exact_dim_pages": 1,
+          "exact_pct": 88.77,
+          "fg_exact_pct": 4.581,
           "window_ssim_8x8": 0.9338,
           "fg_window_ssim_8x8": 0.637,
           "within16_pct": 94.749,
@@ -493,6 +639,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 88.77,
+              "fg_exact_pct": 4.581,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9338,
               "fg_window_ssim_8x8": 0.637,
               "ink_iou": 0.6691,
@@ -510,8 +659,10 @@
           ]
         },
         "iwaread_go-magnetar.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": true,
           "ref_archive_pt": [
             595.28,
@@ -519,6 +670,11 @@
           ],
           "gen_page_count": 9,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 8,
+          "exact_dim_pages": 1,
+          "exact_pct": 74.129,
+          "fg_exact_pct": 3.409,
           "window_ssim_8x8": 0.6703,
           "fg_window_ssim_8x8": 0.2184,
           "within16_pct": 83.714,
@@ -528,6 +684,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 74.129,
+              "fg_exact_pct": 3.409,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.6703,
               "fg_window_ssim_8x8": 0.2184,
               "ink_iou": 0.2654,
@@ -545,8 +704,10 @@
           ]
         },
         "kitchen-sink.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": true,
           "ref_archive_pt": [
             595.28,
@@ -554,6 +715,11 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 1,
+          "exact_dim_pages": 1,
+          "exact_pct": 84.295,
+          "fg_exact_pct": 2.821,
           "window_ssim_8x8": 0.8806,
           "fg_window_ssim_8x8": 0.51,
           "within16_pct": 91.675,
@@ -563,6 +729,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 84.295,
+              "fg_exact_pct": 2.821,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.8806,
               "fg_window_ssim_8x8": 0.51,
               "ink_iou": 0.5648,
@@ -580,8 +749,10 @@
           ]
         },
         "native_pages/native_dir_bundle.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": false,
           "ref_archive_pt": [
             595.28,
@@ -589,6 +760,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 82.203,
+          "fg_exact_pct": 18.717,
           "window_ssim_8x8": 0.9252,
           "fg_window_ssim_8x8": 0.6295,
           "within16_pct": 93.278,
@@ -598,6 +774,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 82.203,
+              "fg_exact_pct": 18.717,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9252,
               "fg_window_ssim_8x8": 0.6295,
               "ink_iou": 0.7673,
@@ -615,8 +794,10 @@
           ]
         },
         "native_pages/native_korean_typography.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": false,
           "ref_archive_pt": [
             595.28,
@@ -624,6 +805,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 96.298,
+          "fg_exact_pct": 8.779,
           "window_ssim_8x8": 0.9815,
           "fg_window_ssim_8x8": 0.7056,
           "within16_pct": 98.355,
@@ -633,6 +819,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 96.298,
+              "fg_exact_pct": 8.779,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9815,
               "fg_window_ssim_8x8": 0.7056,
               "ink_iou": 0.7128,
@@ -650,8 +839,10 @@
           ]
         },
         "native_pages/native_page_layout.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": false,
           "ref_archive_pt": [
             595.28,
@@ -659,6 +850,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 97.503,
+          "fg_exact_pct": 7.602,
           "window_ssim_8x8": 0.9758,
           "fg_window_ssim_8x8": 0.4688,
           "within16_pct": 98.437,
@@ -668,6 +864,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 97.503,
+              "fg_exact_pct": 7.602,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9758,
               "fg_window_ssim_8x8": 0.4688,
               "ink_iou": 0.5369,
@@ -685,8 +884,10 @@
           ]
         },
         "native_pages/native_wp_korean_table_image.pages": {
+          "duplicate_of": "native_pages/native_dir_bundle.pages",
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": false,
           "ref_archive_pt": [
             595.28,
@@ -694,6 +895,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 82.203,
+          "fg_exact_pct": 18.717,
           "window_ssim_8x8": 0.9252,
           "fg_window_ssim_8x8": 0.6295,
           "within16_pct": 93.278,
@@ -703,6 +909,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 82.203,
+              "fg_exact_pct": 18.717,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9252,
               "fg_window_ssim_8x8": 0.6295,
               "ink_iou": 0.7673,
@@ -720,8 +929,10 @@
           ]
         },
         "native_pages/native_wp_legacy09.pages": {
+          "duplicate_of": null,
           "oracle": "qlmanage",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.28,
@@ -729,6 +940,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 61.721,
+          "fg_exact_pct": 14.054,
           "window_ssim_8x8": 0.9152,
           "fg_window_ssim_8x8": 0.5826,
           "within16_pct": 95.139,
@@ -738,6 +954,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 61.721,
+              "fg_exact_pct": 14.054,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9152,
               "fg_window_ssim_8x8": 0.5826,
               "ink_iou": 0.772,
@@ -755,8 +974,10 @@
           ]
         },
         "sample-content.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": true,
           "ref_archive_pt": [
             595.28,
@@ -764,6 +985,11 @@
           ],
           "gen_page_count": 4,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 3,
+          "exact_dim_pages": 1,
+          "exact_pct": 99.662,
+          "fg_exact_pct": 12.832,
           "window_ssim_8x8": 0.9968,
           "fg_window_ssim_8x8": 0.4796,
           "within16_pct": 99.806,
@@ -773,6 +999,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 99.662,
+              "fg_exact_pct": 12.832,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9968,
               "fg_window_ssim_8x8": 0.4796,
               "ink_iou": 0.613,
@@ -790,8 +1019,10 @@
           ]
         },
         "swifttext_Sample.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": false,
           "ref_archive_pt": [
             595.28,
@@ -799,6 +1030,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 99.128,
+          "fg_exact_pct": 3.017,
           "window_ssim_8x8": 0.9935,
           "fg_window_ssim_8x8": 0.5296,
           "within16_pct": 99.538,
@@ -808,6 +1044,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 99.128,
+              "fg_exact_pct": 3.017,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9935,
               "fg_window_ssim_8x8": 0.5296,
               "ink_iou": 0.621,
@@ -829,7 +1068,18 @@
     "linux": {
       "summary": {
         "fixtures_checked": 19,
+        "unique_fixtures_checked": 18,
+        "duplicate_fixtures": [
+          {
+            "fixture": "native_pages/native_wp_korean_table_image.pages",
+            "duplicate_of": "native_pages/native_dir_bundle.pages"
+          }
+        ],
+        "total_pages_generated": 40,
         "total_pages_compared": 25,
+        "uncompared_pages": 15,
+        "exact_dim_matches": 11,
+        "exact_dim_match_pct": 44.0,
         "physical_page_size_checked": 20,
         "physical_page_size_passed": 20,
         "multipage_oracles_checked": 7,
@@ -837,12 +1087,22 @@
         "single_image_thumbnail_fixtures": 12,
         "single_image_plist_checked": 11,
         "single_image_plist_matches": 11,
+        "mean_exact_pct": 85.829,
+        "mean_fg_exact_pct": 2.629,
         "mean_window_ssim_8x8": 0.78,
         "mean_fg_window_ssim_8x8": 0.1322,
         "mean_within16_pct": 90.41,
         "mean_fg_within16_pct": 10.697,
         "mean_mae_rgb": 12.694,
         "mean_ink_iou": 0.2651,
+        "unique_mean_exact_pct": 86.082,
+        "unique_mean_fg_exact_pct": 1.894,
+        "unique_mean_window_ssim_8x8": 0.7746,
+        "unique_mean_fg_window_ssim_8x8": 0.1144,
+        "unique_mean_within16_pct": 90.32,
+        "unique_mean_fg_within16_pct": 9.123,
+        "unique_mean_mae_rgb": 12.972,
+        "unique_mean_ink_iou": 0.2438,
         "min_doc_ssim_8x8": 0.5086,
         "min_doc_fg_ssim_8x8": 0.0212,
         "min_doc_ink_iou": 0.0851,
@@ -850,8 +1110,10 @@
       },
       "fixtures": {
         "apache_tika/testPages.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -859,6 +1121,11 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 2,
+          "pages_compared": 2,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 0,
+          "exact_pct": 89.624,
+          "fg_exact_pct": 0.631,
           "window_ssim_8x8": 0.7682,
           "fg_window_ssim_8x8": 0.0643,
           "within16_pct": 91.213,
@@ -868,6 +1135,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 82.874,
+              "fg_exact_pct": 0.262,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.6187,
               "fg_window_ssim_8x8": 0.027,
               "ink_iou": 0.2019,
@@ -884,6 +1154,9 @@
             },
             {
               "page": 2,
+              "exact_pct": 96.373,
+              "fg_exact_pct": 1.0,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.9178,
               "fg_window_ssim_8x8": 0.1016,
               "ink_iou": 0.2328,
@@ -901,8 +1174,10 @@
           ]
         },
         "apache_tika/testPages2013.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": true,
           "ref_archive_pt": [
             595.0,
@@ -910,6 +1185,11 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 1,
+          "exact_dim_pages": 0,
+          "exact_pct": 74.877,
+          "fg_exact_pct": 0.114,
           "window_ssim_8x8": 0.6404,
           "fg_window_ssim_8x8": 0.0455,
           "within16_pct": 85.509,
@@ -919,6 +1199,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 74.877,
+              "fg_exact_pct": 0.114,
+              "dim_delta_px": 2,
               "window_ssim_8x8": 0.6404,
               "fg_window_ssim_8x8": 0.0455,
               "ink_iou": 0.2128,
@@ -936,8 +1219,10 @@
           ]
         },
         "apache_tika/testPagesComments.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -945,6 +1230,11 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 2,
+          "pages_compared": 2,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 0,
+          "exact_pct": 86.316,
+          "fg_exact_pct": 0.312,
           "window_ssim_8x8": 0.6708,
           "fg_window_ssim_8x8": 0.0327,
           "within16_pct": 87.414,
@@ -954,6 +1244,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 82.902,
+              "fg_exact_pct": 0.327,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.5742,
               "fg_window_ssim_8x8": 0.0228,
               "ink_iou": 0.0769,
@@ -970,6 +1263,9 @@
             },
             {
               "page": 2,
+              "exact_pct": 89.731,
+              "fg_exact_pct": 0.298,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.7674,
               "fg_window_ssim_8x8": 0.0426,
               "ink_iou": 0.1304,
@@ -987,8 +1283,10 @@
           ]
         },
         "apache_tika/testPagesHeadersFootersAlphaLower.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -996,6 +1294,11 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 2,
+          "pages_compared": 2,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 0,
+          "exact_pct": 85.226,
+          "fg_exact_pct": 0.275,
           "window_ssim_8x8": 0.6286,
           "fg_window_ssim_8x8": 0.0305,
           "within16_pct": 86.409,
@@ -1005,6 +1308,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 82.673,
+              "fg_exact_pct": 0.331,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.5743,
               "fg_window_ssim_8x8": 0.0162,
               "ink_iou": 0.0815,
@@ -1021,6 +1327,9 @@
             },
             {
               "page": 2,
+              "exact_pct": 87.779,
+              "fg_exact_pct": 0.218,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.6829,
               "fg_window_ssim_8x8": 0.0448,
               "ink_iou": 0.0888,
@@ -1038,8 +1347,10 @@
           ]
         },
         "apache_tika/testPagesHeadersFootersAlphaUpper.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -1047,6 +1358,11 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 2,
+          "pages_compared": 2,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 0,
+          "exact_pct": 85.212,
+          "fg_exact_pct": 0.275,
           "window_ssim_8x8": 0.628,
           "fg_window_ssim_8x8": 0.0303,
           "within16_pct": 86.397,
@@ -1056,6 +1372,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 82.661,
+              "fg_exact_pct": 0.331,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.5736,
               "fg_window_ssim_8x8": 0.016,
               "ink_iou": 0.0815,
@@ -1072,6 +1391,9 @@
             },
             {
               "page": 2,
+              "exact_pct": 87.763,
+              "fg_exact_pct": 0.218,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.6823,
               "fg_window_ssim_8x8": 0.0447,
               "ink_iou": 0.0887,
@@ -1089,8 +1411,10 @@
           ]
         },
         "apache_tika/testPagesHeadersFootersFootnotes.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -1098,6 +1422,11 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 2,
+          "pages_compared": 2,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 0,
+          "exact_pct": 85.254,
+          "fg_exact_pct": 0.276,
           "window_ssim_8x8": 0.6278,
           "fg_window_ssim_8x8": 0.0403,
           "within16_pct": 86.441,
@@ -1107,6 +1436,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 82.73,
+              "fg_exact_pct": 0.337,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.5754,
               "fg_window_ssim_8x8": 0.0246,
               "ink_iou": 0.0847,
@@ -1123,6 +1455,9 @@
             },
             {
               "page": 2,
+              "exact_pct": 87.778,
+              "fg_exact_pct": 0.215,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.6801,
               "fg_window_ssim_8x8": 0.0559,
               "ink_iou": 0.0896,
@@ -1140,8 +1475,10 @@
           ]
         },
         "apache_tika/testPagesHeadersFootersRomanLower.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Thumbnail.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -1149,6 +1486,11 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 1,
+          "exact_dim_pages": 0,
+          "exact_pct": 51.673,
+          "fg_exact_pct": 0.0,
           "window_ssim_8x8": 0.5086,
           "fg_window_ssim_8x8": 0.034,
           "within16_pct": 74.849,
@@ -1158,6 +1500,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 51.673,
+              "fg_exact_pct": 0.0,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.5086,
               "fg_window_ssim_8x8": 0.034,
               "ink_iou": 0.159,
@@ -1175,8 +1520,10 @@
           ]
         },
         "apache_tika/testPagesHeadersFootersRomanUpper.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             595.0,
@@ -1184,6 +1531,11 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 2,
+          "pages_compared": 2,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 0,
+          "exact_pct": 85.227,
+          "fg_exact_pct": 0.275,
           "window_ssim_8x8": 0.6287,
           "fg_window_ssim_8x8": 0.0305,
           "within16_pct": 86.41,
@@ -1193,6 +1545,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 82.676,
+              "fg_exact_pct": 0.332,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.5744,
               "fg_window_ssim_8x8": 0.016,
               "ink_iou": 0.0815,
@@ -1209,6 +1564,9 @@
             },
             {
               "page": 2,
+              "exact_pct": 87.779,
+              "fg_exact_pct": 0.218,
+              "dim_delta_px": 1,
               "window_ssim_8x8": 0.683,
               "fg_window_ssim_8x8": 0.045,
               "ink_iou": 0.0888,
@@ -1226,8 +1584,10 @@
           ]
         },
         "apache_tika/testPagesLayout.pages": {
+          "duplicate_of": null,
           "oracle": "QuickLook/Preview.pdf",
           "oracle_multipage": true,
+          "page_count_verification_mode": "multipage_pdf_oracle",
           "plist_is_multipage": null,
           "ref_archive_pt": [
             612.0,
@@ -1235,6 +1595,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 93.177,
+          "fg_exact_pct": 4.311,
           "window_ssim_8x8": 0.9616,
           "fg_window_ssim_8x8": 0.6502,
           "within16_pct": 95.037,
@@ -1244,6 +1609,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 93.177,
+              "fg_exact_pct": 4.311,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9616,
               "fg_window_ssim_8x8": 0.6502,
               "ink_iou": 0.8762,
@@ -1261,8 +1629,10 @@
           ]
         },
         "emoji.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": false,
           "ref_archive_pt": [
             595.28,
@@ -1270,6 +1640,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 98.773,
+          "fg_exact_pct": 2.265,
           "window_ssim_8x8": 0.9859,
           "fg_window_ssim_8x8": 0.1129,
           "within16_pct": 99.314,
@@ -1279,6 +1654,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 98.773,
+              "fg_exact_pct": 2.265,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9859,
               "fg_window_ssim_8x8": 0.1129,
               "ink_iou": 0.2842,
@@ -1296,8 +1674,10 @@
           ]
         },
         "formatting.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": true,
           "ref_archive_pt": [
             595.28,
@@ -1305,6 +1685,11 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 1,
+          "exact_dim_pages": 1,
+          "exact_pct": 87.184,
+          "fg_exact_pct": 0.577,
           "window_ssim_8x8": 0.8069,
           "fg_window_ssim_8x8": 0.0212,
           "within16_pct": 91.811,
@@ -1314,6 +1699,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 87.184,
+              "fg_exact_pct": 0.577,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.8069,
               "fg_window_ssim_8x8": 0.0212,
               "ink_iou": 0.1315,
@@ -1331,8 +1719,10 @@
           ]
         },
         "iwaread_go-magnetar.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": true,
           "ref_archive_pt": [
             595.28,
@@ -1340,6 +1730,11 @@
           ],
           "gen_page_count": 9,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 8,
+          "exact_dim_pages": 1,
+          "exact_pct": 72.567,
+          "fg_exact_pct": 1.153,
           "window_ssim_8x8": 0.5969,
           "fg_window_ssim_8x8": 0.079,
           "within16_pct": 81.205,
@@ -1349,6 +1744,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 72.567,
+              "fg_exact_pct": 1.153,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.5969,
               "fg_window_ssim_8x8": 0.079,
               "ink_iou": 0.1256,
@@ -1366,8 +1764,10 @@
           ]
         },
         "kitchen-sink.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": true,
           "ref_archive_pt": [
             595.28,
@@ -1375,6 +1775,11 @@
           ],
           "gen_page_count": 2,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 1,
+          "exact_dim_pages": 1,
+          "exact_pct": 81.75,
+          "fg_exact_pct": 0.643,
           "window_ssim_8x8": 0.7399,
           "fg_window_ssim_8x8": 0.0449,
           "within16_pct": 87.682,
@@ -1384,6 +1789,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 81.75,
+              "fg_exact_pct": 0.643,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.7399,
               "fg_window_ssim_8x8": 0.0449,
               "ink_iou": 0.1982,
@@ -1401,8 +1809,10 @@
           ]
         },
         "native_pages/native_dir_bundle.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": false,
           "ref_archive_pt": [
             595.28,
@@ -1410,6 +1820,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 81.262,
+          "fg_exact_pct": 15.875,
           "window_ssim_8x8": 0.8782,
           "fg_window_ssim_8x8": 0.4532,
           "within16_pct": 92.028,
@@ -1419,6 +1834,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 81.262,
+              "fg_exact_pct": 15.875,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.8782,
               "fg_window_ssim_8x8": 0.4532,
               "ink_iou": 0.6493,
@@ -1436,8 +1854,10 @@
           ]
         },
         "native_pages/native_korean_typography.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": false,
           "ref_archive_pt": [
             595.28,
@@ -1445,6 +1865,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 95.582,
+          "fg_exact_pct": 1.392,
           "window_ssim_8x8": 0.9332,
           "fg_window_ssim_8x8": 0.0459,
           "within16_pct": 97.115,
@@ -1454,6 +1879,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 95.582,
+              "fg_exact_pct": 1.392,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9332,
               "fg_window_ssim_8x8": 0.0459,
               "ink_iou": 0.2541,
@@ -1471,8 +1899,10 @@
           ]
         },
         "native_pages/native_page_layout.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": false,
           "ref_archive_pt": [
             595.28,
@@ -1480,6 +1910,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 97.127,
+          "fg_exact_pct": 1.365,
           "window_ssim_8x8": 0.9569,
           "fg_window_ssim_8x8": 0.0967,
           "within16_pct": 97.827,
@@ -1489,6 +1924,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 97.127,
+              "fg_exact_pct": 1.365,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9569,
               "fg_window_ssim_8x8": 0.0967,
               "ink_iou": 0.248,
@@ -1506,8 +1944,10 @@
           ]
         },
         "native_pages/native_wp_korean_table_image.pages": {
+          "duplicate_of": "native_pages/native_dir_bundle.pages",
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": false,
           "ref_archive_pt": [
             595.28,
@@ -1515,6 +1955,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 81.262,
+          "fg_exact_pct": 15.875,
           "window_ssim_8x8": 0.8782,
           "fg_window_ssim_8x8": 0.4532,
           "within16_pct": 92.028,
@@ -1524,6 +1969,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 81.262,
+              "fg_exact_pct": 15.875,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.8782,
               "fg_window_ssim_8x8": 0.4532,
               "ink_iou": 0.6493,
@@ -1541,8 +1989,10 @@
           ]
         },
         "sample-content.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": true,
           "ref_archive_pt": [
             595.28,
@@ -1550,6 +2000,11 @@
           ],
           "gen_page_count": 4,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 3,
+          "exact_dim_pages": 1,
+          "exact_pct": 99.596,
+          "fg_exact_pct": 3.07,
           "window_ssim_8x8": 0.9936,
           "fg_window_ssim_8x8": 0.0351,
           "within16_pct": 99.706,
@@ -1559,6 +2014,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 99.596,
+              "fg_exact_pct": 3.07,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9936,
               "fg_window_ssim_8x8": 0.0351,
               "ink_iou": 0.1932,
@@ -1576,8 +2034,10 @@
           ]
         },
         "swifttext_Sample.pages": {
+          "duplicate_of": null,
           "oracle": "preview.jpg",
           "oracle_multipage": false,
+          "page_count_verification_mode": "single_page_oracle_only",
           "plist_is_multipage": false,
           "ref_archive_pt": [
             595.28,
@@ -1585,6 +2045,11 @@
           ],
           "gen_page_count": 1,
           "ref_page_count": 1,
+          "pages_compared": 1,
+          "uncompared_pages": 0,
+          "exact_dim_pages": 1,
+          "exact_pct": 99.057,
+          "fg_exact_pct": 1.276,
           "window_ssim_8x8": 0.9884,
           "fg_window_ssim_8x8": 0.2121,
           "within16_pct": 99.398,
@@ -1594,6 +2059,9 @@
           "pages": [
             {
               "page": 1,
+              "exact_pct": 99.057,
+              "fg_exact_pct": 1.276,
+              "dim_delta_px": 0,
               "window_ssim_8x8": 0.9884,
               "fg_window_ssim_8x8": 0.2121,
               "ink_iou": 0.3918,

@@ -106,3 +106,27 @@ fn font_error_source_chain_distinguishes_budget_and_parse_errors() {
     assert!(err_empty.source().is_none());
     assert!(err_empty.to_string().contains("empty TrueType collection"));
 }
+
+#[test]
+fn courier_aliases_prefer_native_courier_over_menlo_when_installed() {
+    let budget = SecurityBudget::strict_default();
+    let reg = FontRegistry::with_system_defaults(&budget);
+    let (_, face) = reg
+        .resolve_font_style("Courier", false, false, true)
+        .expect("resolve Courier monospace face");
+    assert!(face.glyph_id('A') != 0);
+    if std::path::Path::new("/System/Library/Fonts/Courier.ttc").exists() {
+        let ps = face.names.postscript_name.to_ascii_lowercase();
+        let fam = face.names.effective_family().to_ascii_lowercase();
+        assert!(
+            ps.contains("courier") || fam.contains("courier"),
+            "expected native Courier when Courier.ttc is installed, got ps='{}' fam='{}'",
+            face.names.postscript_name,
+            face.names.effective_family()
+        );
+    }
+    let (_, bold_face) = reg
+        .resolve_font_style("CourierNewPS-BoldMT", true, false, true)
+        .expect("resolve Courier New bold face");
+    assert!(bold_face.glyph_id('A') != 0);
+}

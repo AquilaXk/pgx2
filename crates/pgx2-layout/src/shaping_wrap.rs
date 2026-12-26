@@ -722,8 +722,12 @@ pub(crate) fn build_rendered_table_row(tbl: &PagesTable, r: u32, row_h: FpPt) ->
                 tc.align
             },
             bold: tc.bold || is_hdr,
-            shaded: if tbl.ext.legacy_style {
-                false
+            shaded: if tbl.ext.legacy_style || !tbl.ext.borders.is_empty() {
+                if is_hdr {
+                    tc.shaded
+                } else {
+                    false
+                }
             } else {
                 tc.shaded || (r >= tbl.header_rows && (r - tbl.header_rows) % 2 == 1)
             },

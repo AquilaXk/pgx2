@@ -130,14 +130,23 @@ pub(crate) fn try_paginate_inline_attachment(
         if let Some(tbl) = table_by_u16.get(&att_offset) {
             let (col_rel_x, col_w) = cols_geom[*cur_col];
             let col_x = FpPt(left_m.0 + col_rel_x);
-            let row_h = FpPt::from_f32(tbl.default_row_height_pt.max(20.0));
+            let row_height_for = |r: u32| -> FpPt {
+                let rh_pt = tbl
+                    .ext
+                    .row_heights_pt
+                    .get(r as usize)
+                    .copied()
+                    .unwrap_or(tbl.default_row_height_pt)
+                    .max(18.0);
+                FpPt::from_f32(rh_pt)
+            };
             let col_widths: Vec<FpPt> = tbl
                 .col_widths_pt
                 .iter()
                 .map(|&w| FpPt::from_f32(w))
                 .collect();
             let table_w_q26: i32 = col_widths.iter().map(|w| w.0).sum::<i32>().max(col_w);
-            let table_h_q26 = (tbl.rows as i32) * row_h.0;
+            let table_h_q26: i32 = (0..tbl.rows).map(|r| row_height_for(r).0).sum();
             let cleared_y = cur_wrap_grid.clear_y_below_obstacles(
                 col_x.0,
                 table_w_q26,
@@ -150,6 +159,7 @@ pub(crate) fn try_paginate_inline_attachment(
             let block_top = *cur_y;
 
             for r in 0..tbl.rows {
+                let row_h = row_height_for(r);
                 let fn_reserve =
                     measure_footnotes_reserve(cur_footnotes, &[], &mut cache.word_cache);
                 if (!cur_lines.is_empty() || !slice_rows.is_empty())
@@ -188,8 +198,9 @@ pub(crate) fn try_paginate_inline_attachment(
                     slice_y = *cur_y;
                     if tbl.repeat_header_rows && r >= tbl.header_rows {
                         for hr in 0..tbl.header_rows {
-                            slice_rows.push(build_rendered_table_row(tbl, hr, row_h));
-                            *cur_y += row_h.0;
+                            let h_rh = row_height_for(hr);
+                            slice_rows.push(build_rendered_table_row(tbl, hr, h_rh));
+                            *cur_y += h_rh.0;
                         }
                     }
                 }

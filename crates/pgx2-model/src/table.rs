@@ -8,7 +8,7 @@ use pgx2_calc::{CalcValue, CellCoord};
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_table::bnc_v5::decode_bnc_v1_cell_record;
 use pgx2_table::{
-    BncHorizAlign, BncV5Cursor, BncVertAlign, CellBorderBox, CellDataFormat,
+    BncHorizAlign, BncV5Cursor, BncVertAlign, BorderStroke, CellBorderBox, CellDataFormat,
     ConditionalFormatRuleSet, MergeCellRole, MergeRegion, PackedTableBncArchive, TableDataInterner,
     TableSheetModel, BNC_EMPTY_SLOT_SENTINEL, BNC_TILE_MAX_ROWS, BNC_TILE_OFFSET_BYTES,
 };
@@ -1434,6 +1434,39 @@ pub fn decode_table_from_info_object(
             }
             None
         });
+    let table_style_grid_stroke: Option<(u32, f32)> = model_msg
+        .get_bytes(3)
+        .and_then(|b| decode_reference(b).ok())
+        .and_then(|tid| all_objs.get(&tid))
+        .and_then(|o| o.primary_message())
+        .and_then(|m| m.get_bytes(11))
+        .and_then(|b| RawMessage::decode(b).ok())
+        .and_then(|props| {
+            let banding_off = props.get_varint(1) == Some(0);
+            if !banding_off {
+                return None;
+            }
+            (46u32..=53u32).find_map(|field_no| {
+                props
+                    .get_bytes(field_no)
+                    .and_then(|sb| RawMessage::decode(sb).ok())
+                    .and_then(|stroke| {
+                        let w = stroke.get_f32(2).unwrap_or(0.0);
+                        let c = stroke
+                            .get_bytes(1)
+                            .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(cb).ok())?;
+                        if w >= 0.9 && c.a >= 200 && c.r <= 40 && c.g <= 40 && c.b <= 40 {
+                            let rgba = ((c.r as u32) << 24)
+                                | ((c.g as u32) << 16)
+                                | ((c.b as u32) << 8)
+                                | (c.a as u32);
+                            Some((rgba, w))
+                        } else {
+                            None
+                        }
+                    })
+            })
+        });
     let mut ext = TableRichMetadata {
         header_cols,
         footer_rows,
@@ -1498,6 +1531,15 @@ pub fn decode_table_from_info_object(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if let Some((rgba, width_pt)) = table_style_grid_stroke {
+        let bbox = CellBorderBox::all(BorderStroke::solid(width_pt, rgba));
+        for r in 0..rows {
+            for c in 0..cols {
+                ext.borders.entry((r, c)).or_insert(bbox);
             }
         }
     }

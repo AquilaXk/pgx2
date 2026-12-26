@@ -645,4 +645,64 @@ fn list_style_metrics_decode_indents_and_table_header_styles_on_real_fixtures() 
     assert!(tables[0].header_rows >= 1);
     assert!(tables[0].ext.rich_styles.contains_key(&(0, 0)));
     assert!(tables[0].get_cell(0, 0).shaded);
+    assert!(
+        !tables[0].ext.borders.is_empty(),
+        "expected TST.TableStyleArchive non-banded black 1pt grid strokes to populate ext.borders"
+    );
+    let b00 = tables[0]
+        .ext
+        .borders
+        .get(&(0, 0))
+        .expect("cell (0,0) decoded grid border");
+    assert!(b00.top.is_some_and(|s| s.width_pt >= 0.9));
+
+    let p_nat =
+        repo_root().join("fixtures/samples/native_pages/native_wp_korean_table_image.pages");
+    let mut doc_nat = PagesDocument::open_path(&p_nat).unwrap();
+    let nat_tables = doc_nat.tables().unwrap();
+    assert_eq!(nat_tables.len(), 1);
+    assert!(
+        nat_tables[0].ext.borders.is_empty(),
+        "banded modern table must keep default banded styling"
+    );
+}
+
+#[test]
+fn character_style_variation_inherits_parent_bold_and_color() {
+    use pgx2_wire::{encode_reference, ArchiveObject, RawMessage};
+
+    let mut doc = PagesDocument::new_blank_korean_a4("Inherited style").unwrap();
+    let parent_id = doc.allocate_object_id().unwrap();
+    let parent_obj = build_character_style_object(
+        parent_id,
+        doc.stylesheet_id,
+        &CharacterStyleSummary {
+            id: parent_id,
+            bold: true,
+            bold_explicit: Some(true),
+            color: Some(RgbaColor::ACCENT_BLUE),
+            ..CharacterStyleSummary::default()
+        },
+    );
+    doc.upsert_stylesheet_style(parent_obj).unwrap();
+
+    let child_id = doc.allocate_object_id().unwrap();
+    let mut sup = RawMessage::default();
+    sup.set_bytes(3, encode_reference(parent_id));
+    sup.set_bool(4, true);
+    sup.set_bytes(5, encode_reference(doc.stylesheet_id));
+    let mut props = RawMessage::default();
+    props.set_bool(2, true);
+    let mut msg = RawMessage::default();
+    msg.set_bytes(1, sup.encode());
+    msg.set_varint(10, 1);
+    msg.set_bytes(11, props.encode());
+    let child_obj = ArchiveObject::new_single(child_id, MSG_CHAR_STYLE, vec![1, 0, 5], msg);
+    doc.upsert_stylesheet_style(child_obj).unwrap();
+
+    let styles = doc.character_styles().unwrap();
+    let child = styles.get(&child_id).expect("child character style");
+    assert!(child.bold, "child variation must inherit bold from parent");
+    assert!(child.italic, "child variation must keep own italic");
+    assert_eq!(child.color, Some(RgbaColor::ACCENT_BLUE));
 }

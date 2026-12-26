@@ -130,7 +130,13 @@ pub(crate) fn run_render_diff(
     let raw_b = fs::read(b_path).map_err(|e| format!("read {}: {}", b_path.display(), e))?;
     let img_a = decode_png(&raw_a, &budget).map_err(|e| format!("decode a.png: {:?}", e))?;
     let img_b_raw = decode_png(&raw_b, &budget).map_err(|e| format!("decode b.png: {:?}", e))?;
-    let img_b = if img_b_raw.width != img_a.width || img_b_raw.height != img_a.height {
+    let dimensions_matched = img_b_raw.width == img_a.width && img_b_raw.height == img_a.height;
+    let resampled = !dimensions_matched;
+    let img_b = if resampled {
+        eprintln!(
+            "WARNING: render-diff dimension mismatch ({}x{} vs {}x{}); resampled second image bilinearly",
+            img_a.width, img_a.height, img_b_raw.width, img_b_raw.height
+        );
         resize_rgba_bilinear(&img_b_raw, img_a.width, img_a.height)
     } else {
         img_b_raw
@@ -142,6 +148,7 @@ pub(crate) fn run_render_diff(
 
     let total_pixels = ((img_a.width as usize) * (img_a.height as usize)).max(1);
     let mut mismatched_pixels = 0usize;
+    let mut exact_mismatched_pixels = 0usize;
     let mut diff_rgba = if diff_out_opt.is_some() {
         vec![0u8; total_pixels * 4]
     } else {
@@ -155,6 +162,9 @@ pub(crate) fn run_render_diff(
         let db = (img_a.rgba[base + 2] as i32 - img_b.rgba[base + 2] as i32).abs();
         let da = (img_a.rgba[base + 3] as i32 - img_b.rgba[base + 3] as i32).abs();
         let max_d = dr.max(dg).max(db).max(da);
+        if max_d > 0 {
+            exact_mismatched_pixels += 1;
+        }
         if max_d > 2 {
             mismatched_pixels += 1;
         }
@@ -192,16 +202,23 @@ pub(crate) fn run_render_diff(
     }
 
     let mismatch_percent = (mismatched_pixels as f64) * 100.0 / (total_pixels as f64);
+    let exact_mismatch_percent = (exact_mismatched_pixels as f64) * 100.0 / (total_pixels as f64);
+    let exact_match_percent = 100.0 - exact_mismatch_percent;
     let threshold = threshold_opt.unwrap_or(2.0);
     let passed = mismatch_percent <= threshold;
 
     println!(
-        "{{\"report\":{{\"width\":{},\"height\":{},\"total_pixels\":{},\"mismatched_pixels\":{},\"mismatch_percent\":{:.4},\"mae\":{:.4},\"rmse\":{:.4},\"psnr\":{:.4},\"ssim_approx\":{:.6},\"within16_pct\":{:.4}}},\"threshold\":{:.4},\"passed\":{}}}",
+        "{{\"report\":{{\"width\":{},\"height\":{},\"dimensions_matched\":{},\"resampled\":{},\"total_pixels\":{},\"mismatched_pixels\":{},\"mismatch_percent\":{:.4},\"exact_mismatched_pixels\":{},\"exact_mismatch_percent\":{:.4},\"exact_match_percent\":{:.4},\"mae\":{:.4},\"rmse\":{:.4},\"psnr\":{:.4},\"ssim_approx\":{:.6},\"within16_pct\":{:.4}}},\"threshold\":{:.4},\"passed\":{}}}",
         img_a.width,
         img_a.height,
+        dimensions_matched,
+        resampled,
         total_pixels,
         mismatched_pixels,
         mismatch_percent,
+        exact_mismatched_pixels,
+        exact_mismatch_percent,
+        exact_match_percent,
         m.mae_rgb,
         m.rmse_rgb,
         psnr_finite,

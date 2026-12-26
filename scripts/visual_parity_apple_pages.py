@@ -427,6 +427,29 @@ def align_exact_pad_crop(
     return tw, th, aligned, ref, max_d
 
 
+def compute_fixture_content_digest(pages_path: pathlib.Path) -> str:
+    """Compute a deterministic content digest independent of zip vs directory bundle packaging."""
+    h = hashlib.sha256()
+    if pages_path.is_dir():
+        for p in sorted(pages_path.rglob("*")):
+            if p.is_file():
+                rel = p.relative_to(pages_path).as_posix()
+                h.update(rel.encode("utf-8"))
+                h.update(b"\x00")
+                h.update(hashlib.sha256(p.read_bytes()).digest())
+    elif zipfile.is_zipfile(pages_path):
+        with zipfile.ZipFile(pages_path) as zf:
+            for name in sorted(zf.namelist()):
+                if name.endswith("/"):
+                    continue
+                h.update(name.encode("utf-8"))
+                h.update(b"\x00")
+                h.update(hashlib.sha256(zf.read(name)).digest())
+    else:
+        h.update(pages_path.read_bytes())
+    return h.hexdigest()[:16]
+
+
 def compute_metrics(
     w: int, h: int, gen: bytearray, ref: bytearray
 ) -> Dict[str, Any]:
@@ -437,6 +460,7 @@ def compute_metrics(
     within16 = 0
     fg_union = 0
     fg_inter = 0
+    fg_exact = 0
     fg_within16 = 0
     fg_abs_sum = 0.0
     ref_ink = 0
@@ -471,6 +495,8 @@ def compute_metrics(
         if gi or ri:
             fg_union += 1
             fg_abs_sum += mean_d
+            if md == 0:
+                fg_exact += 1
             if md <= 16:
                 fg_within16 += 1
         if gi and ri:
@@ -527,6 +553,9 @@ def compute_metrics(
         "mae_rgb": round(abs_sum / max(1, n), 3),
         "rmse_rgb": round(math.sqrt(sq_sum / max(1, n)), 3),
         "exact_pct": round(exact * 100.0 / max(1, n), 3),
+        "fg_exact_pct": round(fg_exact * 100.0 / max(1, fg_union), 3)
+        if fg_union
+        else 100.0,
         "within16_pct": round(within16 * 100.0 / max(1, n), 3),
         "fg_within16_pct": round(fg_within16 * 100.0 / max(1, fg_union), 3)
         if fg_union
@@ -928,11 +957,16 @@ def main() -> int:
     single_image_plist_matches = 0
     physical_size_checked = 0
     physical_size_passed = 0
+    seen_content_digests: Dict[str, str] = {}
 
     with tempfile.TemporaryDirectory(prefix="pgx2_vparity_") as tmp:
         tmpdir = pathlib.Path(tmp)
         for pf in pages_files:
             rel_path = pf.relative_to(fixtures_dir).as_posix()
+            content_digest = compute_fixture_content_digest(pf)
+            duplicate_of = seen_content_digests.get(content_digest)
+            if duplicate_of is None:
+                seen_content_digests[content_digest] = rel_path
             rel_name = rel_path.replace("/", "__")
             stem = rel_name.removesuffix(".pages")
             gen_dir = tmpdir / f"gen_{stem}"
@@ -1201,20 +1235,36 @@ def main() -> int:
             doc_mean_fg_w16 = round(
                 sum(p["fg_within16_pct"] for p in page_metrics_list) / compared_count, 3
             )
+            doc_mean_exact = round(
+                sum(p["exact_pct"] for p in page_metrics_list) / compared_count, 3
+            )
+            doc_mean_fg_exact = round(
+                sum(p["fg_exact_pct"] for p in page_metrics_list) / compared_count, 3
+            )
             doc_mean_mae = round(
                 sum(p["mae_rgb"] for p in page_metrics_list) / compared_count, 3
             )
             doc_mean_iou = round(
                 sum(p["ink_iou"] for p in page_metrics_list) / compared_count, 4
             )
+            doc_exact_dim_pages = sum(
+                1 for p in page_metrics_list if p["dim_delta_px"] == 0
+            )
+            doc_uncompared_pages = max(0, len(gen_pages) - len(page_metrics_list))
             total_gen_ink = sum(p["gen_ink_px"] for p in page_metrics_list)
             total_ref_ink = sum(p["ref_ink_px"] for p in page_metrics_list)
 
             entry = {
                 "fixture": rel_path,
                 "status": "OK",
+                "duplicate_of": duplicate_of,
                 "oracle": oracle_kind,
                 "oracle_multipage": oracle_multipage,
+                "page_count_verification_mode": (
+                    "multipage_pdf_oracle"
+                    if oracle_multipage
+                    else "single_page_oracle_only"
+                ),
                 "plist_is_multipage": plist_is_multipage,
                 "render_dpi": render_dpi_used,
                 "physical_page_size_ok": phys_ok,
@@ -1227,7 +1277,11 @@ def main() -> int:
                 "gen_page_count": len(gen_pages),
                 "ref_page_count": len(ref_pages),
                 "pages_compared": len(page_metrics_list),
-                "page_count_match": (len(gen_pages) == len(ref_pages)) if oracle_multipage else True,
+                "uncompared_pages": doc_uncompared_pages,
+                "page_count_match": (len(gen_pages) == len(ref_pages))
+                if oracle_multipage
+                else None,
+                "exact_dim_pages": doc_exact_dim_pages,
                 "max_dim_delta_px": max(p["dim_delta_px"] for p in page_metrics_list),
                 "gen_png": p0["gen_png"],
                 "comparison_png": p0["comparison_png"],
@@ -1237,6 +1291,8 @@ def main() -> int:
                     p["aspect_delta_pct"] for p in page_metrics_list
                 ),
                 "mae_rgb": doc_mean_mae,
+                "exact_pct": doc_mean_exact,
+                "fg_exact_pct": doc_mean_fg_exact,
                 "within16_pct": doc_mean_w16,
                 "fg_within16_pct": doc_mean_fg_w16,
                 "ink_iou": doc_mean_iou,
@@ -1251,13 +1307,15 @@ def main() -> int:
                 "pages": page_metrics_list,
             }
             results.append(entry)
+            dup_tag = " [DUP]" if duplicate_of else ""
             print(
                 f"{entry['fixture']:48s} oracle={oracle_kind:23s} "
                 f"pages={compared_count}/{len(gen_pages)}/{len(ref_pages)} "
-                f"physD=({phys_delta_w_pt:.2f},{phys_delta_h_pt:.2f})pt "
+                f"dPx={entry['max_dim_delta_px']} physD=({phys_delta_w_pt:.2f},{phys_delta_h_pt:.2f})pt "
+                f"exact={entry['exact_pct']:6.2f}% fgEx={entry['fg_exact_pct']:5.2f}% "
                 f"SSIM8={entry['window_ssim_8x8']:.4f} (minP={entry['min_page_ssim_8x8']:.4f}) "
                 f"fgSSIM8={entry['fg_window_ssim_8x8']:.4f} "
-                f"w16={entry['within16_pct']:6.2f}% InkIoU={entry['ink_iou']:.4f}"
+                f"w16={entry['within16_pct']:6.2f}% InkIoU={entry['ink_iou']:.4f}{dup_tag}"
             )
 
     ok_items = [r for r in results if r.get("status") == "OK"]
@@ -1275,12 +1333,30 @@ def main() -> int:
     page_count_match_pct = round(
         (multipage_matches * 100.0) / max(1, len(multipage_items)), 2
     )
+    total_pages_generated = sum(r["gen_page_count"] for r in ok_items)
+    uncompared_pages = sum(r["uncompared_pages"] for r in ok_items)
+    exact_dim_matches = sum(1 for p in all_page_entries if p["dim_delta_px"] == 0)
+    exact_dim_match_pct = round(
+        exact_dim_matches * 100.0 / max(1, len(all_page_entries)), 2
+    )
+    unique_items = [r for r in ok_items if r.get("duplicate_of") is None]
+    duplicate_fixtures = [
+        {"fixture": r["fixture"], "duplicate_of": r["duplicate_of"]}
+        for r in ok_items
+        if r.get("duplicate_of") is not None
+    ]
 
     summary = {
         "platform": platform,
         "fixtures_discovered": len(pages_files),
         "fixtures_checked": len(ok_items),
+        "unique_fixtures_checked": len(unique_items),
+        "duplicate_fixtures": duplicate_fixtures,
+        "total_pages_generated": total_pages_generated,
         "total_pages_compared": len(all_page_entries),
+        "uncompared_pages": uncompared_pages,
+        "exact_dim_matches": exact_dim_matches,
+        "exact_dim_match_pct": exact_dim_match_pct,
         "physical_page_size_checked": physical_size_checked,
         "physical_page_size_passed": physical_size_passed,
         "max_page_size_delta_pt_limit": args.max_page_size_delta_pt,
@@ -1297,6 +1373,12 @@ def main() -> int:
         "dim_failures": dim_failures,
         "page_count_failures": page_count_failures,
         "dpi": args.dpi,
+        "mean_exact_pct": round(
+            sum(r["exact_pct"] for r in ok_items) / max(1, len(ok_items)), 3
+        ),
+        "mean_fg_exact_pct": round(
+            sum(r["fg_exact_pct"] for r in ok_items) / max(1, len(ok_items)), 3
+        ),
         "mean_window_ssim_8x8": round(
             sum(r["window_ssim_8x8"] for r in ok_items) / max(1, len(ok_items)), 4
         ),
@@ -1315,6 +1397,34 @@ def main() -> int:
         "mean_ink_iou": round(
             sum(r["ink_iou"] for r in ok_items) / max(1, len(ok_items)), 4
         ),
+        "unique_mean_exact_pct": round(
+            sum(r["exact_pct"] for r in unique_items) / max(1, len(unique_items)), 3
+        ),
+        "unique_mean_fg_exact_pct": round(
+            sum(r["fg_exact_pct"] for r in unique_items) / max(1, len(unique_items)), 3
+        ),
+        "unique_mean_window_ssim_8x8": round(
+            sum(r["window_ssim_8x8"] for r in unique_items) / max(1, len(unique_items)),
+            4,
+        ),
+        "unique_mean_fg_window_ssim_8x8": round(
+            sum(r["fg_window_ssim_8x8"] for r in unique_items)
+            / max(1, len(unique_items)),
+            4,
+        ),
+        "unique_mean_within16_pct": round(
+            sum(r["within16_pct"] for r in unique_items) / max(1, len(unique_items)), 3
+        ),
+        "unique_mean_fg_within16_pct": round(
+            sum(r["fg_within16_pct"] for r in unique_items) / max(1, len(unique_items)),
+            3,
+        ),
+        "unique_mean_mae_rgb": round(
+            sum(r["mae_rgb"] for r in unique_items) / max(1, len(unique_items)), 3
+        ),
+        "unique_mean_ink_iou": round(
+            sum(r["ink_iou"] for r in unique_items) / max(1, len(unique_items)), 4
+        ),
         "min_doc_ssim_8x8": min_doc_ssim,
         "min_doc_fg_ssim_8x8": min_doc_fg_ssim,
         "min_doc_ink_iou": min_doc_ink_iou,
@@ -1325,17 +1435,20 @@ def main() -> int:
     report_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(
         f"\nSUMMARY platform={platform} discovered={summary['fixtures_discovered']} "
-        f"fixtures={summary['fixtures_checked']} pages_compared={summary['total_pages_compared']} "
+        f"fixtures={summary['fixtures_checked']} (unique={summary['unique_fixtures_checked']}, dups={len(duplicate_fixtures)}) "
+        f"pages_compared={summary['total_pages_compared']}/{total_pages_generated} (uncompared={uncompared_pages}) "
+        f"exact_dims={exact_dim_matches}/{len(all_page_entries)} ({exact_dim_match_pct:.1f}%) "
         f"phys_size={physical_size_passed}/{physical_size_checked} (<= {args.max_page_size_delta_pt:.1f}pt) "
         f"pdf_multipage={multipage_matches}/{len(multipage_items)} ({page_count_match_pct:.1f}%) "
         f"single_image={len(single_image_items)} (plist_ok={single_image_plist_matches}/{single_image_plist_checked}) "
         f"render_errors={summary['render_errors']} "
-        f"mean_SSIM8={summary['mean_window_ssim_8x8']:.4f} "
-        f"mean_fgSSIM8={summary['mean_fg_window_ssim_8x8']:.4f} "
+        f"mean_exact={summary['mean_exact_pct']:.2f}% mean_fgEx={summary['mean_fg_exact_pct']:.2f}% "
+        f"mean_SSIM8={summary['mean_window_ssim_8x8']:.4f} (uniq={summary['unique_mean_window_ssim_8x8']:.4f}) "
+        f"mean_fgSSIM8={summary['mean_fg_window_ssim_8x8']:.4f} (uniq={summary['unique_mean_fg_window_ssim_8x8']:.4f}) "
         f"mean_w16={summary['mean_within16_pct']:.2f}% "
         f"mean_fg_w16={summary['mean_fg_within16_pct']:.2f}% "
         f"mean_MAE={summary['mean_mae_rgb']:.2f} "
-        f"mean_InkIoU={summary['mean_ink_iou']:.4f} "
+        f"mean_InkIoU={summary['mean_ink_iou']:.4f} (uniq={summary['unique_mean_ink_iou']:.4f}) "
         f"FLOORS(doc_SSIM={min_doc_ssim:.4f}, doc_fgSSIM={min_doc_fg_ssim:.4f}, "
         f"doc_InkIoU={min_doc_ink_iou:.4f}, page_SSIM={min_page_ssim:.4f})"
     )
@@ -1344,12 +1457,19 @@ def main() -> int:
     if args.write_baseline is not None:
         new_fixtures = {
             r["fixture"]: {
+                "duplicate_of": r["duplicate_of"],
                 "oracle": r["oracle"],
                 "oracle_multipage": r["oracle_multipage"],
+                "page_count_verification_mode": r["page_count_verification_mode"],
                 "plist_is_multipage": r["plist_is_multipage"],
                 "ref_archive_pt": r["ref_archive_pt"],
                 "gen_page_count": r["gen_page_count"],
                 "ref_page_count": r["ref_page_count"],
+                "pages_compared": r["pages_compared"],
+                "uncompared_pages": r["uncompared_pages"],
+                "exact_dim_pages": r["exact_dim_pages"],
+                "exact_pct": r["exact_pct"],
+                "fg_exact_pct": r["fg_exact_pct"],
                 "window_ssim_8x8": r["window_ssim_8x8"],
                 "fg_window_ssim_8x8": r["fg_window_ssim_8x8"],
                 "within16_pct": r["within16_pct"],
@@ -1359,6 +1479,9 @@ def main() -> int:
                 "pages": [
                     {
                         "page": pg["page"],
+                        "exact_pct": pg["exact_pct"],
+                        "fg_exact_pct": pg["fg_exact_pct"],
+                        "dim_delta_px": pg["dim_delta_px"],
                         "window_ssim_8x8": pg["window_ssim_8x8"],
                         "fg_window_ssim_8x8": pg["fg_window_ssim_8x8"],
                         "ink_iou": pg["ink_iou"],
@@ -1375,7 +1498,13 @@ def main() -> int:
         new_profile = {
             "summary": {
                 "fixtures_checked": summary["fixtures_checked"],
+                "unique_fixtures_checked": summary["unique_fixtures_checked"],
+                "duplicate_fixtures": summary["duplicate_fixtures"],
+                "total_pages_generated": summary["total_pages_generated"],
                 "total_pages_compared": summary["total_pages_compared"],
+                "uncompared_pages": summary["uncompared_pages"],
+                "exact_dim_matches": summary["exact_dim_matches"],
+                "exact_dim_match_pct": summary["exact_dim_match_pct"],
                 "physical_page_size_checked": summary["physical_page_size_checked"],
                 "physical_page_size_passed": summary["physical_page_size_passed"],
                 "multipage_oracles_checked": summary["multipage_oracles_checked"],
@@ -1383,12 +1512,22 @@ def main() -> int:
                 "single_image_thumbnail_fixtures": summary["single_image_thumbnail_fixtures"],
                 "single_image_plist_checked": summary["single_image_plist_checked"],
                 "single_image_plist_matches": summary["single_image_plist_matches"],
+                "mean_exact_pct": summary["mean_exact_pct"],
+                "mean_fg_exact_pct": summary["mean_fg_exact_pct"],
                 "mean_window_ssim_8x8": summary["mean_window_ssim_8x8"],
                 "mean_fg_window_ssim_8x8": summary["mean_fg_window_ssim_8x8"],
                 "mean_within16_pct": summary["mean_within16_pct"],
                 "mean_fg_within16_pct": summary["mean_fg_within16_pct"],
                 "mean_mae_rgb": summary["mean_mae_rgb"],
                 "mean_ink_iou": summary["mean_ink_iou"],
+                "unique_mean_exact_pct": summary["unique_mean_exact_pct"],
+                "unique_mean_fg_exact_pct": summary["unique_mean_fg_exact_pct"],
+                "unique_mean_window_ssim_8x8": summary["unique_mean_window_ssim_8x8"],
+                "unique_mean_fg_window_ssim_8x8": summary["unique_mean_fg_window_ssim_8x8"],
+                "unique_mean_within16_pct": summary["unique_mean_within16_pct"],
+                "unique_mean_fg_within16_pct": summary["unique_mean_fg_within16_pct"],
+                "unique_mean_mae_rgb": summary["unique_mean_mae_rgb"],
+                "unique_mean_ink_iou": summary["unique_mean_ink_iou"],
                 "min_doc_ssim_8x8": summary["min_doc_ssim_8x8"],
                 "min_doc_fg_ssim_8x8": summary["min_doc_fg_ssim_8x8"],
                 "min_doc_ink_iou": summary["min_doc_ink_iou"],
