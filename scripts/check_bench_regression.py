@@ -2,8 +2,9 @@
 """Compare current `pgx2-cli bench --json` output against `bench/baseline.json`.
 
 Uses Python 3 stdlib only. Fails closed on structural regressions (zero pages,
-missing outputs, zero query hits) or latency regressions exceeding the
-configured factor above a noise floor.
+missing outputs, zero query hits), forbidden `ciMax`/`ciMaxMs` ceiling loopholes,
+or latency regressions exceeding the true <= 2.0x platform-aware baseline ceiling
+(with at most a 500us noise floor applied strictly to sub-1ms stages).
 """
 
 from __future__ import annotations
@@ -14,6 +15,18 @@ import pathlib
 import sys
 from typing import Any
 
+MAX_ALLOWED_FACTOR = 2.0
+MAX_SUBMS_NOISE_FLOOR_US = 500.0
+SUBMS_THRESHOLD_US = 1000.0
+
+
+def detect_platform(requested: str) -> str:
+    if requested != "auto":
+        return requested
+    if sys.platform == "darwin":
+        return "macos"
+    return "linux"
+
 
 def check_stage(
     name: str,
@@ -21,11 +34,11 @@ def check_stage(
     cur_us: float,
     max_factor: float,
     noise_floor_us: float,
-    ci_max_ms: float | None,
 ) -> tuple[bool, str]:
-    allowed_us = max(base_us * max_factor, base_us + noise_floor_us)
-    if ci_max_ms is not None:
-        allowed_us = max(allowed_us, ci_max_ms * 1000.0)
+    if base_us < SUBMS_THRESHOLD_US:
+        allowed_us = max(base_us * max_factor, base_us + noise_floor_us)
+    else:
+        allowed_us = base_us * max_factor
     ratio = (cur_us / base_us) if base_us > 0 else 1.0
     ok = cur_us <= allowed_us
     status = "OK" if ok else "REGRESSION"
@@ -38,24 +51,58 @@ def check_stage(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Check pgx2-cli bench --json output against committed baseline."
+        description="Check pgx2-cli bench --json output against committed platform baseline."
     )
     parser.add_argument("--baseline", type=pathlib.Path, required=True)
     parser.add_argument("--current", type=pathlib.Path, required=True)
     parser.add_argument("--max-regression-factor", type=float, default=2.0)
-    parser.add_argument("--noise-floor-us", type=float, default=2000.0)
+    parser.add_argument("--noise-floor-us", type=float, default=500.0)
     parser.add_argument(
-        "--strict-local",
-        action="store_true",
-        help="Ignore cross-runner ciMaxMs ceilings and enforce strict baseline factor.",
+        "--platform",
+        choices=("auto", "linux", "macos"),
+        default="auto",
+        help="Platform baseline profile to enforce (default: auto)",
     )
     args = parser.parse_args()
 
+    if args.max_regression_factor <= 0.0 or args.max_regression_factor > MAX_ALLOWED_FACTOR:
+        sys.stderr.write(
+            f"BENCH_REGRESSION_FAILED:\n  - max-regression-factor {args.max_regression_factor} "
+            f"must be in (0.0, {MAX_ALLOWED_FACTOR}]\n"
+        )
+        return 1
+    if args.noise_floor_us < 0.0 or args.noise_floor_us > MAX_SUBMS_NOISE_FLOOR_US:
+        sys.stderr.write(
+            f"BENCH_REGRESSION_FAILED:\n  - noise-floor-us {args.noise_floor_us} "
+            f"exceeds sub-ms cap {MAX_SUBMS_NOISE_FLOOR_US}us\n"
+        )
+        return 1
+
     base: dict[str, Any] = json.loads(args.baseline.read_text(encoding="utf-8"))
     cur: dict[str, Any] = json.loads(args.current.read_text(encoding="utf-8"))
-    ci_max_map: dict[str, float] = (
-        {} if args.strict_local else dict(base.get("ciMaxMs", {}))
-    )
+
+    if "ciMaxMs" in base or "ciMax" in base:
+        sys.stderr.write(
+            "BENCH_REGRESSION_FAILED:\n  - forbidden ciMax/ciMaxMs ceiling loophole present in baseline\n"
+        )
+        return 1
+
+    platform = detect_platform(args.platform)
+    platforms = base.get("platforms")
+    if isinstance(platforms, dict):
+        if platform not in platforms:
+            sys.stderr.write(
+                f"BENCH_REGRESSION_FAILED:\n  - platform profile '{platform}' missing from {args.baseline}\n"
+            )
+            return 1
+        profile = platforms[platform]
+        if "ciMaxMs" in profile or "ciMax" in profile:
+            sys.stderr.write(
+                f"BENCH_REGRESSION_FAILED:\n  - forbidden ciMax/ciMaxMs loophole in platform '{platform}'\n"
+            )
+            return 1
+    else:
+        profile = base
 
     failures: list[str] = []
 
@@ -78,23 +125,38 @@ def main() -> int:
         return float(node["avgMs"]) * 1000.0
 
     stages = [
-        ("parse", stage_us(base["parse"]), stage_us(cur["parse"])),
-        ("layout", stage_us(base["layout"]), stage_us(cur["layout"])),
-        ("query", stage_us(base["query"]), stage_us(cur["query"])),
-        ("export.png96dpi", stage_us(base["export"]["png96dpi"]), stage_us(cur["export"]["png96dpi"])),
-        ("export.pdf", stage_us(base["export"]["pdf"]), stage_us(cur["export"]["pdf"])),
-        ("export.docx", stage_us(base["export"]["docx"]), stage_us(cur["export"]["docx"])),
-        ("export.html5", stage_us(base["export"]["html5"]), stage_us(cur["export"]["html5"])),
+        ("parse", stage_us(profile["parse"]), stage_us(cur["parse"])),
+        ("layout", stage_us(profile["layout"]), stage_us(cur["layout"])),
+        ("query", stage_us(profile["query"]), stage_us(cur["query"])),
+        (
+            "export.png96dpi",
+            stage_us(profile["export"]["png96dpi"]),
+            stage_us(cur["export"]["png96dpi"]),
+        ),
+        (
+            "export.pdf",
+            stage_us(profile["export"]["pdf"]),
+            stage_us(cur["export"]["pdf"]),
+        ),
+        (
+            "export.docx",
+            stage_us(profile["export"]["docx"]),
+            stage_us(cur["export"]["docx"]),
+        ),
+        (
+            "export.html5",
+            stage_us(profile["export"]["html5"]),
+            stage_us(cur["export"]["html5"]),
+        ),
     ]
 
     print(
-        f"Benchmark regression check (max_factor={args.max_regression_factor}x, "
-        f"noise_floor={args.noise_floor_us:.0f}us, strict_local={args.strict_local}):"
+        f"Benchmark regression check (platform={platform}, max_factor={args.max_regression_factor}x, "
+        f"subms_noise_floor={args.noise_floor_us:.0f}us):"
     )
     for name, b_us, c_us in stages:
-        ci_cap = float(ci_max_map[name]) if name in ci_max_map else None
         ok, line = check_stage(
-            name, b_us, c_us, args.max_regression_factor, args.noise_floor_us, ci_cap
+            name, b_us, c_us, args.max_regression_factor, args.noise_floor_us
         )
         print(line)
         if not ok:

@@ -1,57 +1,104 @@
 {
+  "schema_version": 2,
   "fileBytes": 5342,
   "pages": 2,
   "iterations": 7,
   "warmup": 1,
   "statistic": "median",
-  "parse": {
-    "avgUs": 220.0,
-    "medianUs": 220.0,
-    "avgMs": 0.22
+  "policy": {
+    "maxRegressionFactor": 2.0,
+    "subMsNoiseFloorUs": 500.0,
+    "subMsThresholdUs": 1000.0,
+    "ciMaxOverridesForbidden": true
   },
-  "layout": {
-    "avgUs": 1500.0,
-    "medianUs": 1500.0,
-    "avgMs": 1.5
-  },
-  "query": {
-    "avgUs": 5.0,
-    "medianUs": 5.0,
-    "hits": 1
-  },
-  "export": {
-    "png96dpi": {
-      "avgUs": 17000.0,
-      "medianUs": 17000.0,
-      "avgMs": 17.0,
-      "bytes": 105463
+  "platforms": {
+    "linux": {
+      "calibratedFrom": "GitHub Actions ubuntu-latest CI Benchmark Summary runs 51824046785 and 51817808200",
+      "parse": {
+        "avgUs": 120.0,
+        "medianUs": 120.0,
+        "avgMs": 0.12
+      },
+      "layout": {
+        "avgUs": 1100.0,
+        "medianUs": 1100.0,
+        "avgMs": 1.1
+      },
+      "query": {
+        "avgUs": 5.0,
+        "medianUs": 5.0,
+        "hits": 1
+      },
+      "export": {
+        "png96dpi": {
+          "avgUs": 37500.0,
+          "medianUs": 37500.0,
+          "avgMs": 37.5,
+          "bytes": 105463
+        },
+        "pdf": {
+          "avgUs": 1750.0,
+          "medianUs": 1750.0,
+          "avgMs": 1.75,
+          "bytes": 11377
+        },
+        "docx": {
+          "avgUs": 535.0,
+          "medianUs": 535.0,
+          "avgMs": 0.535,
+          "bytes": 5897
+        },
+        "html5": {
+          "avgUs": 360.0,
+          "medianUs": 360.0,
+          "avgMs": 0.36,
+          "bytes": 11964
+        }
+      }
     },
-    "pdf": {
-      "avgUs": 5800.0,
-      "medianUs": 5800.0,
-      "avgMs": 5.8,
-      "bytes": 12066
-    },
-    "docx": {
-      "avgUs": 420.0,
-      "medianUs": 420.0,
-      "avgMs": 0.42,
-      "bytes": 5897
-    },
-    "html5": {
-      "avgUs": 280.0,
-      "medianUs": 280.0,
-      "avgMs": 0.28,
-      "bytes": 11964
+    "macos": {
+      "calibratedFrom": "Local macOS release median-of-5 runs with PGX2_FONT_DIR=assets/fonts",
+      "parse": {
+        "avgUs": 165.0,
+        "medianUs": 165.0,
+        "avgMs": 0.165
+      },
+      "layout": {
+        "avgUs": 1050.0,
+        "medianUs": 1050.0,
+        "avgMs": 1.05
+      },
+      "query": {
+        "avgUs": 5.0,
+        "medianUs": 5.0,
+        "hits": 1
+      },
+      "export": {
+        "png96dpi": {
+          "avgUs": 16500.0,
+          "medianUs": 16500.0,
+          "avgMs": 16.5,
+          "bytes": 105463
+        },
+        "pdf": {
+          "avgUs": 5600.0,
+          "medianUs": 5600.0,
+          "avgMs": 5.6,
+          "bytes": 12066
+        },
+        "docx": {
+          "avgUs": 320.0,
+          "medianUs": 320.0,
+          "avgMs": 0.32,
+          "bytes": 5897
+        },
+        "html5": {
+          "avgUs": 220.0,
+          "medianUs": 220.0,
+          "avgMs": 0.22,
+          "bytes": 11964
+        }
+      }
     }
-  },
-  "ciMaxMs": {
-    "parse": 15.0,
-    "layout": 35.0,
-    "query": 5.0,
-    "export.png96dpi": 160.0,
-    "export.pdf": 60.0,
-    "export.docx": 15.0,
-    "export.html5": 10.0
   }
 }

@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 """External multi-page visual parity verifier: compares live pgx2-raster PNG output
 directly against reference viewer renders (all pages of QuickLook/Preview.pdf,
-embedded preview.jpg, or macOS qlmanage output).
+embedded preview.jpg / QuickLook/Thumbnail.jpg, or macOS qlmanage output).
 
 Enforces:
-- Multi-page rendering and multi-page oracle comparison (no page-0-only blind spot)
-- ZERO bilinear resizing: fixed DPI native rasterization via `pdftoppm -r <dpi>` for
-  QuickLook/Preview.pdf and native fractional-DPI rendering for fixed-size raster oracles,
-  asserting exact page dimensions within <= 2px rounding pad/crop only
-- Hard 100% page-count match gate across all multi-page reference oracles
-- Per-document and per-page quality ratchet against committed docs/visual-baseline.json
-- Per-document and per-page minimum floor gates alongside aggregate mean gates
-- Distinctness verification across header/footer/footnote/comment Tika variants
+- Absolute physical page-size assertions at one fixed global DPI (`--dpi 96`):
+  compares both `pgx2-cli render-png` physical dimensions (`px * 72 / dpi`) and
+  `pgx2-cli export-pdf` `pdfinfo` MediaBox/CropBox directly against independent
+  archive physical page dimensions (`sl:slprint-info` / `TP.DocumentArchive`)
+  within <= 2.0pt on both width and height (NEVER normalizes away size errors
+  using pgx2 output height).
+- ZERO bilinear resizing: exact pixel comparison within <= 2px rounding pad/crop.
+- Expanded page-count gates: 100% exact page-count match across all multi-page
+  `QuickLook/Preview.pdf` oracles PLUS explicit accounting and
+  `Metadata/Properties.plist` (`isMultiPage`) consistency checks for single-image
+  thumbnail fixtures.
+- Platform-aware (`linux` / `macos`) per-document and per-page quality ratchets
+  against committed `docs/visual-baseline.json`, plus a monotonic baseline guard
+  on `--write-baseline` that refuses to drop fixtures or lower baselines unless
+  `--allow-regression --reason "..."` is explicitly provided.
+- Distinctness verification across header/footer/footnote/comment Tika variants.
 
 Zero third-party Python dependencies (stdlib only).
 """
@@ -19,15 +27,18 @@ Zero third-party Python dependencies (stdlib only).
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import math
 import pathlib
+import plistlib
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from typing import Any, Dict, List, Optional, Tuple
@@ -170,6 +181,216 @@ def encode_png_rgb(width: int, height: int, rgb: bytearray) -> bytes:
         + chunk(b"IDAT", idat)
         + chunk(b"IEND", b"")
     )
+
+
+def _unsnappy_raw(src: bytes) -> bytes:
+    i = 0
+    n = len(src)
+    shift = 0
+    while i < n:
+        b = src[i]
+        i += 1
+        if not (b & 0x80):
+            break
+        shift += 7
+    out = bytearray()
+    while i < n:
+        tag = src[i]
+        i += 1
+        t = tag & 3
+        if t == 0:
+            lit_len = tag >> 2
+            if lit_len < 60:
+                lit_len += 1
+            else:
+                nb = lit_len - 59
+                lit_len = int.from_bytes(src[i : i + nb], "little") + 1
+                i += nb
+            out.extend(src[i : i + lit_len])
+            i += lit_len
+        else:
+            if t == 1:
+                copy_len = ((tag >> 2) & 7) + 4
+                off = ((tag & 0xE0) << 3) | src[i]
+                i += 1
+            elif t == 2:
+                copy_len = (tag >> 2) + 1
+                off = int.from_bytes(src[i : i + 2], "little")
+                i += 2
+            else:
+                copy_len = (tag >> 2) + 1
+                off = int.from_bytes(src[i : i + 4], "little")
+                i += 4
+            for _ in range(copy_len):
+                out.append(out[-off])
+    return bytes(out)
+
+
+def _read_iwa_stream(data: bytes) -> bytes:
+    out = bytearray()
+    i = 0
+    while i + 4 <= len(data):
+        ctype = data[i]
+        clen = data[i + 1] | (data[i + 2] << 8) | (data[i + 3] << 16)
+        i += 4
+        chunk = data[i : i + clen]
+        i += clen
+        if ctype == 0:
+            out.extend(_unsnappy_raw(chunk))
+        elif ctype == 1:
+            out.extend(chunk)
+    return bytes(out)
+
+
+def _parse_pb_fields(buf: bytes) -> List[Tuple[int, int, Any]]:
+    i = 0
+    n = len(buf)
+    res: List[Tuple[int, int, Any]] = []
+    while i < n:
+        tag = 0
+        shift = 0
+        while i < n:
+            b = buf[i]
+            i += 1
+            tag |= (b & 0x7F) << shift
+            if not (b & 0x80):
+                break
+            shift += 7
+        fn = tag >> 3
+        wt = tag & 7
+        if wt == 0:
+            val = 0
+            shift = 0
+            while i < n:
+                b = buf[i]
+                i += 1
+                val |= (b & 0x7F) << shift
+                if not (b & 0x80):
+                    break
+                shift += 7
+            res.append((fn, wt, val))
+        elif wt == 1:
+            res.append((fn, wt, buf[i : i + 8]))
+            i += 8
+        elif wt == 2:
+            mlen = 0
+            shift = 0
+            while i < n:
+                b = buf[i]
+                i += 1
+                mlen |= (b & 0x7F) << shift
+                if not (b & 0x80):
+                    break
+                shift += 7
+            res.append((fn, wt, buf[i : i + mlen]))
+            i += mlen
+        elif wt == 5:
+            res.append((fn, wt, buf[i : i + 4]))
+            i += 4
+        else:
+            break
+    return res
+
+
+def _read_archive_member(pages_path: pathlib.Path, rel_path: str) -> Optional[bytes]:
+    if pages_path.is_dir():
+        p = pages_path / rel_path
+        return p.read_bytes() if p.is_file() else None
+    if zipfile.is_zipfile(pages_path):
+        target = rel_path.lower()
+        with zipfile.ZipFile(pages_path) as zf:
+            for name in zf.namelist():
+                nl = name.lower()
+                if nl == target or nl.endswith("/" + target):
+                    return zf.read(name)
+    return None
+
+
+def read_archive_physical_page_size_pt(
+    pages_path: pathlib.Path,
+) -> Optional[Tuple[float, float, str]]:
+    """Independently read physical page dimensions (width_pt, height_pt, source) from the archive."""
+    xml_bytes = _read_archive_member(pages_path, "index.xml")
+    if xml_bytes is None:
+        gz_bytes = _read_archive_member(pages_path, "index.xml.gz")
+        if gz_bytes is not None:
+            xml_bytes = gzip.decompress(gz_bytes)
+    if xml_bytes is not None:
+        root = ET.fromstring(xml_bytes)
+        width_pt: Optional[float] = None
+        height_pt: Optional[float] = None
+        for elem in root.iter():
+            tag = elem.tag.split("}")[-1]
+            if tag in ("slprint-info", "print-info", "document"):
+                for k, v in elem.attrib.items():
+                    if k.endswith("page-width") and width_pt is None:
+                        width_pt = float(v)
+                    elif k.endswith("page-height") and height_pt is None:
+                        height_pt = float(v)
+            if width_pt is not None and height_pt is not None:
+                return (round(width_pt, 2), round(height_pt, 2), "index.xml:slprint-info")
+        return None
+
+    doc_iwa = _read_archive_member(pages_path, "Index/Document.iwa")
+    if doc_iwa is not None:
+        raw = _read_iwa_stream(doc_iwa)
+        i = 0
+        while i < len(raw):
+            hl = 0
+            shift = 0
+            while i < len(raw):
+                b = raw[i]
+                i += 1
+                hl |= (b & 0x7F) << shift
+                if not (b & 0x80):
+                    break
+                shift += 7
+            hdr = _parse_pb_fields(raw[i : i + hl])
+            i += hl
+            for fn, wt, val in hdr:
+                if fn != 2 or wt != 2:
+                    continue
+                inf = _parse_pb_fields(val)
+                tp = next((v for k, _, v in inf if k == 1), 0)
+                ln = next((v for k, _, v in inf if k == 3), 0)
+                payload = raw[i : i + ln]
+                i += ln
+                if tp == 10000:
+                    fs = _parse_pb_fields(payload)
+                    w = next(
+                        (
+                            struct.unpack("<f", v)[0]
+                            for k, wtype, v in fs
+                            if k == 30 and wtype == 5
+                        ),
+                        None,
+                    )
+                    h = next(
+                        (
+                            struct.unpack("<f", v)[0]
+                            for k, wtype, v in fs
+                            if k == 31 and wtype == 5
+                        ),
+                        None,
+                    )
+                    if w is not None and h is not None and w > 10.0 and h > 10.0:
+                        return (round(w, 2), round(h, 2), "Index/Document.iwa:TP.DocumentArchive")
+    return None
+
+
+def read_plist_is_multipage(pages_path: pathlib.Path) -> Optional[bool]:
+    """Read Metadata/Properties.plist `isMultiPage` when present in IWA archives."""
+    plist_bytes = _read_archive_member(pages_path, "Metadata/Properties.plist")
+    if not plist_bytes:
+        return None
+    try:
+        data = plistlib.loads(plist_bytes)
+        val = data.get("isMultiPage")
+        if isinstance(val, bool):
+            return val
+    except Exception:
+        return None
+    return None
 
 
 def align_exact_pad_crop(
@@ -364,47 +585,72 @@ def read_pdf_page_size_pt(pdf_path: pathlib.Path) -> Optional[Tuple[float, float
     return None
 
 
+def convert_jpg_to_png(jpg_path: pathlib.Path, out_png: pathlib.Path) -> bool:
+    """Convert embedded JPEG preview to PNG using available OS tools (sips/convert/ffmpeg/PIL)."""
+    if shutil.which("sips"):
+        res = subprocess.run(
+            ["sips", "-s", "format", "png", str(jpg_path), "--out", str(out_png)],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0 and out_png.is_file():
+            return True
+    if shutil.which("convert"):
+        res = subprocess.run(
+            ["convert", str(jpg_path), str(out_png)],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0 and out_png.is_file():
+            return True
+    if shutil.which("ffmpeg"):
+        res = subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(jpg_path), str(out_png)],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0 and out_png.is_file():
+            return True
+    try:
+        from PIL import Image  # type: ignore
+
+        with Image.open(jpg_path) as im:
+            im.convert("RGB").save(out_png, format="PNG")
+        return out_png.is_file()
+    except Exception:
+        return False
+
+
 def extract_reference_pages(
     pages_path: pathlib.Path,
     tmpdir: pathlib.Path,
     dpi: int,
-    target_w: int,
-    target_h: int,
+    ref_phys_pt: Optional[Tuple[float, float, str]],
+    use_qlmanage: bool = True,
 ) -> Optional[Tuple[str, List[pathlib.Path], Optional[Tuple[float, float]]]]:
-    """Extract all reference viewer pages from QuickLook/Preview.pdf, preview.jpg, or qlmanage."""
+    """Extract reference viewer pages using independent archive physical dimensions ONLY."""
     pdf_path: Optional[pathlib.Path] = None
     jpg_path: Optional[pathlib.Path] = None
-    if pages_path.is_dir():
-        for cand in ["QuickLook/Preview.pdf", "preview.jpg", "QuickLook/Thumbnail.jpg"]:
-            p = pages_path / cand
-            if p.is_file():
-                if p.suffix.lower() == ".pdf":
-                    pdf_path = p
-                else:
-                    jpg_path = p
-                break
-    elif zipfile.is_zipfile(pages_path):
-        with zipfile.ZipFile(pages_path) as zf:
-            names = zf.namelist()
-            for n in names:
-                nl = n.lower()
-                if nl.endswith("quicklook/preview.pdf"):
-                    pdf_path = tmpdir / f"{pages_path.stem}_ref.pdf"
-                    pdf_path.write_bytes(zf.read(n))
-                    break
-            if pdf_path is None:
-                for n in names:
-                    nl = n.lower()
-                    if nl == "preview.jpg" or nl.endswith("/preview.jpg"):
-                        jpg_path = tmpdir / f"{pages_path.stem}_ref.jpg"
-                        jpg_path.write_bytes(zf.read(n))
-                        break
+    jpg_kind = "preview.jpg"
+
+    pdf_bytes = _read_archive_member(pages_path, "QuickLook/Preview.pdf")
+    if pdf_bytes is not None:
+        pdf_path = tmpdir / f"{pages_path.stem}_ref.pdf"
+        pdf_path.write_bytes(pdf_bytes)
+    else:
+        preview_bytes = _read_archive_member(pages_path, "preview.jpg")
+        if preview_bytes is not None:
+            jpg_path = tmpdir / f"{pages_path.stem}_ref.jpg"
+            jpg_path.write_bytes(preview_bytes)
+            jpg_kind = "preview.jpg"
 
     if pdf_path is not None and shutil.which("pdftoppm"):
         pdf_pt = read_pdf_page_size_pt(pdf_path)
         prefix = tmpdir / f"{pages_path.stem}_pdf"
-        if pdf_pt is not None and pdf_pt[1] > 1.0:
-            pdf_dpi = round(target_h * 72.0 / pdf_pt[1], 4)
+        if pdf_pt is not None and pdf_pt[1] >= 500.0:
+            pdf_dpi = float(dpi)
+        elif pdf_pt is not None and pdf_pt[1] > 1.0 and ref_phys_pt is not None:
+            pdf_dpi = round(float(dpi) * (ref_phys_pt[1] / pdf_pt[1]), 4)
         else:
             pdf_dpi = float(dpi)
         cmd = [
@@ -421,17 +667,12 @@ def extract_reference_pages(
             if cands:
                 return ("QuickLook/Preview.pdf", cands, pdf_pt)
 
-    if jpg_path is not None and shutil.which("sips"):
+    if jpg_path is not None:
         out_png = tmpdir / f"{pages_path.stem}_ref.png"
-        res = subprocess.run(
-            ["sips", "-s", "format", "png", str(jpg_path), "--out", str(out_png)],
-            capture_output=True,
-            text=True,
-        )
-        if res.returncode == 0 and out_png.is_file():
-            return ("preview.jpg", [out_png], None)
+        if convert_jpg_to_png(jpg_path, out_png):
+            return (jpg_kind, [out_png], None)
 
-    if shutil.which("qlmanage"):
+    if use_qlmanage and shutil.which("qlmanage"):
         ql_dir = tmpdir / f"ql_{pages_path.stem}"
         ql_dir.mkdir(exist_ok=True)
         res = subprocess.run(
@@ -444,7 +685,82 @@ def extract_reference_pages(
             if cands:
                 return ("qlmanage", [cands[0]], None)
 
+    thumb_bytes = _read_archive_member(pages_path, "QuickLook/Thumbnail.jpg")
+    if thumb_bytes is not None:
+        thumb_jpg = tmpdir / f"{pages_path.stem}_thumb.jpg"
+        thumb_jpg.write_bytes(thumb_bytes)
+        out_png = tmpdir / f"{pages_path.stem}_thumb.png"
+        if convert_jpg_to_png(thumb_jpg, out_png):
+            return ("QuickLook/Thumbnail.jpg", [out_png], None)
+
     return None
+
+
+def detect_platform(requested: str) -> str:
+    if requested != "auto":
+        return requested
+    return "macos" if sys.platform == "darwin" else "linux"
+
+
+def load_baseline_profile(
+    base_data: Dict[str, Any], platform: str
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    platforms = base_data.get("platforms")
+    if isinstance(platforms, dict):
+        if platform in platforms:
+            return platforms[platform], platform
+        return None, platform
+    if "fixtures" in base_data:
+        return base_data, "legacy-v1"
+    return None, platform
+
+
+def enforce_monotonic_baseline_guard(
+    existing_profile: Dict[str, Any],
+    new_fixtures: Dict[str, Any],
+    allow_regression: bool,
+    reason: str,
+) -> List[str]:
+    """Return list of monotonic violations (dropped fixtures or lowered metrics)."""
+    violations: List[str] = []
+    old_fixtures: Dict[str, Any] = existing_profile.get("fixtures", {})
+    for fname, old_doc in sorted(old_fixtures.items()):
+        new_doc = new_fixtures.get(fname)
+        if new_doc is None:
+            violations.append(f"dropped existing fixture '{fname}'")
+            continue
+        for metric in ("window_ssim_8x8", "fg_window_ssim_8x8", "ink_iou"):
+            old_v = float(old_doc[metric])
+            new_v = float(new_doc[metric])
+            if new_v < old_v - 1e-6:
+                violations.append(
+                    f"doc {fname} {metric} lowered: {new_v:.4f} < existing {old_v:.4f}"
+                )
+        new_pages = {pg["page"]: pg for pg in new_doc.get("pages", [])}
+        for old_pg in old_doc.get("pages", []):
+            pnum = old_pg["page"]
+            new_pg = new_pages.get(pnum)
+            if new_pg is None:
+                violations.append(f"dropped page {pnum} from fixture '{fname}'")
+                continue
+            for metric in ("window_ssim_8x8", "fg_window_ssim_8x8", "ink_iou"):
+                old_v = float(old_pg[metric])
+                new_v = float(new_pg[metric])
+                if new_v < old_v - 1e-6:
+                    violations.append(
+                        f"page {fname} p{pnum} {metric} lowered: {new_v:.4f} < existing {old_v:.4f}"
+                    )
+    if violations and allow_regression:
+        if not reason.strip():
+            return ["`--allow-regression` requires a non-empty `--reason \"...\"`"]
+        print(
+            f"MONOTONIC_GUARD_OVERRIDE ({len(violations)} lowered metric(s) explicitly approved): "
+            f"reason={reason.strip()}"
+        )
+        for v in violations:
+            print(f"  [APPROVED_TRADEOFF] {v}")
+        return []
+    return violations
 
 
 def main() -> int:
@@ -458,7 +774,19 @@ def main() -> int:
         required=True,
         help="Output directory for renders, triptychs, and JSON report",
     )
-    parser.add_argument("--dpi", type=int, default=96, help="Render DPI (default: 96)")
+    parser.add_argument("--dpi", type=int, default=96, help="Global fixed render DPI (default: 96)")
+    parser.add_argument(
+        "--platform",
+        choices=("auto", "linux", "macos"),
+        default="auto",
+        help="Platform baseline profile (default: auto)",
+    )
+    parser.add_argument(
+        "--max-page-size-delta-pt",
+        type=float,
+        default=2.0,
+        help="Max allowed absolute physical page width/height delta in points (default: 2.0pt)",
+    )
     parser.add_argument("--min-ssim", type=float, default=0.0, help="Min mean 8x8 SSIM gate")
     parser.add_argument(
         "--min-fg-ssim", type=float, default=0.0, help="Min mean foreground 8x8 SSIM gate"
@@ -519,7 +847,18 @@ def main() -> int:
         "--write-baseline",
         type=pathlib.Path,
         default=None,
-        help="Write measured per-doc and per-page metrics to baseline JSON path",
+        help="Write measured per-doc and per-page metrics to baseline JSON path (monotonic guarded)",
+    )
+    parser.add_argument(
+        "--allow-regression",
+        action="store_true",
+        help="Explicitly allow lowering an existing baseline entry during --write-baseline (requires --reason)",
+    )
+    parser.add_argument(
+        "--reason",
+        type=str,
+        default="",
+        help="Audit reason required whenever --allow-regression is passed",
     )
     parser.add_argument(
         "--max-ssim-drop",
@@ -547,10 +886,27 @@ def main() -> int:
     parser.add_argument(
         "--allow-missing-oracle",
         action="store_true",
-        help="Allow fixtures lacking a reference image instead of failing closed",
+        help="Allow fixtures lacking an embedded preview when qlmanage is unavailable (Linux)",
+    )
+    parser.add_argument(
+        "--font-dir",
+        type=pathlib.Path,
+        default=None,
+        help="Optional --font-dir passed through to pgx2-cli render-png",
+    )
+    parser.add_argument(
+        "--no-system-fonts",
+        action="store_true",
+        help="Pass --no-system-fonts to pgx2-cli render-png (deterministic bundled-font Linux parity)",
+    )
+    parser.add_argument(
+        "--no-qlmanage",
+        action="store_true",
+        help="Disable macOS qlmanage fallback to reproduce Linux headless oracle selection",
     )
     args = parser.parse_args()
 
+    platform = detect_platform(args.platform)
     cli = pathlib.Path(args.cli)
     fixtures_dir = pathlib.Path(args.fixtures)
     out_dir = pathlib.Path(args.out_dir)
@@ -566,7 +922,12 @@ def main() -> int:
     all_page_entries: List[Dict[str, Any]] = []
     aspect_failures: List[str] = []
     dim_failures: List[str] = []
+    page_size_failures: List[str] = []
     page_count_failures: List[str] = []
+    single_image_plist_checked = 0
+    single_image_plist_matches = 0
+    physical_size_checked = 0
+    physical_size_passed = 0
 
     with tempfile.TemporaryDirectory(prefix="pgx2_vparity_") as tmp:
         tmpdir = pathlib.Path(tmp)
@@ -584,6 +945,10 @@ def main() -> int:
                 str(args.dpi),
                 "--parallel",
             ]
+            if args.font_dir is not None:
+                cmd.extend(["--font-dir", str(args.font_dir)])
+            if args.no_system_fonts:
+                cmd.append("--no-system-fonts")
             proc = subprocess.run(cmd, capture_output=True, text=True)
             gen_pages = sorted(gen_dir.glob("page_*.png")) if gen_dir.is_dir() else []
             if proc.returncode != 0 or not gen_pages:
@@ -597,46 +962,151 @@ def main() -> int:
                 continue
 
             gw0, gh0, _ = decode_png_rgb(gen_pages[0].read_bytes())
-            ref_info = extract_reference_pages(pf, tmpdir, args.dpi, gw0, gh0)
+            gen_png_w_pt = round(gw0 * 72.0 / float(args.dpi), 2)
+            gen_png_h_pt = round(gh0 * 72.0 / float(args.dpi), 2)
+
+            ref_phys = read_archive_physical_page_size_pt(pf)
+            plist_is_multipage = read_plist_is_multipage(pf)
+
+            gen_pdf_path = tmpdir / f"gen_{stem}.pdf"
+            pdf_proc = subprocess.run(
+                [str(cli), "export-pdf", str(pf), str(gen_pdf_path)],
+                capture_output=True,
+                text=True,
+            )
+            gen_pdf_pt = (
+                read_pdf_page_size_pt(gen_pdf_path)
+                if pdf_proc.returncode == 0 and gen_pdf_path.is_file()
+                else None
+            )
+
+            phys_ok = True
+            phys_delta_w_pt = 0.0
+            phys_delta_h_pt = 0.0
+            if ref_phys is None:
+                phys_ok = False
+                page_size_failures.append(
+                    f"{rel_path}: could not extract independent physical page size from archive"
+                )
+            else:
+                physical_size_checked += 1
+                ref_w_pt, ref_h_pt, ref_phys_src = ref_phys
+                phys_delta_w_pt = round(abs(gen_png_w_pt - ref_w_pt), 2)
+                phys_delta_h_pt = round(abs(gen_png_h_pt - ref_h_pt), 2)
+                if (
+                    phys_delta_w_pt > args.max_page_size_delta_pt
+                    or phys_delta_h_pt > args.max_page_size_delta_pt
+                ):
+                    phys_ok = False
+                    page_size_failures.append(
+                        f"{rel_path}: fixed-DPI PNG physical size {gen_png_w_pt}x{gen_png_h_pt}pt "
+                        f"differs from archive {ref_w_pt}x{ref_h_pt}pt ({ref_phys_src}) "
+                        f"by ({phys_delta_w_pt}, {phys_delta_h_pt})pt > {args.max_page_size_delta_pt}pt"
+                    )
+                if gen_pdf_pt is None:
+                    phys_ok = False
+                    page_size_failures.append(
+                        f"{rel_path}: pgx2-cli export-pdf or pdfinfo MediaBox check failed"
+                    )
+                else:
+                    pdf_dw = round(abs(gen_pdf_pt[0] - ref_w_pt), 2)
+                    pdf_dh = round(abs(gen_pdf_pt[1] - ref_h_pt), 2)
+                    phys_delta_w_pt = max(phys_delta_w_pt, pdf_dw)
+                    phys_delta_h_pt = max(phys_delta_h_pt, pdf_dh)
+                    if (
+                        pdf_dw > args.max_page_size_delta_pt
+                        or pdf_dh > args.max_page_size_delta_pt
+                    ):
+                        phys_ok = False
+                        page_size_failures.append(
+                            f"{rel_path}: exported PDF MediaBox {gen_pdf_pt[0]:.2f}x{gen_pdf_pt[1]:.2f}pt "
+                            f"differs from archive {ref_w_pt}x{ref_h_pt}pt ({ref_phys_src}) "
+                            f"by ({pdf_dw}, {pdf_dh})pt > {args.max_page_size_delta_pt}pt"
+                        )
+                if phys_ok:
+                    physical_size_passed += 1
+
+            ref_info = extract_reference_pages(
+                pf, tmpdir, args.dpi, ref_phys, use_qlmanage=not args.no_qlmanage
+            )
             if ref_info is None:
                 results.append(
                     {
                         "fixture": rel_path,
                         "status": "NO_REFERENCE_ORACLE",
                         "gen_page_count": len(gen_pages),
+                        "physical_page_size_ok": phys_ok,
+                        "gen_png_pt": [gen_png_w_pt, gen_png_h_pt],
+                        "gen_pdf_pt": list(gen_pdf_pt) if gen_pdf_pt else None,
+                        "ref_archive_pt": [ref_phys[0], ref_phys[1]] if ref_phys else None,
                     }
                 )
                 continue
 
             oracle_kind, ref_pages, pdf_pt = ref_info
             oracle_multipage = oracle_kind == "QuickLook/Preview.pdf"
+
+            if oracle_multipage and pdf_pt is not None and ref_phys is not None:
+                if pdf_pt[1] >= 500.0:
+                    if (
+                        abs(gen_png_w_pt - pdf_pt[0]) > args.max_page_size_delta_pt
+                        or abs(gen_png_h_pt - pdf_pt[1]) > args.max_page_size_delta_pt
+                    ):
+                        page_size_failures.append(
+                            f"{rel_path}: full-scale Preview.pdf MediaBox {pdf_pt[0]}x{pdf_pt[1]}pt "
+                            f"mismatch vs pgx2 {gen_png_w_pt}x{gen_png_h_pt}pt"
+                        )
+                else:
+                    pdf_asp = pdf_pt[0] / max(1.0, pdf_pt[1])
+                    arch_asp = ref_phys[0] / max(1.0, ref_phys[1])
+                    asp_diff = abs(pdf_asp - arch_asp) / max(1e-6, arch_asp) * 100.0
+                    if asp_diff > 0.75:
+                        page_size_failures.append(
+                            f"{rel_path}: scaled Preview.pdf aspect {pdf_pt[0]}x{pdf_pt[1]}pt "
+                            f"diverges {asp_diff:.2f}% from archive {ref_phys[0]}x{ref_phys[1]}pt"
+                        )
+
             render_dpi_used = float(args.dpi)
-            if not oracle_multipage and ref_pages:
+            if not oracle_multipage and ref_pages and ref_phys is not None:
                 rw0, rh0, _ = decode_png_rgb(ref_pages[0].read_bytes())
-                if abs(gw0 - rw0) > args.max_dim_delta_px or abs(gh0 - rh0) > args.max_dim_delta_px:
-                    native_dpi = round(float(args.dpi) * (float(rh0) / float(max(1, gh0))), 4)
-                    native_dir = tmpdir / f"gen_native_{stem}"
+                oracle_dpi = round(float(rh0) * 72.0 / ref_phys[1], 4)
+                if abs(oracle_dpi - float(args.dpi)) > 0.05:
+                    native_dir = tmpdir / f"gen_oracle_{stem}"
                     native_cmd = [
                         str(cli),
                         "render-png",
                         str(pf),
                         str(native_dir),
                         "--dpi",
-                        f"{native_dpi:.4f}",
+                        f"{oracle_dpi:.4f}",
                         "--parallel",
                     ]
+                    if args.font_dir is not None:
+                        native_cmd.extend(["--font-dir", str(args.font_dir)])
+                    if args.no_system_fonts:
+                        native_cmd.append("--no-system-fonts")
                     nproc = subprocess.run(native_cmd, capture_output=True, text=True)
                     native_pages = (
                         sorted(native_dir.glob("page_*.png")) if native_dir.is_dir() else []
                     )
                     if nproc.returncode == 0 and len(native_pages) == len(gen_pages):
                         gen_pages = native_pages
-                        render_dpi_used = native_dpi
+                        render_dpi_used = oracle_dpi
 
-            if oracle_multipage and len(gen_pages) != len(ref_pages):
-                page_count_failures.append(
-                    f"{rel_path}: gen_pages={len(gen_pages)} != ref_pages={len(ref_pages)} (oracle={oracle_kind})"
-                )
+            if oracle_multipage:
+                if len(gen_pages) != len(ref_pages):
+                    page_count_failures.append(
+                        f"{rel_path}: gen_pages={len(gen_pages)} != ref_pages={len(ref_pages)} (oracle={oracle_kind})"
+                    )
+            elif plist_is_multipage is not None:
+                single_image_plist_checked += 1
+                plist_ok = (len(gen_pages) >= 2) if plist_is_multipage else (len(gen_pages) == 1)
+                if plist_ok:
+                    single_image_plist_matches += 1
+                else:
+                    page_count_failures.append(
+                        f"{rel_path}: gen_pages={len(gen_pages)} conflicts with Properties.plist isMultiPage={plist_is_multipage}"
+                    )
 
             compared_count = min(len(gen_pages), len(ref_pages))
             page_metrics_list: List[Dict[str, Any]] = []
@@ -745,7 +1215,15 @@ def main() -> int:
                 "status": "OK",
                 "oracle": oracle_kind,
                 "oracle_multipage": oracle_multipage,
+                "plist_is_multipage": plist_is_multipage,
                 "render_dpi": render_dpi_used,
+                "physical_page_size_ok": phys_ok,
+                "physical_size_delta_pt": [phys_delta_w_pt, phys_delta_h_pt],
+                "gen_png_pt": [gen_png_w_pt, gen_png_h_pt],
+                "gen_pdf_pt": [round(gen_pdf_pt[0], 2), round(gen_pdf_pt[1], 2)]
+                if gen_pdf_pt
+                else None,
+                "ref_archive_pt": [ref_phys[0], ref_phys[1]] if ref_phys else None,
                 "gen_page_count": len(gen_pages),
                 "ref_page_count": len(ref_pages),
                 "pages_compared": len(page_metrics_list),
@@ -774,13 +1252,12 @@ def main() -> int:
             }
             results.append(entry)
             print(
-                f"{entry['fixture']:48s} oracle={oracle_kind:21s} "
+                f"{entry['fixture']:48s} oracle={oracle_kind:23s} "
                 f"pages={compared_count}/{len(gen_pages)}/{len(ref_pages)} "
+                f"physD=({phys_delta_w_pt:.2f},{phys_delta_h_pt:.2f})pt "
                 f"SSIM8={entry['window_ssim_8x8']:.4f} (minP={entry['min_page_ssim_8x8']:.4f}) "
                 f"fgSSIM8={entry['fg_window_ssim_8x8']:.4f} "
-                f"w16={entry['within16_pct']:6.2f}% InkIoU={entry['ink_iou']:.4f} "
-                f"ink=({entry['gen_ink_px']}/{entry['ref_ink_px']}) "
-                f"aspD={entry['max_aspect_delta_pct']:.2f}%"
+                f"w16={entry['within16_pct']:6.2f}% InkIoU={entry['ink_iou']:.4f}"
             )
 
     ok_items = [r for r in results if r.get("status") == "OK"]
@@ -793,20 +1270,29 @@ def main() -> int:
     min_page_ssim = min((p["window_ssim_8x8"] for p in all_page_entries), default=0.0)
 
     multipage_items = [r for r in ok_items if r.get("oracle_multipage")]
+    single_image_items = [r for r in ok_items if not r.get("oracle_multipage")]
     multipage_matches = sum(1 for r in multipage_items if r.get("page_count_match"))
     page_count_match_pct = round(
         (multipage_matches * 100.0) / max(1, len(multipage_items)), 2
     )
 
     summary = {
+        "platform": platform,
         "fixtures_discovered": len(pages_files),
         "fixtures_checked": len(ok_items),
         "total_pages_compared": len(all_page_entries),
+        "physical_page_size_checked": physical_size_checked,
+        "physical_page_size_passed": physical_size_passed,
+        "max_page_size_delta_pt_limit": args.max_page_size_delta_pt,
         "multipage_oracles_checked": len(multipage_items),
         "multipage_page_count_matches": multipage_matches,
         "page_count_match_pct": page_count_match_pct,
+        "single_image_thumbnail_fixtures": len(single_image_items),
+        "single_image_plist_checked": single_image_plist_checked,
+        "single_image_plist_matches": single_image_plist_matches,
         "render_errors": len(render_errors),
         "no_reference_oracles": len(no_reference_oracles),
+        "page_size_failures": page_size_failures,
         "aspect_failures": aspect_failures,
         "dim_failures": dim_failures,
         "page_count_failures": page_count_failures,
@@ -838,9 +1324,11 @@ def main() -> int:
     report_path = out_dir / "visual_parity_report.json"
     report_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(
-        f"\nSUMMARY discovered={summary['fixtures_discovered']} fixtures={summary['fixtures_checked']} "
-        f"pages_compared={summary['total_pages_compared']} "
-        f"page_count_match={multipage_matches}/{len(multipage_items)} ({page_count_match_pct:.1f}%) "
+        f"\nSUMMARY platform={platform} discovered={summary['fixtures_discovered']} "
+        f"fixtures={summary['fixtures_checked']} pages_compared={summary['total_pages_compared']} "
+        f"phys_size={physical_size_passed}/{physical_size_checked} (<= {args.max_page_size_delta_pt:.1f}pt) "
+        f"pdf_multipage={multipage_matches}/{len(multipage_items)} ({page_count_match_pct:.1f}%) "
+        f"single_image={len(single_image_items)} (plist_ok={single_image_plist_matches}/{single_image_plist_checked}) "
         f"render_errors={summary['render_errors']} "
         f"mean_SSIM8={summary['mean_window_ssim_8x8']:.4f} "
         f"mean_fgSSIM8={summary['mean_fg_window_ssim_8x8']:.4f} "
@@ -852,17 +1340,49 @@ def main() -> int:
         f"doc_InkIoU={min_doc_ink_iou:.4f}, page_SSIM={min_page_ssim:.4f})"
     )
 
+    failed = False
     if args.write_baseline is not None:
-        baseline_doc = {
-            "schema_version": 1,
-            "dpi": args.dpi,
-            "zero_resampling": True,
-            "max_dim_delta_px": args.max_dim_delta_px,
+        new_fixtures = {
+            r["fixture"]: {
+                "oracle": r["oracle"],
+                "oracle_multipage": r["oracle_multipage"],
+                "plist_is_multipage": r["plist_is_multipage"],
+                "ref_archive_pt": r["ref_archive_pt"],
+                "gen_page_count": r["gen_page_count"],
+                "ref_page_count": r["ref_page_count"],
+                "window_ssim_8x8": r["window_ssim_8x8"],
+                "fg_window_ssim_8x8": r["fg_window_ssim_8x8"],
+                "within16_pct": r["within16_pct"],
+                "fg_within16_pct": r["fg_within16_pct"],
+                "mae_rgb": r["mae_rgb"],
+                "ink_iou": r["ink_iou"],
+                "pages": [
+                    {
+                        "page": pg["page"],
+                        "window_ssim_8x8": pg["window_ssim_8x8"],
+                        "fg_window_ssim_8x8": pg["fg_window_ssim_8x8"],
+                        "ink_iou": pg["ink_iou"],
+                        "within16_pct": pg["within16_pct"],
+                        "fg_within16_pct": pg["fg_within16_pct"],
+                        "gen_dims": pg["gen_dims"],
+                        "ref_dims": pg["ref_dims"],
+                    }
+                    for pg in r["pages"]
+                ],
+            }
+            for r in ok_items
+        }
+        new_profile = {
             "summary": {
                 "fixtures_checked": summary["fixtures_checked"],
                 "total_pages_compared": summary["total_pages_compared"],
+                "physical_page_size_checked": summary["physical_page_size_checked"],
+                "physical_page_size_passed": summary["physical_page_size_passed"],
                 "multipage_oracles_checked": summary["multipage_oracles_checked"],
                 "page_count_match_pct": summary["page_count_match_pct"],
+                "single_image_thumbnail_fixtures": summary["single_image_thumbnail_fixtures"],
+                "single_image_plist_checked": summary["single_image_plist_checked"],
+                "single_image_plist_matches": summary["single_image_plist_matches"],
                 "mean_window_ssim_8x8": summary["mean_window_ssim_8x8"],
                 "mean_fg_window_ssim_8x8": summary["mean_fg_window_ssim_8x8"],
                 "mean_within16_pct": summary["mean_within16_pct"],
@@ -874,49 +1394,59 @@ def main() -> int:
                 "min_doc_ink_iou": summary["min_doc_ink_iou"],
                 "min_page_ssim_8x8": summary["min_page_ssim_8x8"],
             },
-            "fixtures": {
-                r["fixture"]: {
-                    "oracle": r["oracle"],
-                    "oracle_multipage": r["oracle_multipage"],
-                    "gen_page_count": r["gen_page_count"],
-                    "ref_page_count": r["ref_page_count"],
-                    "window_ssim_8x8": r["window_ssim_8x8"],
-                    "fg_window_ssim_8x8": r["fg_window_ssim_8x8"],
-                    "within16_pct": r["within16_pct"],
-                    "fg_within16_pct": r["fg_within16_pct"],
-                    "mae_rgb": r["mae_rgb"],
-                    "ink_iou": r["ink_iou"],
-                    "pages": [
-                        {
-                            "page": pg["page"],
-                            "window_ssim_8x8": pg["window_ssim_8x8"],
-                            "fg_window_ssim_8x8": pg["fg_window_ssim_8x8"],
-                            "ink_iou": pg["ink_iou"],
-                            "within16_pct": pg["within16_pct"],
-                            "fg_within16_pct": pg["fg_within16_pct"],
-                            "gen_dims": pg["gen_dims"],
-                            "ref_dims": pg["ref_dims"],
-                        }
-                        for pg in r["pages"]
-                    ],
-                }
-                for r in ok_items
-            },
+            "fixtures": new_fixtures,
+        }
+
+        existing_platforms: Dict[str, Any] = {}
+        if args.write_baseline.is_file():
+            existing_raw = json.loads(args.write_baseline.read_text(encoding="utf-8"))
+            if isinstance(existing_raw.get("platforms"), dict):
+                existing_platforms = dict(existing_raw["platforms"])
+            existing_prof, _ = load_baseline_profile(existing_raw, platform)
+            if existing_prof is not None:
+                mono_violations = enforce_monotonic_baseline_guard(
+                    existing_prof, new_fixtures, args.allow_regression, args.reason
+                )
+                if mono_violations:
+                    print(
+                        f"FAIL: MONOTONIC_BASELINE_GUARD blocked --write-baseline ({args.write_baseline}) "
+                        f"for platform='{platform}' ({len(mono_violations)} violation(s)):",
+                        file=sys.stderr,
+                    )
+                    for mv in mono_violations:
+                        print(f"  - {mv}", file=sys.stderr)
+                    print(
+                        'Pass `--allow-regression --reason "..."` ONLY for explicitly audited trade-offs.',
+                        file=sys.stderr,
+                    )
+                    return 1
+
+        existing_platforms[platform] = new_profile
+        baseline_doc = {
+            "schema_version": 2,
+            "dpi": args.dpi,
+            "zero_resampling": True,
+            "max_dim_delta_px": args.max_dim_delta_px,
+            "max_page_size_delta_pt": args.max_page_size_delta_pt,
+            "platforms": existing_platforms,
         }
         args.write_baseline.parent.mkdir(parents=True, exist_ok=True)
         args.write_baseline.write_text(
             json.dumps(baseline_doc, indent=2, sort_keys=False) + "\n",
             encoding="utf-8",
         )
-        print(f"WROTE_BASELINE {args.write_baseline}")
+        print(f"WROTE_BASELINE {args.write_baseline} (platform={platform})")
 
-    failed = False
     if render_errors:
         for err in render_errors:
             print(
                 f"FAIL: RENDER_ERROR on {err['fixture']}: {err.get('stderr', '')}",
                 file=sys.stderr,
             )
+        failed = True
+    if page_size_failures:
+        for psf in page_size_failures:
+            print(f"FAIL: PHYSICAL_PAGE_SIZE_MISMATCH: {psf}", file=sys.stderr)
         failed = True
     if dim_failures:
         for df in dim_failures:
@@ -1006,58 +1536,69 @@ def main() -> int:
             failed = True
         else:
             base_data = json.loads(args.baseline.read_text(encoding="utf-8"))
-            base_fixtures: Dict[str, Any] = base_data.get("fixtures", {})
-            ok_by_name = {r["fixture"]: r for r in ok_items}
-            for fname, bdoc in sorted(base_fixtures.items()):
-                cur_doc = ok_by_name.get(fname)
-                if cur_doc is None:
-                    print(f"FAIL: baseline fixture missing from run: {fname}", file=sys.stderr)
-                    failed = True
-                    continue
-                if cur_doc["gen_page_count"] != bdoc["gen_page_count"]:
-                    print(
-                        f"FAIL: RATCHET page_count drift on {fname}: "
-                        f"{cur_doc['gen_page_count']} != baseline {bdoc['gen_page_count']}",
-                        file=sys.stderr,
-                    )
-                    failed = True
-                for metric, tol in [
-                    ("window_ssim_8x8", args.max_ssim_drop),
-                    ("fg_window_ssim_8x8", args.max_fg_ssim_drop),
-                    ("ink_iou", args.max_ink_iou_drop),
-                ]:
-                    floor = round(float(bdoc[metric]) - tol, 4)
-                    if float(cur_doc[metric]) < floor:
+            base_prof, prof_label = load_baseline_profile(base_data, platform)
+            if base_prof is None:
+                print(
+                    f"FAIL: baseline profile '{platform}' not found in {args.baseline}",
+                    file=sys.stderr,
+                )
+                failed = True
+            else:
+                base_fixtures: Dict[str, Any] = base_prof.get("fixtures", {})
+                ok_by_name = {r["fixture"]: r for r in ok_items}
+                for fname, bdoc in sorted(base_fixtures.items()):
+                    cur_doc = ok_by_name.get(fname)
+                    if cur_doc is None:
                         print(
-                            f"FAIL: RATCHET doc {metric} regression on {fname}: "
-                            f"{cur_doc[metric]:.4f} < {floor:.4f} (baseline={bdoc[metric]:.4f}, tol={tol:.3f})",
-                            file=sys.stderr,
-                        )
-                        failed = True
-                cur_pages = {pg["page"]: pg for pg in cur_doc["pages"]}
-                for bpg in bdoc.get("pages", []):
-                    pnum = bpg["page"]
-                    cpg = cur_pages.get(pnum)
-                    if cpg is None:
-                        print(
-                            f"FAIL: RATCHET missing page {pnum} on {fname}",
+                            f"FAIL: baseline ({prof_label}) fixture missing from run: {fname}",
                             file=sys.stderr,
                         )
                         failed = True
                         continue
+                    if cur_doc["gen_page_count"] != bdoc["gen_page_count"]:
+                        print(
+                            f"FAIL: RATCHET page_count drift on {fname}: "
+                            f"{cur_doc['gen_page_count']} != baseline {bdoc['gen_page_count']}",
+                            file=sys.stderr,
+                        )
+                        failed = True
                     for metric, tol in [
                         ("window_ssim_8x8", args.max_ssim_drop),
                         ("fg_window_ssim_8x8", args.max_fg_ssim_drop),
                         ("ink_iou", args.max_ink_iou_drop),
                     ]:
-                        floor = round(float(bpg[metric]) - tol, 4)
-                        if float(cpg[metric]) < floor:
+                        floor = round(float(bdoc[metric]) - tol, 4)
+                        if float(cur_doc[metric]) < floor:
                             print(
-                                f"FAIL: RATCHET page {fname} p{pnum} {metric} regression: "
-                                f"{cpg[metric]:.4f} < {floor:.4f} (baseline={bpg[metric]:.4f}, tol={tol:.3f})",
+                                f"FAIL: RATCHET doc {metric} regression on {fname}: "
+                                f"{cur_doc[metric]:.4f} < {floor:.4f} (baseline={bdoc[metric]:.4f}, tol={tol:.3f})",
                                 file=sys.stderr,
                             )
                             failed = True
+                    cur_pages = {pg["page"]: pg for pg in cur_doc["pages"]}
+                    for bpg in bdoc.get("pages", []):
+                        pnum = bpg["page"]
+                        cpg = cur_pages.get(pnum)
+                        if cpg is None:
+                            print(
+                                f"FAIL: RATCHET missing page {pnum} on {fname}",
+                                file=sys.stderr,
+                            )
+                            failed = True
+                            continue
+                        for metric, tol in [
+                            ("window_ssim_8x8", args.max_ssim_drop),
+                            ("fg_window_ssim_8x8", args.max_fg_ssim_drop),
+                            ("ink_iou", args.max_ink_iou_drop),
+                        ]:
+                            floor = round(float(bpg[metric]) - tol, 4)
+                            if float(cpg[metric]) < floor:
+                                print(
+                                    f"FAIL: RATCHET page {fname} p{pnum} {metric} regression: "
+                                    f"{cpg[metric]:.4f} < {floor:.4f} (baseline={bpg[metric]:.4f}, tol={tol:.3f})",
+                                    file=sys.stderr,
+                                )
+                                failed = True
 
     if args.require_distinct_tika_variants:
         tika_variants = [

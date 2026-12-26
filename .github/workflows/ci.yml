@@ -237,8 +237,9 @@ jobs:
           python3 scripts/check_bench_regression.py \
             --baseline bench/baseline.json \
             --current ci_bench_out/bench.json \
+            --platform linux \
             --max-regression-factor 2.0 \
-            --noise-floor-us 3000
+            --noise-floor-us 500
           {
             echo "## pgx2 Benchmark Summary"
             echo ""
