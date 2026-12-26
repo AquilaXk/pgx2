@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-26
+
+### Fixed
+- Restored SemVer 1.x literal compatibility on `PdfExportConfig` by exposing `export_scene_to_pdf17_with_bold_font` and `Editor::export_pdf_bytes_with_fonts` for separate bold TrueType `/FontFile2` subset injection.
+- Updated `scripts/public_api_snapshot.py` to capture `--all-features` and refreshed `docs/api/public-api.snapshot.txt` and `docs/FEATURE_SAMPLE_MATRIX.md`.
+- Installed `libc6-dev-arm64-cross` alongside `gcc-aarch64-linux-gnu` in `.github/workflows/release.yml` so Linux `aarch64` release builds locate `crti.o`.
+
 ## [1.1.0] - 2026-12-26
 
 ### Added

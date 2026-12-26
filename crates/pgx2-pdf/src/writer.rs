@@ -22,8 +22,6 @@ pub struct PdfExportConfig {
     pub include_outlines: bool,
     pub include_hyperlinks: bool,
     pub embedded_truetype_font: Option<Vec<u8>>,
-    /// Bold font bytes embedded as a separate `/FontFile2` subset for bold CID text.
-    pub embedded_bold_truetype_font: Option<Vec<u8>>,
 }
 
 impl Default for PdfExportConfig {
@@ -36,7 +34,6 @@ impl Default for PdfExportConfig {
             include_outlines: true,
             include_hyperlinks: true,
             embedded_truetype_font: None,
-            embedded_bold_truetype_font: None,
         }
     }
 }
@@ -315,6 +312,17 @@ pub fn export_scene_to_pdf17(
     cfg: &PdfExportConfig,
     budget: &SecurityBudget,
 ) -> Result<(Vec<u8>, PdfExportStats), PdfError> {
+    export_scene_to_pdf17_with_bold_font(scene, hyperlinks, cfg, None, budget)
+}
+
+/// Exports a paginated scene to PDF 1.7 with an optional separate bold TrueType font face.
+pub fn export_scene_to_pdf17_with_bold_font(
+    scene: &SceneGraph,
+    hyperlinks: &[HyperlinkSpan],
+    cfg: &PdfExportConfig,
+    bold_truetype_font: Option<&[u8]>,
+    budget: &SecurityBudget,
+) -> Result<(Vec<u8>, PdfExportStats), PdfError> {
     budget.validate()?;
     if scene.pages.is_empty() {
         return Err(PdfError::EmptyScene);
@@ -331,7 +339,7 @@ pub fn export_scene_to_pdf17(
 
     let mut fonts = PdfFontTable::with_system_or_injected_fonts(
         cfg.embedded_truetype_font.as_deref(),
-        cfg.embedded_bold_truetype_font.as_deref(),
+        bold_truetype_font,
         budget,
     );
     let mut media_cache: BTreeMap<String, RasterImage> = BTreeMap::new();

@@ -87,13 +87,20 @@ fn export(cfg: &PdfExportConfig) -> Vec<u8> {
 
 #[test]
 fn bold_cid_text_embeds_a_separate_font_file2_from_the_injected_bold_face() {
+    let bold = font_bytes("Carlito-Bold.ttf");
     let cfg = PdfExportConfig {
         compress_streams: false,
         embedded_truetype_font: Some(font_bytes("Carlito-Regular.ttf")),
-        embedded_bold_truetype_font: Some(font_bytes("Carlito-Bold.ttf")),
         ..PdfExportConfig::default()
     };
-    let pdf = export(&cfg);
+    let budget = SecurityBudget::strict_default();
+    let scene = scene_with_regular_and_bold_accents();
+    let (pdf, stats) =
+        pgx2_pdf::export_scene_to_pdf17_with_bold_font(&scene, &[], &cfg, Some(&bold), &budget)
+            .unwrap();
+    assert_eq!(stats.page_count, 1);
+    let report = Pdf17Inspector::inspect(&pdf, &budget).unwrap();
+    assert!(report.extracted_unicode_text.contains("naïve"));
     let refs = font_file2_refs(&pdf);
     assert_eq!(refs.len(), 2, "one descriptor per CID weight");
     assert_ne!(refs[0], refs[1], "bold must not reuse the regular subset");

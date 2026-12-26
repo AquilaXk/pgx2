@@ -85,7 +85,7 @@ def generate_rustdoc_json(
         "--lib",
         "-p",
         pkg_name,
-        "--no-default-features",
+        "--all-features",
         "--",
         "-Z",
         "unstable-options",

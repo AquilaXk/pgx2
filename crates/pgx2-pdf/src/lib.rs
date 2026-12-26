@@ -17,7 +17,9 @@ pub use font_cmap::{
 pub use objects::{Pdf17InspectionReport, Pdf17Inspector, PdfError};
 #[doc(hidden)]
 pub use objects::{PdfDocumentBuilder, PdfObjId, PdfObjectBody, PdfValue};
-pub use writer::{export_scene_to_pdf17, PdfExportConfig, PdfExportStats};
+pub use writer::{
+    export_scene_to_pdf17, export_scene_to_pdf17_with_bold_font, PdfExportConfig, PdfExportStats,
+};
 
 #[cfg(test)]
 mod tests {

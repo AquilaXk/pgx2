@@ -1282,10 +1282,27 @@ impl Editor {
         cfg: &PdfExportConfig,
         budget: &SecurityBudget,
     ) -> Result<(Vec<u8>, PdfExportStats), Pgx2Diagnostic> {
+        self.export_pdf_bytes_with_fonts(cfg, None, budget)
+    }
+
+    /// Exports the active document directly to PDF 1.7 with an optional separate bold TrueType font.
+    #[cfg(feature = "pdf")]
+    pub fn export_pdf_bytes_with_fonts(
+        &mut self,
+        cfg: &PdfExportConfig,
+        bold_truetype_font: Option<&[u8]>,
+        budget: &SecurityBudget,
+    ) -> Result<(Vec<u8>, PdfExportStats), Pgx2Diagnostic> {
         budget.validate()?;
         let scene = self.paginate(Dpi::Points72)?;
         let links = self.session.doc.hyperlinks().unwrap_or_default();
-        Ok(export_scene_to_pdf17(&scene, &links, cfg, budget)?)
+        Ok(pgx2_pdf::export_scene_to_pdf17_with_bold_font(
+            &scene,
+            &links,
+            cfg,
+            bold_truetype_font,
+            budget,
+        )?)
     }
 
     #[cfg(all(feature = "pdf", feature = "query"))]

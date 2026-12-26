@@ -1,12 +1,12 @@
 # pgx2 Public API Snapshot
 # schema_version: 1
-# workspace_version: 1.0.0
+# workspace_version: 1.1.1
 # publishable_crates: 22
 # non_publishable_crates: 5 (pgx2-cli, pgx2-conformance, pgx2-corpus, pgx2-ffi, pgx2-wasm)
-# facade_root_exports: 98
-# total_public_items: 2610
+# facade_root_exports: 102
+# total_public_items: 2653
 
-## crate: pgx2 (507 items)
+## crate: pgx2 (538 items)
 pub const fn pgx2::TabStopLeaderKind::leader_glyph(self) -> Option<char>
 pub enum pgx2::DiagnosticStage #[non_exhaustive]
 pub enum pgx2::EncryptedQueryError #[non_exhaustive]
@@ -78,6 +78,14 @@ pub field pgx2::RenderOptions::font_dir: Option<std::path::PathBuf>
 pub field pgx2::RenderOptions::force_procedural_glyphs: bool
 pub field pgx2::RenderOptions::parallel_workers: usize
 pub field pgx2::RenderOptions::use_system_fonts: bool
+pub field pgx2::SavePreviewOptions::force_procedural_glyphs: bool
+pub field pgx2::SavePreviewOptions::jpeg_quality: u8
+pub field pgx2::SavePreviewOptions::max_jpeg_bytes: usize
+pub field pgx2::SavePreviewOptions::preview_max_edge_px: u32
+pub field pgx2::SavePreviewOptions::render_dpi: u16
+pub field pgx2::SavePreviewOptions::thumbnail_max_edge_px: u32
+pub field pgx2::SavePreviewOptions::write_preview: bool
+pub field pgx2::SavePreviewOptions::write_quicklook_thumbnail: bool
 pub field pgx2::Span::bold: bool
 pub field pgx2::Span::italic: bool
 pub field pgx2::Span::text: String
@@ -186,10 +194,13 @@ pub fn pgx2::Editor::export_html5(&mut self, title_override: Option<&str>) -> Re
 pub fn pgx2::Editor::export_pages09_xml(&mut self) -> Result<String, Pgx2Diagnostic>
 pub fn pgx2::Editor::export_pages09_zip_bytes(&mut self, compress_xml_gz: bool) -> Result<Vec<u8>, Pgx2Diagnostic>
 pub fn pgx2::Editor::export_pdf_bytes(&mut self, title_override: Option<&str>) -> Result<(Vec<u8>, PdfExportStats, PhysicalPlan), Pgx2Diagnostic>
+pub fn pgx2::Editor::export_pdf_bytes_with_config(&mut self, cfg: &PdfExportConfig, budget: &SecurityBudget) -> Result<(Vec<u8>, PdfExportStats), Pgx2Diagnostic>
+pub fn pgx2::Editor::export_pdf_bytes_with_fonts(&mut self, cfg: &PdfExportConfig, bold_truetype_font: Option<&[u8]>, budget: &SecurityBudget) -> Result<(Vec<u8>, PdfExportStats), Pgx2Diagnostic>
 pub fn pgx2::Editor::extract_quicklook_thumbnail_bytes(archive_bytes: &[u8], budget: &SecurityBudget) -> Result<Option<Vec<u8>>, Pgx2Diagnostic>
 pub fn pgx2::Editor::facing_pages(&mut self) -> Result<FacingPagesSpec, Pgx2Diagnostic>
 pub fn pgx2::Editor::flush_and_save_pages_bytes(&mut self) -> Result<Vec<u8>, Pgx2Diagnostic>
 pub fn pgx2::Editor::from_session(session: EditorSession, layout_cfg: LayoutConfig) -> Self
+pub fn pgx2::Editor::from_session_headless(session: EditorSession) -> Self
 pub fn pgx2::Editor::import_docx_bytes(docx_bytes: &[u8]) -> Result<Self, Pgx2Diagnostic>
 pub fn pgx2::Editor::import_docx_bytes_with_budget(docx_bytes: &[u8], budget: &SecurityBudget, cancel: Option<&CancelToken>) -> Result<Self, Pgx2Diagnostic>
 pub fn pgx2::Editor::import_epub3_bytes(epub_bytes: &[u8]) -> Result<Self, Pgx2Diagnostic>
@@ -221,7 +232,9 @@ pub fn pgx2::Editor::open_encrypted_projected(bytes: &[u8], password: &str, incl
 pub fn pgx2::Editor::open_path(path: &Path) -> Result<Self, Pgx2Diagnostic>
 pub fn pgx2::Editor::open_path_with_password(path: &Path, password: &str) -> Result<Self, Pgx2Diagnostic>
 pub fn pgx2::Editor::open_template_bytes(template_bytes: &[u8], budget: &SecurityBudget) -> Result<Self, Pgx2Diagnostic>
+pub fn pgx2::Editor::paginate(&mut self, dpi: Dpi) -> Result<SceneGraph, Pgx2Diagnostic>
 pub fn pgx2::Editor::redo(&mut self) -> Result<Option<String>, Pgx2Diagnostic>
+pub fn pgx2::Editor::refresh_preview_images(&mut self, opts: &SavePreviewOptions, budget: &SecurityBudget) -> Result<usize, Pgx2Diagnostic>
 pub fn pgx2::Editor::reject_all_tracked_changes(&mut self) -> Result<usize, Pgx2Diagnostic>
 pub fn pgx2::Editor::render_all_pages_png_parallel(&mut self, dpi: Dpi) -> Result<Vec<(Vec<u8>, PageRasterStats)>, Pgx2Diagnostic>
 pub fn pgx2::Editor::render_charts_svg(&mut self, dpi: Dpi, evaluate: bool) -> Result<Vec<(String, String)>, Pgx2Diagnostic>
@@ -233,8 +246,13 @@ pub fn pgx2::Editor::render_page_rgba(&mut self, page_index: usize, dpi: Dpi) ->
 pub fn pgx2::Editor::render_pages_png(&mut self, opts: &RenderOptions) -> Result<Vec<Vec<u8>>, Pgx2Diagnostic>
 pub fn pgx2::Editor::render_rich_table_pages_svg(&mut self, dpi: Dpi, evaluate: bool) -> Result<Vec<(String, Vec<String>)>, Pgx2Diagnostic>
 pub fn pgx2::Editor::save_encrypted_pages_bytes(&mut self, password: &str, password_hint: Option<&str>) -> Result<Vec<u8>, Pgx2Diagnostic>
+pub fn pgx2::Editor::save_encrypted_pages_bytes_with_entropy(&mut self, password: &str, password_hint: Option<&str>, entropy: &mut dyn EntropySource) -> Result<Vec<u8>, Pgx2Diagnostic>
 pub fn pgx2::Editor::save_encrypted_pages_bytes_with_options(&mut self, password: &str, password_hint: Option<&str>, iterations: u32, seed_entropy: &[u8; 32]) -> Result<Vec<u8>, Pgx2Diagnostic>
+pub fn pgx2::Editor::save_package_dir_atomic(&mut self, dst: &Path) -> Result<(), Pgx2Diagnostic>
+pub fn pgx2::Editor::save_package_dir_atomic_with_budget(&mut self, dst: &Path, budget: &SecurityBudget) -> Result<(), Pgx2Diagnostic>
+pub fn pgx2::Editor::save_package_dir_atomic_with_preview(&mut self, dst: &Path, opts: &SavePreviewOptions, budget: &SecurityBudget) -> Result<(), Pgx2Diagnostic>
 pub fn pgx2::Editor::save_pages_bytes(&self) -> Result<Vec<u8>, Pgx2Diagnostic>
+pub fn pgx2::Editor::save_pages_bytes_with_preview(&mut self, opts: &SavePreviewOptions, budget: &SecurityBudget) -> Result<Vec<u8>, Pgx2Diagnostic>
 pub fn pgx2::Editor::save_pages_with_report(&mut self) -> Result<PagesWriteReport, Pgx2Diagnostic>
 pub fn pgx2::Editor::search_corpus_block_max_wand(&mut self, index: &mut BlockMaxWandCorpusIndex, query: &str, top_k: usize) -> (Vec<CorpusSearchHit>, WandExecutionMetrics, PhysicalPlan)
 pub fn pgx2::Editor::set_document_mode(&mut self, mode: DocumentMode) -> Result<(), Pgx2Diagnostic>
@@ -287,6 +305,14 @@ pub fn pgx2::RenderOptions::with_font_dir(self, dir: impl Into<std::path::PathBu
 pub fn pgx2::RenderOptions::with_parallel_workers(self, workers: usize) -> Self
 pub fn pgx2::RenderOptions::with_procedural_fallback(self, enabled: bool) -> Self
 pub fn pgx2::RenderOptions::with_system_fonts(self, enabled: bool) -> Self
+pub fn pgx2::SavePreviewOptions::with_jpeg_quality(self, quality: u8) -> Self
+pub fn pgx2::SavePreviewOptions::with_max_jpeg_bytes(self, max_bytes: usize) -> Self
+pub fn pgx2::SavePreviewOptions::with_preview_max_edge(self, px: u32) -> Self
+pub fn pgx2::SavePreviewOptions::with_procedural_fallback(self, enabled: bool) -> Self
+pub fn pgx2::SavePreviewOptions::with_render_dpi(self, dpi: u16) -> Self
+pub fn pgx2::SavePreviewOptions::with_thumbnail_max_edge(self, px: u32) -> Self
+pub fn pgx2::SavePreviewOptions::with_write_preview(self, enabled: bool) -> Self
+pub fn pgx2::SavePreviewOptions::with_write_quicklook_thumbnail(self, enabled: bool) -> Self
 pub fn pgx2::Span::bold(text: &str) -> Self
 pub fn pgx2::Span::link(text: &str, url: &str) -> Self
 pub fn pgx2::Span::plain(text: &str) -> Self
@@ -325,6 +351,7 @@ pub struct pgx2::PagesWriteLoss
 pub struct pgx2::PagesWriteReport
 pub struct pgx2::Pgx2Diagnostic #[non_exhaustive]
 pub struct pgx2::RenderOptions #[non_exhaustive]
+pub struct pgx2::SavePreviewOptions #[non_exhaustive]
 pub struct pgx2::Span
 pub struct pgx2::TabStopSpec
 pub struct pgx2::TableBuilder
@@ -358,6 +385,7 @@ pub use pgx2::EditorSession = pgx2_edit::EditorSession
 pub use pgx2::EncryptedArchiveSummary = pgx2_crypto::EncryptedArchiveSummary
 pub use pgx2::EncryptedQueryError = diagnostics::EncryptedQueryError
 pub use pgx2::EngineCapabilityManifest = pgx2_contracts::EngineCapabilityManifest
+pub use pgx2::EntropySource = pgx2_crypto::EntropySource
 pub use pgx2::Epub3ExportStats = pgx2_interop::Epub3ExportStats
 pub use pgx2::EquationError = pgx2_equation::EquationError
 pub use pgx2::ExplainAnalyzeReport = pgx2_query::ExplainAnalyzeReport
@@ -379,6 +407,7 @@ pub use pgx2::LegendPlacement = pgx2_chart::LegendPlacement
 pub use pgx2::MediaContainerDiagnostic = pgx2_image::MediaContainerDiagnostic
 pub use pgx2::MediaDecodeStatus = pgx2_image::MediaDecodeStatus
 pub use pgx2::OptimizationGoal = pgx2_query::OptimizationGoal
+pub use pgx2::OsEntropy = pgx2_crypto::OsEntropy
 pub use pgx2::PageOrientation = pgx2_model::PageOrientation
 pub use pgx2::PageScene = pgx2_layout::PageScene
 pub use pgx2::PageSetup = pgx2_model::PageSetup
@@ -417,6 +446,7 @@ pub use pgx2::WaveStatus = pgx2_contracts::WaveStatus
 pub use pgx2::WritingMode = pgx2_shaping::WritingMode
 pub use pgx2::classify_container_bytes = pgx2_container::classify_container_bytes
 pub use pgx2::classify_container_path = pgx2_container::classify_container_path
+pub use pgx2::encrypt_zip_entries_with_entropy = pgx2_crypto::encrypt_zip_entries_with_entropy
 pub use pgx2::prelude::CalcValue = crate::CalcValue
 pub use pgx2::prelude::CancelToken = crate::CancelToken
 pub use pgx2::prelude::CellAlign = crate::CellAlign
@@ -471,6 +501,7 @@ pub use pgx2::prelude::RasterImage = crate::RasterImage
 pub use pgx2::prelude::RecalcStats = crate::RecalcStats
 pub use pgx2::prelude::RenderOptions = crate::RenderOptions
 pub use pgx2::prelude::RgbaColor = crate::RgbaColor
+pub use pgx2::prelude::SavePreviewOptions = crate::SavePreviewOptions
 pub use pgx2::prelude::SceneGraph = crate::SceneGraph
 pub use pgx2::prelude::SecurityBudget = crate::SecurityBudget
 pub use pgx2::prelude::Span = crate::Span
@@ -720,7 +751,7 @@ pub variant pgx2_chart::LegendPlacement::Left
 pub variant pgx2_chart::LegendPlacement::Right
 pub variant pgx2_chart::LegendPlacement::Top
 
-## crate: pgx2-container (80 items)
+## crate: pgx2-container (82 items)
 pub const pgx2_container::MACOS_ALIAS_MAGIC: [u8; 16]
 pub const pgx2_container::MAX_DIR_WALK_DEPTH: usize
 pub const pgx2_container::MAX_ENTRY_BYTES: usize
@@ -751,6 +782,8 @@ pub fn pgx2_container::PagesPackage::new(topology: ContainerTopology) -> Self
 pub fn pgx2_container::PagesPackage::open_path(path: &Path) -> Result<Self, ContainerError>
 pub fn pgx2_container::PagesPackage::open_path_with_budget(path: &Path, budget: &SecurityBudget) -> Result<Self, ContainerError>
 pub fn pgx2_container::PagesPackage::quicklook_thumbnail(&self) -> Option<&[u8]>
+pub fn pgx2_container::PagesPackage::save_package_dir_atomic(&self, dst: &Path) -> Result<(), ContainerError>
+pub fn pgx2_container::PagesPackage::save_package_dir_atomic_with_budget(&self, dst: &Path, budget: &SecurityBudget) -> Result<(), ContainerError>
 pub fn pgx2_container::PagesPackage::save_zip_atomic(&self, dst: &Path) -> Result<(), ContainerError>
 pub fn pgx2_container::PagesPackage::to_zip_bytes(&self) -> Result<Vec<u8>, ContainerError>
 pub fn pgx2_container::PagesPackage::to_zip_bytes_with_override(&self, override_iwa: Option<(&str, &[u8])>) -> Result<Vec<u8>, ContainerError>
@@ -1100,7 +1133,7 @@ pub variant pgx2_contracts::WaveStatus::Active
 pub variant pgx2_contracts::WaveStatus::Completed
 pub variant pgx2_contracts::WaveStatus::Planned
 
-## crate: pgx2-crypto (39 items)
+## crate: pgx2-crypto (46 items)
 pub const fn pgx2_crypto::CryptoError::code(&self) -> &'static str
 pub const pgx2_crypto::IWPV2_DEFAULT_ITERATIONS: u32
 pub enum pgx2_crypto::CryptoError #[non_exhaustive]
@@ -1116,17 +1149,24 @@ pub field pgx2_crypto::EncryptedArchiveSummary::password_hint: Option<String>
 pub field pgx2_crypto::EncryptedArchiveSummary::pbkdf2_iterations: u32
 pub field pgx2_crypto::EncryptedArchiveSummary::total_encrypted_bytes: usize
 pub field pgx2_crypto::EncryptedArchiveSummary::verifier_version: u16
+pub fn pgx2_crypto::EntropySource::fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError>
 pub fn pgx2_crypto::decrypt_zip_entries_all(entries: &[(String, Vec<u8>)], password: &str, budget: &pgx2_contracts::SecurityBudget) -> Result<(Vec<(String, Vec<u8>)>, DecryptionStats), crate::CryptoError>
 pub fn pgx2_crypto::encrypt_zip_entries_os_random(entries: &[(String, Vec<u8>)], password: &str, password_hint: Option<&str>, iterations: u32, budget: &pgx2_contracts::SecurityBudget) -> Result<Vec<(String, Vec<u8>)>, crate::CryptoError>
+pub fn pgx2_crypto::encrypt_zip_entries_with_entropy(entries: &[(String, Vec<u8>)], password: &str, password_hint: Option<&str>, iterations: u32, entropy: &mut dyn EntropySource, budget: &pgx2_contracts::SecurityBudget) -> Result<Vec<(String, Vec<u8>)>, crate::CryptoError>
 pub fn pgx2_crypto::inspect_encrypted_zip_entries(entries: &[(String, Vec<u8>)]) -> Result<Option<EncryptedArchiveSummary>, crate::CryptoError>
 pub fn pgx2_crypto::sha256_digest(data: &[u8]) -> [u8; 32]
 pub struct pgx2_crypto::DecryptionStats
 pub struct pgx2_crypto::EncryptedArchiveSummary
+pub struct pgx2_crypto::OsEntropy
+pub trait pgx2_crypto::EntropySource
 pub use pgx2_crypto::DecryptionStats = iwpv2::DecryptionStats
 pub use pgx2_crypto::EncryptedArchiveSummary = iwpv2::EncryptedArchiveSummary
+pub use pgx2_crypto::EntropySource = iwpv2::EntropySource
 pub use pgx2_crypto::IWPV2_DEFAULT_ITERATIONS = iwpv2::IWPV2_DEFAULT_ITERATIONS
+pub use pgx2_crypto::OsEntropy = iwpv2::OsEntropy
 pub use pgx2_crypto::decrypt_zip_entries_all = iwpv2::decrypt_zip_entries_all
 pub use pgx2_crypto::encrypt_zip_entries_os_random = iwpv2::encrypt_zip_entries_os_random
+pub use pgx2_crypto::encrypt_zip_entries_with_entropy = iwpv2::encrypt_zip_entries_with_entropy
 pub use pgx2_crypto::inspect_encrypted_zip_entries = iwpv2::inspect_encrypted_zip_entries
 pub use pgx2_crypto::sha256_digest = sha256::sha256_digest
 pub variant pgx2_crypto::CryptoError::Budget(pgx2_contracts::BudgetViolation)
@@ -1372,7 +1412,7 @@ pub variant pgx2_equation::MathNode::SubSup { base: Box<MathNode>, sub: Option<B
 pub variant pgx2_equation::MathNode::Symbol { text: String, class: crate::symbols::AtomClass, movable_limits: bool, upright: bool }
 pub variant pgx2_equation::MathNode::TextRun(String)
 
-## crate: pgx2-font (165 items)
+## crate: pgx2-font (166 items)
 pub const fn pgx2_font::SfntTag::from_bytes(b: [u8; 4]) -> Self
 pub const fn pgx2_font::SfntTag::to_bytes(self) -> [u8; 4]
 pub const pgx2_font::SfntTag::AVAR: Self
@@ -1497,6 +1537,7 @@ pub fn pgx2_font::FontFace::weight_class(&self) -> u16
 pub fn pgx2_font::FontFace::with_variation_coords(&self, user_coords: &[(SfntTag, f32)]) -> Self
 pub fn pgx2_font::FontFace::with_weight_variation(&self, target_weight: f32) -> Option<Self>
 pub fn pgx2_font::FontRegistry::add_alias(&mut self, alias_name: &str, face_id: usize)
+pub fn pgx2_font::FontRegistry::discover_default_unicode_bold_face(budget: &SecurityBudget) -> Option<FontFace>
 pub fn pgx2_font::FontRegistry::discover_default_unicode_face(budget: &SecurityBudget) -> Option<FontFace>
 pub fn pgx2_font::FontRegistry::discover_system_font_paths() -> Vec<PathBuf>
 pub fn pgx2_font::FontRegistry::face(&self, face_id: usize) -> Option<&FontFace>
@@ -2133,7 +2174,7 @@ pub variant pgx2_model::TextAlignment::Left
 pub variant pgx2_model::TextAlignment::Natural
 pub variant pgx2_model::TextAlignment::Right
 
-## crate: pgx2-pdf (43 items)
+## crate: pgx2-pdf (45 items)
 pub enum pgx2_pdf::PdfError #[non_exhaustive]
 pub field pgx2_pdf::Pdf17InspectionReport::extracted_unicode_text: String
 pub field pgx2_pdf::Pdf17InspectionReport::has_binary_marker: bool
@@ -2162,6 +2203,7 @@ pub field pgx2_pdf::PdfExportStats::pdf_bytes: usize
 pub field pgx2_pdf::PdfExportStats::unique_unicode_cids: usize
 pub fn pgx2_pdf::Pdf17Inspector::inspect(pdf_bytes: &[u8], budget: &SecurityBudget) -> Result<Pdf17InspectionReport, PdfError>
 pub fn pgx2_pdf::export_scene_to_pdf17(scene: &pgx2_layout::SceneGraph, hyperlinks: &[pgx2_model::HyperlinkSpan], cfg: &PdfExportConfig, budget: &pgx2_contracts::SecurityBudget) -> Result<(Vec<u8>, PdfExportStats), crate::objects::PdfError>
+pub fn pgx2_pdf::export_scene_to_pdf17_with_bold_font(scene: &pgx2_layout::SceneGraph, hyperlinks: &[pgx2_model::HyperlinkSpan], cfg: &PdfExportConfig, bold_truetype_font: Option<&[u8]>, budget: &pgx2_contracts::SecurityBudget) -> Result<(Vec<u8>, PdfExportStats), crate::objects::PdfError>
 pub struct pgx2_pdf::Pdf17InspectionReport
 pub struct pgx2_pdf::Pdf17Inspector
 pub struct pgx2_pdf::PdfExportConfig
@@ -2172,6 +2214,7 @@ pub use pgx2_pdf::PdfError = objects::PdfError
 pub use pgx2_pdf::PdfExportConfig = writer::PdfExportConfig
 pub use pgx2_pdf::PdfExportStats = writer::PdfExportStats
 pub use pgx2_pdf::export_scene_to_pdf17 = writer::export_scene_to_pdf17
+pub use pgx2_pdf::export_scene_to_pdf17_with_bold_font = writer::export_scene_to_pdf17_with_bold_font
 pub variant pgx2_pdf::PdfError::Budget(pgx2_contracts::BudgetViolation)
 pub variant pgx2_pdf::PdfError::Drawable(pgx2_drawable::DrawableError)
 pub variant pgx2_pdf::PdfError::EmptyScene
