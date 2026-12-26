@@ -520,6 +520,96 @@ impl Editor {
             .save_package_dir_atomic_with_budget(dst, budget)?)
     }
 
+    /// Renders page 1 and updates `preview.jpg` and/or `QuickLook/Thumbnail.jpg` in the package.
+    ///
+    /// Returns the number of JPEG preview entries written (`0`, `1`, or `2`). Fails closed when
+    /// any encoded preview exceeds `opts.max_jpeg_bytes` or `budget`.
+    #[cfg(feature = "raster")]
+    pub fn refresh_preview_images(
+        &mut self,
+        opts: &SavePreviewOptions,
+        budget: &SecurityBudget,
+    ) -> Result<usize, Pgx2Diagnostic> {
+        budget.validate()?;
+        if !opts.write_preview && !opts.write_quicklook_thumbnail {
+            return Ok(0);
+        }
+        let dpi_u16 = opts.render_dpi.clamp(36, 300);
+        let dpi = match dpi_u16 {
+            0..=83 => Dpi::Points72,
+            84..=119 => Dpi::Css96,
+            120..=215 => Dpi::Retina144,
+            _ => Dpi::Print300,
+        };
+        let scene = self.paginate(dpi)?;
+        let Some(first_page) = scene.pages.first() else {
+            return Ok(0);
+        };
+        let raster_cfg = RasterConfig {
+            dpi: dpi_u16 as u32,
+            force_procedural_glyphs: opts.force_procedural_glyphs,
+            ..RasterConfig::default()
+        };
+        let (page_img, _) = render_page_scene_rgba(first_page, &raster_cfg, budget)?;
+        let quality = opts.jpeg_quality.clamp(1, 100);
+        let mut written = 0usize;
+
+        if opts.write_preview {
+            let jpeg = encode_bounded_preview_jpeg(
+                &page_img,
+                opts.preview_max_edge_px.clamp(64, 2048),
+                quality,
+                opts.max_jpeg_bytes,
+                budget,
+            )?;
+            self.session
+                .doc
+                .package
+                .raw_assets
+                .insert("preview.jpg".to_string(), jpeg);
+            written += 1;
+        }
+        if opts.write_quicklook_thumbnail {
+            let jpeg = encode_bounded_preview_jpeg(
+                &page_img,
+                opts.thumbnail_max_edge_px.clamp(64, 1024),
+                quality,
+                opts.max_jpeg_bytes,
+                budget,
+            )?;
+            self.session
+                .doc
+                .package
+                .raw_assets
+                .insert("QuickLook/Thumbnail.jpg".to_string(), jpeg);
+            written += 1;
+        }
+        Ok(written)
+    }
+
+    /// Refreshes page-1 JPEG previews and returns the serialized `.pages` ZIP archive bytes.
+    #[cfg(feature = "raster")]
+    pub fn save_pages_bytes_with_preview(
+        &mut self,
+        opts: &SavePreviewOptions,
+        budget: &SecurityBudget,
+    ) -> Result<Vec<u8>, Pgx2Diagnostic> {
+        self.refresh_preview_images(opts, budget)?;
+        self.flush_and_save_pages_bytes()
+    }
+
+    /// Refreshes page-1 JPEG previews and atomically writes the `.pages/` directory bundle.
+    #[cfg(feature = "raster")]
+    pub fn save_package_dir_atomic_with_preview(
+        &mut self,
+        dst: &Path,
+        opts: &SavePreviewOptions,
+        budget: &SecurityBudget,
+    ) -> Result<(), Pgx2Diagnostic> {
+        self.refresh_preview_images(opts, budget)?;
+        self.save_package_dir_atomic_with_budget(dst, budget)
+    }
+
     #[cfg(feature = "crypto")]
     pub fn save_encrypted_pages_bytes(
         &mut self,
@@ -1228,4 +1318,50 @@ impl Editor {
         let budget = SecurityBudget::strict_default();
         Ok(Pdf17Inspector::inspect(pdf_bytes, &budget)?)
     }
+}
+
+#[cfg(feature = "raster")]
+fn encode_bounded_preview_jpeg(
+    img: &RasterImage,
+    max_edge: u32,
+    quality: u8,
+    max_jpeg_bytes: usize,
+    budget: &SecurityBudget,
+) -> Result<Vec<u8>, Pgx2Diagnostic> {
+    let max_dim = img.width.max(img.height).max(1);
+    let (tw, th) = if max_dim > max_edge {
+        let scale = (max_edge as f64) / (max_dim as f64);
+        (
+            ((img.width as f64 * scale).round() as u32).clamp(1, max_edge),
+            ((img.height as f64 * scale).round() as u32).clamp(1, max_edge),
+        )
+    } else {
+        (img.width.max(1), img.height.max(1))
+    };
+    let encoded = if tw != img.width || th != img.height {
+        let resized = resample_rgba_image(img, tw, th, ResampleFilter::BoxArea)?;
+        encode_jpeg_rgba(
+            resized.width,
+            resized.height,
+            &resized.rgba,
+            quality,
+            Some(PhysicalDpi::sanitized(72.0, 72.0)),
+        )?
+    } else {
+        encode_jpeg_rgba(
+            img.width,
+            img.height,
+            &img.rgba,
+            quality,
+            Some(PhysicalDpi::sanitized(72.0, 72.0)),
+        )?
+    };
+    if encoded.len() > max_jpeg_bytes {
+        return Err(Pgx2Diagnostic::from(BudgetViolation::EntryBytesExceeded {
+            actual: encoded.len(),
+            limit: max_jpeg_bytes,
+        }));
+    }
+    budget.check_entry_bytes(encoded.len())?;
+    Ok(encoded)
 }

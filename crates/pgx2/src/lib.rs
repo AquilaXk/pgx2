@@ -284,6 +284,93 @@ impl RenderOptions {
         }
     }
 }
+
+/// Options controlling optional first-page JPEG preview generation when saving a `.pages` package.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavePreviewOptions {
+    /// Maximum width or height in pixels for `preview.jpg` (clamped to `64..=2048`).
+    pub preview_max_edge_px: u32,
+    /// Maximum width or height in pixels for `QuickLook/Thumbnail.jpg` (clamped to `64..=1024`).
+    pub thumbnail_max_edge_px: u32,
+    /// Baseline JPEG quality in `1..=100`.
+    pub jpeg_quality: u8,
+    /// Page-1 rasterization DPI before downscaling (clamped to `36..=300`).
+    pub render_dpi: u16,
+    /// Forces procedural glyph outlines instead of system fonts during preview rendering.
+    pub force_procedural_glyphs: bool,
+    /// Whether to write `preview.jpg` at the package root.
+    pub write_preview: bool,
+    /// Whether to write `QuickLook/Thumbnail.jpg`.
+    pub write_quicklook_thumbnail: bool,
+    /// Fail-closed byte ceiling per generated JPEG asset.
+    pub max_jpeg_bytes: usize,
+}
+
+impl Default for SavePreviewOptions {
+    fn default() -> Self {
+        Self {
+            preview_max_edge_px: 1024,
+            thumbnail_max_edge_px: 512,
+            jpeg_quality: 82,
+            render_dpi: 96,
+            force_procedural_glyphs: false,
+            write_preview: true,
+            write_quicklook_thumbnail: true,
+            max_jpeg_bytes: 4 * 1024 * 1024,
+        }
+    }
+}
+
+impl SavePreviewOptions {
+    /// Sets the maximum pixel edge of `preview.jpg` (clamped to `64..=2048`).
+    pub fn with_preview_max_edge(mut self, px: u32) -> Self {
+        self.preview_max_edge_px = px.clamp(64, 2048);
+        self
+    }
+
+    /// Sets the maximum pixel edge of `QuickLook/Thumbnail.jpg` (clamped to `64..=1024`).
+    pub fn with_thumbnail_max_edge(mut self, px: u32) -> Self {
+        self.thumbnail_max_edge_px = px.clamp(64, 1024);
+        self
+    }
+
+    /// Sets the baseline JPEG quality (`1..=100`).
+    pub fn with_jpeg_quality(mut self, quality: u8) -> Self {
+        self.jpeg_quality = quality.clamp(1, 100);
+        self
+    }
+
+    /// Sets the rasterization DPI for page 1 (`36..=300`).
+    pub fn with_render_dpi(mut self, dpi: u16) -> Self {
+        self.render_dpi = dpi.clamp(36, 300);
+        self
+    }
+
+    /// Enables or disables deterministic procedural glyph rendering.
+    pub fn with_procedural_fallback(mut self, enabled: bool) -> Self {
+        self.force_procedural_glyphs = enabled;
+        self
+    }
+
+    /// Enables or disables writing `preview.jpg`.
+    pub fn with_write_preview(mut self, enabled: bool) -> Self {
+        self.write_preview = enabled;
+        self
+    }
+
+    /// Enables or disables writing `QuickLook/Thumbnail.jpg`.
+    pub fn with_write_quicklook_thumbnail(mut self, enabled: bool) -> Self {
+        self.write_quicklook_thumbnail = enabled;
+        self
+    }
+
+    /// Sets the maximum byte length allowed per generated JPEG asset.
+    pub fn with_max_jpeg_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_jpeg_bytes = max_bytes;
+        self
+    }
+}
 pub use interop_dx::{
     CancelToken, PagesWriteLoss, PagesWriteLossKind, PagesWriteReport, TabStopLeaderKind,
     TabStopSpec,
@@ -476,9 +563,9 @@ pub mod prelude {
         ImageFormat, ImageHeader, IwaObjectCoverageReport, MediaContainerDiagnostic,
         MediaDecodeStatus, PageOrientation, PageSetup, PagesBuilder, PagesDocument, PagesWriteLoss,
         PagesWriteLossKind, PagesWriteReport, PaperPreset, Pgx2Diagnostic, PgxError, RasterImage,
-        RenderOptions, RgbaColor, SecurityBudget, Span, TabStopLeaderKind, TabStopSpec,
-        TableBuilder, TableCell, TableInspectionItem, TableInspectionReport, TextAlignment,
-        UnknownIwaTypeStat, Utf16Offset,
+        RenderOptions, RgbaColor, SavePreviewOptions, SecurityBudget, Span, TabStopLeaderKind,
+        TabStopSpec, TableBuilder, TableCell, TableInspectionItem, TableInspectionReport,
+        TextAlignment, UnknownIwaTypeStat, Utf16Offset,
     };
     #[cfg(feature = "chart")]
     pub use crate::{
