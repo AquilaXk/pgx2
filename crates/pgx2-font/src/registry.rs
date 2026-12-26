@@ -1267,17 +1267,60 @@ impl FontRegistry {
             ("C:\\Windows\\Fonts\\arial.ttf", "Arial"),
             ("/System/Library/Fonts/Helvetica.ttc", "Helvetica"),
         ];
+        Self::discover_first_face(candidates, false, budget)
+    }
+
+    /// Finds the first installed bold system face from the default Unicode fallback families.
+    ///
+    /// Only faces flagged bold are returned, so a regular member of a collection never stands
+    /// in for the bold weight.
+    pub fn discover_default_unicode_bold_face(budget: &SecurityBudget) -> Option<FontFace> {
+        if budget.validate().is_err() {
+            return None;
+        }
+        let candidates: &[(&str, &str)] = &[
+            (
+                "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+                "AppleSDGothicNeo-Bold",
+            ),
+            ("C:\\Windows\\Fonts\\malgunbd.ttf", "Malgun"),
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", "KR"),
+            ("/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc", "KR"),
+            (
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                "DejaVu",
+            ),
+            ("C:\\Windows\\Fonts\\segoeuib.ttf", "Segoe"),
+            ("C:\\Windows\\Fonts\\arialbd.ttf", "Arial"),
+            ("/System/Library/Fonts/Helvetica.ttc", "Helvetica-Bold"),
+        ];
+        Self::discover_first_face(candidates, true, budget)
+    }
+
+    fn discover_first_face(
+        candidates: &[(&str, &str)],
+        require_bold: bool,
+        budget: &SecurityBudget,
+    ) -> Option<FontFace> {
         for &(path_str, query) in candidates {
             let p = Path::new(path_str);
             if !p.exists() {
                 continue;
             }
-            if let Ok(bytes) = fs::read(p).map(Arc::new) {
-                if let Ok(face) = FontFace::from_arc_matching(Arc::clone(&bytes), query, budget)
+            let Ok(bytes) = fs::read(p).map(Arc::new) else {
+                continue;
+            };
+            let face = if require_bold {
+                FontFace::from_arc_matching(bytes, query, budget)
+                    .ok()
+                    .filter(FontFace::is_bold)
+            } else {
+                FontFace::from_arc_matching(Arc::clone(&bytes), query, budget)
                     .or_else(|_| FontFace::from_arc(bytes, 0, budget))
-                {
-                    return Some(face);
-                }
+                    .ok()
+            };
+            if face.is_some() {
+                return face;
             }
         }
         None

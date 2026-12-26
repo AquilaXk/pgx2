@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use crate::font_cmap::{PdfEncodedSpan, PdfFontTable};
+use crate::font_cmap::{PdfEncodedSpan, PdfFontTable, SYNTHETIC_BOLD_STROKE_EM};
 use pgx2_drawable::{
     BezierPath, ColorRgba8, DashPattern, FillRule, LineCap, LineJoin, PathVerb, KAPPA_CIRCLE_CUBIC,
 };
@@ -299,6 +299,16 @@ impl PdfContentStream {
         }
 
         let pdf_y = self.map_y(baseline_y_top_pt);
+        let synthetic_bold = bold
+            && fonts.bold_is_synthetic()
+            && spans
+                .iter()
+                .any(|s| matches!(s, PdfEncodedSpan::UnicodeCid { .. }));
+        if synthetic_bold {
+            self.save_state();
+            self.set_stroke_color(color);
+            self.set_line_width(font_size_pt * SYNTHETIC_BOLD_STROKE_EM);
+        }
         self.set_fill_color(color);
         self.buf.push_str("BT\n");
         if extra_word_space_pt.abs() > 1.0e-3 {
@@ -333,6 +343,9 @@ impl PdfContentStream {
                     hex_cids,
                     advance_1000,
                 } => {
+                    if synthetic_bold {
+                        self.buf.push_str("2 Tr\n");
+                    }
                     if italic {
                         let _ = writeln!(
                             self.buf,
@@ -346,6 +359,9 @@ impl PdfContentStream {
                             resource_name, font_size_pt, pen_x, pdf_y, hex_cids
                         );
                     }
+                    if synthetic_bold {
+                        self.buf.push_str("0 Tr\n");
+                    }
                     pen_x += (advance_1000 as f32) * font_size_pt * 0.001;
                 }
             }
@@ -355,6 +371,9 @@ impl PdfContentStream {
             self.buf.push_str("0 Tw\n");
         }
         self.buf.push_str("ET\n");
+        if synthetic_bold {
+            self.restore_state();
+        }
         pen_x
     }
 

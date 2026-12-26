@@ -64,12 +64,68 @@ pub enum PdfEncodedSpan {
     },
 }
 
+/// Resource name of the embedded regular CID font subset.
+pub const CID_REGULAR_RESOURCE: &str = "F5";
+/// Resource name of the embedded bold CID font subset.
+pub const CID_BOLD_RESOURCE: &str = "F6";
+
+const FONT_FILE2_REGULAR_SALT: u64 = 0x5454_4632;
+const FONT_FILE2_BOLD_SALT: u64 = 0x5454_4642;
+const SUBSET_FAMILY_REGULAR: &str = "PGX2SubsetGothic";
+const SUBSET_FAMILY_BOLD: &str = "PGX2SubsetGothicBold";
+
+/// Stroke width, relative to the font size, used to embolden glyphs when no bold face exists.
+pub const SYNTHETIC_BOLD_STROKE_EM: f32 = 0.03;
+
 #[derive(Debug, Clone, Default)]
 pub struct PdfFontTable {
     char_to_cid: BTreeMap<char, u16>,
     cid_to_char: Vec<(u16, char)>,
     cid_widths_1000: Vec<(u16, u16)>,
+    cid_bold_widths_1000: Vec<u16>,
     injected_face: Option<FontFace>,
+    bold_face: Option<FontFace>,
+}
+
+/// Parses `raw` and picks the face whose name best matches `query`.
+fn face_from_bytes(raw: Arc<Vec<u8>>, query: &str, budget: &SecurityBudget) -> Option<FontFace> {
+    FontFace::from_arc_matching(Arc::clone(&raw), query, budget)
+        .or_else(|_| FontFace::from_arc_matching(raw, "", budget))
+        .ok()
+}
+
+/// Resolves the bold face without mixing families.
+///
+/// An explicit bold font wins. When the host injected only a regular font, the bold member of
+/// the same collection is used if one exists; otherwise bold is synthesized from the regular
+/// outlines instead of borrowing an unrelated system family. Without any injected font the
+/// system bold face is used.
+fn resolve_bold_face(
+    regular: Option<&Arc<Vec<u8>>>,
+    bold: Option<&[u8]>,
+    has_injected_regular: bool,
+    budget: &SecurityBudget,
+) -> Option<FontFace> {
+    if let Some(face) = bold.and_then(|raw| face_from_bytes(Arc::new(raw.to_vec()), "Bold", budget))
+    {
+        return Some(face);
+    }
+    if has_injected_regular {
+        return regular
+            .and_then(|arc| FontFace::from_arc_matching(Arc::clone(arc), "Bold", budget).ok())
+            .filter(FontFace::is_bold);
+    }
+    FontRegistry::discover_default_unicode_bold_face(budget)
+}
+
+fn face_width_1000(face: &FontFace, ch: char) -> Option<u16> {
+    let real_gid = face.glyph_id(ch);
+    if real_gid == 0 {
+        return None;
+    }
+    let upem = (face.units_per_em().max(1)) as i64;
+    let adv = (face.glyph_advance_units(real_gid).max(1)) as i64;
+    Some(((adv * 1000 + upem / 2) / upem).clamp(120, 1400) as u16)
 }
 
 impl PdfFontTable {
@@ -78,42 +134,43 @@ impl PdfFontTable {
     }
 
     pub fn with_font_bytes(font_bytes: &[u8], budget: &SecurityBudget) -> Self {
-        if budget.validate().is_err() {
-            return Self::new();
-        }
-        let arc = Arc::new(font_bytes.to_vec());
-        let face = FontFace::from_arc_matching(Arc::clone(&arc), "Regular", budget)
-            .or_else(|_| FontFace::from_arc_matching(arc, "", budget))
-            .ok()
-            .or_else(|| FontRegistry::discover_default_unicode_face(budget));
-        Self {
-            char_to_cid: BTreeMap::new(),
-            cid_to_char: Vec::new(),
-            cid_widths_1000: Vec::new(),
-            injected_face: face,
-        }
+        Self::with_system_or_injected_fonts(Some(font_bytes), None, budget)
     }
 
     pub fn with_system_or_injected_font(
         injected_ttf: Option<&[u8]>,
         budget: &SecurityBudget,
     ) -> Self {
+        Self::with_system_or_injected_fonts(injected_ttf, None, budget)
+    }
+
+    /// Builds a font table from optional host-supplied regular and bold font bytes.
+    ///
+    /// Missing faces fall back to the system defaults; see [`Self::bold_is_synthetic`] for how
+    /// the bold subset is produced when no bold outlines can be resolved.
+    pub fn with_system_or_injected_fonts(
+        regular_ttf: Option<&[u8]>,
+        bold_ttf: Option<&[u8]>,
+        budget: &SecurityBudget,
+    ) -> Self {
         if budget.validate().is_err() {
             return Self::new();
         }
-        let face = injected_ttf
-            .and_then(|raw| {
-                let arc = Arc::new(raw.to_vec());
-                FontFace::from_arc_matching(Arc::clone(&arc), "Regular", budget)
-                    .or_else(|_| FontFace::from_arc_matching(arc, "", budget))
-                    .ok()
-            })
-            .or_else(|| FontRegistry::discover_default_unicode_face(budget));
+        let regular_arc = regular_ttf.map(|raw| Arc::new(raw.to_vec()));
+        let injected_regular = regular_arc
+            .as_ref()
+            .and_then(|arc| face_from_bytes(Arc::clone(arc), "Regular", budget));
+        let bold_face = resolve_bold_face(
+            regular_arc.as_ref(),
+            bold_ttf,
+            injected_regular.is_some(),
+            budget,
+        );
+        let face = injected_regular.or_else(|| FontRegistry::discover_default_unicode_face(budget));
         Self {
-            char_to_cid: BTreeMap::new(),
-            cid_to_char: Vec::new(),
-            cid_widths_1000: Vec::new(),
             injected_face: face,
+            bold_face,
+            ..Self::default()
         }
     }
 
@@ -122,17 +179,24 @@ impl PdfFontTable {
         self.cid_to_char.len()
     }
 
+    /// Reports whether bold CID text is emboldened by stroking regular outlines.
+    #[inline]
+    pub fn bold_is_synthetic(&self) -> bool {
+        self.bold_face.is_none()
+    }
+
     fn resolve_char_width_1000(&self, ch: char) -> u16 {
-        if let Some(face) = &self.injected_face {
-            let real_gid = face.glyph_id(ch);
-            if real_gid != 0 {
-                let upem = (face.units_per_em().max(1)) as i64;
-                let adv = (face.glyph_advance_units(real_gid).max(1)) as i64;
-                let w1000 = ((adv * 1000 + upem / 2) / upem).clamp(120, 1400) as u16;
-                return w1000;
-            }
-        }
-        unicode_char_width_1000(ch)
+        self.injected_face
+            .as_ref()
+            .and_then(|face| face_width_1000(face, ch))
+            .unwrap_or_else(|| unicode_char_width_1000(ch))
+    }
+
+    fn resolve_bold_char_width_1000(&self, ch: char, regular_width: u16) -> u16 {
+        self.bold_face
+            .as_ref()
+            .and_then(|face| face_width_1000(face, ch))
+            .unwrap_or(regular_width)
     }
 
     pub fn intern_unicode_char(&mut self, ch: char) -> u16 {
@@ -141,10 +205,22 @@ impl PdfFontTable {
         }
         let next_cid = ((self.cid_to_char.len() + 1).min(65534)) as u16;
         let w = self.resolve_char_width_1000(ch);
+        let bold_w = self.resolve_bold_char_width_1000(ch, w);
         self.char_to_cid.insert(ch, next_cid);
         self.cid_to_char.push((next_cid, ch));
         self.cid_widths_1000.push((next_cid, w));
+        self.cid_bold_widths_1000.push(bold_w);
         next_cid
+    }
+
+    fn cid_width_1000(&self, cid: u16, bold: bool, ch: char) -> u32 {
+        let idx = (cid as usize).saturating_sub(1);
+        let width = if bold {
+            self.cid_bold_widths_1000.get(idx).copied()
+        } else {
+            self.cid_widths_1000.get(idx).map(|p| p.1)
+        };
+        width.unwrap_or_else(|| unicode_char_width_1000(ch)) as u32
     }
 
     pub fn segment_and_encode_text(
@@ -160,7 +236,11 @@ impl PdfFontTable {
         let mut cur_cid_adv = 0u32;
 
         let ascii_slot = Base14FontSlot::select(bold, italic);
-        let cid_res = if bold { "F6" } else { "F5" };
+        let cid_res = if bold {
+            CID_BOLD_RESOURCE
+        } else {
+            CID_REGULAR_RESOURCE
+        };
 
         let flush_ascii = |buf: &mut String, adv: &mut u32, dst: &mut Vec<PdfEncodedSpan>| {
             if !buf.is_empty() {
@@ -203,11 +283,7 @@ impl PdfFontTable {
             } else {
                 flush_ascii(&mut cur_ascii, &mut cur_ascii_adv, &mut out);
                 let cid = self.intern_unicode_char(ch);
-                let w = self
-                    .cid_widths_1000
-                    .get((cid as usize).saturating_sub(1))
-                    .map(|p| p.1 as u32)
-                    .unwrap_or_else(|| unicode_char_width_1000(ch) as u32);
+                let w = self.cid_width_1000(cid, bold, ch);
                 let _ = write!(cur_hex, "{:04X}", cid);
                 cur_cid_adv += w;
             }
@@ -275,14 +351,36 @@ impl PdfFontTable {
             return (Vec::new(), Vec::new());
         }
         let active_face = injected_ttf
-            .and_then(|raw| {
-                let arc = Arc::new(raw.to_vec());
-                FontFace::from_arc_matching(Arc::clone(&arc), "Regular", budget)
-                    .or_else(|_| FontFace::from_arc_matching(arc, "", budget))
-                    .ok()
-            })
+            .and_then(|raw| face_from_bytes(Arc::new(raw.to_vec()), "Regular", budget))
             .or_else(|| self.injected_face.clone())
             .or_else(|| FontRegistry::discover_default_unicode_face(budget));
+        self.build_subset_sfnt_from_face(active_face.as_ref(), false)
+    }
+
+    /// Builds the bold TrueType subset with the same CID order as the regular subset.
+    ///
+    /// Uses the resolved bold face; when none exists the regular outlines are reused under the
+    /// bold subset name and [`Self::bold_is_synthetic`] tells the content stream to stroke them.
+    pub fn build_bold_subset_truetype_sfnt(
+        &self,
+        budget: &SecurityBudget,
+    ) -> (Vec<u8>, Vec<(u16, u16)>) {
+        if budget.validate().is_err() {
+            return (Vec::new(), Vec::new());
+        }
+        let active_face = self
+            .bold_face
+            .clone()
+            .or_else(|| self.injected_face.clone())
+            .or_else(|| FontRegistry::discover_default_unicode_face(budget));
+        self.build_subset_sfnt_from_face(active_face.as_ref(), true)
+    }
+
+    fn build_subset_sfnt_from_face(
+        &self,
+        active_face: Option<&FontFace>,
+        bold: bool,
+    ) -> (Vec<u8>, Vec<(u16, u16)>) {
         let sys_reg = FontRegistry::shared_system_defaults();
 
         let num_glyphs = (self.cid_to_char.len() + 1).min(65535);
@@ -324,7 +422,7 @@ impl PdfFontTable {
                 }
                 None
             };
-            if let Some(face) = &active_face {
+            if let Some(face) = active_face {
                 used_real = try_extract(face);
             }
             if used_real.is_none() {
@@ -379,6 +477,7 @@ impl PdfFontTable {
         head[38..40].copy_from_slice(&(-250i16).to_be_bytes());
         head[40..42].copy_from_slice(&1050i16.to_be_bytes());
         head[42..44].copy_from_slice(&950i16.to_be_bytes());
+        head[44..46].copy_from_slice(&u16::from(bold).to_be_bytes());
         head[46..48].copy_from_slice(&8u16.to_be_bytes());
         head[48..50].copy_from_slice(&2i16.to_be_bytes());
         head[50..52].copy_from_slice(&1i16.to_be_bytes());
@@ -405,7 +504,7 @@ impl PdfFontTable {
         let mut os2 = vec![0u8; 78];
         os2[0..2].copy_from_slice(&1u16.to_be_bytes());
         os2[2..4].copy_from_slice(&900i16.to_be_bytes());
-        os2[4..6].copy_from_slice(&400u16.to_be_bytes());
+        os2[4..6].copy_from_slice(&(if bold { 700u16 } else { 400u16 }).to_be_bytes());
         os2[6..8].copy_from_slice(&5u16.to_be_bytes());
         os2[68..70].copy_from_slice(&840i16.to_be_bytes());
         os2[70..72].copy_from_slice(&(-180i16).to_be_bytes());
@@ -414,7 +513,11 @@ impl PdfFontTable {
         os2[76..78].copy_from_slice(&200u16.to_be_bytes());
 
         let cmap = build_format12_cmap(&self.cid_to_char);
-        let name = build_minimal_name_table("PGX2SubsetGothic");
+        let name = build_minimal_name_table(if bold {
+            SUBSET_FAMILY_BOLD
+        } else {
+            SUBSET_FAMILY_REGULAR
+        });
 
         let sfnt = assemble_sfnt_binary(
             vec![
@@ -468,30 +571,43 @@ impl PdfFontTable {
             let cmap_bytes = self.build_tounicode_cmap_bytes();
             let cmap_id = doc.add_stream(Vec::new(), cmap_bytes, false, budget)?;
 
-            let (subset_sfnt, resolved_widths) =
-                self.build_subset_truetype_sfnt(embedded_ttf, budget);
-            let sfnt_uncomp_len = subset_sfnt.len() as i64;
-            let font_file2_id: PdfObjId = doc.add_deduped_stream(
-                0x5454_4632,
-                vec![("Length1".to_string(), PdfValue::Int(sfnt_uncomp_len))],
-                subset_sfnt,
-                true,
-                budget,
-            )?;
+            let regular_subset = self.build_subset_truetype_sfnt(embedded_ttf, budget);
+            let bold_subset = self.build_bold_subset_truetype_sfnt(budget);
 
             let cid_to_gid_bytes = self.build_cid_to_gid_map_bytes();
             let cid_to_gid_id = doc.add_stream(Vec::new(), cid_to_gid_bytes, true, budget)?;
 
-            let mut w_array: Vec<PdfValue> = Vec::with_capacity(resolved_widths.len() * 2);
-            for &(cid, width) in &resolved_widths {
-                w_array.push(PdfValue::Int(cid as i64));
-                w_array.push(PdfValue::Array(vec![PdfValue::Int(width as i64)]));
-            }
-
-            for (res_name, ps_name, stem_v) in [
-                ("F5", "PGX2AA+PGX2SubsetGothic-Regular", 88i64),
-                ("F6", "PGX2AB+PGX2SubsetGothic-Bold", 136i64),
+            for (res_name, ps_name, stem_v, weight, salt, (subset_sfnt, resolved_widths)) in [
+                (
+                    CID_REGULAR_RESOURCE,
+                    "PGX2AA+PGX2SubsetGothic-Regular",
+                    88i64,
+                    400i64,
+                    FONT_FILE2_REGULAR_SALT,
+                    regular_subset,
+                ),
+                (
+                    CID_BOLD_RESOURCE,
+                    "PGX2AB+PGX2SubsetGothic-Bold",
+                    136i64,
+                    700i64,
+                    FONT_FILE2_BOLD_SALT,
+                    bold_subset,
+                ),
             ] {
+                let sfnt_uncomp_len = subset_sfnt.len() as i64;
+                let font_file2_id: PdfObjId = doc.add_deduped_stream(
+                    salt,
+                    vec![("Length1".to_string(), PdfValue::Int(sfnt_uncomp_len))],
+                    subset_sfnt,
+                    true,
+                    budget,
+                )?;
+                let mut w_array: Vec<PdfValue> = Vec::with_capacity(resolved_widths.len() * 2);
+                for &(cid, width) in &resolved_widths {
+                    w_array.push(PdfValue::Int(cid as i64));
+                    w_array.push(PdfValue::Array(vec![PdfValue::Int(width as i64)]));
+                }
                 let desc_entries = vec![
                     ("Type".to_string(), PdfValue::name("FontDescriptor")),
                     ("FontName".to_string(), PdfValue::name(ps_name)),
@@ -505,6 +621,7 @@ impl PdfFontTable {
                     ("Descent".to_string(), PdfValue::Int(-180)),
                     ("CapHeight".to_string(), PdfValue::Int(720)),
                     ("StemV".to_string(), PdfValue::Int(stem_v)),
+                    ("FontWeight".to_string(), PdfValue::Int(weight)),
                     ("FontFile2".to_string(), PdfValue::Ref(font_file2_id)),
                 ];
                 let desc_id = doc.add_value(PdfValue::Dict(desc_entries), budget)?;
@@ -530,7 +647,7 @@ impl PdfFontTable {
                         ),
                         ("FontDescriptor".to_string(), PdfValue::Ref(desc_id)),
                         ("DW".to_string(), PdfValue::Int(940)),
-                        ("W".to_string(), PdfValue::Array(w_array.clone())),
+                        ("W".to_string(), PdfValue::Array(w_array)),
                         ("CIDToGIDMap".to_string(), PdfValue::Ref(cid_to_gid_id)),
                     ]),
                     budget,

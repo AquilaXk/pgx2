@@ -12,6 +12,7 @@ pub use content_stream::{estimate_pdf_text_width_pt, PdfContentStream};
 #[doc(hidden)]
 pub use font_cmap::{
     ascii_char_width_1000, unicode_char_width_1000, Base14FontSlot, PdfEncodedSpan, PdfFontTable,
+    CID_BOLD_RESOURCE, CID_REGULAR_RESOURCE, SYNTHETIC_BOLD_STROKE_EM,
 };
 pub use objects::{Pdf17InspectionReport, Pdf17Inspector, PdfError};
 #[doc(hidden)]

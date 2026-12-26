@@ -22,6 +22,8 @@ pub struct PdfExportConfig {
     pub include_outlines: bool,
     pub include_hyperlinks: bool,
     pub embedded_truetype_font: Option<Vec<u8>>,
+    /// Bold font bytes embedded as a separate `/FontFile2` subset for bold CID text.
+    pub embedded_bold_truetype_font: Option<Vec<u8>>,
 }
 
 impl Default for PdfExportConfig {
@@ -34,6 +36,7 @@ impl Default for PdfExportConfig {
             include_outlines: true,
             include_hyperlinks: true,
             embedded_truetype_font: None,
+            embedded_bold_truetype_font: None,
         }
     }
 }
@@ -326,8 +329,11 @@ pub fn export_scene_to_pdf17(
         page_ids.push(doc.reserve_id(budget)?);
     }
 
-    let mut fonts =
-        PdfFontTable::with_system_or_injected_font(cfg.embedded_truetype_font.as_deref(), budget);
+    let mut fonts = PdfFontTable::with_system_or_injected_fonts(
+        cfg.embedded_truetype_font.as_deref(),
+        cfg.embedded_bold_truetype_font.as_deref(),
+        budget,
+    );
     let mut media_cache: BTreeMap<String, RasterImage> = BTreeMap::new();
     let mut total_link_annots = 0usize;
 
