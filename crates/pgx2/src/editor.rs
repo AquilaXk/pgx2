@@ -440,14 +440,28 @@ impl Editor {
         password: &str,
         password_hint: Option<&str>,
     ) -> Result<Vec<u8>, Pgx2Diagnostic> {
+        self.save_encrypted_pages_bytes_with_entropy(password, password_hint, &mut OsEntropy)
+    }
+
+    /// Saves an encrypted archive whose salts, IVs and nonces come from `entropy`.
+    ///
+    /// Hosts on targets without a std-only OS generator pass their own platform source here;
+    /// a failing source aborts the save instead of weakening the encryption.
+    pub fn save_encrypted_pages_bytes_with_entropy(
+        &mut self,
+        password: &str,
+        password_hint: Option<&str>,
+        entropy: &mut dyn EntropySource,
+    ) -> Result<Vec<u8>, Pgx2Diagnostic> {
         self.session.flush_to_document()?;
         let entries = self.session.doc.package.to_zip_entries()?;
         let budget = SecurityBudget::strict_default();
-        let enc_entries = encrypt_zip_entries_os_random(
+        let enc_entries = encrypt_zip_entries_with_entropy(
             &entries,
             password,
             password_hint,
             IWPV2_DEFAULT_ITERATIONS,
+            entropy,
             &budget,
         )?;
         Ok(write_stored_zip(&enc_entries)?)

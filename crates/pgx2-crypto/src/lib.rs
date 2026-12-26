@@ -25,14 +25,15 @@ pub use aes::{
 pub use iwpv2::{
     decode_hex, decrypt_iwpv2_member, decrypt_iwpv2_member_with_password,
     decrypt_zip_entries_selective, encode_hex_lower, encrypt_iwpv2_member_chunked_seeded,
-    encrypt_iwpv2_member_os_random, encrypt_iwpv2_member_seeded, encrypt_zip_entries_seeded,
-    fill_os_csprng, is_cleartext_passthrough_member, set_host_entropy_seed, Iwpv2Verifier,
-    IWPV2_CHUNK_PLAINTEXT_LEN, IWPV2_VERIFIER_LEN, LEGACY09_DEFAULT_ITERATIONS,
-    LEGACY09_FIXED_SALT,
+    encrypt_iwpv2_member_os_random, encrypt_iwpv2_member_seeded, encrypt_iwpv2_member_with_entropy,
+    encrypt_zip_entries_seeded, fill_os_csprng, is_cleartext_passthrough_member,
+    set_host_entropy_seed, Iwpv2Verifier, IWPV2_CHUNK_PLAINTEXT_LEN, IWPV2_VERIFIER_LEN,
+    LEGACY09_DEFAULT_ITERATIONS, LEGACY09_FIXED_SALT,
 };
 pub use iwpv2::{
-    decrypt_zip_entries_all, encrypt_zip_entries_os_random, inspect_encrypted_zip_entries,
-    DecryptionStats, EncryptedArchiveSummary, IWPV2_DEFAULT_ITERATIONS,
+    decrypt_zip_entries_all, encrypt_zip_entries_os_random, encrypt_zip_entries_with_entropy,
+    inspect_encrypted_zip_entries, DecryptionStats, EncryptedArchiveSummary, EntropySource,
+    OsEntropy, IWPV2_DEFAULT_ITERATIONS,
 };
 #[doc(hidden)]
 pub use sha1::{

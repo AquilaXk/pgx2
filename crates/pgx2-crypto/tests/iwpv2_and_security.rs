@@ -11,10 +11,11 @@ use pgx2_crypto::{
     ct_eq_bytes, decode_hex, decrypt_iwpv2_member, decrypt_iwpv2_member_with_password,
     decrypt_zip_entries_all, decrypt_zip_entries_selective, encode_hex_lower,
     encrypt_iwpv2_member_chunked_seeded, encrypt_iwpv2_member_os_random,
-    encrypt_zip_entries_os_random, encrypt_zip_entries_seeded, fill_os_csprng, hmac_sha1_naive,
-    hmac_sha256, inspect_encrypted_zip_entries, pbkdf2_hmac_sha1_midstate, pbkdf2_hmac_sha1_naive,
-    pbkdf2_hmac_sha256_midstate, sha1_digest, sha256_digest, CryptoError, Iwpv2Verifier,
-    Sha1MidstateHmac, IWPV2_CHUNK_PLAINTEXT_LEN, IWPV2_VERIFIER_LEN,
+    encrypt_zip_entries_os_random, encrypt_zip_entries_seeded, encrypt_zip_entries_with_entropy,
+    fill_os_csprng, hmac_sha1_naive, hmac_sha256, inspect_encrypted_zip_entries,
+    pbkdf2_hmac_sha1_midstate, pbkdf2_hmac_sha1_naive, pbkdf2_hmac_sha256_midstate, sha1_digest,
+    sha256_digest, CryptoError, Iwpv2Verifier, Sha1MidstateHmac, IWPV2_CHUNK_PLAINTEXT_LEN,
+    IWPV2_VERIFIER_LEN,
 };
 
 #[test]
@@ -158,6 +159,7 @@ fn iwpv2_apple_pages_plaintext_mac_format_verifies_and_rejects_tamper() {
 #[test]
 fn multi_chunk_64kib_boundaries_and_empty_member_roundtrip() {
     let key = [0x77u8; 16];
+    let password = b"chunk-pass";
     let seed = sha256_digest(b"multi-chunk-test-seed");
 
     for &size in &[
@@ -171,20 +173,93 @@ fn multi_chunk_64kib_boundaries_and_empty_member_roundtrip() {
         IWPV2_CHUNK_PLAINTEXT_LEN * 2 + 37,
     ] {
         let plain: Vec<u8> = (0..size).map(|i| ((i * 131 + 17) & 0xFF) as u8).collect();
-        let enc_det = encrypt_iwpv2_member_chunked_seeded(&key, &plain, "Index/Tile.iwa", &seed);
-        let dec_det = decrypt_iwpv2_member(&key, &enc_det).unwrap();
+        let enc_det =
+            encrypt_iwpv2_member_chunked_seeded(&key, password, &plain, "Index/Tile.iwa", &seed);
+        let dec_det = decrypt_iwpv2_member_with_password(&key, Some(password), &enc_det).unwrap();
         assert_eq!(dec_det, plain, "seeded roundtrip failed at size={}", size);
+        assert!(
+            decrypt_iwpv2_member(&key, &enc_det).is_err(),
+            "plaintext MAC cannot be checked without the password"
+        );
 
-        let enc_rand = encrypt_iwpv2_member_os_random(&key, &plain).unwrap();
-        let dec_rand = decrypt_iwpv2_member(&key, &enc_rand).unwrap();
+        let enc_rand = encrypt_iwpv2_member_os_random(&key, password, &plain).unwrap();
+        let dec_rand = decrypt_iwpv2_member_with_password(&key, Some(password), &enc_rand).unwrap();
         assert_eq!(dec_rand, plain, "csprng roundtrip failed at size={}", size);
 
         if enc_det.len() > 60 {
             let mut flipped = enc_det.clone();
             flipped[enc_det.len() / 2] ^= 0x40;
-            assert!(decrypt_iwpv2_member(&key, &flipped).is_err());
+            assert!(decrypt_iwpv2_member_with_password(&key, Some(password), &flipped).is_err());
         }
     }
+}
+
+#[test]
+fn legacy_ciphertext_mac_frames_written_by_pgx2_1_0_still_decrypt() {
+    let key = [0x42u8; 16];
+    let iv = [0x11u8; 16];
+    let nonce = [0x22u8; 16];
+    let plaintext = b"legacy frame body".to_vec();
+    let mut body = nonce.to_vec();
+    body.extend_from_slice(&plaintext);
+    let mut frame = iv.to_vec();
+    frame.extend_from_slice(&aes128_cbc_encrypt_pkcs7(&key, &iv, &body));
+    let subkey = hmac_sha256(&key, b"pgx2.iwpv2.hmac_sha1.subkey.v2");
+    let mac = Sha1MidstateHmac::new(&subkey).mac_bytes(&frame);
+    frame.extend_from_slice(&mac);
+
+    assert_eq!(decrypt_iwpv2_member(&key, &frame).unwrap(), plaintext);
+    assert_eq!(
+        decrypt_iwpv2_member_with_password(&key, Some(b"any"), &frame).unwrap(),
+        plaintext
+    );
+    let mut tampered = frame.clone();
+    tampered[20] ^= 0x01;
+    assert!(matches!(
+        decrypt_iwpv2_member(&key, &tampered),
+        Err(CryptoError::IntegrityCheckFailed(_))
+    ));
+}
+
+#[test]
+fn encryption_fails_closed_when_the_entropy_source_fails() {
+    let budget = SecurityBudget::strict_default();
+    let entries = vec![("Index/Document.iwa".to_string(), vec![7u8; 64])];
+    let mut dead =
+        |_: &mut [u8]| -> Result<(), CryptoError> { Err(CryptoError::EntropyUnavailable("dead")) };
+    assert!(matches!(
+        encrypt_zip_entries_with_entropy(&entries, "pw", None, 100, &mut dead, &budget),
+        Err(CryptoError::EntropyUnavailable("dead"))
+    ));
+    assert!(matches!(
+        Iwpv2Verifier::create_with_entropy("pw", 100, &mut dead, &budget),
+        Err(CryptoError::EntropyUnavailable("dead"))
+    ));
+
+    let mut calls = 0usize;
+    let mut counter = |out: &mut [u8]| -> Result<(), CryptoError> {
+        calls += 1;
+        out.fill(calls as u8);
+        Ok(())
+    };
+    let enc =
+        encrypt_zip_entries_with_entropy(&entries, "pw", None, 100, &mut counter, &budget).unwrap();
+    assert_eq!(
+        calls, 5,
+        "salt, verifier IV, check token, member IV, member nonce"
+    );
+    let (dec, _) = decrypt_zip_entries_all(&enc, "pw", &budget).unwrap();
+    assert_eq!(dec, entries);
+}
+
+#[cfg(all(not(unix), not(target_arch = "wasm32")))]
+#[test]
+fn os_entropy_fails_closed_without_a_std_only_generator() {
+    let mut buf = [0u8; 16];
+    assert!(matches!(
+        fill_os_csprng(&mut buf),
+        Err(CryptoError::EntropyUnavailable(_))
+    ));
 }
 
 #[test]

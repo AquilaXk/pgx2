@@ -18,15 +18,18 @@ pub const LEGACY09_DEFAULT_ITERATIONS: u32 = 4_000;
 pub const LEGACY09_FIXED_SALT: &[u8; 8] = b"someSalt";
 
 static WASM_ENTROPY_SEED: [std::sync::atomic::AtomicU64; 4] = [
-    std::sync::atomic::AtomicU64::new(0x243F_6A88_85A3_08D3),
-    std::sync::atomic::AtomicU64::new(0x1319_8A2E_0370_7344),
-    std::sync::atomic::AtomicU64::new(0xA409_3822_299F_31D0),
-    std::sync::atomic::AtomicU64::new(0x082E_FA98_EC4E_6C89),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
 ];
-static WASM_ENTROPY_CTR: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+static WASM_ENTROPY_CTR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static WASM_ENTROPY_SEEDED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Injects host-supplied 32-byte CSPRNG entropy (e.g. from `crypto.getRandomValues` on `wasm32`).
+///
+/// Until a seed is injected, [`fill_os_csprng`] fails closed on `wasm32`.
 pub fn set_host_entropy_seed(seed: [u8; 32]) {
     use std::sync::atomic::Ordering;
     for (slot, chunk) in seed.as_chunks::<8>().0.iter().enumerate() {
@@ -34,6 +37,40 @@ pub fn set_host_entropy_seed(seed: [u8; 32]) {
         WASM_ENTROPY_SEED[slot].store(word, Ordering::Relaxed);
     }
     WASM_ENTROPY_CTR.fetch_add(1, Ordering::Relaxed);
+    WASM_ENTROPY_SEEDED.store(true, Ordering::Release);
+}
+
+/// Source of cryptographically strong random bytes for `.iwpv2` salts, IVs and nonces.
+///
+/// Encryption never falls back to time- or hash-seeded generators: a source that cannot
+/// deliver strong entropy returns [`CryptoError::EntropyUnavailable`] and the write fails.
+/// Closures of type `FnMut(&mut [u8]) -> Result<(), CryptoError>` implement this trait, so a
+/// host can pass its own platform generator directly.
+pub trait EntropySource {
+    /// Fills all of `out` with strong random bytes or fails.
+    fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError>;
+}
+
+impl<F> EntropySource for F
+where
+    F: FnMut(&mut [u8]) -> Result<(), CryptoError>,
+{
+    fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        self(out)
+    }
+}
+
+/// Operating-system entropy backed by [`fill_os_csprng`].
+///
+/// Available on Unix (`/dev/urandom`) and on `wasm32` after [`set_host_entropy_seed`]; every
+/// other target fails closed and needs a host-supplied [`EntropySource`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OsEntropy;
+
+impl EntropySource for OsEntropy {
+    fn fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError> {
+        fill_os_csprng(out)
+    }
 }
 
 pub fn fill_os_csprng(out: &mut [u8]) -> Result<(), CryptoError> {
@@ -52,6 +89,11 @@ pub fn fill_os_csprng(out: &mut [u8]) -> Result<(), CryptoError> {
     #[cfg(target_arch = "wasm32")]
     {
         use std::sync::atomic::Ordering;
+        if !WASM_ENTROPY_SEEDED.load(Ordering::Acquire) {
+            return Err(CryptoError::EntropyUnavailable(
+                "host entropy seed not injected; call set_host_entropy_seed",
+            ));
+        }
         let mut seed_pool = [0u8; 48];
         for (i, atom) in WASM_ENTROPY_SEED.iter().enumerate() {
             seed_pool[i * 8..(i + 1) * 8]
@@ -70,41 +112,15 @@ pub fn fill_os_csprng(out: &mut [u8]) -> Result<(), CryptoError> {
     }
     #[cfg(all(not(unix), not(target_arch = "wasm32")))]
     {
-        use std::collections::hash_map::RandomState;
-        use std::hash::{BuildHasher, Hasher};
-        use std::sync::atomic::{AtomicU64, Ordering};
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        static NON_UNIX_CTR: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
-        let mut seed_pool = [0u8; 64];
-        for slot in 0..8 {
-            let rs = RandomState::new();
-            let mut h = rs.build_hasher();
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0);
-            h.write_u64(nanos);
-            h.write_u64(NON_UNIX_CTR.fetch_add(1, Ordering::Relaxed));
-            h.write_usize(out.as_ptr() as usize);
-            let v = h.finish();
-            seed_pool[slot * 8..(slot + 1) * 8].copy_from_slice(&v.to_le_bytes());
-        }
-        if seed_pool.iter().all(|&b| b == 0) {
-            return Err(CryptoError::EntropyUnavailable("zero system entropy pool"));
-        }
-        let master = sha256_digest(&seed_pool);
-        for (block_idx, chunk) in out.chunks_mut(32).enumerate() {
-            let idx_bytes = (block_idx as u64).to_le_bytes();
-            let block = hmac_sha256(&master, &idx_bytes);
-            chunk.copy_from_slice(&block[..chunk.len()]);
-        }
-        Ok(())
+        Err(CryptoError::EntropyUnavailable(
+            "no std-only OS entropy source on this target; supply an EntropySource",
+        ))
     }
 }
 
+/// Key of the MAC that pgx2 1.0 wrote; kept so archives it produced still open.
 #[inline]
-fn derive_domain_mac_subkey(aes_key: &[u8; 16]) -> [u8; 32] {
+fn derive_legacy_mac_subkey(aes_key: &[u8; 16]) -> [u8; 32] {
     hmac_sha256(aes_key, b"pgx2.iwpv2.hmac_sha1.subkey.v2")
 }
 
@@ -207,6 +223,16 @@ impl Iwpv2Verifier {
         iterations: u32,
         budget: &SecurityBudget,
     ) -> Result<(Self, [u8; 16]), CryptoError> {
+        Self::create_with_entropy(password, iterations, &mut OsEntropy, budget)
+    }
+
+    /// Creates a fresh verifier whose salt, IV and check token come from `entropy`.
+    pub fn create_with_entropy(
+        password: &str,
+        iterations: u32,
+        entropy: &mut dyn EntropySource,
+        budget: &SecurityBudget,
+    ) -> Result<(Self, [u8; 16]), CryptoError> {
         budget.validate().map_err(CryptoError::Budget)?;
         if password.is_empty() {
             return Err(CryptoError::EmptyPassword);
@@ -218,9 +244,9 @@ impl Iwpv2Verifier {
         let mut salt = [0u8; 16];
         let mut iv = [0u8; 16];
         let mut check_token = [0u8; 32];
-        fill_os_csprng(&mut salt)?;
-        fill_os_csprng(&mut iv)?;
-        fill_os_csprng(&mut check_token)?;
+        entropy.fill_bytes(&mut salt)?;
+        entropy.fill_bytes(&mut iv)?;
+        entropy.fill_bytes(&mut check_token)?;
 
         let mut key = [0u8; 16];
         pbkdf2_hmac_sha1_midstate(password.as_bytes(), &salt, iterations, &mut key);
@@ -384,14 +410,19 @@ pub fn is_cleartext_passthrough_member(path: &str) -> bool {
         || path == "Metadata/DocumentIdentifier"
 }
 
+/// Verifies and decrypts one `IV || AES-CBC(nonce || plaintext) || MAC` frame.
+///
+/// The standard frame MAC is `HMAC-SHA1(password, plaintext)` and can only be checked after
+/// decryption, so it needs `password_bytes`. Frames written by pgx2 1.0 carry a MAC over the
+/// ciphertext under [`derive_legacy_mac_subkey`] and are accepted before decryption. Padding
+/// and MAC failures on unauthenticated frames report the same integrity error.
 fn verify_and_decrypt_single_envelope(
     key: &[u8; 16],
-    mac_subkey: &[u8; 32],
+    legacy_mac_key: &[u8; 32],
     password_bytes: Option<&[u8]>,
     envelope: &[u8],
     has_nonce_prefix: bool,
 ) -> Result<Vec<u8>, CryptoError> {
-    let _ = has_nonce_prefix;
     let min_len = 52;
     if envelope.len() < min_len {
         return Err(CryptoError::MalformedEncryptedMember(
@@ -408,13 +439,8 @@ fn verify_and_decrypt_single_envelope(
         ));
     }
 
-    let mac_domain = Sha1MidstateHmac::new(mac_subkey).mac_bytes(signed_prefix);
-    let mac_apple_full = Sha1MidstateHmac::new(key).mac_bytes(signed_prefix);
-    let mac_apple_ct = Sha1MidstateHmac::new(key).mac_bytes(cipher_slice);
-
-    let pre_decrypt_mac_ok = ct_eq_bytes(&mac_domain, provided_mac)
-        || ct_eq_bytes(&mac_apple_full, provided_mac)
-        || ct_eq_bytes(&mac_apple_ct, provided_mac);
+    let legacy_mac = Sha1MidstateHmac::new(legacy_mac_key).mac_bytes(signed_prefix);
+    let pre_decrypt_mac_ok = ct_eq_bytes(&legacy_mac, provided_mac);
     if !pre_decrypt_mac_ok && password_bytes.is_none() {
         return Err(CryptoError::IntegrityCheckFailed(
             "20-byte HMAC-SHA1 tag mismatch before AES-CBC decryption",
@@ -442,8 +468,8 @@ fn verify_and_decrypt_single_envelope(
         let pw = password_bytes.ok_or(CryptoError::IntegrityCheckFailed(
             "20-byte HMAC-SHA1 tag mismatch on encrypted member",
         ))?;
-        let mac_apple_plain = Sha1MidstateHmac::new(pw).mac_bytes(&plain);
-        if !ct_eq_bytes(&mac_apple_plain, provided_mac) {
+        let mac_plain = Sha1MidstateHmac::new(pw).mac_bytes(&plain);
+        if !ct_eq_bytes(&mac_plain, provided_mac) {
             return Err(CryptoError::IntegrityCheckFailed(
                 "20-byte HMAC-SHA1 tag mismatch against IWA plaintext MAC",
             ));
@@ -452,9 +478,10 @@ fn verify_and_decrypt_single_envelope(
     Ok(plain)
 }
 
+/// Decrypts a member split into fixed-size frames when its first frame authenticates.
 fn try_decrypt_chunked_frames(
     key: &[u8; 16],
-    mac_subkey: &[u8; 32],
+    legacy_mac_key: &[u8; 32],
     password_bytes: Option<&[u8]>,
     member_bytes: &[u8],
     frame_stride: usize,
@@ -463,42 +490,28 @@ fn try_decrypt_chunked_frames(
     if member_bytes.len() <= frame_stride {
         return None;
     }
-    let first_frame = &member_bytes[..frame_stride];
-    let cipher_end = frame_stride - 20;
-    let signed_prefix = &first_frame[..cipher_end];
-    let cipher_slice = &first_frame[16..cipher_end];
-    let provided_mac = &first_frame[cipher_end..];
-
-    let mac_domain = Sha1MidstateHmac::new(mac_subkey).mac_bytes(signed_prefix);
-    let mac_apple_full = Sha1MidstateHmac::new(key).mac_bytes(signed_prefix);
-    let mac_apple_ct = Sha1MidstateHmac::new(key).mac_bytes(cipher_slice);
-    if !(ct_eq_bytes(&mac_domain, provided_mac)
-        || ct_eq_bytes(&mac_apple_full, provided_mac)
-        || ct_eq_bytes(&mac_apple_ct, provided_mac))
-    {
-        return None;
-    }
+    let first = verify_and_decrypt_single_envelope(
+        key,
+        legacy_mac_key,
+        password_bytes,
+        &member_bytes[..frame_stride],
+        has_nonce_prefix,
+    )
+    .ok()?;
 
     let mut out = Vec::with_capacity(member_bytes.len());
-    let mut pos = 0usize;
-    while pos < member_bytes.len() {
-        let rem = member_bytes.len() - pos;
-        let step = if rem > frame_stride {
-            frame_stride
-        } else {
-            rem
-        };
+    out.extend_from_slice(&first);
+    for frame in member_bytes[frame_stride..].chunks(frame_stride) {
         match verify_and_decrypt_single_envelope(
             key,
-            mac_subkey,
+            legacy_mac_key,
             password_bytes,
-            &member_bytes[pos..pos + step],
+            frame,
             has_nonce_prefix,
         ) {
             Ok(chunk_plain) => out.extend_from_slice(&chunk_plain),
             Err(e) => return Some(Err(e)),
         }
-        pos += step;
     }
     Some(Ok(out))
 }
@@ -513,11 +526,11 @@ pub fn decrypt_iwpv2_member_with_password(
             "encrypted member shorter than 52-byte envelope",
         ));
     }
-    let mac_subkey = derive_domain_mac_subkey(key);
+    let legacy_mac_key = derive_legacy_mac_subkey(key);
 
     if let Some(res) = try_decrypt_chunked_frames(
         key,
-        &mac_subkey,
+        &legacy_mac_key,
         password_bytes,
         member_bytes,
         IWPV2_FULL_64K_FRAME_NONCE_LEN,
@@ -527,7 +540,7 @@ pub fn decrypt_iwpv2_member_with_password(
     }
     if let Some(res) = try_decrypt_chunked_frames(
         key,
-        &mac_subkey,
+        &legacy_mac_key,
         password_bytes,
         member_bytes,
         IWPV2_FULL_64K_FRAME_RAW_LEN,
@@ -536,16 +549,17 @@ pub fn decrypt_iwpv2_member_with_password(
         return res;
     }
 
-    verify_and_decrypt_single_envelope(key, &mac_subkey, password_bytes, member_bytes, true)
+    verify_and_decrypt_single_envelope(key, &legacy_mac_key, password_bytes, member_bytes, true)
 }
 
 pub fn decrypt_iwpv2_member(key: &[u8; 16], member_bytes: &[u8]) -> Result<Vec<u8>, CryptoError> {
     decrypt_iwpv2_member_with_password(key, None, member_bytes)
 }
 
+/// Encrypts one frame as `IV || AES-CBC(nonce || chunk) || HMAC-SHA1(password, chunk)`.
 fn encrypt_single_nonce_envelope(
     key: &[u8; 16],
-    mac_subkey: &[u8; 32],
+    password: &[u8],
     iv: &[u8; 16],
     nonce: &[u8; 16],
     plaintext_chunk: &[u8],
@@ -558,50 +572,74 @@ fn encrypt_single_nonce_envelope(
     let mut frame = Vec::with_capacity(16 + ciphertext.len() + 20);
     frame.extend_from_slice(iv);
     frame.extend_from_slice(&ciphertext);
-    let trailer = Sha1MidstateHmac::new(mac_subkey).mac_bytes(&frame);
+    let trailer = Sha1MidstateHmac::new(password).mac_bytes(plaintext_chunk);
     frame.extend_from_slice(&trailer);
     frame
 }
 
-pub fn encrypt_iwpv2_member_os_random(
+/// Splits `plaintext` into 64 KiB frames; `next_iv_nonce(frame_index)` supplies each frame's
+/// IV and nonce. An empty member still produces one frame.
+fn encrypt_member_frames<F>(
     key: &[u8; 16],
+    password: &[u8],
     plaintext: &[u8],
-) -> Result<Vec<u8>, CryptoError> {
-    let mac_subkey = derive_domain_mac_subkey(key);
+    mut next_iv_nonce: F,
+) -> Result<Vec<u8>, CryptoError>
+where
+    F: FnMut(usize) -> Result<([u8; 16], [u8; 16]), CryptoError>,
+{
     if plaintext.is_empty() {
-        let mut iv = [0u8; 16];
-        let mut nonce = [0u8; 16];
-        fill_os_csprng(&mut iv)?;
-        fill_os_csprng(&mut nonce)?;
+        let (iv, nonce) = next_iv_nonce(0)?;
         return Ok(encrypt_single_nonce_envelope(
             key,
-            &mac_subkey,
+            password,
             &iv,
             &nonce,
             &[],
         ));
     }
-
     let mut out = Vec::with_capacity(plaintext.len() + 128);
-    for chunk in plaintext.chunks(IWPV2_CHUNK_PLAINTEXT_LEN) {
-        let mut iv = [0u8; 16];
-        let mut nonce = [0u8; 16];
-        fill_os_csprng(&mut iv)?;
-        fill_os_csprng(&mut nonce)?;
-        let frame = encrypt_single_nonce_envelope(key, &mac_subkey, &iv, &nonce, chunk);
-        out.extend_from_slice(&frame);
+    for (idx, chunk) in plaintext.chunks(IWPV2_CHUNK_PLAINTEXT_LEN).enumerate() {
+        let (iv, nonce) = next_iv_nonce(idx)?;
+        out.extend_from_slice(&encrypt_single_nonce_envelope(
+            key, password, &iv, &nonce, chunk,
+        ));
     }
     Ok(out)
 }
 
+/// Encrypts one member with IVs and nonces drawn from `entropy`.
+pub fn encrypt_iwpv2_member_with_entropy(
+    key: &[u8; 16],
+    password: &[u8],
+    plaintext: &[u8],
+    entropy: &mut dyn EntropySource,
+) -> Result<Vec<u8>, CryptoError> {
+    encrypt_member_frames(key, password, plaintext, |_| {
+        let mut iv = [0u8; 16];
+        let mut nonce = [0u8; 16];
+        entropy.fill_bytes(&mut iv)?;
+        entropy.fill_bytes(&mut nonce)?;
+        Ok((iv, nonce))
+    })
+}
+
+pub fn encrypt_iwpv2_member_os_random(
+    key: &[u8; 16],
+    password: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    encrypt_iwpv2_member_with_entropy(key, password, plaintext, &mut OsEntropy)
+}
+
 pub fn encrypt_iwpv2_member_chunked_seeded(
     key: &[u8; 16],
+    password: &[u8],
     plaintext: &[u8],
     member_name: &str,
     master_seed: &[u8; 32],
 ) -> Vec<u8> {
-    let mac_subkey = derive_domain_mac_subkey(key);
-    let derive_pair = |chunk_idx: usize| -> ([u8; 16], [u8; 16]) {
+    let derive_pair = |chunk_idx: usize| -> Result<([u8; 16], [u8; 16]), CryptoError> {
         let label_iv = format!("iv:{}:{}", member_name, chunk_idx);
         let iv_d = hmac_sha256(master_seed, label_iv.as_bytes());
         let mut iv = [0u8; 16];
@@ -611,30 +649,19 @@ pub fn encrypt_iwpv2_member_chunked_seeded(
         let nonce_d = hmac_sha256(master_seed, label_nonce.as_bytes());
         let mut nonce = [0u8; 16];
         nonce.copy_from_slice(&nonce_d[..16]);
-        (iv, nonce)
+        Ok((iv, nonce))
     };
-
-    if plaintext.is_empty() {
-        let (iv, nonce) = derive_pair(0);
-        return encrypt_single_nonce_envelope(key, &mac_subkey, &iv, &nonce, &[]);
-    }
-
-    let mut out = Vec::with_capacity(plaintext.len() + 128);
-    for (idx, chunk) in plaintext.chunks(IWPV2_CHUNK_PLAINTEXT_LEN).enumerate() {
-        let (iv, nonce) = derive_pair(idx);
-        let frame = encrypt_single_nonce_envelope(key, &mac_subkey, &iv, &nonce, chunk);
-        out.extend_from_slice(&frame);
-    }
-    out
+    encrypt_member_frames(key, password, plaintext, derive_pair).unwrap_or_default()
 }
 
 pub fn encrypt_iwpv2_member_seeded(
     key: &[u8; 16],
+    password: &[u8],
     plaintext: &[u8],
     member_name: &str,
     master_seed: &[u8; 32],
 ) -> Vec<u8> {
-    encrypt_iwpv2_member_chunked_seeded(key, plaintext, member_name, master_seed)
+    encrypt_iwpv2_member_chunked_seeded(key, password, plaintext, member_name, master_seed)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -780,33 +807,33 @@ pub fn encrypt_zip_entries_os_random(
     iterations: u32,
     budget: &SecurityBudget,
 ) -> Result<Vec<(String, Vec<u8>)>, CryptoError> {
+    encrypt_zip_entries_with_entropy(
+        entries,
+        password,
+        password_hint,
+        iterations,
+        &mut OsEntropy,
+        budget,
+    )
+}
+
+/// Encrypts archive members with salts, IVs and nonces drawn from a caller-supplied source.
+///
+/// Fails closed with [`CryptoError::EntropyUnavailable`] when `entropy` cannot deliver bytes.
+pub fn encrypt_zip_entries_with_entropy(
+    entries: &[(String, Vec<u8>)],
+    password: &str,
+    password_hint: Option<&str>,
+    iterations: u32,
+    entropy: &mut dyn EntropySource,
+    budget: &SecurityBudget,
+) -> Result<Vec<(String, Vec<u8>)>, CryptoError> {
     budget.validate().map_err(CryptoError::Budget)?;
-    let (verifier, key) = Iwpv2Verifier::create_os_random(password, iterations, budget)?;
-    let mut out = Vec::with_capacity(entries.len() + 2);
-
-    for (name, data) in entries {
-        if name == ".iwpv2"
-            || name.ends_with("/.iwpv2")
-            || name == ".iwph"
-            || name.ends_with("/.iwph")
-        {
-            continue;
-        }
-        if is_cleartext_passthrough_member(name) {
-            out.push((name.clone(), data.clone()));
-        } else {
-            let enc = encrypt_iwpv2_member_os_random(&key, data)?;
-            out.push((name.clone(), enc));
-        }
-    }
-
-    out.push((".iwpv2".to_string(), verifier.to_bytes().to_vec()));
-    if let Some(hint) = password_hint {
-        if !hint.is_empty() {
-            out.push((".iwph".to_string(), hint.as_bytes().to_vec()));
-        }
-    }
-    Ok(out)
+    let (verifier, key) =
+        Iwpv2Verifier::create_with_entropy(password, iterations, entropy, budget)?;
+    assemble_encrypted_entries(entries, &verifier, password_hint, |_, data| {
+        encrypt_iwpv2_member_with_entropy(&key, password.as_bytes(), data, entropy)
+    })
 }
 
 pub fn encrypt_zip_entries_seeded(
@@ -819,8 +846,28 @@ pub fn encrypt_zip_entries_seeded(
 ) -> Result<Vec<(String, Vec<u8>)>, CryptoError> {
     budget.validate().map_err(CryptoError::Budget)?;
     let (verifier, key) = Iwpv2Verifier::create_seeded(password, iterations, seed_entropy, budget)?;
-    let mut out = Vec::with_capacity(entries.len() + 2);
+    assemble_encrypted_entries(entries, &verifier, password_hint, |name, data| {
+        Ok(encrypt_iwpv2_member_chunked_seeded(
+            &key,
+            password.as_bytes(),
+            data,
+            name,
+            seed_entropy,
+        ))
+    })
+}
 
+/// Encrypts every non-passthrough member and appends the verifier and optional hint.
+fn assemble_encrypted_entries<F>(
+    entries: &[(String, Vec<u8>)],
+    verifier: &Iwpv2Verifier,
+    password_hint: Option<&str>,
+    mut encrypt_member: F,
+) -> Result<Vec<(String, Vec<u8>)>, CryptoError>
+where
+    F: FnMut(&str, &[u8]) -> Result<Vec<u8>, CryptoError>,
+{
+    let mut out = Vec::with_capacity(entries.len() + 2);
     for (name, data) in entries {
         if name == ".iwpv2"
             || name.ends_with("/.iwpv2")
@@ -832,8 +879,7 @@ pub fn encrypt_zip_entries_seeded(
         if is_cleartext_passthrough_member(name) {
             out.push((name.clone(), data.clone()));
         } else {
-            let enc = encrypt_iwpv2_member_chunked_seeded(&key, data, name, seed_entropy);
-            out.push((name.clone(), enc));
+            out.push((name.clone(), encrypt_member(name, data)?));
         }
     }
 

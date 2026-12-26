@@ -10,7 +10,7 @@ use pgx2_container::{inflate_raw_deflate, read_zip_entries, write_stored_zip, Pa
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_crypto::{
     aes128_cbc_decrypt_pkcs7, aes128_cbc_encrypt_pkcs7, decrypt_iwpv2_member,
-    encrypt_iwpv2_member_seeded,
+    decrypt_iwpv2_member_with_password, encrypt_iwpv2_member_seeded,
 };
 use pgx2_edit::BitRankUtfIndex;
 use pgx2_font::FontRegistry;
@@ -255,12 +255,17 @@ fn property_zip_and_iwpv2_crypto_roundtrip_and_tamper_rejection() {
     let key = [0x5Au8; 16];
     let seed = [0x33u8; 32];
     let pt = b"Confidential host shell IWPV2 payload 0123456789";
-    let enc = encrypt_iwpv2_member_seeded(&key, pt, "Index/Document.iwa", &seed);
-    assert_eq!(decrypt_iwpv2_member(&key, &enc).expect("decrypt iwpv2"), pt);
+    let password = b"fuzz-pass";
+    let enc = encrypt_iwpv2_member_seeded(&key, password, pt, "Index/Document.iwa", &seed);
+    assert_eq!(
+        decrypt_iwpv2_member_with_password(&key, Some(password), &enc).expect("decrypt iwpv2"),
+        pt
+    );
+    assert!(decrypt_iwpv2_member(&key, &enc).is_err());
     let mut tampered = enc.clone();
     let last = tampered.len() - 1;
     tampered[last] ^= 0x01;
-    assert!(decrypt_iwpv2_member(&key, &tampered).is_err());
+    assert!(decrypt_iwpv2_member_with_password(&key, Some(password), &tampered).is_err());
 }
 
 #[test]

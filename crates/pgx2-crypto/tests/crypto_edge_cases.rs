@@ -127,19 +127,21 @@ fn iwpv2_encrypt_inspect_selective_decrypt_and_wrong_password_reject() {
 fn iwpv2_member_ciphertext_tamper_fails_hmac_verification_closed() {
     let key = [0x33u8; 16];
     let seed = [0x77u8; 32];
+    let password = b"member-pass";
     let enc_member = encrypt_iwpv2_member_seeded(
         &key,
+        password,
         b"authenticated plaintext payload",
         "Index/Document.iwa",
         &seed,
     );
-    let ok = decrypt_iwpv2_member_with_password(&key, None, &enc_member).unwrap();
+    let ok = decrypt_iwpv2_member_with_password(&key, Some(password), &enc_member).unwrap();
     assert_eq!(ok, b"authenticated plaintext payload");
 
     let mut tampered = enc_member.clone();
     let idx = tampered.len() - 1;
     tampered[idx] ^= 0x80;
-    let err = decrypt_iwpv2_member_with_password(&key, None, &tampered).unwrap_err();
+    let err = decrypt_iwpv2_member_with_password(&key, Some(password), &tampered).unwrap_err();
     assert_eq!(err.code(), "PGX2-C010");
 }
 

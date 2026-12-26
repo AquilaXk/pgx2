@@ -261,7 +261,8 @@ pub use pgx2_crypto::{
     encrypt_zip_entries_seeded, inspect_encrypted_zip_entries, sha256_digest, Iwpv2Verifier,
 };
 pub use pgx2_crypto::{
-    CryptoError, DecryptionStats, EncryptedArchiveSummary, IWPV2_DEFAULT_ITERATIONS,
+    encrypt_zip_entries_with_entropy, CryptoError, DecryptionStats, EncryptedArchiveSummary,
+    EntropySource, OsEntropy, IWPV2_DEFAULT_ITERATIONS,
 };
 #[doc(hidden)]
 pub use pgx2_drawable::{
