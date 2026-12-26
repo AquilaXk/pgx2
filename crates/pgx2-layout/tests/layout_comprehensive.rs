@@ -443,3 +443,44 @@ fn layout_config_hides_comments_by_default_and_shapes_inline_monospace_runs() {
         "expected inline segmented runs on iwaread_go-magnetar"
     );
 }
+
+#[test]
+fn formatting_and_emoji_fixtures_preserve_nbsp_list_indents_and_emoji_line_height() {
+    let cfg = LayoutConfig::with_system_fonts();
+    let root = repo_root();
+
+    let mut fmt_doc =
+        PagesDocument::open_path(&root.join("fixtures/samples/formatting.pages")).unwrap();
+    let fmt_scene = paginate_document(&mut fmt_doc, &cfg).unwrap();
+    assert_eq!(fmt_scene.pages.len(), 2);
+    assert!(fmt_scene.pages[0]
+        .lines
+        .iter()
+        .any(|l| l.text.contains("Headline")));
+    assert!(fmt_scene.pages[0]
+        .lines
+        .iter()
+        .any(|l| l.list_marker.as_deref() == Some("•")));
+    assert!(fmt_scene.pages[0]
+        .lines
+        .iter()
+        .any(|l| l.list_marker.as_deref() == Some("1.")));
+
+    let mut emoji_doc =
+        PagesDocument::open_path(&root.join("fixtures/samples/emoji.pages")).unwrap();
+    let emoji_scene = paginate_document(&mut emoji_doc, &cfg).unwrap();
+    assert_eq!(emoji_scene.pages.len(), 1);
+    assert!(emoji_scene.pages[0]
+        .lines
+        .iter()
+        .any(|l| l.height.to_f32() >= 18.0));
+
+    let mut nbsp_doc =
+        PagesDocument::new_blank_korean_a4("Alpha\u{00A0}Beta\u{00A0}Gamma").unwrap();
+    let nbsp_scene = paginate_document(&mut nbsp_doc, &cfg).unwrap();
+    assert_eq!(nbsp_scene.pages.len(), 1);
+    assert!(nbsp_scene.pages[0]
+        .lines
+        .iter()
+        .any(|l| l.text.contains('\u{00A0}')));
+}

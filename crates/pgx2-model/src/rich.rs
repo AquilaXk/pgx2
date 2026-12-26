@@ -259,6 +259,40 @@ pub enum ListKind {
     Numbered = 2,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListStyleMetrics {
+    pub kind: ListKind,
+    pub label_indents_pt: Vec<f32>,
+    pub text_indents_em: Vec<f32>,
+}
+
+impl ListStyleMetrics {
+    pub fn indent_for_level(&self, level: u32, font_size_pt: f32) -> (f32, f32) {
+        let idx = level as usize;
+        let label_pt = self
+            .label_indents_pt
+            .get(idx)
+            .copied()
+            .or_else(|| {
+                self.label_indents_pt
+                    .last()
+                    .copied()
+                    .map(|last| last + ((idx + 1 - self.label_indents_pt.len()) as f32) * 14.0)
+            })
+            .unwrap_or((level as f32) * 14.0);
+        let text_em = self
+            .text_indents_em
+            .get(idx)
+            .copied()
+            .or_else(|| self.text_indents_em.last().copied());
+        let text_pt = match text_em {
+            Some(em) if em > 0.05 && em < 8.0 => em * font_size_pt.max(6.0),
+            _ => 14.0,
+        };
+        (label_pt.max(0.0), text_pt.max(6.0))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParaDataEntry {
     pub utf16_index: u32,

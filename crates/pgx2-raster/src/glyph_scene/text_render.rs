@@ -55,10 +55,15 @@ pub(super) fn render_positioned_line(
     }
 
     if let Some(marker) = &line.list_marker {
+        let indent_px = (lx - (page.left_margin.0 as f32) * q26_px).max(0.0);
         let marker_offset = if marker.len() <= 3 && marker == "•" {
-            11.0 * pt_px
+            if indent_px > 26.0 * pt_px {
+                (indent_px * 0.69).clamp(11.0 * pt_px, 26.0 * pt_px)
+            } else {
+                indent_px.clamp(8.5 * pt_px, 12.0 * pt_px)
+            }
         } else {
-            15.0 * pt_px
+            indent_px.clamp(14.0 * pt_px, 22.0 * pt_px)
         };
         let mx = (lx - marker_offset).max(4.0);
         let marker_col = parse_css_color(&line.color_hex, ColorRgba8::rgb(0, 0, 0));

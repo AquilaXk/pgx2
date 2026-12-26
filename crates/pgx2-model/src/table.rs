@@ -1396,6 +1396,44 @@ pub fn decode_table_from_info_object(
     };
 
     let mut cells = BTreeMap::new();
+    let header_row_bg_rgba = model_msg
+        .get_bytes(19)
+        .and_then(|b| decode_reference(b).ok())
+        .and_then(|cid| all_objs.get(&cid))
+        .and_then(|o| o.primary_message())
+        .and_then(|m| m.get_bytes(11))
+        .and_then(|b| RawMessage::decode(b).ok())
+        .and_then(|props| props.get_bytes(1).map(|b| b.to_vec()))
+        .and_then(|fb| RawMessage::decode(&fb).ok())
+        .and_then(|fill| fill.get_bytes(1).map(|b| b.to_vec()))
+        .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(&cb).ok())
+        .filter(|c| c.a > 0)
+        .map(|c| ((c.r as u32) << 24) | ((c.g as u32) << 16) | ((c.b as u32) << 8) | (c.a as u32));
+    let header_row_align = model_msg
+        .get_bytes(25)
+        .and_then(|b| decode_reference(b).ok())
+        .and_then(|mut pid| {
+            for _ in 0..5 {
+                let m = all_objs.get(&pid).and_then(|o| o.primary_message())?;
+                if let Some(a) = m
+                    .get_bytes(12)
+                    .and_then(|b| RawMessage::decode(b).ok())
+                    .and_then(|p12| p12.get_varint(1))
+                {
+                    return Some(match a {
+                        1 => CellAlign::Right,
+                        2 => CellAlign::Center,
+                        _ => CellAlign::Auto,
+                    });
+                }
+                pid = m
+                    .get_bytes(1)
+                    .and_then(|b| RawMessage::decode(b).ok())
+                    .and_then(|sup| sup.get_bytes(3).map(|x| x.to_vec()))
+                    .and_then(|pb| decode_reference(&pb).ok())?;
+            }
+            None
+        });
     let mut ext = TableRichMetadata {
         header_cols,
         footer_rows,
@@ -1430,6 +1468,35 @@ pub fn decode_table_from_info_object(
                         &mut cells,
                         &mut ext,
                     )?;
+                }
+            }
+        }
+    }
+
+    if header_rows > 0 && (header_row_bg_rgba.is_some() || header_row_align.is_some()) {
+        let dark_gray_header = header_row_bg_rgba.is_some_and(|rgba| {
+            let r = ((rgba >> 24) & 0xFF) as u16;
+            let g = ((rgba >> 16) & 0xFF) as u16;
+            let b = ((rgba >> 8) & 0xFF) as u16;
+            (r + g + b) / 3 < 210
+        });
+        for r in 0..header_rows.min(rows) {
+            for c in 0..cols {
+                if let Some(bg) = header_row_bg_rgba {
+                    let entry = ext.rich_styles.entry((r, c)).or_default();
+                    if entry.bg_rgba.is_none() {
+                        entry.bg_rgba = Some(bg);
+                    }
+                }
+                if let Some(cell) = cells.get_mut(&(r, c)) {
+                    if dark_gray_header {
+                        cell.shaded = true;
+                    }
+                    if let Some(al) = header_row_align {
+                        if al != CellAlign::Auto && cell.align == CellAlign::Auto {
+                            cell.align = al;
+                        }
+                    }
                 }
             }
         }

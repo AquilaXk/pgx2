@@ -423,6 +423,15 @@ impl PagesDocument {
             {
                 deps.push(mid);
                 if let Some(mobj) = obj_map.get(&mid) {
+                    if let Some(mmsg) = mobj.primary_message() {
+                        for stag in [19u32, 25] {
+                            if let Some(sid) =
+                                mmsg.get_bytes(stag).and_then(|b| decode_reference(b).ok())
+                            {
+                                deps.push(sid);
+                            }
+                        }
+                    }
                     if let Some(ds_b) = mobj.primary_message().and_then(|m| m.get_bytes(4)) {
                         if let Ok(ds) = RawMessage::decode(ds_b) {
                             for dtag in [1u32, 2, 4, 5, 6, 11, 12, 16] {
@@ -465,6 +474,9 @@ impl PagesDocument {
         };
 
         let mut dependency_ids = Vec::new();
+        if self.stylesheet_id.0 != 0 {
+            dependency_ids.push(self.stylesheet_id);
+        }
         {
             let initial_map = self.decoded_object_map();
             for run in &snap.attachment_runs {
@@ -489,6 +501,13 @@ impl PagesDocument {
             }
         }
 
+        if let Some(slot) = self
+            .package
+            .iwa_components
+            .get_mut("Index/DocumentStylesheet.iwa")
+        {
+            let _ = slot.ensure_decoded();
+        }
         for dep in dependency_ids {
             let _ = self.ensure_component_for_object(dep);
         }

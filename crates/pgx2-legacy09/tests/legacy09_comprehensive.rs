@@ -446,3 +446,39 @@ fn character_style_font_name_propagates_monospace_to_iwa() {
         iwa_cs
     );
 }
+
+#[test]
+fn page_start_before_empty_paragraph_preserves_page_break_and_default_helvetica() {
+    let xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<sl:document xmlns:sl=\"http://developer.apple.com/namespaces/sl\" ",
+        "xmlns:sf=\"http://developer.apple.com/namespaces/sf\" ",
+        "xmlns:sfa=\"http://developer.apple.com/namespaces/sfa\">",
+        "<sf:stylesheet>",
+        "<sf:paragraphstyle sfa:ID=\"PS-BODY\" sf:ident=\"ps-body\">",
+        "<sf:property-map>",
+        "<sf:fontSize><sf:number sfa:number=\"12\" sfa:type=\"f\"/></sf:fontSize>",
+        "</sf:property-map>",
+        "</sf:paragraphstyle>",
+        "</sf:stylesheet>",
+        "<sf:text-storage><sf:text-body><sf:section><sf:layout>",
+        "<sf:p sf:style=\"PS-BODY\">Page one text</sf:p>",
+        "<sf:page-start sf:page-index=\"1\"/>",
+        "<sf:p sf:style=\"PS-BODY\"/>",
+        "<sf:p sf:style=\"PS-BODY\">Page two after blank line</sf:p>",
+        "</sf:layout></sf:section></sf:text-body></sf:text-storage>",
+        "</sl:document>"
+    );
+    let parsed = parse_pages09_xml(xml, &SecurityBudget::strict_default()).unwrap();
+    let paras = &parsed.sections[0].layouts[0].paragraphs;
+    assert_eq!(paras.len(), 4);
+    assert_eq!(paras[1].inlines, vec![Pages09Inline::PageBreak]);
+    assert!(paras[2].inlines.is_empty());
+
+    let mut iwa = migrate_pages09_to_iwa(&parsed).unwrap();
+    let styles = iwa.paragraph_styles().unwrap();
+    assert!(styles.iter().any(|s| s.font_family == "Helvetica"));
+    let body = iwa.read_body_snapshot().unwrap().text;
+    assert!(body.contains('\u{000C}'));
+    assert!(body.contains("Page two after blank line"));
+}

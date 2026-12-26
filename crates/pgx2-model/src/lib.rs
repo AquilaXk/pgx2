@@ -49,8 +49,8 @@ pub use rich::{
     decode_character_style, decode_comments_for_runs, decode_inline_image, decode_list_style_kind,
     decode_para_data_table, decode_tracked_changes, encode_para_data_table, paired_object_spans,
     slice_utf16_range, strip_leading_footnote_mark, CharacterStyleSummary, CommentScope,
-    CommentSpan, FootnoteEntry, HyperlinkSpan, InlineImage, ListKind, ParaDataEntry,
-    TrackedChangeKind, TrackedChangeSpan,
+    CommentSpan, FootnoteEntry, HyperlinkSpan, InlineImage, ListKind, ListStyleMetrics,
+    ParaDataEntry, TrackedChangeKind, TrackedChangeSpan,
 };
 #[doc(hidden)]
 pub use section::{

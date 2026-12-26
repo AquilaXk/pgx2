@@ -90,6 +90,104 @@ impl PagesDocument {
         Ok(out)
     }
 
+    #[doc(hidden)]
+    pub fn list_style_metrics(
+        &mut self,
+    ) -> Result<BTreeMap<ObjectId, ListStyleMetrics>, ModelError> {
+        let kinds = self.list_styles()?;
+        let mut raw_label: BTreeMap<ObjectId, Vec<f32>> = BTreeMap::new();
+        let mut raw_text: BTreeMap<ObjectId, Vec<f32>> = BTreeMap::new();
+        let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+                for o in slot.ensure_decoded()? {
+                    if o.primary_type() != Some(MSG_LIST_STYLE) {
+                        continue;
+                    }
+                    if let Some(msg) = o.primary_message() {
+                        if let Some(sup_b) = msg.get_bytes(1) {
+                            if let Ok(sup) = RawMessage::decode(sup_b) {
+                                if let Some(pb) = sup.get_bytes(3) {
+                                    if let Ok(pid) = decode_reference(pb) {
+                                        parents.insert(o.id, pid);
+                                    }
+                                }
+                            }
+                        }
+                        let mut f12 = Vec::new();
+                        let mut f13 = Vec::new();
+                        for f in &msg.fields {
+                            let target = match f.field_number {
+                                12 => Some(&mut f12),
+                                13 => Some(&mut f13),
+                                _ => None,
+                            };
+                            if let Some(dst) = target {
+                                match &f.value {
+                                    pgx2_wire::FieldValue::Fixed32(bytes) => {
+                                        let v = f32::from_le_bytes(*bytes);
+                                        if v.is_finite() {
+                                            dst.push(v);
+                                        }
+                                    }
+                                    pgx2_wire::FieldValue::LengthDelimited(packed) => {
+                                        for ch in packed.chunks_exact(4) {
+                                            let v =
+                                                f32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]]);
+                                            if v.is_finite() {
+                                                dst.push(v);
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        if !f12.is_empty() {
+                            raw_text.insert(o.id, f12);
+                        }
+                        if !f13.is_empty() {
+                            raw_label.insert(o.id, f13);
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        for (id, kind) in kinds {
+            let mut label_indents_pt = raw_label.get(&id).cloned().unwrap_or_default();
+            let mut text_indents_em = raw_text.get(&id).cloned().unwrap_or_default();
+            let mut cur = parents.get(&id).copied();
+            let mut hops = 0usize;
+            while (label_indents_pt.is_empty() || text_indents_em.is_empty()) && hops < 16 {
+                let Some(pid) = cur else {
+                    break;
+                };
+                if label_indents_pt.is_empty() {
+                    if let Some(v) = raw_label.get(&pid) {
+                        label_indents_pt = v.clone();
+                    }
+                }
+                if text_indents_em.is_empty() {
+                    if let Some(v) = raw_text.get(&pid) {
+                        text_indents_em = v.clone();
+                    }
+                }
+                cur = parents.get(&pid).copied();
+                hops += 1;
+            }
+            out.insert(
+                id,
+                ListStyleMetrics {
+                    kind,
+                    label_indents_pt,
+                    text_indents_em,
+                },
+            );
+        }
+        Ok(out)
+    }
+
     pub fn paragraph_styles(&mut self) -> Result<Vec<ParagraphStyleSummary>, ModelError> {
         let mut styles = Vec::new();
         let mut raw_font_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();

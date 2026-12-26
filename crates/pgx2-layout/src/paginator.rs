@@ -454,13 +454,17 @@ pub fn paginate_snapshot_cached(
             continue;
         }
 
-        let active_list_kind = snap
+        let active_list_run_id = snap
             .list_runs
             .iter()
             .rev()
             .find(|r| r.utf16_index <= para_content_u16_base)
-            .and_then(|r| r.style_id)
-            .and_then(|id| meta.list_styles.get(&id).copied())
+            .and_then(|r| r.style_id);
+        let active_list_metrics =
+            active_list_run_id.and_then(|id| meta.list_style_metrics.get(&id));
+        let active_list_kind = active_list_metrics
+            .map(|m| m.kind)
+            .or_else(|| active_list_run_id.and_then(|id| meta.list_styles.get(&id).copied()))
             .unwrap_or(ListKind::None);
 
         let list_level = snap
@@ -538,7 +542,7 @@ pub fn paginate_snapshot_cached(
                     }
                 }
             } else if ch == '\u{00A0}' {
-                clean_para.push(' ');
+                clean_para.push('\u{00A0}');
                 clean_u16_cursor += 1;
             } else {
                 clean_para.push(ch);
@@ -548,7 +552,13 @@ pub fn paginate_snapshot_cached(
         }
 
         let list_indent = if active_list_kind != ListKind::None {
-            FpPt::from_f32(14.0 + (list_level as f32) * 14.0).0
+            if let Some(lm) = active_list_metrics {
+                let (label_pt, text_pt) =
+                    lm.indent_for_level(list_level, active_style.font_size_pt);
+                FpPt::from_f32(label_pt + text_pt).0
+            } else {
+                FpPt::from_f32(14.0 + (list_level as f32) * 14.0).0
+            }
         } else {
             0
         };
@@ -790,8 +800,8 @@ pub fn paginate_snapshot_cached(
 
         if (active_style.border_sides & 1) != 0 && !clean_para.trim().is_empty() {
             let (c_rx, c_w) = cols_geom[cur_col];
-            let rule_gap = FpPt::from_f32(active_style.border_offset_pt.max(3.0)).0;
-            let rule_y = (cur_y - rule_gap).max(top_m.0);
+            let rule_gap = FpPt::from_f32(active_style.border_offset_pt.abs().clamp(4.0, 10.0)).0;
+            let rule_y = cur_y.max(top_m.0);
             let rule_col = active_style
                 .border_color
                 .map(|c| c.to_css_hex())
@@ -803,7 +813,7 @@ pub fn paginate_snapshot_cached(
                 thickness: FpPt::from_f32(active_style.border_width_pt.max(0.5)),
                 color_hex: rule_col,
             });
-            cur_y += FpPt::from_f32(2.0).0;
+            cur_y += rule_gap;
         }
 
         let needs_dynamic_wrap = !cur_wrap_grid.is_empty()

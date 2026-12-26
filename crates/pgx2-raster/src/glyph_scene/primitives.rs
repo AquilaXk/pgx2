@@ -244,7 +244,11 @@ fn render_page_filtered_into_canvas(
                                 ColorRgba8::WHITE
                             }
                         } else if cell.is_header {
-                            ColorRgba8::rgb(235, 238, 242)
+                            if cell.shaded {
+                                ColorRgba8::rgb(186, 188, 188)
+                            } else {
+                                ColorRgba8::rgb(235, 238, 242)
+                            }
                         } else if cell.shaded {
                             ColorRgba8::rgb(248, 249, 251)
                         } else {
@@ -252,6 +256,8 @@ fn render_page_filtered_into_canvas(
                         };
                         let border_c = if cell.legacy_style {
                             ColorRgba8::rgb(0, 0, 0)
+                        } else if cell.is_header && cell.shaded {
+                            ColorRgba8::rgb(120, 124, 128)
                         } else {
                             ColorRgba8::rgb(203, 213, 225)
                         };

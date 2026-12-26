@@ -613,3 +613,36 @@ fn paragraph_style_field13_linespace_field17_rule_offset_and_shape_f2_vertical_a
         "expected Callout Shape to decode field 2 VerticalTextAlign::Middle"
     );
 }
+
+#[test]
+fn list_style_metrics_decode_indents_and_table_header_styles_on_real_fixtures() {
+    let p_fmt = repo_root().join("fixtures/samples/formatting.pages");
+    let mut doc_fmt = PagesDocument::open_path(&p_fmt).unwrap();
+    let metrics = doc_fmt.list_style_metrics().unwrap();
+    assert!(!metrics.is_empty());
+    let bullet = metrics
+        .values()
+        .find(|m| m.kind == ListKind::Bullet && !m.label_indents_pt.is_empty())
+        .expect("bullet list style with label indents");
+    let (l0, t0) = bullet.indent_for_level(0, 11.0);
+    let (l1, t1) = bullet.indent_for_level(1, 11.0);
+    let (l9, _t9) = bullet.indent_for_level(9, 11.0);
+    assert!(l0 >= 0.0 && t0 >= 6.0);
+    assert!(l1 >= l0 && t1 >= 6.0);
+    assert!(l9 > l1);
+
+    let fallback = ListStyleMetrics {
+        kind: ListKind::Bullet,
+        label_indents_pt: Vec::new(),
+        text_indents_em: Vec::new(),
+    };
+    assert_eq!(fallback.indent_for_level(2, 12.0), (28.0, 14.0));
+
+    let p_2013 = repo_root().join("fixtures/samples/apache_tika/testPages2013.pages");
+    let mut doc_2013 = PagesDocument::open_path(&p_2013).unwrap();
+    let tables = doc_2013.tables().unwrap();
+    assert_eq!(tables.len(), 1);
+    assert!(tables[0].header_rows >= 1);
+    assert!(tables[0].ext.rich_styles.contains_key(&(0, 0)));
+    assert!(tables[0].get_cell(0, 0).shaded);
+}

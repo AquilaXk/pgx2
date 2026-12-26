@@ -121,7 +121,7 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             font_sz,
             bold_h,
             ps.italic.unwrap_or(false),
-            ps.font_name.as_deref(),
+            ps.font_name.as_deref().or(Some("Helvetica")),
             ps.font_color,
             ps.line_spacing,
         );

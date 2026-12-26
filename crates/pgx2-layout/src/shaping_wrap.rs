@@ -121,7 +121,9 @@ pub(crate) fn compute_line_metrics_for_style(
                     || style.font_family == "Helvetica Neue")
                     && style.font_size_pt <= 12.5
                 {
-                    61
+                    59
+                } else if style.font_family == "Helvetica" && face.typographic_line_gap() == 0 {
+                    75
                 } else if face.names.family.contains("Helvetica")
                     || style.font_family.contains("Helvetica")
                     || face.typographic_line_gap() > 0
@@ -313,7 +315,7 @@ pub(crate) fn shape_paragraph_with_runs(
     let font_fp = FpPt::from_f32(style.font_size_pt);
     let (mut line_h, mut baseline_off) = compute_line_metrics_for_style(font_fp, style, cfg);
     if display_text.chars().any(|c| (c as u32) >= 0x1F300) {
-        let emoji_h = ((font_fp.0 as f32) * 1.48).round() as i32;
+        let emoji_h = ((font_fp.0 as f32) * 1.82).round() as i32;
         if emoji_h > line_h {
             baseline_off += (emoji_h - line_h) / 2;
             line_h = emoji_h;
@@ -367,14 +369,20 @@ pub(crate) fn shape_paragraph_with_runs(
         let mut adv = if let Some((_, face)) =
             cfg.resolve_face_for_style(seg_fam, seg_bold, seg_italic, seg_mono)
         {
-            let gid = face.glyph_id(ch);
+            let lookup_ch = if ch == '\u{00A0}' { ' ' } else { ch };
+            let gid = face.glyph_id(lookup_ch);
             if gid != 0 {
                 face.glyph_advance_q26(gid, Q26Pt(seg_fp.0)).0
             } else {
-                measure_char_q26(ch, seg_fp, seg_bold, cfg)
+                measure_char_q26(lookup_ch, seg_fp, seg_bold, cfg)
             }
         } else {
-            measure_char_q26(ch, seg_fp, seg_bold, cfg)
+            measure_char_q26(
+                if ch == '\u{00A0}' { ' ' } else { ch },
+                seg_fp,
+                seg_bold,
+                cfg,
+            )
         };
         if has_bg && !prev_has_bg {
             adv += FpPt::from_f32(3.0).0;
@@ -449,7 +457,7 @@ pub(crate) fn shape_paragraph_unmemoized(
     let font_fp = FpPt::from_f32(style.font_size_pt);
     let (mut line_h, mut baseline_off) = compute_line_metrics_for_style(font_fp, style, cfg);
     if display_text.chars().any(|c| (c as u32) >= 0x1F300) {
-        let emoji_h = ((font_fp.0 as f32) * 1.48).round() as i32;
+        let emoji_h = ((font_fp.0 as f32) * 1.82).round() as i32;
         if emoji_h > line_h {
             baseline_off += (emoji_h - line_h) / 2;
             line_h = emoji_h;
@@ -749,7 +757,11 @@ pub(crate) fn ensure_doc_metadata<'a>(
         let break_policies = doc.paragraph_break_policies()?;
         let styles = doc.paragraph_styles()?;
         let char_styles = doc.character_styles()?;
-        let list_styles = doc.list_styles()?;
+        let list_style_metrics = doc.list_style_metrics()?;
+        let list_styles = list_style_metrics
+            .iter()
+            .map(|(&id, m)| (id, m.kind))
+            .collect();
         let column_styles = doc.column_styles()?;
         let floating_shapes = doc.floating_shapes()?;
         let drawable_scene = doc.drawable_scene()?;
@@ -856,6 +868,7 @@ pub(crate) fn ensure_doc_metadata<'a>(
             style_map,
             char_styles,
             list_styles,
+            list_style_metrics,
             column_styles,
             section_objects,
             floating_shapes,
@@ -1079,10 +1092,10 @@ pub(crate) fn build_inline_segments_from_runs(
             .or_else(|| in_comment.then(|| "#fff7cc".to_string()));
         let seg_color = if tc.is_some() {
             tracked_change_color.to_string()
-        } else if in_link {
-            "#0969da".to_string()
         } else if let Some(c) = cs.and_then(|x| x.color) {
             c.to_css_hex()
+        } else if in_link && cs.is_none() {
+            "#0969da".to_string()
         } else {
             para_color_hex.clone()
         };

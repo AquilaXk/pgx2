@@ -690,7 +690,33 @@ fn parse_layout_block(arena: &XmlArena, lnode: NodeId) -> Pages09LayoutBlock {
         } else if arena.is_element(pnode, "p") {
             let mut para = parse_paragraph(arena, pnode);
             if pending_page_break {
-                para.inlines.insert(0, Pages09Inline::PageBreak);
+                let para_has_content = para.inlines.iter().any(|inl| match inl {
+                    Pages09Inline::Text(t) => !t.is_empty(),
+                    Pages09Inline::Span { text, .. } => !text.is_empty(),
+                    Pages09Inline::Hyperlink { text, .. } => !text.is_empty(),
+                    Pages09Inline::AnnotationField { inlines, .. } => !inlines.is_empty(),
+                    Pages09Inline::Bookmark { text, .. } => !text.is_empty(),
+                    Pages09Inline::DateTimeField { display_text, .. } => !display_text.is_empty(),
+                    Pages09Inline::FootnoteRef { .. }
+                    | Pages09Inline::PageNumberField { .. }
+                    | Pages09Inline::PageCountField { .. }
+                    | Pages09Inline::AttachmentRef { .. } => true,
+                    Pages09Inline::Tab
+                    | Pages09Inline::SoftLineBreak
+                    | Pages09Inline::PageBreak
+                    | Pages09Inline::SectionBreak
+                    | Pages09Inline::LayoutBreak => false,
+                });
+                if para_has_content {
+                    para.inlines.insert(0, Pages09Inline::PageBreak);
+                } else {
+                    paragraphs.push(Pages09Paragraph {
+                        style_ref: para.style_ref.clone(),
+                        list_level: None,
+                        restart_list: false,
+                        inlines: vec![Pages09Inline::PageBreak],
+                    });
+                }
                 pending_page_break = false;
             }
             paragraphs.push(para);

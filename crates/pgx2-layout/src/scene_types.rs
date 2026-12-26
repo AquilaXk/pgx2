@@ -385,6 +385,7 @@ pub struct CachedDocMetadata {
     pub style_map: BTreeMap<ObjectId, ParagraphStyleSummary>,
     pub char_styles: BTreeMap<ObjectId, CharacterStyleSummary>,
     pub list_styles: BTreeMap<ObjectId, ListKind>,
+    pub(crate) list_style_metrics: BTreeMap<ObjectId, pgx2_model::ListStyleMetrics>,
     pub column_styles: BTreeMap<ObjectId, ColumnStyleSummary>,
     pub section_objects: BTreeMap<ObjectId, (String, SectionStartKind, bool)>,
     pub floating_shapes: Vec<FloatingShape>,
