@@ -503,7 +503,7 @@ impl QueryOptimizer {
                 for (key, raw) in &doc.package.raw_assets {
                     let is_prev = key.starts_with("preview") && key.ends_with(".jpg");
                     let is_data = key.starts_with("Data/");
-                    if (!is_data && !(*include_previews && is_prev))
+                    if !(is_data || (*include_previews && is_prev))
                         || sniff_image_format(raw).is_none()
                     {
                         continue;

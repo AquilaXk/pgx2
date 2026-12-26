@@ -84,7 +84,7 @@ pub(crate) fn run_render_png(
     font_file: Option<&Path>,
     no_system_fonts: bool,
 ) -> Result<(), String> {
-    if !dpi_f32.is_finite() || dpi_f32 < 1.0 || dpi_f32 > 2400.0 {
+    if !dpi_f32.is_finite() || !(1.0..=2400.0).contains(&dpi_f32) {
         return Err(format!("invalid DPI: {}", dpi_f32));
     }
     let dpi_num = (dpi_f32.round() as u16).clamp(36, 2400);

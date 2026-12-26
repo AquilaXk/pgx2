@@ -122,7 +122,7 @@ pub fn render_page_scene_rgba_exact_dpi(
     budget: &SecurityBudget,
 ) -> Result<(RasterImage, PageRasterStats), RasterError> {
     budget.validate()?;
-    if !dpi_f32.is_finite() || dpi_f32 < 1.0 || dpi_f32 > 2400.0 {
+    if !dpi_f32.is_finite() || !(1.0..=2400.0).contains(&dpi_f32) {
         return Err(RasterError::InvalidDpi(dpi_f32.round().max(0.0) as u32));
     }
     let scale_q26 = dpi_f32 / (72.0 * 64.0);
