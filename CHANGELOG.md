@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-26
+
+### Added
+- Optional Cargo features (`crypto`, `legacy09`, `layout`, `query`, `calc`, `chart`, `equation`, `raster`, `pdf`, `interop`) on the root `pgx2` facade crate (all enabled in `default` for backward compatibility), plus `Editor::{from_session_headless, paginate, export_pdf_bytes_with_config}`.
+- Atomic `.pages/` package-directory writer (`PagesPackage`/`Editor` `save_package_dir_atomic[_with_budget]`) with symlink/depth/traversal/case-collision validation and read-back rollback.
+- Bounded page-1 JPEG preview generation on save (`SavePreviewOptions`, `Editor::{refresh_preview_images, save_pages_bytes_with_preview, save_package_dir_atomic_with_preview}`) writing `preview.jpg` and `QuickLook/Thumbnail.jpg`.
+- `TST.CellStylePropertiesArchive` fill, vertical alignment, and four-edge `TSD.StrokeArchive` border decoding and round-trip encoding with bounded parent-style inheritance.
+- Explicit `EntropySource`/`OsEntropy` and `*_with_entropy` encryption APIs in `pgx2-crypto`.
+
+### Fixed
+- Embedded a dedicated TrueType `/FontFile2` subset for bold CID font resource `F6` in `pgx2-pdf` (`PdfExportConfig::embedded_bold_truetype_font`, with synthetic bold fallback) instead of sharing the regular `F5` stream.
+- Emitted standard `.iwpv2` `HMAC-SHA1(password, plaintext[16..])` tags on encrypted writes and failed closed on non-Unix/WASM targets when no strong caller entropy is supplied.
+- Fixed Rust 1.93 strict Clippy lints across `pgx2-query`, `pgx2-raster`, `pgx2-cli`, and `pgx2-model`.
+
 ### Security
 - Enforced `SecurityBudget::validate()?` unconditionally at all 141 public untrusted-input entrypoints across 19 crates plus zero-budget guards in `pgx2-snappy` and `pgx2-wire`, backed by `crates/pgx2-conformance/tests/budget_validation_fail_closed.rs` (`PGX2-B027`).
 - Enforced strict `isUsableParentOrigin` parent-origin validation on `web/studio.js` `pgx2-connect` handshakes (removed opaque-origin bypass).

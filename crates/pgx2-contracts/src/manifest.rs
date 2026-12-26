@@ -103,7 +103,7 @@ pub struct EngineCapabilityManifest {
 impl EngineCapabilityManifest {
     pub fn current() -> Self {
         Self {
-            engine_version: "1.0.0",
+            engine_version: "1.1.0",
             abi_version_hex: 0x0100_0000,
             zero_external_crates: true,
             forbid_unsafe_code: true,
