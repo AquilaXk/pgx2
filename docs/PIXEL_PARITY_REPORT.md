@@ -1,66 +1,77 @@
 # Pixel Parity & Determinism Report (`pgx2`)
 
-This report documents the visual parity gates, deterministic rendering architecture, bundled OFL font baseline, and measured metrics for `pgx2-raster`, `pgx2-pdf`, and `pgx2-wasm` (`web/`).
+This report documents the visual parity gates, absolute physical page-size assertions, deterministic rendering architecture, bundled OFL font baseline, and dual-platform measured metrics for `pgx2-raster`, `pgx2-pdf`, and `pgx2-wasm` (`web/`). Remaining worst-case rendering gaps are tracked in [docs/QUALITY_QUEUE.md](QUALITY_QUEUE.md).
 
 ## 1. Deterministic Rendering & Bundled OFL Font Baseline
 
 - **Native CLI PNG == Browser WASM RGBA8 (`0-LSB` parity)**: Both native `pgx2-cli render-png` and browser `pgx2_wasm.wasm` (`renderPageRgbaZeroCopy`) share the exact same `pgx2-font`, `pgx2-shaping`, `pgx2-layout`, and `pgx2-raster` fixed-point `Q26.6` pipeline (`4x4` POPCNT subpixel antialiasing). Verified continuously in `npm test` (`web/tests/pgx2-wasm.test.mjs`) with **0 differing bytes (`100.000%` 0-LSB match)**.
-- **Bundled OFL Reference Font (`assets/fonts/Carlito-*.ttf`)**: Four SIL OFL 1.1 weights (`Regular`, `Bold`, `Italic`, `BoldItalic`) are bundled under `assets/fonts/` and discovered automatically by `FontRegistry::with_system_defaults` when host fonts are absent, plus preferred by WASM/CLI parity tests so Linux, macOS, and Windows renders never drift due to missing OS fonts.
+- **Bundled OFL Reference Font (`assets/fonts/Carlito-*.ttf`)**: Four SIL OFL 1.1 weights (`Regular`, `Bold`, `Italic`, `BoldItalic`) are bundled under `assets/fonts/` and used deterministically by Linux CI (`--font-dir assets/fonts --no-system-fonts`) and WASM/CLI parity tests so CI renders identically across hosts.
 - **Byte-Reproducible PDF 1.7**: Running `pgx2-cli export-pdf` twice on identical inputs produces byte-for-byte identical ISO 32000-1 PDF 1.7 files (`cmp -s` verified in CI `visual-and-determinism-gate`).
 
-## 2. Continuous Self-Roundtrip Visual Gate (`ci.yml`)
+## 2. Continuous Self-Roundtrip & Post-Edit Reopen Visual Gates (`ci.yml` & `regression.yml`)
 
-Every push and pull request runs `visual-and-determinism-gate` on `ubuntu-latest`:
+Every push and pull request runs `visual-and-determinism-gate` (`ci.yml`, `ubuntu-latest`) and deep reopen verification (`regression.yml`, both `ubuntu-latest` and `macos-latest`):
 
-1. `pgx2-cli init-sample -o ci_gate_out/sample.pages`
-2. `pgx2-cli roundtrip ci_gate_out/sample.pages ci_gate_out/roundtrip.pages`
-3. `pgx2-cli render-png` on both archives (`--dpi 96`)
-4. `pgx2-cli render-diff <orig.png> <roundtrip.png> --threshold 2.0 --diff-out <diff.png>` (measured `0.0000%` mismatch, `SSIM = 1.000000`, `PSNR = 99.99 dB`)
+1. `pgx2-cli init-sample` + real corpus `roundtrip` archives (`sample-content`, `native_korean_typography`, `native_wp_korean_table_image`, `kitchen-sink`)
+2. `pgx2-cli validate --strict --json` + `pgx2-cli diff` exact AST/text verification
+3. `pgx2-cli render-png --dpi 96 --parallel` + `pgx2-cli render-diff --threshold 0.5` (measured `0.0000%` mismatch, `SSIM = 1.000000`)
+4. `reopen_edit_visual_parity` (`pgx2-conformance`): applies live text edits (`replace_utf16`), saves `.pages` bytes, reopens under strict `SecurityBudget`, and verifies exact edited AST/text preservation plus `SSIM >= 0.9999` (`0.00%` pixel diff) against the in-memory post-edit render
 5. `pgx2-cli export-pdf` × 2 + `cmp -s` byte-reproducibility check
-6. `pgx2-cli validate --strict` on both original and round-tripped `.pages` archives
 
-Run locally across the entire corpus with:
+## 3. Dual-Platform Multi-Page Reference Viewer Visual Parity (`regression.yml`)
 
-```bash
-./scripts/visual_diff_corpus.sh
-```
+Every fixture is verified at one fixed global DPI (`--dpi 96`) against independent archive physical page dimensions (`sl:slprint-info` for Legacy `'09`, `TP.DocumentArchive` f32 fields 30/31 for IWA) before visual comparison:
 
-## 3. Multi-Page Reference Viewer Visual Parity Corpus (`regression.yml`)
+- **Absolute physical page-size gate (`<= 2.0pt`)**: **`20/20`** fixtures pass on both fixed-DPI PNG (`px * 72 / 96`) and `pgx2-cli export-pdf` `pdfinfo` MediaBox/CropBox (measured max delta `0.36pt`; zero DPI normalization hiding).
+- **Zero bilinear resizing**: exact fixed-DPI pixel alignment within `<= 2px` rounding pad/crop only.
+- **Expanded page-count gate**: **`7/7` (`100.0%`)** exact multi-page match across all `QuickLook/Preview.pdf` oracles, PLUS **`11/11` (`100.0%`)** `Metadata/Properties.plist` (`isMultiPage`) consistency across single-image IWA thumbnail fixtures (`12` single-image fixtures on Linux / `13` on macOS).
+- **Monotonic baseline guard & dual-platform ratchets (`docs/visual-baseline.json`)**: `--write-baseline` refuses to drop fixtures or lower any per-doc/per-page metric without explicit `--allow-regression --reason "..."`.
+- **Distinct variant guard**: `--require-distinct-tika-variants` verifies all 6 header/footer/footnote/comment fixtures render distinctly.
 
-Every comparison triptych (`[Reference Viewer | pgx2-raster Live | 4x Diff]`) is rendered live across **all pages** by `pgx2-raster` (`render-png --parallel`) and evaluated against exact fixed-DPI native rasterizations of `QuickLook/Preview.pdf` (`pdftoppm -png -r <dpi>`), embedded `preview.jpg`, or `qlmanage` previews in `.github/workflows/regression.yml` with **zero bilinear resizing** (tolerating at most `<= 2px` rounding pad/crop). Enforced gates:
+### Platform Summary (Linux CI-Enforced First, Side-by-Side with macOS)
 
-- Page-count match gate: `100.0%` (`7/7` multi-page oracles, `0` page-count mismatches)
-- Aggregate multi-page means: `--min-ssim 0.825 --min-fg-ssim 0.330 --min-ink-iou 0.445 --min-w16 90.0 --min-fg-w16 15.5`
-- Per-document and per-page minimum floors: `--min-doc-ssim 0.630 --min-doc-fg-ssim 0.065 --min-doc-ink-iou 0.165 --min-page-ssim 0.630`
-- Per-document and per-page regression ratchet (`--baseline docs/visual-baseline.json`): no fixture or page may regress more than `-0.015` SSIM8, `-0.015` fgSSIM8, or `-0.020` Ink IoU below its committed baseline
-- Aspect-ratio divergence guard: `--max-aspect-delta-pct 2.5` (measured max `0.28%`)
-- Distinct variant guard: `--require-distinct-tika-variants` (all 6 header/footer/footnote/comment fixtures produce distinct pixel hashes and ink counts)
+| Metric | Linux CI Enforced (`ubuntu-latest`, bundled `Carlito`) | macOS CI Enforced (`macos-latest`, OS system fonts) |
+| :--- | :---: | :---: |
+| Fixtures / Pages Compared | **`19` / `25`** (`native_wp_legacy09` has no embedded preview without `qlmanage`) | **`20` / `26`** (`0` missing oracles) |
+| Physical Page Size (`<= 2.0pt`) | **`20/20` (`100.0%`)** | **`20/20` (`100.0%`)** |
+| PDF Multi-Page Count Match | **`7/7` (`100.0%`)** | **`7/7` (`100.0%`)** |
+| Single-Image `isMultiPage` Match | **`11/11` (`100.0%`)** (`12` thumbnail fixtures) | **`11/11` (`100.0%`)** (`13` thumbnail fixtures) |
+| Mean Whole-Page `SSIM8` | **`0.7801`** (gate `>= 0.765`) | **`0.8753`** (gate `>= 0.860`) |
+| Mean Foreground `fgSSIM8` | **`0.1329`** (gate `>= 0.120`) | **`0.4789`** (gate `>= 0.455`) |
+| Mean `within16` / `fg within16` | **`90.41%` / `10.69%`** | **`92.66%` / `22.86%`** |
+| Mean `MAE (RGB)` | **`12.69`** | **`7.78`** |
+| Mean `Ink IoU` | **`0.2669`** (gate `>= 0.250`) | **`0.5792`** (gate `>= 0.555`) |
+| Per-Doc Floors (`SSIM8` / `fgSSIM8` / `InkIoU`) | **`0.5086` / `0.0212` / `0.0851`** | **`0.6328` / `0.0779` / `0.2654`** |
 
-| Corpus Fixture | Pages Compared | Reference Oracle | SSIM8 (Whole) | fgSSIM8 (Ink) | within16 | fg within16 | MAE (RGB) | Ink IoU |
-| :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `sample-content.pages` | `1/1` | `preview.jpg` | `0.9968` | `0.4739` | `99.81%` | `28.98%` | `0.27` | `0.6163` |
-| `swifttext_Sample.pages` | `1/1` | `preview.jpg` | `0.9907` | `0.3836` | `99.50%` | `13.79%` | `0.57` | `0.5165` |
-| `emoji.pages` | `1/1` | `preview.jpg` | `0.9854` | `0.1317` | `99.29%` | `10.98%` | `1.00` | `0.2974` |
-| `native_pages/native_korean_typography.pages` | `1/1` | `preview.jpg` | `0.9785` | `0.6586` | `98.30%` | `25.32%` | `1.61` | `0.6922` |
-| `native_pages/native_page_layout.pages` | `1/1` | `preview.jpg` | `0.9741` | `0.4320` | `98.40%` | `18.40%` | `2.25` | `0.5213` |
-| `apache_tika/testPagesLayout.pages` | `1/1` | `QuickLook/Preview.pdf` | `0.9578` | `0.6281` | `94.95%` | `29.41%` | `2.59` | `0.8614` |
-| `native_pages/native_dir_bundle.pages/` | `1/1` | `preview.jpg` | `0.9174` | `0.5936` | `91.62%` | `32.24%` | `5.60` | `0.7502` |
-| `native_pages/native_wp_korean_table_image.pages` | `1/1` | `preview.jpg` | `0.9174` | `0.5936` | `91.62%` | `32.24%` | `5.60` | `0.7502` |
-| `native_pages/native_wp_legacy09.pages` | `1/1` | `qlmanage` | `0.9097` | `0.5583` | `94.82%` | `58.27%` | `5.52` | `0.7563` |
-| `apache_tika/testPages.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.8273` | `0.4757` | `92.35%` | `22.94%` | `10.67` | `0.5578` |
-| `formatting.pages` | `1/1` | `preview.jpg` | `0.8201` | `0.0772` | `91.38%` | `6.65%` | `11.85` | `0.1847` |
-| `apache_tika/testPagesHeadersFootersRomanLower.pages` | `1/1` | `qlmanage` | `0.7794` | `0.4750` | `80.36%` | `5.84%` | `14.25` | `0.5442` |
-| `apache_tika/testPagesHeadersFootersRomanUpper.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.7591` | `0.2207` | `88.55%` | `8.82%` | `15.27` | `0.3219` |
-| `apache_tika/testPagesHeadersFootersAlphaLower.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.7589` | `0.2206` | `88.55%` | `8.82%` | `15.27` | `0.3219` |
-| `apache_tika/testPagesHeadersFootersAlphaUpper.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.7583` | `0.2201` | `88.53%` | `8.81%` | `15.30` | `0.3215` |
-| `apache_tika/testPagesHeadersFootersFootnotes.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.7575` | `0.2172` | `88.59%` | `9.44%` | `15.26` | `0.3174` |
-| `kitchen-sink.pages` | `1/1` | `preview.jpg` | `0.7464` | `0.1022` | `87.98%` | `6.46%` | `16.28` | `0.2025` |
-| `apache_tika/testPagesComments.pages` | `2/2` | `QuickLook/Preview.pdf` | `0.7416` | `0.1773` | `88.76%` | `8.01%` | `15.54` | `0.2626` |
-| `apache_tika/testPages2013.pages` | `1/1` | `preview.jpg` | `0.6555` | `0.1388` | `84.41%` | `4.39%` | `20.38` | `0.3142` |
-| `iwaread_go-magnetar.pages` | `1/1` | `preview.jpg` | `0.6509` | `0.2144` | `82.20%` | `9.81%` | `19.32` | `0.2473` |
-| **Full 20-fixture / 26-page parity mean (zero resize)** | **`26`** | mixed (`7/7` multi-page match) | **`0.8441`** | **`0.3496`** | **`91.50%`** | **`17.48%`** | **`9.72`** | **`0.4679`** |
+### Per-Fixture Breakdown (Linux CI Bundled-Font vs macOS System Fonts)
 
-## 4. Hot-Path Benchmarks (`pgx2_hotpaths` & `pgx2-cli bench`)
+| Corpus Fixture | Pages | Phys Δ (`pt`) | Linux CI `SSIM8` / `fgSSIM8` / `InkIoU` | macOS `SSIM8` / `fgSSIM8` / `InkIoU` |
+| :--- | :---: | :---: | :---: | :---: |
+| `sample-content.pages` | `1/4` | `0.22, 0.36` | `0.9936` / `0.0351` / `0.1932` | `0.9968` / `0.4796` / `0.6130` |
+| `swifttext_Sample.pages` | `1/1` | `0.22, 0.36` | `0.9884` / `0.2121` / `0.3918` | `0.9935` / `0.5296` / `0.6210` |
+| `emoji.pages` | `1/1` | `0.22, 0.36` | `0.9861` / `0.1257` / `0.3184` | `0.9929` / `0.5358` / `0.6036` |
+| `native_pages/native_korean_typography.pages` | `1/1` | `0.22, 0.36` | `0.9332` / `0.0459` / `0.2541` | `0.9815` / `0.7056` / `0.7128` |
+| `native_pages/native_page_layout.pages` | `1/1` | `0.22, 0.36` | `0.9569` / `0.0967` / `0.2480` | `0.9758` / `0.4688` / `0.5369` |
+| `apache_tika/testPagesLayout.pages` | `1/1` | `0.00, 0.00` | `0.9616` / `0.6502` / `0.8762` | `0.9612` / `0.6491` / `0.8758` |
+| `formatting.pages` | `1/2` | `0.22, 0.36` | `0.8069` / `0.0212` / `0.1315` | `0.9338` / `0.6370` / `0.6691` |
+| `native_pages/native_dir_bundle.pages/` | `1/1` | `0.22, 0.36` | `0.8782` / `0.4532` / `0.6493` | `0.9252` / `0.6295` / `0.7673` |
+| `native_pages/native_wp_korean_table_image.pages` | `1/1` | `0.22, 0.36` | `0.8782` / `0.4532` / `0.6493` | `0.9252` / `0.6295` / `0.7673` |
+| `native_pages/native_wp_legacy09.pages` | `1/1` | `0.22, 0.36` | *phys-size verified (no embedded preview)* | `0.9152` / `0.5826` / `0.7720` |
+| `kitchen-sink.pages` | `1/2` | `0.22, 0.36` | `0.7399` / `0.0449` / `0.1982` | `0.8806` / `0.5100` / `0.5648` |
+| `apache_tika/testPagesComments.pages` | `2/2` | `0.25, 0.25` | `0.6708` / `0.0327` / `0.1036` | `0.8334` / `0.3851` / `0.4833` |
+| `apache_tika/testPagesHeadersFootersRomanUpper.pages` | `2/2` | `0.25, 0.25` | `0.6287` / `0.0305` / `0.0852` | `0.8330` / `0.4278` / `0.5073` |
+| `apache_tika/testPagesHeadersFootersAlphaLower.pages` | `2/2` | `0.25, 0.25` | `0.6286` / `0.0305` / `0.0852` | `0.8328` / `0.4274` / `0.5072` |
+| `apache_tika/testPagesHeadersFootersAlphaUpper.pages` | `2/2` | `0.25, 0.25` | `0.6280` / `0.0303` / `0.0851` | `0.8322` / `0.4266` / `0.5066` |
+| `apache_tika/testPages.pages` | `2/2` | `0.25, 0.25` | `0.7682` / `0.0643` / `0.2173` | `0.8310` / `0.4785` / `0.5588` |
+| `apache_tika/testPagesHeadersFootersFootnotes.pages` | `2/2` | `0.25, 0.25` | `0.6278` / `0.0403` / `0.0872` | `0.8151` / `0.3807` / `0.4726` |
+| `apache_tika/testPagesHeadersFootersRomanLower.pages` | `1/2` | `0.25, 0.25` | `0.5086` / `0.0340` / `0.1590` | `0.7432` / `0.3994` / `0.5094` |
+| `iwaread_go-magnetar.pages` | `1/9` | `0.22, 0.36` | `0.5969` / `0.0790` / `0.1256` | `0.6703` / `0.2184` / `0.2654` |
+| `apache_tika/testPages2013.pages` | `1/2` | `0.25, 0.25` | `0.6404` / `0.0455` / `0.2128` | `0.6328` / `0.0779` / `0.2699` |
+| **Platform Mean (Zero Resize)** | **`25` / `26`** | **`<= 0.36pt`** | **`0.7801` / `0.1329` / `0.2669`** | **`0.8753` / `0.4789` / `0.5792`** |
+
+## 4. Hot-Path Benchmarks (`pgx2_hotpaths` & Platform-Aware `<= 2.0x` CLI Gate)
+
+`scripts/check_bench_regression.py` enforces a true hard **`<= 2.0x`** ceiling against platform-calibrated (`linux` / `macos`) median baselines in `bench/baseline.json` (with at most a `500 us` noise floor for `< 1ms` stages only; `ciMax`/`ciMaxMs` override loopholes are rejected fail-closed).
 
 | Subsystem Benchmark | Baseline | Optimized | Measured Speedup / Gain |
 | :--- | :---: | :---: | :---: |

@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BASELINE_FILE="${REPO_ROOT}/docs/api/semver-baseline.txt"
+FROZEN_V1_BASELINE_REV="8e058fc194b7ba99a7a4585d8fe5b576de860e9d"
 
 PRINT_PLAN=0
 while [[ $# -gt 0 ]]; do
@@ -73,28 +74,21 @@ is_published_on_crates_io() {
   cargo info --registry crates-io "${crate}" >/dev/null 2>&1
 }
 
-resolve_unpublished_baseline() {
-  local base_ref="${BASE_REF:-${GITHUB_BASE_REF:-}}"
-  if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" && -n "${base_ref}" ]]; then
-    if git rev-parse --verify --quiet "origin/${base_ref}^{commit}" >/dev/null; then
-      echo "pr-base origin/${base_ref}"
-      return 0
-    fi
-  fi
+resolve_workspace_version() {
+  python3 - <<'PY'
+import pathlib, re, sys
 
-  local latest_tag=""
-  while IFS= read -r tag; do
-    if [[ -n "${tag}" ]]; then
-      latest_tag="${tag}"
-      break
-    fi
-  done < <(git tag --list 'v*' --sort=-v:refname)
+toml = pathlib.Path("Cargo.toml").read_text(encoding="utf-8")
+m = re.search(r'(?ms)^\[workspace\.package\]\s.*?^version\s*=\s*"([0-9]+)\.([0-9]+)\.([0-9]+[^"]*)"', toml)
+if not m:
+    sys.exit("ERROR: could not parse [workspace.package] version from Cargo.toml")
+print(f"{m.group(1)}.{m.group(2)}.{m.group(3)} {m.group(1)}")
+PY
+}
 
-  if [[ -n "${latest_tag}" ]]; then
-    echo "git-tag ${latest_tag}"
-    return 0
-  fi
+read -r WORKSPACE_VERSION WORKSPACE_MAJOR < <(resolve_workspace_version)
 
+validate_semver_baseline_governance() {
   if [[ ! -f "${BASELINE_FILE}" ]]; then
     echo "ERROR: Baseline file not found: ${BASELINE_FILE}" >&2
     exit 1
@@ -124,6 +118,25 @@ resolve_unpublished_baseline() {
     echo "ERROR: CHANGELOG.md not found; required for SemVer baseline governance." >&2
     exit 1
   fi
+
+  if [[ "${WORKSPACE_MAJOR}" -eq 1 ]]; then
+    if [[ "${rev}" != "${FROZEN_V1_BASELINE_REV}" ]]; then
+      echo "ERROR: 1.0.0 API Freeze Violation: workspace version is ${WORKSPACE_VERSION} (major=1), so advancing docs/api/semver-baseline.txt from frozen 1.0.0 baseline (${FROZEN_V1_BASELINE_REV}) to '${rev}' is FORBIDDEN. Breaking changes require bumping workspace version to 2.0.0 with a '### Breaking Changes' section in CHANGELOG.md." >&2
+      exit 1
+    fi
+    if [[ -n "${GITHUB_BASE_REF:-}" ]] && git rev-parse --verify --quiet "origin/${GITHUB_BASE_REF}^{commit}" >/dev/null; then
+      if ! git diff --quiet "origin/${GITHUB_BASE_REF}" -- docs/api/semver-baseline.txt; then
+        echo "ERROR: 1.0.0 API Freeze Violation: docs/api/semver-baseline.txt cannot be modified while workspace major version is 1 (${WORKSPACE_VERSION})." >&2
+        exit 1
+      fi
+    fi
+  else
+    if ! grep -Eq '^###[[:space:]]+Breaking Changes' "${changelog}"; then
+      echo "ERROR: SemVer governance violation: major version ${WORKSPACE_VERSION} baseline change requires a '### Breaking Changes' section in CHANGELOG.md." >&2
+      exit 1
+    fi
+  fi
+
   local short_rev="${rev:0:7}"
   if ! grep -Fq "${short_rev}" "${changelog}"; then
     echo "ERROR: SemVer governance violation: docs/api/semver-baseline.txt (${rev}) has no matching baseline/version/breaking-change record (${short_rev}) in CHANGELOG.md (no silent baseline resets)." >&2
@@ -138,7 +151,45 @@ resolve_unpublished_baseline() {
     fi
   fi
 
-  echo "semver-baseline.txt ${rev}"
+  echo "${rev}"
+}
+
+resolve_unpublished_baseline() {
+  local governed_rev=""
+  governed_rev="$(validate_semver_baseline_governance)"
+
+  local base_ref="${BASE_REF:-${GITHUB_BASE_REF:-}}"
+  if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" && -n "${base_ref}" ]]; then
+    if git rev-parse --verify --quiet "origin/${base_ref}^{commit}" >/dev/null; then
+      local pr_base_sha head_sha
+      pr_base_sha="$(git rev-parse --verify "origin/${base_ref}^{commit}")"
+      head_sha="$(git rev-parse --verify "HEAD^{commit}")"
+      if [[ "${pr_base_sha}" != "${head_sha}" ]]; then
+        echo "pr-base origin/${base_ref}"
+        return 0
+      fi
+    fi
+  fi
+
+  local latest_tag=""
+  while IFS= read -r tag; do
+    if [[ -n "${tag}" ]]; then
+      latest_tag="${tag}"
+      break
+    fi
+  done < <(git tag --list 'v*' --sort=-v:refname)
+
+  if [[ -n "${latest_tag}" ]]; then
+    local tag_sha head_sha
+    tag_sha="$(git rev-parse --verify "${latest_tag}^{commit}")"
+    head_sha="$(git rev-parse --verify "HEAD^{commit}")"
+    if [[ "${tag_sha}" != "${head_sha}" ]]; then
+      echo "git-tag ${latest_tag}"
+      return 0
+    fi
+  fi
+
+  echo "semver-baseline.txt ${governed_rev}"
 }
 
 PUBLISHED_CRATES=()
@@ -155,9 +206,20 @@ BASELINE_SOURCE=""
 BASELINE_REV=""
 if [[ "${#UNPUBLISHED_CRATES[@]}" -gt 0 ]]; then
   read -r BASELINE_SOURCE BASELINE_REV < <(resolve_unpublished_baseline)
+  BASELINE_FULL="$(git rev-parse --verify "${BASELINE_REV}^{commit}")"
+  HEAD_FULL="$(git rev-parse --verify "HEAD^{commit}")"
+  if [[ "${BASELINE_FULL}" == "${HEAD_FULL}" ]]; then
+    echo "ERROR: SemVer bypass rejected: baseline commit (${BASELINE_FULL}) equals HEAD (${HEAD_FULL}). Baseline must point to a strictly prior commit." >&2
+    exit 1
+  fi
+  if ! git merge-base --is-ancestor "${BASELINE_FULL}" "${HEAD_FULL}"; then
+    echo "ERROR: SemVer governance violation: baseline commit (${BASELINE_FULL}) is not an ancestor of HEAD (${HEAD_FULL})." >&2
+    exit 1
+  fi
 fi
 
 echo "pgx2 SemVer check plan:"
+echo "  workspace_version: ${WORKSPACE_VERSION} (1.0.x API freeze active: $([[ "${WORKSPACE_MAJOR}" -eq 1 ]] && echo yes || echo no))"
 echo "  publishable_crates (${#PUBLISHABLE_CRATES[@]}): ${PUBLISHABLE_CRATES[*]}"
 echo "  published_on_crates_io (${#PUBLISHED_CRATES[@]}): ${PUBLISHED_CRATES[*]:-<none>}"
 echo "  unpublished_on_crates_io (${#UNPUBLISHED_CRATES[@]}): ${UNPUBLISHED_CRATES[*]:-<none>}"
