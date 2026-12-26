@@ -439,7 +439,13 @@ test("3. Host office shell MessagePort RPC contract + host-fonts-v1 + 64 MiB gua
 });
 
 test("4. 100.000% 0-LSB Native CLI PNG == Browser WASM RGBA8 pixel parity", async () => {
-  const cliPath = path.join(repoDir, "target/release/pgx2-cli");
+  const cargoTargetDir = JSON.parse(
+    execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], {
+      cwd: repoDir,
+      encoding: "utf8",
+    })
+  ).target_directory;
+  const cliPath = path.join(cargoTargetDir, "release", "pgx2-cli");
   if (!fs.existsSync(cliPath)) {
     throw new Error(`Release pgx2-cli missing at ${cliPath}; run cargo build --release -p pgx2-cli`);
   }

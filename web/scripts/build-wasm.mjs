@@ -34,7 +34,13 @@ execFileSync(
   }
 );
 
-const srcWasm = path.join(repoDir, "target", "wasm32-unknown-unknown", "release", "pgx2_wasm.wasm");
+const cargoTargetDir = JSON.parse(
+  execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], {
+    cwd: repoDir,
+    encoding: "utf8",
+  })
+).target_directory;
+const srcWasm = path.join(cargoTargetDir, "wasm32-unknown-unknown", "release", "pgx2_wasm.wasm");
 if (!fs.existsSync(srcWasm)) {
   throw new Error(`Expected compiled WASM binary at ${srcWasm}`);
 }
