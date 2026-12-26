@@ -717,7 +717,7 @@ impl PagesTable {
                     row_span,
                     col_span,
                     bold: rec.bold,
-                    shaded: rec.shaded || rec.bg_rgba.is_some(),
+                    shaded: rec.shaded,
                 },
             );
         }
@@ -882,8 +882,17 @@ pub fn encode_table_archive_objects(table: &PagesTable) -> Vec<ArchiveObject> {
     let packed = match table.to_sheet_model(&budget) {
         Ok(mut sh) => {
             for (&(r, c), &sk) in &cell_style_keys {
-                let entry = sh.cells.entry(CellCoord::new(r, c)).or_default();
-                entry.style_key = Some(sk);
+                let has_border = table.ext.borders.contains_key(&(r, c));
+                let has_non_white_bg = table
+                    .ext
+                    .rich_styles
+                    .get(&(r, c))
+                    .and_then(|rs| rs.bg_rgba)
+                    .is_some_and(|bg| bg != 0xFFFF_FFFF && (bg & 0xFF) > 0);
+                if table.cells.contains_key(&(r, c)) || has_border || has_non_white_bg {
+                    let entry = sh.cells.entry(CellCoord::new(r, c)).or_default();
+                    entry.style_key = Some(sk);
+                }
             }
             sh.pack_bnc_v5_tiles()
         }
@@ -1430,7 +1439,7 @@ fn apply_decoded_bnc_record(
             row_span: rec.row_span.max(1),
             col_span: rec.col_span.max(1),
             bold: rec.bold,
-            shaded: rec.shaded || bg_rgba.is_some(),
+            shaded: rec.shaded,
         },
     );
 }

@@ -57,7 +57,7 @@ impl PagesDocument {
         for (key, bytes) in &self.package.raw_assets {
             let is_preview = key.starts_with("preview") && key.ends_with(".jpg");
             let is_data = key.starts_with("Data/");
-            if !is_data && !(include_previews && is_preview) {
+            if !(is_data || include_previews && is_preview) {
                 if sniff_image_format(bytes).is_none() {
                     continue;
                 }

@@ -890,7 +890,6 @@ impl EquationInspectionReport {
 }
 
 #[cfg(all(
-    test,
     feature = "crypto",
     feature = "legacy09",
     feature = "layout",
@@ -902,6 +901,7 @@ impl EquationInspectionReport {
     feature = "pdf",
     feature = "interop"
 ))]
+#[cfg(test)]
 mod tests {
     use super::prelude::*;
 
