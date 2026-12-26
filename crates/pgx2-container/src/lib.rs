@@ -1455,6 +1455,202 @@ impl PagesPackage {
         }
         Ok(())
     }
+
+    /// Atomically writes this package as a `.pages/` directory bundle under `SecurityBudget::strict_default`.
+    pub fn save_package_dir_atomic(&self, dst: &Path) -> Result<(), ContainerError> {
+        self.save_package_dir_atomic_with_budget(dst, &SecurityBudget::strict_default())
+    }
+
+    /// Atomically writes this package as a `.pages/` directory bundle with symlink and depth checks.
+    ///
+    /// Mirrors [`Self::from_package_dir_with_budget`]: writes flat `Index/*.iwa` components and
+    /// raw assets into a unique sibling staging directory, enforces entry count, byte size,
+    /// case-insensitive path uniqueness, and [`MAX_DIR_WALK_DEPTH`], swaps the staging directory
+    /// into `dst`, and verifies read-back before removing any previous bundle.
+    pub fn save_package_dir_atomic_with_budget(
+        &self,
+        dst: &Path,
+        budget: &SecurityBudget,
+    ) -> Result<(), ContainerError> {
+        budget.validate()?;
+        if !self.iwa_components.contains_key("Index/Document.iwa") {
+            return Err(ContainerError::MissingRequiredComponent(
+                "Index/Document.iwa",
+            ));
+        }
+
+        let dst_existed_as_dir = match fs::symlink_metadata(dst) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(ContainerError::UnsafeEntryPath(
+                        dst.to_string_lossy().into_owned(),
+                    ));
+                }
+                if !meta.is_dir() {
+                    return Err(ContainerError::IoError(
+                        "destination exists and is not a directory".to_string(),
+                    ));
+                }
+                true
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(ContainerError::IoError(e.to_string())),
+        };
+
+        let mut entries: Vec<(String, Vec<u8>)> = Vec::with_capacity(
+            self.iwa_components
+                .len()
+                .saturating_add(self.raw_assets.len()),
+        );
+        for (name, slot) in &self.iwa_components {
+            entries.push((name.clone(), slot.to_iwa_bytes()));
+        }
+        for (name, data) in &self.raw_assets {
+            entries.push((name.clone(), data.clone()));
+        }
+        validate_package_dir_entries(&entries, budget)?;
+
+        let pid = std::process::id();
+        let seq = ATOMIC_SAVE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let base = dst
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+            .ok_or_else(|| ContainerError::UnsafeEntryPath(dst.to_string_lossy().into_owned()))?;
+        let stage_path = dst.with_file_name(format!(".{}.{}.{}.pgx2.stage", base, pid, seq));
+
+        fs::create_dir(&stage_path).map_err(|e| ContainerError::IoError(e.to_string()))?;
+
+        let write_result = (|| -> Result<(), ContainerError> {
+            for (rel_name, payload) in &entries {
+                let mut cur = stage_path.clone();
+                let segments: Vec<&str> = rel_name.split('/').collect();
+                for dir_seg in &segments[..segments.len().saturating_sub(1)] {
+                    cur.push(dir_seg);
+                    ensure_safe_stage_subdir(&cur)?;
+                }
+                let file_seg = segments
+                    .last()
+                    .ok_or_else(|| ContainerError::UnsafeEntryPath(rel_name.clone()))?;
+                cur.push(file_seg);
+                if let Ok(meta) = fs::symlink_metadata(&cur) {
+                    if meta.file_type().is_symlink() {
+                        return Err(ContainerError::UnsafeEntryPath(rel_name.clone()));
+                    }
+                    return Err(ContainerError::ZipLimitExceeded(
+                        "duplicate package directory entry",
+                    ));
+                }
+                let mut f = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&cur)
+                    .map_err(|e| ContainerError::IoError(e.to_string()))?;
+                f.write_all(payload)
+                    .map_err(|e| ContainerError::IoError(e.to_string()))?;
+                f.sync_all()
+                    .map_err(|e| ContainerError::IoError(e.to_string()))?;
+            }
+            Ok(())
+        })();
+        if let Err(err) = write_result {
+            let _ = fs::remove_dir_all(&stage_path);
+            return Err(err);
+        }
+
+        let backup_path = if dst_existed_as_dir {
+            let bak_seq = ATOMIC_SAVE_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let bak = dst.with_file_name(format!(".{}.{}.{}.pgx2.bak", base, pid, bak_seq));
+            if let Err(e) = fs::rename(dst, &bak) {
+                let _ = fs::remove_dir_all(&stage_path);
+                return Err(ContainerError::IoError(e.to_string()));
+            }
+            Some(bak)
+        } else {
+            None
+        };
+
+        if let Err(e) = fs::rename(&stage_path, dst) {
+            let _ = fs::remove_dir_all(&stage_path);
+            if let Some(ref bak) = backup_path {
+                let _ = fs::rename(bak, dst);
+            }
+            return Err(ContainerError::IoError(e.to_string()));
+        }
+
+        let verified = Self::from_package_dir_with_budget(dst, budget);
+        match verified {
+            Ok(_) => {
+                if let Some(ref bak) = backup_path {
+                    let _ = fs::remove_dir_all(bak);
+                }
+                Ok(())
+            }
+            Err(err) => {
+                if let Some(ref bak) = backup_path {
+                    let _ = fs::remove_dir_all(dst);
+                    let _ = fs::rename(bak, dst);
+                }
+                Err(err)
+            }
+        }
+    }
+}
+
+fn validate_package_dir_entries(
+    entries: &[(String, Vec<u8>)],
+    budget: &SecurityBudget,
+) -> Result<(), ContainerError> {
+    budget.check_zip_entry_count(entries.len())?;
+    let mut seen_ci: BTreeSet<String> = BTreeSet::new();
+    let mut total_bytes: usize = 0;
+
+    for (name, payload) in entries {
+        validate_safe_path(name)?;
+        let depth = name.bytes().filter(|&b| b == b'/').count();
+        if depth > MAX_DIR_WALK_DEPTH {
+            return Err(ContainerError::ZipLimitExceeded(
+                "package directory depth limit",
+            ));
+        }
+        let lower = name.to_ascii_lowercase();
+        if !seen_ci.insert(lower) {
+            return Err(ContainerError::ZipLimitExceeded(
+                "duplicate package directory entry path",
+            ));
+        }
+        budget.check_entry_bytes(payload.len())?;
+        total_bytes =
+            total_bytes
+                .checked_add(payload.len())
+                .ok_or(ContainerError::ZipLimitExceeded(
+                    "total directory bytes overflow",
+                ))?;
+        budget.check_total_bytes(total_bytes)?;
+    }
+    Ok(())
+}
+
+fn ensure_safe_stage_subdir(path: &Path) -> Result<(), ContainerError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(ContainerError::UnsafeEntryPath(
+                    path.to_string_lossy().into_owned(),
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(ContainerError::UnsafeEntryPath(
+                    path.to_string_lossy().into_owned(),
+                ));
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(path).map_err(|err| ContainerError::IoError(err.to_string()))
+        }
+        Err(e) => Err(ContainerError::IoError(e.to_string())),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

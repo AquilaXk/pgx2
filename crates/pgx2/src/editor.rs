@@ -500,6 +500,26 @@ impl Editor {
         Ok(self.session.doc.package.to_zip_bytes()?)
     }
 
+    /// Flushes edits and atomically writes the document as a `.pages/` directory bundle.
+    pub fn save_package_dir_atomic(&mut self, dst: &Path) -> Result<(), Pgx2Diagnostic> {
+        self.save_package_dir_atomic_with_budget(dst, &SecurityBudget::strict_default())
+    }
+
+    /// Flushes edits and atomically writes the document as a `.pages/` directory bundle under `budget`.
+    pub fn save_package_dir_atomic_with_budget(
+        &mut self,
+        dst: &Path,
+        budget: &SecurityBudget,
+    ) -> Result<(), Pgx2Diagnostic> {
+        budget.validate()?;
+        self.session.flush_to_document()?;
+        Ok(self
+            .session
+            .doc
+            .package
+            .save_package_dir_atomic_with_budget(dst, budget)?)
+    }
+
     #[cfg(feature = "crypto")]
     pub fn save_encrypted_pages_bytes(
         &mut self,
