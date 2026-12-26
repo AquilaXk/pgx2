@@ -26,7 +26,7 @@ Generated deterministically by `scripts/feature_sample_matrix.py` from `fixtures
 | `apache_tika/testPagesPwdProtected.pages` | `real-doc` | `legacy09-encrypted-zip` | `encrypted` | 0 | 0 | 0 | 0 | - | - | N/A | ENC |
 | `emoji.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 74.3% (426/573) | PASS |
 | `formatting.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 0 | 0 | 1 | - | - | 74.5% (439/589) | PASS |
-| `iwaread_go-magnetar.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 8 | 3 | 0 | 0 | - | - | 71.9% (619/861) | PASS |
+| `iwaread_go-magnetar.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 9 | 3 | 0 | 0 | - | - | 71.9% (619/861) | PASS |
 | `kitchen-sink.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 0 | 0 | 1 | - | - | 74.3% (434/584) | PASS |
 | `native_pages/native_custom.template` | `real-template` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 75.8% (426/562) | PASS |
 | `native_pages/native_dir_bundle.pages` | `real-dir-bundle` | `iwa13-pkg-dir` | `WordProcessing` | 1 | 1 | 2 | 0 | - | - | 71.9% (471/655) | PASS |
