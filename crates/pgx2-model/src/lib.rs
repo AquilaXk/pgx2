@@ -65,8 +65,11 @@ pub use shape::{
 };
 #[doc(hidden)]
 pub use table::{
-    decode_table_from_info_object, decode_table_from_objects, encode_table_archive_objects,
-    TableRichCellStyle, TableRichMetadata, TST_EMPTY_CELL_SENTINEL, TST_TILE_OFFSET_BYTES,
+    decode_cell_style_properties_archive, decode_cell_style_properties_message,
+    decode_table_from_info_object, decode_table_from_objects, decode_tsd_stroke_archive,
+    encode_cell_style_properties_archive, encode_table_archive_objects, encode_tsd_stroke_archive,
+    CellStyleProperties, TableRichCellStyle, TableRichMetadata, TST_EMPTY_CELL_SENTINEL,
+    TST_TILE_OFFSET_BYTES,
 };
 pub use table::{CellAlign, CellValue, PagesTable, TableCell};
 pub use toc_endnote::FootnotePlacementKind;

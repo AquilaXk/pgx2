@@ -378,6 +378,7 @@ impl BncV5CellRecord {
             && self.formula_key.is_none()
             && self.format_key.is_none()
             && self.cond_rule_key.is_none()
+            && self.style_key.is_none()
             && self.border_key.is_none()
             && self.bg_rgba.is_none()
             && self.fg_rgba.is_none()

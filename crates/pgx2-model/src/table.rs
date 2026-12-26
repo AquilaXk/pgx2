@@ -8,9 +8,10 @@ use pgx2_calc::{CalcValue, CellCoord};
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_table::bnc_v5::decode_bnc_v1_cell_record;
 use pgx2_table::{
-    BncHorizAlign, BncV5Cursor, BncVertAlign, BorderStroke, CellBorderBox, CellDataFormat,
-    ConditionalFormatRuleSet, MergeCellRole, MergeRegion, PackedTableBncArchive, TableDataInterner,
-    TableSheetModel, BNC_EMPTY_SLOT_SENTINEL, BNC_TILE_MAX_ROWS, BNC_TILE_OFFSET_BYTES,
+    BncHorizAlign, BncV5Cursor, BncVertAlign, BorderLineStyle, BorderStroke, CellBorderBox,
+    CellDataFormat, ConditionalFormatRuleSet, MergeCellRole, MergeRegion, PackedTableBncArchive,
+    TableDataInterner, TableSheetModel, BNC_EMPTY_SLOT_SENTINEL, BNC_TILE_MAX_ROWS,
+    BNC_TILE_OFFSET_BYTES,
 };
 use pgx2_wire::{
     decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage, WireError,
@@ -155,6 +156,302 @@ impl TableCell {
             align: CellAlign::Right,
             ..Self::default()
         }
+    }
+}
+
+/// Decoded `TST.CellStylePropertiesArchive` fields (fill color, vertical alignment, and cell border strokes).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CellStyleProperties {
+    pub fill_rgba: Option<u32>,
+    pub vert_align: Option<BncVertAlign>,
+    pub borders: CellBorderBox,
+}
+
+impl CellStyleProperties {
+    /// Returns true when no fill, alignment, or border stroke is specified.
+    pub fn is_empty(&self) -> bool {
+        self.fill_rgba.is_none()
+            && self.vert_align.is_none()
+            && self.borders.top.is_none()
+            && self.borders.right.is_none()
+            && self.borders.bottom.is_none()
+            && self.borders.left.is_none()
+    }
+
+    fn merge_override(&mut self, child: &Self) {
+        if child.fill_rgba.is_some() {
+            self.fill_rgba = child.fill_rgba;
+        }
+        if child.vert_align.is_some() {
+            self.vert_align = child.vert_align;
+        }
+        if child.borders.top.is_some() {
+            self.borders.top = child.borders.top;
+        }
+        if child.borders.right.is_some() {
+            self.borders.right = child.borders.right;
+        }
+        if child.borders.bottom.is_some() {
+            self.borders.bottom = child.borders.bottom;
+        }
+        if child.borders.left.is_some() {
+            self.borders.left = child.borders.left;
+        }
+    }
+}
+
+const MAX_CELL_STYLE_INHERITANCE_DEPTH: usize = 8;
+const MAX_CELL_STYLE_TABLE_ENTRIES: usize = 4_096;
+
+#[inline]
+fn pack_rgba_u32(c: crate::RgbaColor) -> u32 {
+    ((c.r as u32) << 24) | ((c.g as u32) << 16) | ((c.b as u32) << 8) | (c.a as u32)
+}
+
+#[inline]
+fn unpack_rgba_u32(rgba: u32) -> crate::RgbaColor {
+    crate::RgbaColor {
+        r: ((rgba >> 24) & 0xFF) as u8,
+        g: ((rgba >> 16) & 0xFF) as u8,
+        b: ((rgba >> 8) & 0xFF) as u8,
+        a: (rgba & 0xFF) as u8,
+    }
+}
+
+/// Decodes a `TSD.StrokeArchive` message into a [`BorderStroke`].
+pub fn decode_tsd_stroke_archive(bytes: &[u8]) -> Option<BorderStroke> {
+    let msg = RawMessage::decode(bytes).ok()?;
+    let width_pt = msg.get_f32(2).unwrap_or(1.0);
+    let color = msg
+        .get_bytes(1)
+        .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(cb).ok())
+        .map(pack_rgba_u32)
+        .unwrap_or(0x0000_00FF);
+
+    let mut style = BorderLineStyle::Solid;
+    if let Some(pat_bytes) = msg.get_bytes(6) {
+        if let Ok(pat) = RawMessage::decode(pat_bytes) {
+            match pat.get_varint(1) {
+                Some(0) => return Some(BorderStroke::none()),
+                Some(2) => {
+                    let first_dash = pat.get_f32(4).unwrap_or_else(|| {
+                        pat.get_bytes(4)
+                            .and_then(|b| b.get(..4))
+                            .map(|s| f32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+                            .unwrap_or(4.0)
+                    });
+                    style = if first_dash <= (width_pt.max(0.5) * 1.5) {
+                        BorderLineStyle::Dotted
+                    } else {
+                        BorderLineStyle::Dashed
+                    };
+                }
+                _ => style = BorderLineStyle::Solid,
+            }
+        }
+    }
+
+    if width_pt <= 0.0 || (color & 0xFF) == 0 {
+        return Some(BorderStroke::none());
+    }
+    if style == BorderLineStyle::Solid && width_pt <= 0.35 {
+        style = BorderLineStyle::Hairline;
+    }
+    Some(BorderStroke {
+        style,
+        width_pt,
+        rgba: color,
+    })
+}
+
+/// Encodes a [`BorderStroke`] into a `TSD.StrokeArchive` message.
+pub fn encode_tsd_stroke_archive(stroke: BorderStroke) -> Vec<u8> {
+    let mut msg = RawMessage::default();
+    msg.set_bytes(1, unpack_rgba_u32(stroke.rgba).to_tsp_color_bytes());
+    msg.set_f32(2, stroke.width_pt);
+
+    let mut pat = RawMessage::default();
+    match stroke.style {
+        BorderLineStyle::None => {
+            pat.set_varint(1, 0);
+        }
+        BorderLineStyle::Solid | BorderLineStyle::Hairline | BorderLineStyle::Double => {
+            pat.set_varint(1, 1);
+        }
+        BorderLineStyle::Dashed => {
+            pat.set_varint(1, 2);
+            let mut dash = Vec::with_capacity(8);
+            dash.extend_from_slice(&4.0f32.to_le_bytes());
+            dash.extend_from_slice(&2.0f32.to_le_bytes());
+            pat.set_bytes(4, dash);
+        }
+        BorderLineStyle::Dotted => {
+            pat.set_varint(1, 2);
+            let mut dash = Vec::with_capacity(8);
+            dash.extend_from_slice(&1.0f32.to_le_bytes());
+            dash.extend_from_slice(&1.0f32.to_le_bytes());
+            pat.set_bytes(4, dash);
+        }
+    }
+    msg.set_bytes(6, pat.encode());
+    msg.encode()
+}
+
+/// Decodes a single `TST.CellStylePropertiesArchive` wire message.
+pub fn decode_cell_style_properties_message(props: &RawMessage) -> CellStyleProperties {
+    let fill_rgba = props
+        .get_bytes(1)
+        .and_then(|fb| RawMessage::decode(fb).ok())
+        .and_then(|fill| fill.get_bytes(1).map(|b| b.to_vec()))
+        .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(&cb).ok())
+        .filter(|c| c.a > 0)
+        .map(pack_rgba_u32);
+
+    let vert_align = props.get_varint(3).map(|v| match v {
+        0 => BncVertAlign::Top,
+        2 => BncVertAlign::Bottom,
+        _ => BncVertAlign::Middle,
+    });
+
+    let borders = CellBorderBox {
+        top: props.get_bytes(5).and_then(decode_tsd_stroke_archive),
+        right: props.get_bytes(6).and_then(decode_tsd_stroke_archive),
+        bottom: props.get_bytes(7).and_then(decode_tsd_stroke_archive),
+        left: props.get_bytes(8).and_then(decode_tsd_stroke_archive),
+    };
+
+    CellStyleProperties {
+        fill_rgba,
+        vert_align,
+        borders,
+    }
+}
+
+/// Encodes [`CellStyleProperties`] into a `TST.CellStylePropertiesArchive` wire message.
+pub fn encode_cell_style_properties_archive(props: &CellStyleProperties) -> RawMessage {
+    let mut msg = RawMessage::default();
+    if let Some(rgba) = props.fill_rgba {
+        let mut fill = RawMessage::default();
+        fill.set_bytes(1, unpack_rgba_u32(rgba).to_tsp_color_bytes());
+        msg.set_bytes(1, fill.encode());
+    }
+    if let Some(va) = props.vert_align {
+        let code = match va {
+            BncVertAlign::Top => 0u64,
+            BncVertAlign::Middle => 1u64,
+            BncVertAlign::Bottom => 2u64,
+        };
+        msg.set_varint(3, code);
+    }
+    if let Some(st) = props.borders.top {
+        msg.set_bytes(5, encode_tsd_stroke_archive(st));
+    }
+    if let Some(st) = props.borders.right {
+        msg.set_bytes(6, encode_tsd_stroke_archive(st));
+    }
+    if let Some(st) = props.borders.bottom {
+        msg.set_bytes(7, encode_tsd_stroke_archive(st));
+    }
+    if let Some(st) = props.borders.left {
+        msg.set_bytes(8, encode_tsd_stroke_archive(st));
+    }
+    msg
+}
+
+/// Decodes a `TST.CellStyleArchive` (6004) with bounded parent-style inheritance.
+pub fn decode_cell_style_properties_archive(
+    style_id: ObjectId,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Option<CellStyleProperties> {
+    let mut chain: Vec<CellStyleProperties> = Vec::new();
+    let mut visited: Vec<ObjectId> = Vec::new();
+    let mut cur_id = style_id;
+
+    for _ in 0..MAX_CELL_STYLE_INHERITANCE_DEPTH {
+        if visited.contains(&cur_id) {
+            break;
+        }
+        visited.push(cur_id);
+        let Some(msg) = all_objs.get(&cur_id).and_then(|o| o.primary_message()) else {
+            break;
+        };
+        if let Some(props_bytes) = msg.get_bytes(11) {
+            if let Ok(props_msg) = RawMessage::decode(props_bytes) {
+                chain.push(decode_cell_style_properties_message(&props_msg));
+            }
+        }
+        let next_parent = msg
+            .get_bytes(1)
+            .and_then(|b| RawMessage::decode(b).ok())
+            .and_then(|sup| sup.get_bytes(3).map(|x| x.to_vec()))
+            .and_then(|pb| decode_reference(&pb).ok());
+        match next_parent {
+            Some(pid) => cur_id = pid,
+            None => break,
+        }
+    }
+
+    if chain.is_empty() {
+        return None;
+    }
+    let mut resolved = CellStyleProperties::default();
+    for layer in chain.iter().rev() {
+        resolved.merge_override(layer);
+    }
+    if resolved.is_empty() {
+        None
+    } else {
+        Some(resolved)
+    }
+}
+
+fn decode_style_table_cell_props(
+    ds_msg: &RawMessage,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> BTreeMap<u32, CellStyleProperties> {
+    let mut out = BTreeMap::new();
+    let Some(style_list_id) = ds_msg.get_bytes(5).and_then(|b| decode_reference(b).ok()) else {
+        return out;
+    };
+    let Some(list_msg) = all_objs
+        .get(&style_list_id)
+        .and_then(|o| o.primary_message())
+    else {
+        return out;
+    };
+    for ent_b in list_msg
+        .get_all_bytes(3)
+        .into_iter()
+        .take(MAX_CELL_STYLE_TABLE_ENTRIES)
+    {
+        let Ok(ent) = RawMessage::decode(ent_b) else {
+            continue;
+        };
+        let Some(key) = ent.get_varint(1).map(|v| v as u32) else {
+            continue;
+        };
+        let Some(style_id) = ent.get_bytes(4).and_then(|b| decode_reference(b).ok()) else {
+            continue;
+        };
+        if let Some(props) = decode_cell_style_properties_archive(style_id, all_objs) {
+            out.insert(key, props);
+        }
+    }
+    out
+}
+
+fn merge_border_box_missing(dst: &mut CellBorderBox, fallback: &CellBorderBox) {
+    if dst.top.is_none() {
+        dst.top = fallback.top;
+    }
+    if dst.right.is_none() {
+        dst.right = fallback.right;
+    }
+    if dst.bottom.is_none() {
+        dst.bottom = fallback.bottom;
+    }
+    if dst.left.is_none() {
+        dst.left = fallback.left;
     }
 }
 
@@ -533,10 +830,63 @@ fn decode_header_buckets_6006(
     Ok((size_map, hidden))
 }
 
+fn intern_cell_style_props(
+    defs: &mut Vec<(u32, CellStyleProperties)>,
+    props: CellStyleProperties,
+) -> Option<u32> {
+    if let Some((k, _)) = defs.iter().find(|(_, existing)| *existing == props) {
+        return Some(*k);
+    }
+    if defs.len() + 1 >= MAX_CELL_STYLE_TABLE_ENTRIES {
+        return None;
+    }
+    let key = (defs.len() as u32) + 2;
+    defs.push((key, props));
+    Some(key)
+}
+
 pub fn encode_table_archive_objects(table: &PagesTable) -> Vec<ArchiveObject> {
     let budget = SecurityBudget::batch_corpus();
+    let mut cell_style_defs: Vec<(u32, CellStyleProperties)> = Vec::new();
+    let mut cell_style_keys: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+    for (&(r, c), rs) in &table.ext.rich_styles {
+        let borders = table.ext.borders.get(&(r, c)).copied().unwrap_or_default();
+        let props = CellStyleProperties {
+            fill_rgba: rs.bg_rgba,
+            vert_align: (rs.vert_align != BncVertAlign::Middle).then_some(rs.vert_align),
+            borders,
+        };
+        if !props.is_empty() {
+            let key = intern_cell_style_props(&mut cell_style_defs, props);
+            if let Some(k) = key {
+                cell_style_keys.insert((r, c), k);
+            }
+        }
+    }
+    for (&(r, c), &borders) in &table.ext.borders {
+        if cell_style_keys.contains_key(&(r, c)) {
+            continue;
+        }
+        let props = CellStyleProperties {
+            fill_rgba: None,
+            vert_align: None,
+            borders,
+        };
+        if !props.is_empty() {
+            if let Some(k) = intern_cell_style_props(&mut cell_style_defs, props) {
+                cell_style_keys.insert((r, c), k);
+            }
+        }
+    }
+
     let packed = match table.to_sheet_model(&budget) {
-        Ok(sh) => sh.pack_bnc_v5_tiles(),
+        Ok(mut sh) => {
+            for (&(r, c), &sk) in &cell_style_keys {
+                let entry = sh.cells.entry(CellCoord::new(r, c)).or_default();
+                entry.style_key = Some(sk);
+            }
+            sh.pack_bnc_v5_tiles()
+        }
         Err(_) => PackedTableBncArchive {
             name: table.name.clone(),
             rows: table.rows,
@@ -602,23 +952,57 @@ pub fn encode_table_archive_objects(table: &PagesTable) -> Vec<ArchiveObject> {
         cell_style_msg,
     );
 
+    let mut style_dl_entries: Vec<Vec<u8>> = Vec::with_capacity(1 + cell_style_defs.len());
+    let mut style_dl_refs: Vec<ObjectId> = Vec::with_capacity(1 + cell_style_defs.len());
     let mut style_ent = RawMessage::default();
     style_ent.set_varint(1, 1);
     style_ent.set_varint(2, 1);
     style_ent.set_bytes(4, encode_reference(cell_style_id));
+    style_dl_entries.push(style_ent.encode());
+    style_dl_refs.push(cell_style_id);
+
+    let mut extra_style_objs: Vec<ArchiveObject> = Vec::with_capacity(cell_style_defs.len());
+    let style_id_base = table
+        .table_model_id
+        .0
+        .saturating_mul(MAX_CELL_STYLE_TABLE_ENTRIES as u64)
+        .saturating_add(90_000_000);
+    for (idx, (key, props)) in cell_style_defs.iter().enumerate() {
+        let sid = ObjectId(style_id_base.saturating_add(idx as u64 + 1));
+        let mut smsg = RawMessage::default();
+        let mut sident = RawMessage::default();
+        sident.set_str(2, &format!("tableCell-{}-style", key));
+        smsg.set_bytes(1, sident.encode());
+        smsg.set_varint(10, 4);
+        smsg.set_bytes(11, encode_cell_style_properties_archive(props).encode());
+        extra_style_objs.push(ArchiveObject::new_single(
+            sid,
+            MSG_TABLE_CELL_STYLE,
+            vec![1, 0, 5],
+            smsg,
+        ));
+        let mut ent = RawMessage::default();
+        ent.set_varint(1, *key as u64);
+        ent.set_varint(2, 1);
+        ent.set_bytes(4, encode_reference(sid));
+        style_dl_entries.push(ent.encode());
+        style_dl_refs.push(sid);
+    }
+
     let mut style_dl_msg = RawMessage::default();
     style_dl_msg.set_varint(1, 2);
-    style_dl_msg.set_varint(2, 2);
-    style_dl_msg.replace_repeated_bytes(3, vec![style_ent.encode()]);
+    style_dl_msg.set_varint(2, (style_dl_entries.len() as u64) + 1);
+    style_dl_msg.replace_repeated_bytes(3, style_dl_entries);
     let mut style_dl_obj = ArchiveObject::new_single(
         style_table_id,
         MSG_TABLE_DATA_LIST,
         vec![1, 0, 5],
         style_dl_msg,
     );
-    style_dl_obj.set_object_references(vec![cell_style_id]);
+    style_dl_obj.set_object_references(style_dl_refs.clone());
 
     let mut aux_objs = vec![col_bucket_obj, row_bucket_obj, cell_style_obj, style_dl_obj];
+    aux_objs.extend(extra_style_objs);
     let mut model_refs = vec![
         table.string_table_id,
         col_bucket_id,
@@ -626,6 +1010,9 @@ pub fn encode_table_archive_objects(table: &PagesTable) -> Vec<ArchiveObject> {
         cell_style_id,
         style_table_id,
     ];
+    for sid in style_dl_refs.into_iter().skip(1) {
+        model_refs.push(sid);
+    }
 
     let mut tile_objs = Vec::with_capacity(packed.tiles.len().max(1));
     let mut tile_entries_encoded = Vec::with_capacity(packed.tiles.len().max(1));
@@ -960,6 +1347,7 @@ fn apply_decoded_bnc_record(
     format_map: &BTreeMap<u32, String>,
     cond_map: &BTreeMap<u32, String>,
     border_map: &BTreeMap<u32, String>,
+    cell_style_map: &BTreeMap<u32, CellStyleProperties>,
     out_cells: &mut BTreeMap<(u32, u32), TableCell>,
     out_ext: &mut TableRichMetadata,
 ) {
@@ -988,24 +1376,47 @@ fn apply_decoded_bnc_record(
             );
         }
     }
-    if let Some(bk) = rec.border_key {
-        if let Some(spec) = border_map.get(&bk) {
-            out_ext
-                .borders
-                .insert((row_idx, col_u32), CellBorderBox::decode_spec_string(spec));
+    let style_props = rec.style_key.and_then(|sk| cell_style_map.get(&sk));
+    let mut bbox = rec
+        .border_key
+        .and_then(|bk| border_map.get(&bk))
+        .map(|spec| CellBorderBox::decode_spec_string(spec));
+    if let Some(sp) = style_props {
+        if sp.borders.top.is_some()
+            || sp.borders.right.is_some()
+            || sp.borders.bottom.is_some()
+            || sp.borders.left.is_some()
+        {
+            match &mut bbox {
+                Some(b) => merge_border_box_missing(b, &sp.borders),
+                None => bbox = Some(sp.borders),
+            }
         }
     }
+    if let Some(b) = bbox {
+        out_ext.borders.insert((row_idx, col_u32), b);
+    }
+    let bg_rgba = rec
+        .bg_rgba
+        .or_else(|| style_props.and_then(|s| s.fill_rgba));
+    let vert_align = if rec.vert_align != BncVertAlign::Middle {
+        rec.vert_align
+    } else {
+        style_props
+            .and_then(|s| s.vert_align)
+            .unwrap_or(rec.vert_align)
+    };
     if rec.italic
-        || rec.bg_rgba.is_some()
+        || bg_rgba.is_some()
         || rec.fg_rgba.is_some()
-        || rec.vert_align != BncVertAlign::Middle
+        || vert_align != BncVertAlign::Middle
     {
         out_ext.rich_styles.insert(
             (row_idx, col_u32),
             TableRichCellStyle {
-                vert_align: rec.vert_align,
+                vert_align,
                 italic: rec.italic,
-                bg_rgba: rec.bg_rgba,
+                bg_rgba,
                 fg_rgba: rec.fg_rgba,
             },
         );
@@ -1019,7 +1430,7 @@ fn apply_decoded_bnc_record(
             row_span: rec.row_span.max(1),
             col_span: rec.col_span.max(1),
             bold: rec.bold,
-            shaded: rec.shaded || rec.bg_rgba.is_some(),
+            shaded: rec.shaded || bg_rgba.is_some(),
         },
     );
 }
@@ -1035,6 +1446,7 @@ fn decode_tile_row_into_table(
     format_map: &BTreeMap<u32, String>,
     cond_map: &BTreeMap<u32, String>,
     border_map: &BTreeMap<u32, String>,
+    cell_style_map: &BTreeMap<u32, CellStyleProperties>,
     out_cells: &mut BTreeMap<(u32, u32), TableCell>,
     out_ext: &mut TableRichMetadata,
 ) -> Result<(), WireError> {
@@ -1077,6 +1489,7 @@ fn decode_tile_row_into_table(
                     format_map,
                     cond_map,
                     border_map,
+                    cell_style_map,
                     out_cells,
                     out_ext,
                 );
@@ -1106,6 +1519,7 @@ fn decode_tile_row_into_table(
                     format_map,
                     cond_map,
                     border_map,
+                    cell_style_map,
                     out_cells,
                     out_ext,
                 );
@@ -1365,6 +1779,7 @@ pub fn decode_table_from_info_object(
     let format_map = decode_referenced_or_inline_datalist(&ds_msg, 11, 92, all_objs)?;
     let cond_map = decode_referenced_or_inline_datalist(&ds_msg, 12, 93, all_objs)?;
     let border_map = decode_referenced_or_inline_datalist(&ds_msg, 16, 94, all_objs)?;
+    let cell_style_map = decode_style_table_cell_props(&ds_msg, all_objs);
 
     let tile_storage_msg =
         RawMessage::decode(ds_msg.get_bytes(3).ok_or(ModelError::CorruptTableGraph)?)?;
@@ -1396,19 +1811,17 @@ pub fn decode_table_from_info_object(
     };
 
     let mut cells = BTreeMap::new();
-    let header_row_bg_rgba = model_msg
-        .get_bytes(19)
-        .and_then(|b| decode_reference(b).ok())
-        .and_then(|cid| all_objs.get(&cid))
-        .and_then(|o| o.primary_message())
-        .and_then(|m| m.get_bytes(11))
-        .and_then(|b| RawMessage::decode(b).ok())
-        .and_then(|props| props.get_bytes(1).map(|b| b.to_vec()))
-        .and_then(|fb| RawMessage::decode(&fb).ok())
-        .and_then(|fill| fill.get_bytes(1).map(|b| b.to_vec()))
-        .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(&cb).ok())
-        .filter(|c| c.a > 0)
-        .map(|c| ((c.r as u32) << 24) | ((c.g as u32) << 16) | ((c.b as u32) << 8) | (c.a as u32));
+    let decode_region_cell_style = |field_no: u32| -> Option<CellStyleProperties> {
+        model_msg
+            .get_bytes(field_no)
+            .and_then(|b| decode_reference(b).ok())
+            .and_then(|cid| decode_cell_style_properties_archive(cid, all_objs))
+    };
+    let body_cell_style = decode_region_cell_style(18);
+    let header_row_cell_style = decode_region_cell_style(19);
+    let header_col_cell_style = decode_region_cell_style(20);
+    let footer_row_cell_style = decode_region_cell_style(21);
+    let header_row_bg_rgba = header_row_cell_style.as_ref().and_then(|s| s.fill_rgba);
     let header_row_align = model_msg
         .get_bytes(25)
         .and_then(|b| decode_reference(b).ok())
@@ -1498,10 +1911,80 @@ pub fn decode_table_from_info_object(
                         &format_map,
                         &cond_map,
                         &border_map,
+                        &cell_style_map,
                         &mut cells,
                         &mut ext,
                     )?;
                 }
+            }
+        }
+    }
+
+    let apply_region_style = |r: u32,
+                              c: u32,
+                              sp: &CellStyleProperties,
+                              cells: &mut BTreeMap<(u32, u32), TableCell>,
+                              ext: &mut TableRichMetadata| {
+        if let Some(bg) = sp.fill_rgba {
+            let entry = ext.rich_styles.entry((r, c)).or_default();
+            if entry.bg_rgba.is_none() {
+                entry.bg_rgba = Some(bg);
+            }
+        }
+        if let Some(va) = sp.vert_align {
+            if va != BncVertAlign::Middle {
+                let entry = ext.rich_styles.entry((r, c)).or_default();
+                if entry.vert_align == BncVertAlign::Middle {
+                    entry.vert_align = va;
+                }
+            }
+        }
+        if sp.borders.top.is_some()
+            || sp.borders.right.is_some()
+            || sp.borders.bottom.is_some()
+            || sp.borders.left.is_some()
+        {
+            let entry = ext.borders.entry((r, c)).or_default();
+            merge_border_box_missing(entry, &sp.borders);
+        }
+        let _ = cells;
+    };
+
+    if header_rows > 0 {
+        if let Some(ref sp) = header_row_cell_style {
+            for r in 0..header_rows.min(rows) {
+                for c in 0..cols {
+                    apply_region_style(r, c, sp, &mut cells, &mut ext);
+                }
+            }
+        }
+    }
+    if header_cols > 0 {
+        if let Some(ref sp) = header_col_cell_style {
+            for r in header_rows.min(rows)..rows {
+                for c in 0..header_cols.min(cols) {
+                    apply_region_style(r, c, sp, &mut cells, &mut ext);
+                }
+            }
+        }
+    }
+    if footer_rows > 0 {
+        if let Some(ref sp) = footer_row_cell_style {
+            let start = rows.saturating_sub(footer_rows);
+            for r in start..rows {
+                for c in 0..cols {
+                    apply_region_style(r, c, sp, &mut cells, &mut ext);
+                }
+            }
+        }
+    }
+    if let Some(ref sp) = body_cell_style {
+        let body_start_r = header_rows.min(rows);
+        let body_end_r = rows.saturating_sub(footer_rows).max(body_start_r);
+        let body_start_c = header_cols.min(cols);
+        for r in body_start_r..body_end_r {
+            for c in body_start_c..cols {
+                apply_region_style(r, c, sp, &mut cells, &mut ext);
             }
         }
     }
