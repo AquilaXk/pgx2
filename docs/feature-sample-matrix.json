@@ -15,10 +15,10 @@
     "documents_with_footnotes": 8,
     "documents_with_headers_footers": 5,
     "documents_with_comments": 1,
-    "total_iwa_objects": 8106,
-    "known_iwa_objects": 6181,
+    "total_iwa_objects": 8108,
+    "known_iwa_objects": 6183,
     "unknown_iwa_objects": 1925,
-    "aggregate_iwa_coverage_pct": 76.25
+    "aggregate_iwa_coverage_pct": 76.26
   },
   "documents": [
     {
@@ -65,11 +65,11 @@
       "equations": 0,
       "headers_footers": false,
       "cjk_or_unicode": false,
-      "iwa_total_objects": 346,
-      "iwa_known_objects": 219,
+      "iwa_total_objects": 348,
+      "iwa_known_objects": 221,
       "iwa_unknown_objects": 127,
       "iwa_unknown_types": 27,
-      "iwa_coverage_pct": 63.29
+      "iwa_coverage_pct": 63.51
     },
     {
       "path": "fixtures/samples/apache_tika/testPagesComments.pages",

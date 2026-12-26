@@ -8,14 +8,14 @@ Generated deterministically by `scripts/feature_sample_matrix.py` from `fixtures
 - **Unencrypted validated**: `21/21`
 - **Encrypted fail-closed fixtures**: `2`
 - **Multi-page real fixtures (>=2 pages)**: `12`
-- **Total IWA objects audited across real corpus**: `8106` (`6181` handled = `76.25%`, `1925` unhandled preserved losslessly)
+- **Total IWA objects audited across real corpus**: `8108` (`6183` handled = `76.26%`, `1925` unhandled preserved losslessly)
 
 ## Per-Document Feature Matrix
 
 | Document | Kind | Container | Mode | Pages | Tables | Drawables | Footnotes | H/F | Comments | IWA Coverage | Valid |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | :---: | :---: | ---: | :---: |
 | `apache_tika/testPages.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 1 | 1 | 0 | - | - | 100.0% (103/103) | PASS |
-| `apache_tika/testPages2013.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 1 | 1 | 0 | - | - | 63.3% (219/346) | PASS |
+| `apache_tika/testPages2013.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 1 | 1 | 0 | - | - | 63.5% (221/348) | PASS |
 | `apache_tika/testPagesComments.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 0 | - | Y | 100.0% (99/99) | PASS |
 | `apache_tika/testPagesHeadersFootersAlphaLower.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 3 | Y | - | 100.0% (102/102) | PASS |
 | `apache_tika/testPagesHeadersFootersAlphaUpper.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 3 | Y | - | 100.0% (103/103) | PASS |
