@@ -384,13 +384,16 @@ pub(crate) enum StagedBlock {
         node: DrawableNode,
         extra_media: Option<(String, Vec<u8>)>,
     },
+    #[cfg(feature = "chart")]
     Chart(ChartBuilder),
+    #[cfg(feature = "equation")]
     Equation {
         latex: String,
         font_size_pt: f32,
         display_mode: bool,
         color_rgba: u32,
     },
+    #[cfg(feature = "equation")]
     InlineEquationParagraph {
         prefix: String,
         latex: String,
@@ -399,12 +402,14 @@ pub(crate) enum StagedBlock {
     },
 }
 
+#[cfg(feature = "chart")]
 pub struct ChartBuilder {
     pub spec: ChartSpec,
     pub(crate) floating_page: Option<(u32, f32, f32)>,
     pub(crate) z_order: u32,
 }
 
+#[cfg(feature = "chart")]
 impl ChartBuilder {
     pub fn new(title: &str, kind: ChartKind, width_pt: f32, height_pt: f32) -> Self {
         Self {

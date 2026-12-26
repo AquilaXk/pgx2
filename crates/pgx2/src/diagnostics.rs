@@ -4,21 +4,29 @@
 
 use pgx2_container::ContainerError;
 use pgx2_contracts::BudgetViolation;
+#[cfg(feature = "crypto")]
 use pgx2_crypto::CryptoError;
 use pgx2_drawable::DrawableError;
 use pgx2_edit::EditError;
+#[cfg(feature = "equation")]
 use pgx2_equation::EquationError;
+#[cfg(feature = "layout")]
 use pgx2_font::FontError;
 use pgx2_image::ImageError;
+#[cfg(feature = "interop")]
 use pgx2_interop::InteropError;
+#[cfg(feature = "legacy09")]
 use pgx2_legacy09::Legacy09Error;
 use pgx2_model::ModelError;
+#[cfg(feature = "pdf")]
 use pgx2_pdf::PdfError;
+#[cfg(feature = "raster")]
 use pgx2_raster::RasterError;
 use pgx2_wire::WireError;
 use std::fmt;
 
 /// Error returned when selectively decrypting and querying a password-protected `.pages` archive.
+#[cfg(feature = "crypto")]
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EncryptedQueryError {
@@ -28,6 +36,7 @@ pub enum EncryptedQueryError {
     Model(ModelError),
 }
 
+#[cfg(feature = "crypto")]
 impl fmt::Display for EncryptedQueryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -37,6 +46,7 @@ impl fmt::Display for EncryptedQueryError {
     }
 }
 
+#[cfg(feature = "crypto")]
 impl std::error::Error for EncryptedQueryError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
@@ -178,6 +188,7 @@ impl From<DrawableError> for Pgx2Diagnostic {
     }
 }
 
+#[cfg(feature = "layout")]
 impl From<FontError> for Pgx2Diagnostic {
     fn from(e: FontError) -> Self {
         let (code, hint) = match &e {
@@ -213,6 +224,7 @@ impl From<FontError> for Pgx2Diagnostic {
     }
 }
 
+#[cfg(feature = "crypto")]
 impl From<CryptoError> for Pgx2Diagnostic {
     fn from(e: CryptoError) -> Self {
         let hint = match &e {
@@ -234,6 +246,7 @@ impl From<CryptoError> for Pgx2Diagnostic {
     }
 }
 
+#[cfg(feature = "legacy09")]
 impl From<Legacy09Error> for Pgx2Diagnostic {
     fn from(e: Legacy09Error) -> Self {
         match e {
@@ -251,6 +264,7 @@ impl From<Legacy09Error> for Pgx2Diagnostic {
     }
 }
 
+#[cfg(feature = "crypto")]
 impl From<EncryptedQueryError> for Pgx2Diagnostic {
     fn from(e: EncryptedQueryError) -> Self {
         match e {
@@ -390,6 +404,7 @@ impl From<EditError> for Pgx2Diagnostic {
     }
 }
 
+#[cfg(feature = "equation")]
 impl From<EquationError> for Pgx2Diagnostic {
     fn from(e: EquationError) -> Self {
         match e {
@@ -405,6 +420,7 @@ impl From<EquationError> for Pgx2Diagnostic {
     }
 }
 
+#[cfg(feature = "raster")]
 impl From<RasterError> for Pgx2Diagnostic {
     fn from(e: RasterError) -> Self {
         match e {
@@ -421,6 +437,7 @@ impl From<RasterError> for Pgx2Diagnostic {
     }
 }
 
+#[cfg(feature = "pdf")]
 impl From<PdfError> for Pgx2Diagnostic {
     fn from(e: PdfError) -> Self {
         match e {
@@ -437,6 +454,7 @@ impl From<PdfError> for Pgx2Diagnostic {
     }
 }
 
+#[cfg(feature = "interop")]
 impl From<InteropError> for Pgx2Diagnostic {
     fn from(e: InteropError) -> Self {
         match e {

@@ -11,12 +11,36 @@ documentation = "https://docs.rs/pgx2"
 readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
+[features]
+default = [
+    "crypto",
+    "legacy09",
+    "layout",
+    "query",
+    "calc",
+    "chart",
+    "equation",
+    "raster",
+    "pdf",
+    "interop",
+]
+crypto = ["dep:pgx2-crypto"]
+legacy09 = ["dep:pgx2-legacy09"]
+layout = ["dep:pgx2-font", "dep:pgx2-shaping", "dep:pgx2-layout"]
+query = ["layout", "dep:pgx2-query"]
+calc = ["dep:pgx2-calc"]
+chart = ["calc", "dep:pgx2-chart"]
+equation = ["dep:pgx2-equation"]
+raster = ["layout", "dep:pgx2-raster"]
+pdf = ["layout", "dep:pgx2-pdf"]
+interop = ["equation", "dep:pgx2-interop"]
+
 [dependencies]
 pgx2-contracts.workspace = true
-pgx2-crypto.workspace = true
-pgx2-legacy09.workspace = true
-pgx2-font.workspace = true
-pgx2-shaping.workspace = true
+pgx2-crypto = { workspace = true, optional = true }
+pgx2-legacy09 = { workspace = true, optional = true }
+pgx2-font = { workspace = true, optional = true }
+pgx2-shaping = { workspace = true, optional = true }
 pgx2-image.workspace = true
 pgx2-drawable.workspace = true
 pgx2-snappy.workspace = true
@@ -24,19 +48,31 @@ pgx2-wire.workspace = true
 pgx2-container.workspace = true
 pgx2-model.workspace = true
 pgx2-edit.workspace = true
-pgx2-layout.workspace = true
-pgx2-query.workspace = true
-pgx2-calc.workspace = true
+pgx2-layout = { workspace = true, optional = true }
+pgx2-query = { workspace = true, optional = true }
+pgx2-calc = { workspace = true, optional = true }
 pgx2-table.workspace = true
-pgx2-chart.workspace = true
-pgx2-equation.workspace = true
-pgx2-raster.workspace = true
-pgx2-pdf.workspace = true
-pgx2-interop.workspace = true
+pgx2-chart = { workspace = true, optional = true }
+pgx2-equation = { workspace = true, optional = true }
+pgx2-raster = { workspace = true, optional = true }
+pgx2-pdf = { workspace = true, optional = true }
+pgx2-interop = { workspace = true, optional = true }
 
 [[bench]]
 name = "pgx2_hotpaths"
 harness = false
+required-features = [
+    "crypto",
+    "legacy09",
+    "layout",
+    "query",
+    "calc",
+    "chart",
+    "equation",
+    "raster",
+    "pdf",
+    "interop",
+]
 
 [lints]
 workspace = true

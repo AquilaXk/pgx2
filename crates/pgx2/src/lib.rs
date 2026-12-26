@@ -76,40 +76,63 @@
 mod builder;
 mod builder_build;
 mod editor;
+#[cfg(feature = "query")]
 mod query_exec;
-pub use builder::{ChartBuilder, FloatingBoxBuilder, Span, TableBuilder};
+#[cfg(feature = "chart")]
+pub use builder::ChartBuilder;
+pub use builder::{FloatingBoxBuilder, Span, TableBuilder};
 pub use builder_build::DocumentBuilder;
 pub use editor::{BatchTx, Editor};
+#[cfg(all(feature = "query", feature = "raster"))]
 #[doc(hidden)]
-pub use query_exec::{
-    execute_bnc_column_projection_f64, execute_incremental_page_raster,
-    execute_incremental_workbook_recalc, execute_memoized_chart_layout,
-    execute_memoized_equation_typeset, execute_pdf_export_with_dedup, open_encrypted_selective,
-    ExecutionMemoCache,
-};
+pub use query_exec::execute_incremental_page_raster;
+#[cfg(all(feature = "query", feature = "calc"))]
+#[doc(hidden)]
+pub use query_exec::execute_incremental_workbook_recalc;
+#[cfg(all(feature = "query", feature = "chart"))]
+#[doc(hidden)]
+pub use query_exec::execute_memoized_chart_layout;
+#[cfg(all(feature = "query", feature = "equation"))]
+#[doc(hidden)]
+pub use query_exec::execute_memoized_equation_typeset;
+#[cfg(all(feature = "query", feature = "pdf"))]
+#[doc(hidden)]
+pub use query_exec::execute_pdf_export_with_dedup;
+#[cfg(all(feature = "query", feature = "crypto"))]
+#[doc(hidden)]
+pub use query_exec::open_encrypted_selective;
+#[cfg(feature = "query")]
+#[doc(hidden)]
+pub use query_exec::{execute_bnc_column_projection_f64, ExecutionMemoCache};
 
 #[doc(hidden)]
 pub use pgx2_container;
 #[doc(hidden)]
 pub use pgx2_contracts;
+#[cfg(feature = "crypto")]
 #[doc(hidden)]
 pub use pgx2_crypto;
 #[doc(hidden)]
 pub use pgx2_drawable;
 #[doc(hidden)]
 pub use pgx2_edit;
+#[cfg(feature = "layout")]
 #[doc(hidden)]
 pub use pgx2_font;
 #[doc(hidden)]
 pub use pgx2_image;
+#[cfg(feature = "layout")]
 #[doc(hidden)]
 pub use pgx2_layout;
+#[cfg(feature = "legacy09")]
 #[doc(hidden)]
 pub use pgx2_legacy09;
 #[doc(hidden)]
 pub use pgx2_model;
+#[cfg(feature = "query")]
 #[doc(hidden)]
 pub use pgx2_query;
+#[cfg(feature = "layout")]
 #[doc(hidden)]
 pub use pgx2_shaping;
 #[doc(hidden)]
@@ -117,11 +140,15 @@ pub use pgx2_snappy;
 #[doc(hidden)]
 pub use pgx2_wire;
 
+#[cfg(feature = "calc")]
 #[doc(hidden)]
 pub use pgx2_calc;
+#[cfg(feature = "calc")]
 pub use pgx2_calc::{CalcValue, CellCoord, RecalcStats};
+#[cfg(feature = "chart")]
 #[doc(hidden)]
 pub use pgx2_chart;
+#[cfg(feature = "chart")]
 #[doc(hidden)]
 pub use pgx2_chart::{
     bind_and_render_chart_svg, decimate_lttb_with_extrema_bitset, naive_pairwise_place_labels,
@@ -130,9 +157,12 @@ pub use pgx2_chart::{
     ComboSeriesGlyph, CurveInterpolation, ErrorBarSpec, ExtremaKeepBitset, LabelOccupancyBitGrid,
     MarkerSymbol, SheetCellSpan, TrendlineKind,
 };
+#[cfg(feature = "chart")]
 pub use pgx2_chart::{ChartKind, ChartPalette, ChartSeries, ChartSpec, LegendPlacement};
+#[cfg(feature = "equation")]
 #[doc(hidden)]
 pub use pgx2_equation;
+#[cfg(feature = "equation")]
 #[doc(hidden)]
 pub use pgx2_equation::{
     compile_latex_equation, compile_mathml_equation, lookup_atom_spacing_mu_bitlut,
@@ -141,16 +171,22 @@ pub use pgx2_equation::{
     typeset_math_node, AtomClass, EquationDigest64, MathNode, MathStyle, MathStyleLevel,
     TEX_ATOM_SPACING_BITLUT, TEX_SYMBOL_TABLE,
 };
+#[cfg(feature = "equation")]
 pub use pgx2_equation::{CompiledEquationBundle, EquationError, TypesetEquation};
+#[cfg(feature = "pdf")]
 #[doc(hidden)]
 pub use pgx2_pdf;
+#[cfg(feature = "pdf")]
 #[doc(hidden)]
 pub use pgx2_pdf::{
     export_scene_to_pdf17, Pdf17Inspector, PdfContentStream, PdfDocumentBuilder, PdfFontTable,
 };
+#[cfg(feature = "pdf")]
 pub use pgx2_pdf::{Pdf17InspectionReport, PdfError, PdfExportConfig, PdfExportStats};
+#[cfg(feature = "raster")]
 #[doc(hidden)]
 pub use pgx2_raster;
+#[cfg(feature = "raster")]
 #[doc(hidden)]
 pub use pgx2_raster::{
     blend_pixel_rgba8, blur_coverage_mask_3pass, compute_ssim_luma_rgba,
@@ -161,6 +197,7 @@ pub use pgx2_raster::{
     IntRectPx, PageRasterStats, PaintShader, PixelCoverageMask, RasterCanvas, RasterPath2D,
     StrokeStylePx, TileDirtyBitmask64,
 };
+#[cfg(feature = "raster")]
 pub use pgx2_raster::{RasterConfig, RasterError, VisualParityMetrics};
 #[doc(hidden)]
 pub use pgx2_table;
@@ -174,7 +211,9 @@ pub use pgx2_table::{
 mod diagnostics;
 mod interop_dx;
 
-pub use diagnostics::{DiagnosticStage, EncryptedQueryError, Pgx2Diagnostic};
+#[cfg(feature = "crypto")]
+pub use diagnostics::EncryptedQueryError;
+pub use diagnostics::{DiagnosticStage, Pgx2Diagnostic};
 /// Ergonomic alias for structured actionable `pgx2` diagnostics with stage, code, and hint context.
 pub type PgxError = Pgx2Diagnostic;
 /// Ergonomic fluent builder alias for authoring `.pages` documents.
@@ -235,6 +274,7 @@ impl RenderOptions {
     }
 
     /// Translates fluent options into a low-level `RasterConfig`.
+    #[cfg(feature = "raster")]
     pub fn to_raster_config(&self) -> RasterConfig {
         RasterConfig {
             dpi: self.dpi as u32,
@@ -255,11 +295,13 @@ pub use pgx2_contracts::{
     BudgetViolation, ContainerFormatKind, EngineCapabilityManifest, SecurityBudget, WaveDescriptor,
     WaveStatus,
 };
+#[cfg(feature = "crypto")]
 #[doc(hidden)]
 pub use pgx2_crypto::{
     decrypt_zip_entries_all, decrypt_zip_entries_selective, encrypt_zip_entries_os_random,
     encrypt_zip_entries_seeded, inspect_encrypted_zip_entries, sha256_digest, Iwpv2Verifier,
 };
+#[cfg(feature = "crypto")]
 pub use pgx2_crypto::{
     encrypt_zip_entries_with_entropy, CryptoError, DecryptionStats, EncryptedArchiveSummary,
     EntropySource, OsEntropy, IWPV2_DEFAULT_ITERATIONS,
@@ -285,6 +327,7 @@ pub use pgx2_drawable::{
 #[doc(hidden)]
 pub use pgx2_edit::{BitRankUtfIndex, FusedReplaceInterval, ParagraphSpanIndex};
 pub use pgx2_edit::{EditorSession, Utf16Offset, Utf8Offset};
+#[cfg(feature = "layout")]
 #[doc(hidden)]
 pub use pgx2_font::{
     assemble_sfnt_binary, AvarTable, BgraColorRecord, ColoredOutlineLayer, ColrLayerRecord,
@@ -294,6 +337,7 @@ pub use pgx2_font::{
     Os2Table, OutlineCommand, PostTable, SbixTable, SfntDirectory, SfntFlavor, SfntTag, TrakTable,
     TtcDirectory, UnicodeRangeMask128, UvsLookup, VariationAxis, VheaTable, VmtxTable, VorgTable,
 };
+#[cfg(feature = "layout")]
 pub use pgx2_font::{FontError, FontFace, FontRegistry};
 #[doc(hidden)]
 pub use pgx2_image::{
@@ -313,8 +357,10 @@ pub use pgx2_image::{
 pub use pgx2_image::{
     ImageError, ImageFormat, ImageHeader, MediaContainerDiagnostic, MediaDecodeStatus, RasterImage,
 };
+#[cfg(feature = "interop")]
 #[doc(hidden)]
 pub use pgx2_interop;
+#[cfg(feature = "interop")]
 #[doc(hidden)]
 pub use pgx2_interop::{
     export_ir_to_docx, export_ir_to_epub3, export_ir_to_html5, export_pages_to_docx,
@@ -323,7 +369,9 @@ pub use pgx2_interop::{
     DocxInspectionReport, DocxInspector, Epub3InspectionReport, Epub3Inspector, InteropBlock,
     InteropDocumentIr, InteropSpan, InteropTable, InteropTableCell,
 };
+#[cfg(feature = "interop")]
 pub use pgx2_interop::{DocxExportStats, Epub3ExportStats, Html5ExportStats, InteropError};
+#[cfg(feature = "layout")]
 #[doc(hidden)]
 pub use pgx2_layout::{
     compute_page_digests_fnv64, compute_single_page_digest_fnv64, render_facing_spreads_svg,
@@ -337,8 +385,11 @@ pub use pgx2_layout::{
     ThreadCaretLocation, ThreadLayoutSummary, TocConvergenceReport, TocFixedPointSolver,
     TocNavigationHit, TocPageDigest64, WrapObstacle,
 };
+#[cfg(feature = "layout")]
 pub use pgx2_layout::{Dpi, LayoutConfig, PageScene, SceneGraph};
+#[cfg(feature = "legacy09")]
 pub use pgx2_legacy09::Legacy09Error;
+#[cfg(feature = "legacy09")]
 #[doc(hidden)]
 pub use pgx2_legacy09::{
     export_iwa_to_pages09, gunzip_bytes, gzip_compress_bytes, migrate_pages09_to_iwa,
@@ -367,6 +418,7 @@ pub use pgx2_model::{
     PageOrientation, PageSetup, PagesDocument, PaperPreset, RgbaColor, TableCell, TextAlignment,
     UnknownIwaTypeStat,
 };
+#[cfg(feature = "query")]
 #[doc(hidden)]
 pub use pgx2_query::{
     BlockMaxWandCorpusIndex, BlockZoneMap, Bloom256, CatalogStats, CorpusDocEntry,
@@ -374,8 +426,11 @@ pub use pgx2_query::{
     LogicalPlan, PageDirtyMask256, PhysicalScanStrategy, PlannedQueryStats, QueryPlan,
     QueryPredicate, StrategyCostEstimate, WandExecutionMetrics,
 };
+#[cfg(feature = "query")]
 pub use pgx2_query::{ExplainAnalyzeReport, OptimizationGoal, PhysicalPlan, QueryOptimizer};
+#[cfg(feature = "layout")]
 pub use pgx2_shaping::WritingMode;
+#[cfg(feature = "layout")]
 #[doc(hidden)]
 pub use pgx2_shaping::{
     analyze_line_break_opportunities, bidi_mirror_char, compose_hangul_nfd_preserving_utf16,
@@ -393,52 +448,86 @@ pub use pgx2_shaping::{
 #[doc(hidden)]
 pub use pgx2_wire::{ColumnMask, ObjectId};
 
-use pgx2_container::{write_stored_zip, ContainerError, PagesPackage};
+#[cfg(feature = "crypto")]
+use pgx2_container::write_stored_zip;
+use pgx2_container::ContainerError;
+#[cfg(feature = "crypto")]
+use pgx2_container::PagesPackage;
+#[cfg(feature = "legacy09")]
+use pgx2_model::ModelError;
 use pgx2_model::{
     build_footnote_objects, build_hyperlink_object, build_inline_image_objects,
-    encode_table_archive_objects, ModelError, OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
+    encode_table_archive_objects, OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Commonly used types and builders re-exported for ergonomic facade usage.
 pub mod prelude {
+    #[cfg(feature = "query")]
+    pub use crate::ExplainAnalyzeReport;
+    #[cfg(feature = "raster")]
+    pub use crate::RasterConfig;
+    #[cfg(feature = "calc")]
+    pub use crate::{CalcValue, CellCoord, RecalcStats};
     pub use crate::{
-        CalcValue, CancelToken, CellAlign, CellCoord, CellValue, ChartBuilder, ChartInspectionItem,
-        ChartInspectionReport, ChartKind, ChartPalette, ChartSeries, ChartSpec,
-        ContainerFormatKind, DecryptionStats, DiagnosticStage, DocumentBuilder, DocumentMode, Dpi,
-        Editor, EncryptedArchiveSummary, EncryptedQueryError, EngineCapabilityManifest,
-        EquationInspectionItem, EquationInspectionReport, ExplainAnalyzeReport, FloatingBoxBuilder,
-        FontFace, FontRegistry, FootnotePlacementKind, ImageFormat, ImageHeader,
-        IwaObjectCoverageReport, LayoutConfig, LayoutInspectionReport, LegendPlacement,
-        MediaContainerDiagnostic, MediaDecodeStatus, PageOrientation, PageSetup, PagesBuilder,
-        PagesDocument, PagesWriteLoss, PagesWriteLossKind, PagesWriteReport, PaperPreset,
-        PdfExportConfig, PdfExportStats, Pgx2Diagnostic, PgxError, RasterConfig, RasterImage,
-        RecalcStats, RenderOptions, RgbaColor, SceneGraph, SecurityBudget, Span, TabStopLeaderKind,
-        TabStopSpec, TableBuilder, TableCell, TableInspectionItem, TableInspectionReport,
-        TextAlignment, UnknownIwaTypeStat, Utf16Offset, WritingMode,
+        CancelToken, CellAlign, CellValue, ContainerFormatKind, DiagnosticStage, DocumentBuilder,
+        DocumentMode, Editor, EngineCapabilityManifest, FloatingBoxBuilder, FootnotePlacementKind,
+        ImageFormat, ImageHeader, IwaObjectCoverageReport, MediaContainerDiagnostic,
+        MediaDecodeStatus, PageOrientation, PageSetup, PagesBuilder, PagesDocument, PagesWriteLoss,
+        PagesWriteLossKind, PagesWriteReport, PaperPreset, Pgx2Diagnostic, PgxError, RasterImage,
+        RenderOptions, RgbaColor, SecurityBudget, Span, TabStopLeaderKind, TabStopSpec,
+        TableBuilder, TableCell, TableInspectionItem, TableInspectionReport, TextAlignment,
+        UnknownIwaTypeStat, Utf16Offset,
     };
+    #[cfg(feature = "chart")]
+    pub use crate::{
+        ChartBuilder, ChartInspectionItem, ChartInspectionReport, ChartKind, ChartPalette,
+        ChartSeries, ChartSpec, LegendPlacement,
+    };
+    #[cfg(feature = "crypto")]
+    pub use crate::{DecryptionStats, EncryptedArchiveSummary, EncryptedQueryError};
+    #[cfg(feature = "layout")]
+    pub use crate::{
+        Dpi, FontFace, FontRegistry, LayoutConfig, LayoutInspectionReport, SceneGraph, WritingMode,
+    };
+    #[cfg(feature = "equation")]
+    pub use crate::{EquationInspectionItem, EquationInspectionReport};
+    #[cfg(feature = "pdf")]
+    pub use crate::{PdfExportConfig, PdfExportStats};
 
+    #[cfg(feature = "query")]
+    #[doc(hidden)]
+    pub use crate::PageDirtyMask256;
     #[doc(hidden)]
     pub use crate::{
         AlphaMaskBitGrid, ArrowheadKind, BezierPath, CanvasPageSpec, CellBorderBox, CellDataFormat,
-        ChartAxisRole, ColorRgba8, ColumnLayoutSpec, ComboSeriesGlyph, ConditionalFormatRuleSet,
-        ConnectorCurveKind, ConnectorEndpoint, ContourWrapBitGrid, CurveInterpolation,
-        DrawableContent, DrawableFill, DrawableGraphicStyle, DrawableNode, DrawableSceneLayer,
-        DrawableStroke, DrawableTransformSpec, DrawableWrapSpec, EmbeddedMediaAsset, ErrorBarSpec,
-        ExifOrientation, FacingPagesSpec, FacingSpreadSlot, FillRule, FootnoteLayoutPolicy,
+        ColorRgba8, ColumnLayoutSpec, ConditionalFormatRuleSet, ConnectorCurveKind,
+        ConnectorEndpoint, ContourWrapBitGrid, DrawableContent, DrawableFill, DrawableGraphicStyle,
+        DrawableNode, DrawableSceneLayer, DrawableStroke, DrawableTransformSpec, DrawableWrapSpec,
+        EmbeddedMediaAsset, ExifOrientation, FacingPagesSpec, FillRule, FootnoteLayoutPolicy,
         FootnoteMarkFormat, FootnoteNumberingRestart, FrameColumnSpec, FrameInsetPadding,
-        GlyphRenderMode, HeaderFooterTriad, HitTarget, ImageAdjustments, ImageMaskSpec,
-        ImageScaleFit, KoreanWrapMode, LinkedTextFrame, LinkedTextThreadGraph, MagnetAnchor,
-        MasterBackgroundWatermark, MasterBorderOrnament, MergeRegion, OpenTypeFeatureSet,
-        PageDirtyMask256, PageNumberFormat, PageNumberStartMode, PageParity, PagesChart,
-        PagesEquation, ParagraphBreakPolicy, ParagraphDirection, ParametricPresetSpec, PointF32,
-        PresetShapeKind, RasterMediaSpec, RectF32, ResampleFilter, RichTablePaginatedPlan,
-        SectionMasterSet, SectionPageNumbering, SectionStartKind, SfntTag, ShapeAnchor, ShapedLine,
-        ShapingWordCache, SheetCellSpan, SpreadLayoutPlan, TablePageSlice, TableRichMetadata,
-        TableSheetModel, TextShaper, TextWrapMode, ThreadColorTag, ThreadParagraphStyle,
-        TiffCompression, TocConvergenceReport, TocDefinition, TocLeaderKind, TocScope,
-        TrendlineKind, VectorPathSource, VerticalTextAlign, WrapFitMode, WrapSidePolicy,
+        HeaderFooterTriad, ImageAdjustments, ImageMaskSpec, ImageScaleFit, LinkedTextFrame,
+        LinkedTextThreadGraph, MagnetAnchor, MasterBackgroundWatermark, MasterBorderOrnament,
+        MergeRegion, PageNumberFormat, PageNumberStartMode, PageParity, PagesChart, PagesEquation,
+        ParagraphBreakPolicy, ParametricPresetSpec, PointF32, PresetShapeKind, RasterMediaSpec,
+        RectF32, ResampleFilter, SectionMasterSet, SectionPageNumbering, SectionStartKind,
+        ShapeAnchor, TablePageSlice, TableRichMetadata, TableSheetModel, TextWrapMode,
+        ThreadColorTag, ThreadParagraphStyle, TiffCompression, TocDefinition, TocLeaderKind,
+        TocScope, VectorPathSource, VerticalTextAlign, WrapFitMode, WrapSidePolicy,
+    };
+    #[cfg(feature = "chart")]
+    #[doc(hidden)]
+    pub use crate::{
+        ChartAxisRole, ComboSeriesGlyph, CurveInterpolation, ErrorBarSpec, SheetCellSpan,
+        TrendlineKind,
+    };
+    #[cfg(feature = "layout")]
+    #[doc(hidden)]
+    pub use crate::{
+        FacingSpreadSlot, GlyphRenderMode, HitTarget, KoreanWrapMode, OpenTypeFeatureSet,
+        ParagraphDirection, RichTablePaginatedPlan, SfntTag, ShapedLine, ShapingWordCache,
+        SpreadLayoutPlan, TextShaper, TocConvergenceReport,
     };
 }
 
@@ -528,6 +617,7 @@ impl LayoutInspectionReport {
 /// Builds a rich multi-feature synthetic `.pages` document in memory containing headings,
 /// multilingual paragraphs (English, Korean, emoji), a formula-backed table, a live-bound
 /// dual-axis vector chart, inline and display LaTeX equations, a footnote, callout, and lists.
+#[cfg(all(feature = "chart", feature = "equation"))]
 pub fn build_sample_editor() -> Result<Editor, Pgx2Diagnostic> {
     let mut b = DocumentBuilder::a4_korean()
         .margins_pt(54.0, 54.0, 56.0, 56.0)
@@ -641,11 +731,13 @@ pub fn build_sample_editor() -> Result<Editor, Pgx2Diagnostic> {
 }
 
 /// Builds and serializes the default rich synthetic `.pages` sample archive bytes.
+#[cfg(all(feature = "chart", feature = "equation"))]
 pub fn build_sample_pages_bytes() -> Result<Vec<u8>, Pgx2Diagnostic> {
     let mut editor = build_sample_editor()?;
     editor.flush_and_save_pages_bytes()
 }
 
+#[cfg(feature = "chart")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChartInspectionItem {
     pub title: String,
@@ -661,6 +753,7 @@ pub struct ChartInspectionItem {
     pub digest64: u64,
 }
 
+#[cfg(feature = "chart")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChartInspectionReport {
     pub chart_count: usize,
@@ -668,6 +761,7 @@ pub struct ChartInspectionReport {
     pub charts: Vec<ChartInspectionItem>,
 }
 
+#[cfg(feature = "chart")]
 impl ChartInspectionReport {
     pub fn format_summary(&self) -> String {
         format!(
@@ -677,6 +771,7 @@ impl ChartInspectionReport {
     }
 }
 
+#[cfg(feature = "equation")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct EquationInspectionItem {
     pub latex_source: String,
@@ -689,6 +784,7 @@ pub struct EquationInspectionItem {
     pub has_mathml: bool,
 }
 
+#[cfg(feature = "equation")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct EquationInspectionReport {
     pub equation_count: usize,
@@ -696,6 +792,7 @@ pub struct EquationInspectionReport {
     pub equations: Vec<EquationInspectionItem>,
 }
 
+#[cfg(feature = "equation")]
 impl EquationInspectionReport {
     pub fn format_summary(&self) -> String {
         format!(
@@ -705,7 +802,19 @@ impl EquationInspectionReport {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    feature = "crypto",
+    feature = "legacy09",
+    feature = "layout",
+    feature = "query",
+    feature = "calc",
+    feature = "chart",
+    feature = "equation",
+    feature = "raster",
+    feature = "pdf",
+    feature = "interop"
+))]
 mod tests {
     use super::prelude::*;
 

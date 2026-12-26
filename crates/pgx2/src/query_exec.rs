@@ -3,36 +3,70 @@
 //! Cross-domain execution helpers binding `QueryOptimizer` plans to crypto, raster, PDF,
 //! chart, equation, and table engines inside the `pgx2` facade crate.
 
+#[cfg(feature = "crypto")]
 use crate::diagnostics::EncryptedQueryError;
+#[cfg(feature = "calc")]
 use pgx2_calc::{CalcWorkbook, RecalcStats};
+#[cfg(feature = "chart")]
 use pgx2_chart::{solve_chart_layout, ChartLayoutPlan, ChartSpec};
+#[cfg(feature = "crypto")]
 use pgx2_container::PagesPackage;
-use pgx2_contracts::{BudgetViolation, SecurityBudget};
+#[cfg(any(feature = "chart", feature = "calc"))]
+use pgx2_contracts::BudgetViolation;
+#[cfg(any(
+    feature = "crypto",
+    feature = "raster",
+    feature = "pdf",
+    feature = "chart",
+    feature = "equation",
+    feature = "calc",
+))]
+use pgx2_contracts::SecurityBudget;
+#[cfg(feature = "crypto")]
 use pgx2_crypto::{
     decrypt_zip_entries_selective, inspect_encrypted_zip_entries, CryptoError, DecryptionStats,
 };
+#[cfg(feature = "equation")]
 use pgx2_equation::{
     compile_latex_equation, strip_outer_math_delimiters, CompiledEquationBundle, EquationDigest64,
     EquationError,
 };
+#[cfg(feature = "raster")]
 use pgx2_image::RasterImage;
-use pgx2_layout::{PageScene, SceneGraph};
-use pgx2_model::{HyperlinkSpan, ModelError, PagesDocument};
+#[cfg(feature = "raster")]
+use pgx2_layout::PageScene;
+#[cfg(feature = "pdf")]
+use pgx2_layout::SceneGraph;
+#[cfg(feature = "pdf")]
+use pgx2_model::HyperlinkSpan;
+#[cfg(feature = "crypto")]
+use pgx2_model::ModelError;
+use pgx2_model::PagesDocument;
+#[cfg(feature = "pdf")]
 use pgx2_pdf::{export_scene_to_pdf17, PdfError, PdfExportConfig, PdfExportStats};
-use pgx2_query::{LogicalPlan, PhysicalPlan, PhysicalScanStrategy, QueryOptimizer};
+#[cfg(feature = "crypto")]
+use pgx2_query::PhysicalScanStrategy;
+use pgx2_query::{LogicalPlan, PhysicalPlan, QueryOptimizer};
+#[cfg(feature = "raster")]
 use pgx2_raster::{IncrementalPageFramebuffer, PageRasterStats, RasterConfig, RasterError};
 use pgx2_table::{PackedTableBncArchive, BNC_FLAG_NUMBER_F64};
-use pgx2_wire::{ColumnMask, DirtyBitSet};
+#[cfg(feature = "crypto")]
+use pgx2_wire::ColumnMask;
+use pgx2_wire::DirtyBitSet;
+#[cfg(any(feature = "chart", feature = "equation", feature = "raster"))]
 use std::collections::BTreeMap;
 
 /// Facade-level memoization caches for chart layout, equation typesetting, and incremental page rasterization.
 #[derive(Default)]
 pub struct ExecutionMemoCache {
     /// Cached solved chart layouts keyed by 64-bit spec digest.
+    #[cfg(feature = "chart")]
     pub chart_memo: BTreeMap<u64, ChartLayoutPlan>,
     /// Cached compiled equation bundles keyed by 64-bit formula digest.
+    #[cfg(feature = "equation")]
     pub equation_memo: BTreeMap<u64, CompiledEquationBundle>,
     /// Cached per-page incremental raster framebuffers keyed by 0-based page index.
+    #[cfg(feature = "raster")]
     pub page_raster_memo: BTreeMap<usize, IncrementalPageFramebuffer>,
 }
 
@@ -44,6 +78,7 @@ impl ExecutionMemoCache {
 }
 
 /// Selectively decrypts only the archive members needed for the requested projection.
+#[cfg(feature = "crypto")]
 pub fn open_encrypted_selective(
     optimizer: &mut QueryOptimizer,
     zip_bytes: &[u8],
@@ -141,6 +176,7 @@ pub fn open_encrypted_selective(
 }
 
 /// Incrementally rasterizes dirty 64x64 tiles for a page using the facade framebuffer cache.
+#[cfg(feature = "raster")]
 pub fn execute_incremental_page_raster(
     optimizer: &mut QueryOptimizer,
     memo: &mut ExecutionMemoCache,
@@ -182,6 +218,7 @@ pub fn execute_incremental_page_raster(
 }
 
 /// Exports a laid-out scene to PDF 1.7 with content-stream deduplication and query plan reporting.
+#[cfg(feature = "pdf")]
 pub fn execute_pdf_export_with_dedup(
     optimizer: &mut QueryOptimizer,
     doc: &PagesDocument,
@@ -209,6 +246,7 @@ pub fn execute_pdf_export_with_dedup(
 }
 
 /// Solves a chart layout with 64-bit digest memoization and LTTB decimation cost planning.
+#[cfg(feature = "chart")]
 pub fn execute_memoized_chart_layout(
     optimizer: &mut QueryOptimizer,
     memo: &mut ExecutionMemoCache,
@@ -242,6 +280,7 @@ pub fn execute_memoized_chart_layout(
 }
 
 /// Compiles and typesets a LaTeX equation with 64-bit digest memoization.
+#[cfg(feature = "equation")]
 #[allow(clippy::too_many_arguments)]
 pub fn execute_memoized_equation_typeset(
     optimizer: &mut QueryOptimizer,
@@ -279,6 +318,7 @@ pub fn execute_memoized_equation_typeset(
 }
 
 /// Recalculates only dirty formula subgraphs in a workbook and emits the cost plan.
+#[cfg(feature = "calc")]
 pub fn execute_incremental_workbook_recalc(
     optimizer: &mut QueryOptimizer,
     doc: &PagesDocument,

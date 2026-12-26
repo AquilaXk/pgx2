@@ -3,22 +3,29 @@
 //! Cooperative cancellation, fidelity loss reporting, and cross-format interop extensions for [`Editor`].
 
 use crate::diagnostics::{DiagnosticStage, Pgx2Diagnostic};
-use crate::{Editor, EditorSession, LayoutConfig};
+use crate::{Editor, EditorSession};
+#[cfg(feature = "legacy09")]
+use pgx2_container::ContainerError;
 use pgx2_container::{
     extract_quicklook_thumbnail_with_budget, properties_plist_indicates_encrypted,
-    read_zip_entries_with_budget, ContainerError,
+    read_zip_entries_with_budget,
 };
 use pgx2_contracts::SecurityBudget;
 use pgx2_image::{
     decode_image_with_diagnostics, ImageFormat, MediaContainerDiagnostic, MediaDecodeStatus,
 };
+#[cfg(feature = "interop")]
 use pgx2_interop::{
     export_pages_to_docx, export_pages_to_epub3, export_pages_to_html5, import_docx_to_pages,
     import_epub3_to_pages, import_html5_to_pages, DocxExportStats, DocxInspectionReport,
     DocxInspector, Epub3ExportStats, Epub3InspectionReport, Epub3Inspector, Html5ExportStats,
 };
+#[cfg(feature = "legacy09")]
 use pgx2_legacy09::{migrate_pages09_to_iwa, open_pages09_zip_bytes};
-use pgx2_model::{ModelError, PagesDocument, RgbaColor};
+#[cfg(feature = "legacy09")]
+use pgx2_model::ModelError;
+use pgx2_model::{PagesDocument, RgbaColor};
+#[cfg(feature = "query")]
 use pgx2_query::{BlockMaxWandCorpusIndex, CorpusSearchHit, PhysicalPlan, WandExecutionMetrics};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -153,6 +160,7 @@ impl Editor {
         budget.check_entry_bytes(bytes.len())?;
         let doc = match PagesDocument::open_zip_bytes_with_budget(bytes, budget) {
             Ok(d) => d,
+            #[cfg(feature = "legacy09")]
             Err(ModelError::Container(ContainerError::LegacyIwork09Unsupported)) => {
                 if let Some(tok) = cancel {
                     tok.check()?;
@@ -165,10 +173,7 @@ impl Editor {
         if let Some(tok) = cancel {
             tok.check()?;
         }
-        Ok(Self::from_session(
-            EditorSession::new(doc),
-            LayoutConfig::with_system_fonts(),
-        ))
+        Ok(Self::from_session_default_config(EditorSession::new(doc)))
     }
 
     pub fn open_template_bytes(
@@ -177,16 +182,34 @@ impl Editor {
     ) -> Result<Self, Pgx2Diagnostic> {
         budget.validate()?;
         let mut editor = Self::open_bytes_with_budget(template_bytes, budget)?;
-        let fresh_seed = pgx2_crypto::sha256_digest(template_bytes);
-        let uuid_str = format!(
-            "PGX2-TMPL-{:02X}{:02X}{:02X}{:02X}-{:02X}{:02X}",
-            fresh_seed[0],
-            fresh_seed[1],
-            fresh_seed[2],
-            fresh_seed[3],
-            fresh_seed[4],
-            fresh_seed[5]
-        );
+        let uuid_str = {
+            #[cfg(feature = "crypto")]
+            {
+                let fresh_seed = pgx2_crypto::sha256_digest(template_bytes);
+                format!(
+                    "PGX2-TMPL-{:02X}{:02X}{:02X}{:02X}-{:02X}{:02X}",
+                    fresh_seed[0],
+                    fresh_seed[1],
+                    fresh_seed[2],
+                    fresh_seed[3],
+                    fresh_seed[4],
+                    fresh_seed[5]
+                )
+            }
+            #[cfg(not(feature = "crypto"))]
+            {
+                let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+                for &b in template_bytes {
+                    h ^= b as u64;
+                    h = h.wrapping_mul(0x0000_0100_0000_01B3);
+                }
+                format!(
+                    "PGX2-TMPL-{:08X}-{:04X}",
+                    (h >> 32) as u32,
+                    (h & 0xFFFF) as u16
+                )
+            }
+        };
         editor.session.doc.package.raw_assets.insert(
             "Metadata/DocumentIdentifier".to_string(),
             uuid_str.into_bytes(),
@@ -389,6 +412,7 @@ impl Editor {
         ))
     }
 
+    #[cfg(feature = "interop")]
     pub fn export_docx_bytes(
         &mut self,
         title_override: Option<&str>,
@@ -397,6 +421,7 @@ impl Editor {
         self.export_docx_bytes_with_budget(title_override, &budget, None)
     }
 
+    #[cfg(feature = "interop")]
     pub fn export_docx_bytes_with_budget(
         &mut self,
         title_override: Option<&str>,
@@ -415,11 +440,13 @@ impl Editor {
         )?)
     }
 
+    #[cfg(feature = "interop")]
     pub fn import_docx_bytes(docx_bytes: &[u8]) -> Result<Self, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         Self::import_docx_bytes_with_budget(docx_bytes, &budget, None)
     }
 
+    #[cfg(feature = "interop")]
     pub fn import_docx_bytes_with_budget(
         docx_bytes: &[u8],
         budget: &SecurityBudget,
@@ -430,17 +457,16 @@ impl Editor {
             tok.check()?;
         }
         let doc = import_docx_to_pages(docx_bytes, budget)?;
-        Ok(Self::from_session(
-            EditorSession::new(doc),
-            LayoutConfig::with_system_fonts(),
-        ))
+        Ok(Self::from_session_default_config(EditorSession::new(doc)))
     }
 
+    #[cfg(feature = "interop")]
     pub fn inspect_docx_bytes(docx_bytes: &[u8]) -> Result<DocxInspectionReport, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         Ok(DocxInspector::inspect(docx_bytes, &budget)?)
     }
 
+    #[cfg(feature = "interop")]
     pub fn export_html5(
         &mut self,
         title_override: Option<&str>,
@@ -454,15 +480,14 @@ impl Editor {
         )?)
     }
 
+    #[cfg(feature = "interop")]
     pub fn import_html5(html_str: &str) -> Result<Self, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         let doc = import_html5_to_pages(html_str, &budget)?;
-        Ok(Self::from_session(
-            EditorSession::new(doc),
-            LayoutConfig::with_system_fonts(),
-        ))
+        Ok(Self::from_session_default_config(EditorSession::new(doc)))
     }
 
+    #[cfg(feature = "interop")]
     pub fn export_epub3_bytes(
         &mut self,
         title_override: Option<&str>,
@@ -471,6 +496,7 @@ impl Editor {
         self.export_epub3_bytes_with_budget(title_override, &budget, None)
     }
 
+    #[cfg(feature = "interop")]
     pub fn export_epub3_bytes_with_budget(
         &mut self,
         title_override: Option<&str>,
@@ -489,20 +515,20 @@ impl Editor {
         )?)
     }
 
+    #[cfg(feature = "interop")]
     pub fn import_epub3_bytes(epub_bytes: &[u8]) -> Result<Self, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         let doc = import_epub3_to_pages(epub_bytes, &budget)?;
-        Ok(Self::from_session(
-            EditorSession::new(doc),
-            LayoutConfig::with_system_fonts(),
-        ))
+        Ok(Self::from_session_default_config(EditorSession::new(doc)))
     }
 
+    #[cfg(feature = "interop")]
     pub fn inspect_epub3_bytes(epub_bytes: &[u8]) -> Result<Epub3InspectionReport, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         Ok(Epub3Inspector::inspect(epub_bytes, &budget)?)
     }
 
+    #[cfg(feature = "query")]
     pub fn search_corpus_block_max_wand(
         &mut self,
         index: &mut BlockMaxWandCorpusIndex,

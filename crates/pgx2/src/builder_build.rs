@@ -7,6 +7,7 @@ use crate::*;
 
 pub struct DocumentBuilder {
     setup: PageSetup,
+    #[cfg(feature = "layout")]
     layout_cfg: LayoutConfig,
     initial_columns: Option<(ColumnLayoutSpec, bool)>,
     blocks: Vec<StagedBlock>,
@@ -16,6 +17,7 @@ impl DocumentBuilder {
     pub fn a4_korean() -> Self {
         Self {
             setup: PageSetup::default(),
+            #[cfg(feature = "layout")]
             layout_cfg: LayoutConfig::default(),
             initial_columns: None,
             blocks: Vec::new(),
@@ -36,6 +38,7 @@ impl DocumentBuilder {
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn system_korean_fonts(mut self, regular_ttc: &Path, bold_ttc: &Path) -> Self {
         if let Ok(reg) = OpenTypeMetrics::load_path(regular_ttc, "KR") {
             self.layout_cfg.regular_font = Some(reg);
@@ -53,17 +56,20 @@ impl DocumentBuilder {
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn shaping_font(mut self, face: FontFace) -> Self {
         self.layout_cfg.shaping_face = Some(face);
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn shaping_font_pair(mut self, regular: FontFace, bold: FontFace) -> Self {
         self.layout_cfg.shaping_face = Some(regular);
         self.layout_cfg.bold_shaping_face = Some(bold);
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn system_font_registry(mut self) -> Self {
         let budget = SecurityBudget::strict_default();
         let reg = FontRegistry::with_system_defaults(&budget);
@@ -76,11 +82,13 @@ impl DocumentBuilder {
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn opentype_features(mut self, features: OpenTypeFeatureSet) -> Self {
         self.layout_cfg.opentype_features = features;
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn writing_mode(mut self, mode: WritingMode) -> Self {
         self.layout_cfg.writing_mode = mode;
         if mode.is_vertical() {
@@ -89,6 +97,7 @@ impl DocumentBuilder {
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn vector_glyph_outlines(mut self, enabled: bool) -> Self {
         self.layout_cfg.glyph_render_mode = if enabled {
             GlyphRenderMode::VectorOutlinePaths
@@ -98,6 +107,7 @@ impl DocumentBuilder {
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn knuth_plass_optimal_breaks(mut self, enabled: bool) -> Self {
         self.layout_cfg.use_knuth_plass = enabled;
         self
@@ -330,6 +340,7 @@ impl DocumentBuilder {
         self
     }
 
+    #[cfg(feature = "chart")]
     pub fn chart<F>(
         mut self,
         title: &str,
@@ -347,6 +358,7 @@ impl DocumentBuilder {
         self
     }
 
+    #[cfg(feature = "chart")]
     #[allow(clippy::too_many_arguments)]
     pub fn floating_chart<F>(
         mut self,
@@ -369,6 +381,7 @@ impl DocumentBuilder {
         self
     }
 
+    #[cfg(feature = "equation")]
     pub fn display_equation(mut self, latex: &str, font_size_pt: f32) -> Self {
         self.blocks.push(StagedBlock::Equation {
             latex: latex.to_string(),
@@ -379,6 +392,7 @@ impl DocumentBuilder {
         self
     }
 
+    #[cfg(feature = "equation")]
     pub fn inline_equation(mut self, latex: &str, font_size_pt: f32) -> Self {
         self.blocks.push(StagedBlock::Equation {
             latex: latex.to_string(),
@@ -389,6 +403,7 @@ impl DocumentBuilder {
         self
     }
 
+    #[cfg(feature = "equation")]
     pub fn paragraph_with_inline_equation(
         mut self,
         prefix: &str,
@@ -997,6 +1012,7 @@ impl DocumentBuilder {
                     snap.text.push_str(&suffix);
                     u16_pos += suffix.encode_utf16().count() as u32;
                 }
+                #[cfg(feature = "chart")]
                 StagedBlock::Chart(cb) => {
                     let chart_id = doc.allocate_object_id()?;
                     let (anchor, x_pt, y_pt) = match cb.floating_page {
@@ -1047,6 +1063,7 @@ impl DocumentBuilder {
                         spec: cb.spec,
                     })?;
                 }
+                #[cfg(feature = "equation")]
                 StagedBlock::Equation {
                     latex,
                     font_size_pt,
@@ -1092,6 +1109,7 @@ impl DocumentBuilder {
                     snap.text.push(OBJECT_REPLACEMENT_CHAR);
                     u16_pos += 1;
                 }
+                #[cfg(feature = "equation")]
                 StagedBlock::InlineEquationParagraph {
                     prefix,
                     latex,
@@ -1166,9 +1184,16 @@ impl DocumentBuilder {
             });
         }
         doc.write_body_snapshot(&snap)?;
-        Ok(Editor::from_session(
-            EditorSession::new(doc),
-            self.layout_cfg,
-        ))
+        #[cfg(feature = "layout")]
+        {
+            Ok(Editor::from_session(
+                EditorSession::new(doc),
+                self.layout_cfg,
+            ))
+        }
+        #[cfg(not(feature = "layout"))]
+        {
+            Ok(Editor::from_session_headless(EditorSession::new(doc)))
+        }
     }
 }

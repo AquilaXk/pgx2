@@ -29,29 +29,62 @@ impl BatchTx {
 /// High-level interactive `.pages` document editor with layout, rasterization, and export APIs.
 pub struct Editor {
     pub session: EditorSession,
+    #[cfg(feature = "query")]
     pub optimizer: QueryOptimizer,
+    #[cfg(feature = "query")]
     pub exec_memo: ExecutionMemoCache,
+    #[cfg(feature = "layout")]
     pub layout_cfg: LayoutConfig,
 }
 
 impl Editor {
     /// Wraps an existing `EditorSession` and `LayoutConfig` into an `Editor`.
+    #[cfg(feature = "layout")]
     pub fn from_session(session: EditorSession, layout_cfg: LayoutConfig) -> Self {
         Self {
             session,
+            #[cfg(feature = "query")]
             optimizer: QueryOptimizer::new(),
+            #[cfg(feature = "query")]
             exec_memo: ExecutionMemoCache::new(),
             layout_cfg,
         }
     }
 
+    /// Wraps an existing `EditorSession` without requiring the `layout` feature.
+    pub fn from_session_headless(session: EditorSession) -> Self {
+        Self {
+            session,
+            #[cfg(feature = "query")]
+            optimizer: QueryOptimizer::new(),
+            #[cfg(feature = "query")]
+            exec_memo: ExecutionMemoCache::new(),
+            #[cfg(feature = "layout")]
+            layout_cfg: LayoutConfig::default(),
+        }
+    }
+
+    pub(crate) fn from_session_default_config(session: EditorSession) -> Self {
+        Self {
+            session,
+            #[cfg(feature = "query")]
+            optimizer: QueryOptimizer::new(),
+            #[cfg(feature = "query")]
+            exec_memo: ExecutionMemoCache::new(),
+            #[cfg(feature = "layout")]
+            layout_cfg: LayoutConfig::with_system_fonts(),
+        }
+    }
+
     /// Parses SFNT/TTC font metadata from `path` at `face_index` under `SecurityBudget::strict_default`.
+    #[cfg(feature = "layout")]
     pub fn inspect_font_path(path: &Path, face_index: usize) -> Result<FontFace, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         Ok(FontFace::load_path(path, face_index, &budget)?)
     }
 
     /// Classifies an in-memory `.pages` container and extracts `.iwpv2` encryption metadata if present.
+    #[cfg(feature = "crypto")]
     pub fn inspect_bytes(
         bytes: &[u8],
     ) -> Result<(ContainerFormatKind, Option<EncryptedArchiveSummary>), Pgx2Diagnostic> {
@@ -67,6 +100,7 @@ impl Editor {
     }
 
     /// Classifies a `.pages` file or directory bundle on disk and inspects encryption metadata.
+    #[cfg(feature = "crypto")]
     pub fn inspect_path(
         path: &Path,
     ) -> Result<(ContainerFormatKind, Option<EncryptedArchiveSummary>), Pgx2Diagnostic> {
@@ -82,6 +116,7 @@ impl Editor {
     pub fn open_bytes(bytes: &[u8]) -> Result<Self, Pgx2Diagnostic> {
         let doc = match PagesDocument::open_zip_bytes(bytes) {
             Ok(d) => d,
+            #[cfg(feature = "legacy09")]
             Err(ModelError::Container(ContainerError::LegacyIwork09Unsupported)) => {
                 let budget = SecurityBudget::strict_default();
                 let doc09 = open_pages09_zip_bytes(bytes, &budget)?;
@@ -89,16 +124,14 @@ impl Editor {
             }
             Err(e) => return Err(Pgx2Diagnostic::from(e)),
         };
-        Ok(Self::from_session(
-            EditorSession::new(doc),
-            LayoutConfig::with_system_fonts(),
-        ))
+        Ok(Self::from_session_default_config(EditorSession::new(doc)))
     }
 
     /// Opens an IWA file, directory bundle, or legacy '09 `.pages` archive from disk.
     pub fn open_path(path: &Path) -> Result<Self, Pgx2Diagnostic> {
         let doc = match PagesDocument::open_path(path) {
             Ok(d) => d,
+            #[cfg(feature = "legacy09")]
             Err(ModelError::Container(ContainerError::LegacyIwork09Unsupported)) => {
                 let budget = SecurityBudget::strict_default();
                 let doc09 = if path.is_dir() {
@@ -112,23 +145,18 @@ impl Editor {
             }
             Err(e) => return Err(Pgx2Diagnostic::from(e)),
         };
-        Ok(Self::from_session(
-            EditorSession::new(doc),
-            LayoutConfig::with_system_fonts(),
-        ))
+        Ok(Self::from_session_default_config(EditorSession::new(doc)))
     }
 
     /// Decrypts and opens a password-protected `.iwpv2` `.pages` archive from memory.
+    #[cfg(feature = "crypto")]
     pub fn open_bytes_with_password(bytes: &[u8], password: &str) -> Result<Self, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         let entries = pgx2_container::read_zip_entries_with_budget(bytes, &budget)?;
         let (decrypted_entries, _) = decrypt_zip_entries_all(&entries, password, &budget)?;
         let pkg = PagesPackage::from_outer_entries_with_budget(decrypted_entries, &budget)?;
         let doc = PagesDocument::from_package(pkg)?;
-        Ok(Self::from_session(
-            EditorSession::new(doc),
-            LayoutConfig::with_system_fonts(),
-        ))
+        Ok(Self::from_session_default_config(EditorSession::new(doc)))
     }
 
     /// Audits every `.iwa` component in the active document and reports known vs. unknown IWA message types.
@@ -140,12 +168,14 @@ impl Editor {
     }
 
     /// Decrypts and opens a password-protected `.iwpv2` `.pages` file from disk.
+    #[cfg(feature = "crypto")]
     pub fn open_path_with_password(path: &Path, password: &str) -> Result<Self, Pgx2Diagnostic> {
         let bytes = std::fs::read(path).map_err(|e| ContainerError::IoError(e.to_string()))?;
         Self::open_bytes_with_password(&bytes, password)
     }
 
     /// Selectively decrypts only requested IWA components from an encrypted archive.
+    #[cfg(all(feature = "crypto", feature = "query"))]
     pub fn open_encrypted_projected(
         bytes: &[u8],
         password: &str,
@@ -171,6 +201,7 @@ impl Editor {
         Ok((ed, plan, stats))
     }
 
+    #[cfg(feature = "layout")]
     pub fn with_korean_system_fonts(mut self, regular_ttc: &Path, bold_ttc: &Path) -> Self {
         if let Ok(r) = OpenTypeMetrics::load_path(regular_ttc, "KR") {
             self.layout_cfg.regular_font = Some(r);
@@ -188,17 +219,20 @@ impl Editor {
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn with_shaping_font(mut self, face: FontFace) -> Self {
         self.layout_cfg.shaping_face = Some(face);
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn with_shaping_font_pair(mut self, regular: FontFace, bold: FontFace) -> Self {
         self.layout_cfg.shaping_face = Some(regular);
         self.layout_cfg.bold_shaping_face = Some(bold);
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn with_system_font_registry(mut self) -> Self {
         let reg = FontRegistry::shared_system_defaults();
         if let Some((rid, f0)) = reg.resolve_font_style("HelveticaNeue", false, false, false) {
@@ -220,6 +254,7 @@ impl Editor {
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn with_font_dir(mut self, dir: &Path) -> Self {
         let budget = SecurityBudget::strict_default();
         let mut reg = self
@@ -237,6 +272,7 @@ impl Editor {
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn with_font_bytes(mut self, bytes: Vec<u8>) -> Result<Self, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         let mut reg = self
@@ -255,6 +291,7 @@ impl Editor {
         Ok(self)
     }
 
+    #[cfg(feature = "layout")]
     pub fn without_system_fonts(mut self) -> Self {
         self.layout_cfg.shaping_face = None;
         self.layout_cfg.bold_shaping_face = None;
@@ -262,6 +299,7 @@ impl Editor {
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn with_vector_glyph_outlines(mut self, enabled: bool) -> Self {
         self.layout_cfg.glyph_render_mode = if enabled {
             GlyphRenderMode::VectorOutlinePaths
@@ -271,6 +309,7 @@ impl Editor {
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn with_writing_mode(mut self, mode: WritingMode) -> Self {
         self.layout_cfg.writing_mode = mode;
         if mode.is_vertical() {
@@ -279,11 +318,13 @@ impl Editor {
         self
     }
 
+    #[cfg(feature = "layout")]
     pub fn with_knuth_plass(mut self, enabled: bool) -> Self {
         self.layout_cfg.use_knuth_plass = enabled;
         self
     }
 
+    #[cfg(feature = "query")]
     pub fn shape_text(&mut self, text: &str, font_size_pt: f32) -> Option<ShapedLine> {
         let q_size = Q26Pt::from_pt_f32(font_size_pt);
         if let Some(reg) = &self.layout_cfg.font_registry {
@@ -310,6 +351,7 @@ impl Editor {
         ))
     }
 
+    #[cfg(feature = "query")]
     pub fn explain_typography_shaping(&mut self) -> PhysicalPlan {
         let snap = self.session.snapshot();
         let para_count = snap.text.split('\n').count().max(1);
@@ -338,6 +380,7 @@ impl Editor {
         )
     }
 
+    #[cfg(feature = "query")]
     pub fn batch<F>(&mut self, label: &str, f: F) -> Result<PhysicalPlan, Pgx2Diagnostic>
     where
         F: FnOnce(&mut BatchTx),
@@ -356,6 +399,25 @@ impl Editor {
         Ok(plan)
     }
 
+    /// Lays out the active document into a [`SceneGraph`] without requiring the `query` optimizer.
+    #[cfg(feature = "layout")]
+    pub fn paginate(&mut self, dpi: Dpi) -> Result<SceneGraph, Pgx2Diagnostic> {
+        #[cfg(feature = "query")]
+        {
+            Ok(self.layout(dpi)?.0)
+        }
+        #[cfg(not(feature = "query"))]
+        {
+            let _ = dpi;
+            self.session.flush_to_document()?;
+            Ok(pgx2_layout::paginate_document(
+                &mut self.session.doc,
+                &self.layout_cfg,
+            )?)
+        }
+    }
+
+    #[cfg(feature = "query")]
     pub fn layout(&mut self, dpi: Dpi) -> Result<(SceneGraph, PhysicalPlan), Pgx2Diagnostic> {
         let res =
             self.optimizer
@@ -363,6 +425,7 @@ impl Editor {
         Ok(res)
     }
 
+    #[cfg(feature = "query")]
     pub fn explain_analyze_layout(
         &mut self,
         dpi: Dpi,
@@ -375,6 +438,7 @@ impl Editor {
         Ok(res)
     }
 
+    #[cfg(feature = "query")]
     pub fn explain_viewport(&mut self, dpi: Dpi, y_min_px: i32, y_max_px: i32) -> String {
         let plan = self.optimizer.optimize(
             &self.session.doc,
@@ -389,6 +453,7 @@ impl Editor {
         plan.explain(&self.optimizer.stats)
     }
 
+    #[cfg(feature = "query")]
     pub fn explain_spatial_region(
         &mut self,
         dpi: Dpi,
@@ -435,6 +500,7 @@ impl Editor {
         Ok(self.session.doc.package.to_zip_bytes()?)
     }
 
+    #[cfg(feature = "crypto")]
     pub fn save_encrypted_pages_bytes(
         &mut self,
         password: &str,
@@ -447,6 +513,7 @@ impl Editor {
     ///
     /// Hosts on targets without a std-only OS generator pass their own platform source here;
     /// a failing source aborts the save instead of weakening the encryption.
+    #[cfg(feature = "crypto")]
     pub fn save_encrypted_pages_bytes_with_entropy(
         &mut self,
         password: &str,
@@ -467,6 +534,7 @@ impl Editor {
         Ok(write_stored_zip(&enc_entries)?)
     }
 
+    #[cfg(feature = "crypto")]
     pub fn save_encrypted_pages_bytes_with_options(
         &mut self,
         password: &str,
@@ -488,12 +556,14 @@ impl Editor {
         Ok(write_stored_zip(&enc_entries)?)
     }
 
+    #[cfg(feature = "legacy09")]
     pub fn export_pages09_xml(&mut self) -> Result<String, Pgx2Diagnostic> {
         self.session.flush_to_document()?;
         let doc09 = export_iwa_to_pages09(&mut self.session.doc)?;
         Ok(write_pages09_xml(&doc09))
     }
 
+    #[cfg(feature = "legacy09")]
     pub fn export_pages09_zip_bytes(
         &mut self,
         compress_xml_gz: bool,
@@ -542,6 +612,7 @@ impl Editor {
         Ok(id)
     }
 
+    #[cfg(feature = "query")]
     pub fn explain_media_lazy_scan(
         &mut self,
         include_previews: bool,
@@ -558,6 +629,7 @@ impl Editor {
         )
     }
 
+    #[cfg(feature = "query")]
     pub fn explain_contour_wrap_plan(
         &mut self,
         page_index: usize,
@@ -580,10 +652,7 @@ impl Editor {
 
     pub fn new_page_layout_a4(canvas_page_count: usize) -> Result<Self, Pgx2Diagnostic> {
         let doc = PagesDocument::new_page_layout_a4(canvas_page_count)?;
-        Ok(Self::from_session(
-            EditorSession::new(doc),
-            LayoutConfig::default(),
-        ))
+        Ok(Self::from_session_headless(EditorSession::new(doc)))
     }
 
     pub fn document_mode(&mut self) -> Result<DocumentMode, Pgx2Diagnostic> {
@@ -725,11 +794,13 @@ impl Editor {
             .set_paragraph_break_policy(style_id, policy)?)
     }
 
+    #[cfg(feature = "layout")]
     pub fn render_facing_spreads_svg(&mut self, dpi: Dpi) -> Result<String, Pgx2Diagnostic> {
-        let (scene, _) = self.layout(dpi)?;
+        let scene = self.paginate(dpi)?;
         Ok(scene.render_facing_spreads_svg(dpi))
     }
 
+    #[cfg(feature = "query")]
     pub fn incremental_page_svgs(
         &mut self,
         prev_page_svgs: &[String],
@@ -748,6 +819,7 @@ impl Editor {
         Ok(res)
     }
 
+    #[cfg(feature = "layout")]
     pub fn inspect_layout(&mut self, dpi: Dpi) -> Result<LayoutInspectionReport, Pgx2Diagnostic> {
         let mode = self.session.doc.document_mode()?;
         let facing = self.session.doc.facing_pages_spec()?;
@@ -756,7 +828,7 @@ impl Editor {
         let tocs = self.session.doc.toc_definitions()?;
         let fn_policy = self.session.doc.footnote_layout_policy()?;
         let footnotes = self.session.doc.footnotes()?;
-        let (scene, _) = self.layout(dpi)?;
+        let scene = self.paginate(dpi)?;
         let spread_plan = SpreadLayoutPlan::build(scene.pages.len(), &facing);
         let overflowing = scene
             .thread_layout
@@ -784,12 +856,14 @@ impl Editor {
         })
     }
 
+    #[cfg(feature = "calc")]
     pub fn evaluate_tables(&mut self) -> Result<(Vec<PagesTable>, RecalcStats), Pgx2Diagnostic> {
         self.session.flush_to_document()?;
         let budget = SecurityBudget::strict_default();
         Ok(self.session.doc.evaluate_all_tables(&budget)?)
     }
 
+    #[cfg(all(feature = "calc", feature = "layout"))]
     pub fn inspect_tables(
         &mut self,
         evaluate: bool,
@@ -837,6 +911,7 @@ impl Editor {
         })
     }
 
+    #[cfg(feature = "layout")]
     pub fn render_rich_table_pages_svg(
         &mut self,
         dpi: Dpi,
@@ -858,12 +933,14 @@ impl Editor {
         Ok(out)
     }
 
+    #[cfg(feature = "chart")]
     pub fn evaluate_charts(&mut self) -> Result<(Vec<PagesChart>, RecalcStats), Pgx2Diagnostic> {
         self.session.flush_to_document()?;
         let budget = SecurityBudget::strict_default();
         Ok(self.session.doc.evaluate_all_charts(&budget)?)
     }
 
+    #[cfg(all(feature = "chart", feature = "query"))]
     pub fn inspect_charts(
         &mut self,
         evaluate: bool,
@@ -907,6 +984,7 @@ impl Editor {
         })
     }
 
+    #[cfg(all(feature = "chart", feature = "query"))]
     pub fn render_charts_svg(
         &mut self,
         dpi: Dpi,
@@ -935,6 +1013,7 @@ impl Editor {
         Ok(out)
     }
 
+    #[cfg(feature = "equation")]
     pub fn inspect_equations(&mut self) -> Result<EquationInspectionReport, Pgx2Diagnostic> {
         self.session.flush_to_document()?;
         let eqs = self.session.doc.equations()?;
@@ -958,6 +1037,7 @@ impl Editor {
         })
     }
 
+    #[cfg(all(feature = "equation", feature = "layout"))]
     pub fn render_equation_latex_svg(
         latex: &str,
         font_size_pt: f32,
@@ -975,12 +1055,13 @@ impl Editor {
         Ok((bundle, svg))
     }
 
+    #[cfg(feature = "raster")]
     pub fn render_page_rgba(
         &mut self,
         page_index: usize,
         dpi: Dpi,
     ) -> Result<(RasterImage, PageRasterStats), Pgx2Diagnostic> {
-        let (scene, _) = self.layout(dpi)?;
+        let scene = self.paginate(dpi)?;
         let page = scene
             .pages
             .get(page_index)
@@ -996,6 +1077,7 @@ impl Editor {
         Ok(render_page_scene_rgba(page, &cfg, &budget)?)
     }
 
+    #[cfg(all(feature = "raster", feature = "query"))]
     pub fn render_page_incremental_rgba(
         &mut self,
         page_index: usize,
@@ -1025,6 +1107,7 @@ impl Editor {
         )?)
     }
 
+    #[cfg(feature = "raster")]
     pub fn render_page_png_bytes(
         &mut self,
         page_index: usize,
@@ -1041,11 +1124,12 @@ impl Editor {
         Ok((png, stats))
     }
 
+    #[cfg(feature = "raster")]
     pub fn render_all_pages_png_parallel(
         &mut self,
         dpi: Dpi,
     ) -> Result<Vec<(Vec<u8>, PageRasterStats)>, Pgx2Diagnostic> {
-        let (scene, _) = self.layout(dpi)?;
+        let scene = self.paginate(dpi)?;
         let cfg = RasterConfig {
             dpi: dpi.ppi().max(36) as u32,
             ..RasterConfig::default()
@@ -1054,6 +1138,7 @@ impl Editor {
         Ok(render_scene_pages_png_parallel(&scene, &cfg, &budget)?)
     }
 
+    #[cfg(feature = "raster")]
     pub fn render_pages_png(
         &mut self,
         opts: &RenderOptions,
@@ -1074,12 +1159,26 @@ impl Editor {
             120..=215 => Dpi::Retina144,
             _ => Dpi::Print300,
         };
-        let (scene, _) = self.layout(dpi)?;
+        let scene = self.paginate(dpi)?;
         let cfg = opts.to_raster_config();
         let rendered = render_scene_pages_png_parallel(&scene, &cfg, &budget)?;
         Ok(rendered.into_iter().map(|(png, _)| png).collect())
     }
 
+    /// Exports the active document directly to PDF 1.7 with caller-specified config and budget.
+    #[cfg(feature = "pdf")]
+    pub fn export_pdf_bytes_with_config(
+        &mut self,
+        cfg: &PdfExportConfig,
+        budget: &SecurityBudget,
+    ) -> Result<(Vec<u8>, PdfExportStats), Pgx2Diagnostic> {
+        budget.validate()?;
+        let scene = self.paginate(Dpi::Points72)?;
+        let links = self.session.doc.hyperlinks().unwrap_or_default();
+        Ok(export_scene_to_pdf17(&scene, &links, cfg, budget)?)
+    }
+
+    #[cfg(all(feature = "pdf", feature = "query"))]
     pub fn export_pdf_bytes(
         &mut self,
         title_override: Option<&str>,
@@ -1104,6 +1203,7 @@ impl Editor {
         )?)
     }
 
+    #[cfg(feature = "pdf")]
     pub fn inspect_pdf_bytes(pdf_bytes: &[u8]) -> Result<Pdf17InspectionReport, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         Ok(Pdf17Inspector::inspect(pdf_bytes, &budget)?)
