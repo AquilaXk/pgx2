@@ -630,11 +630,17 @@ pub struct FontRegistry {
     faces: Vec<FontFace>,
     alias_to_face: BTreeMap<String, usize>,
     fallback_order: Vec<usize>,
+    system_emoji_enabled: bool,
 }
 
 impl FontRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[doc(hidden)]
+    pub const fn allows_system_emoji(&self) -> bool {
+        self.system_emoji_enabled
     }
 
     pub fn shared_system_defaults() -> Arc<Self> {
@@ -726,6 +732,7 @@ impl FontRegistry {
             return Self::new();
         }
         let mut reg = Self::new();
+        reg.system_emoji_enabled = true;
         if let Ok(font_dir) = std::env::var("PGX2_FONT_DIR") {
             let dir_path = Path::new(&font_dir);
             if dir_path.is_dir() {

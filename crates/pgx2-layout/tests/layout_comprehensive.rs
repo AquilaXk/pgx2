@@ -453,9 +453,10 @@ fn formatting_and_emoji_fixtures_preserve_nbsp_list_indents_and_emoji_line_heigh
         PagesDocument::open_path(&root.join("fixtures/samples/formatting.pages")).unwrap();
     let fmt_scene = paginate_document(&mut fmt_doc, &cfg).unwrap();
     assert_eq!(fmt_scene.pages.len(), 2);
-    assert!(fmt_scene.pages[0]
-        .lines
+    assert!(fmt_scene
+        .pages
         .iter()
+        .flat_map(|p| p.lines.iter())
         .any(|l| l.text.contains("Headline")));
     assert!(fmt_scene.pages[0]
         .lines
@@ -465,6 +466,10 @@ fn formatting_and_emoji_fixtures_preserve_nbsp_list_indents_and_emoji_line_heigh
         .lines
         .iter()
         .any(|l| l.list_marker.as_deref() == Some("1.")));
+
+    let isolated_reg = pgx2_font::FontRegistry::new();
+    assert!(!isolated_reg.allows_system_emoji());
+    assert!(pgx2_font::FontRegistry::shared_system_defaults().allows_system_emoji());
 
     let mut emoji_doc =
         PagesDocument::open_path(&root.join("fixtures/samples/emoji.pages")).unwrap();

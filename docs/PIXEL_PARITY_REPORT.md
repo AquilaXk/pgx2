@@ -36,11 +36,11 @@ Every fixture is verified at one fixed global DPI (`--dpi 96`) against independe
 | Physical Page Size (`<= 2.0pt`) | **`20/20` (`100.0%`)** | **`20/20` (`100.0%`)** |
 | PDF Multi-Page Count Match | **`7/7` (`100.0%`)** | **`7/7` (`100.0%`)** |
 | Single-Image `isMultiPage` Match | **`11/11` (`100.0%`)** (`12` thumbnail fixtures) | **`11/11` (`100.0%`)** (`13` thumbnail fixtures) |
-| Mean Whole-Page `SSIM8` | **`0.7801`** (gate `>= 0.765`) | **`0.8753`** (gate `>= 0.860`) |
-| Mean Foreground `fgSSIM8` | **`0.1329`** (gate `>= 0.120`) | **`0.4789`** (gate `>= 0.455`) |
-| Mean `within16` / `fg within16` | **`90.41%` / `10.69%`** | **`92.66%` / `22.86%`** |
+| Mean Whole-Page `SSIM8` | **`0.7800`** (gate `>= 0.765`) | **`0.8753`** (gate `>= 0.860`) |
+| Mean Foreground `fgSSIM8` | **`0.1322`** (gate `>= 0.120`) | **`0.4789`** (gate `>= 0.455`) |
+| Mean `within16` / `fg within16` | **`90.41%` / `10.70%`** | **`92.66%` / `22.86%`** |
 | Mean `MAE (RGB)` | **`12.69`** | **`7.78`** |
-| Mean `Ink IoU` | **`0.2669`** (gate `>= 0.250`) | **`0.5792`** (gate `>= 0.555`) |
+| Mean `Ink IoU` | **`0.2651`** (gate `>= 0.250`) | **`0.5792`** (gate `>= 0.555`) |
 | Per-Doc Floors (`SSIM8` / `fgSSIM8` / `InkIoU`) | **`0.5086` / `0.0212` / `0.0851`** | **`0.6328` / `0.0779` / `0.2654`** |
 
 ### Per-Fixture Breakdown (Linux CI Bundled-Font vs macOS System Fonts)
@@ -49,7 +49,7 @@ Every fixture is verified at one fixed global DPI (`--dpi 96`) against independe
 | :--- | :---: | :---: | :---: | :---: |
 | `sample-content.pages` | `1/4` | `0.22, 0.36` | `0.9936` / `0.0351` / `0.1932` | `0.9968` / `0.4796` / `0.6130` |
 | `swifttext_Sample.pages` | `1/1` | `0.22, 0.36` | `0.9884` / `0.2121` / `0.3918` | `0.9935` / `0.5296` / `0.6210` |
-| `emoji.pages` | `1/1` | `0.22, 0.36` | `0.9861` / `0.1257` / `0.3184` | `0.9929` / `0.5358` / `0.6036` |
+| `emoji.pages` | `1/1` | `0.22, 0.36` | `0.9859` / `0.1129` / `0.2842` | `0.9929` / `0.5358` / `0.6036` |
 | `native_pages/native_korean_typography.pages` | `1/1` | `0.22, 0.36` | `0.9332` / `0.0459` / `0.2541` | `0.9815` / `0.7056` / `0.7128` |
 | `native_pages/native_page_layout.pages` | `1/1` | `0.22, 0.36` | `0.9569` / `0.0967` / `0.2480` | `0.9758` / `0.4688` / `0.5369` |
 | `apache_tika/testPagesLayout.pages` | `1/1` | `0.00, 0.00` | `0.9616` / `0.6502` / `0.8762` | `0.9612` / `0.6491` / `0.8758` |
@@ -67,7 +67,7 @@ Every fixture is verified at one fixed global DPI (`--dpi 96`) against independe
 | `apache_tika/testPagesHeadersFootersRomanLower.pages` | `1/2` | `0.25, 0.25` | `0.5086` / `0.0340` / `0.1590` | `0.7432` / `0.3994` / `0.5094` |
 | `iwaread_go-magnetar.pages` | `1/9` | `0.22, 0.36` | `0.5969` / `0.0790` / `0.1256` | `0.6703` / `0.2184` / `0.2654` |
 | `apache_tika/testPages2013.pages` | `1/2` | `0.25, 0.25` | `0.6404` / `0.0455` / `0.2128` | `0.6328` / `0.0779` / `0.2699` |
-| **Platform Mean (Zero Resize)** | **`25` / `26`** | **`<= 0.36pt`** | **`0.7801` / `0.1329` / `0.2669`** | **`0.8753` / `0.4789` / `0.5792`** |
+| **Platform Mean (Zero Resize)** | **`25` / `26`** | **`<= 0.36pt`** | **`0.7800` / `0.1322` / `0.2651`** | **`0.8753` / `0.4789` / `0.5792`** |
 
 ## 4. Hot-Path Benchmarks (`pgx2_hotpaths` & Platform-Aware `<= 2.0x` CLI Gate)
 

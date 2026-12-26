@@ -483,7 +483,11 @@ pub(super) fn resolve_char_face_and_gid<'a>(
             return Some((f, gid));
         }
     }
-    if (ch as u32) >= 0x2300 {
+    let allow_system_emoji = page
+        .font_registry
+        .as_ref()
+        .is_some_and(|reg| reg.allows_system_emoji());
+    if allow_system_emoji && (ch as u32) >= 0x2300 {
         if let Some(eface) = FontRegistry::shared_emoji_face() {
             let gid = eface.glyph_id(ch);
             if gid != 0 {

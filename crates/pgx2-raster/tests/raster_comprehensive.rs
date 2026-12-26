@@ -236,3 +236,33 @@ fn fallback_glyph_synthesis_and_tile_digest_determinism() {
     .unwrap();
     assert!(cov.non_zero_pixel_count() > 1000);
 }
+
+#[test]
+fn isolated_font_registry_blocks_host_system_emoji_leakage() {
+    let budget = SecurityBudget::strict_default();
+    let isolated_reg = pgx2_font::FontRegistry::new();
+    assert!(!isolated_reg.allows_system_emoji());
+    let sys_reg = pgx2_font::FontRegistry::shared_system_defaults();
+    assert!(sys_reg.allows_system_emoji());
+
+    let mut doc = PagesDocument::new_blank_korean_a4("😀 🎉 Bold word here.").unwrap();
+    let cfg_isolated = LayoutConfig {
+        font_registry: Some(isolated_reg),
+        ..LayoutConfig::default()
+    };
+    let scene_iso = paginate_document(&mut doc, &cfg_isolated).unwrap();
+    let rcfg = RasterConfig::default();
+    let pngs_iso_a = render_scene_pages_png_parallel(&scene_iso, &rcfg, &budget).unwrap();
+    let pngs_iso_b = render_scene_pages_png_parallel(&scene_iso, &rcfg, &budget).unwrap();
+    assert_eq!(pngs_iso_a[0].0, pngs_iso_b[0].0);
+
+    let cfg_sys = LayoutConfig::with_system_fonts();
+    let scene_sys = paginate_document(&mut doc, &cfg_sys).unwrap();
+    let pngs_sys = render_scene_pages_png_parallel(&scene_sys, &rcfg, &budget).unwrap();
+    let dec_iso = decode_png(&pngs_iso_a[0].0, &budget).unwrap();
+    let dec_sys = decode_png(&pngs_sys[0].0, &budget).unwrap();
+    assert_eq!(
+        (dec_iso.width, dec_iso.height),
+        (dec_sys.width, dec_sys.height)
+    );
+}
