@@ -1,6 +1,6 @@
 # pgx2 Public API Snapshot
 # schema_version: 1
-# workspace_version: 1.1.1
+# workspace_version: 1.1.2
 # publishable_crates: 22
 # non_publishable_crates: 5 (pgx2-cli, pgx2-conformance, pgx2-corpus, pgx2-ffi, pgx2-wasm)
 # facade_root_exports: 102

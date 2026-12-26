@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-26
+
+### Fixed
+- Split `CROSS_APT` into individual package arguments in `.github/workflows/release.yml` so Linux `aarch64` release builds install both `gcc-aarch64-linux-gnu` and `libc6-dev-arm64-cross`.
+
 ## [1.1.1] - 2026-12-26
 
 ### Fixed

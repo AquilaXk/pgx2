@@ -77,7 +77,7 @@ fn suite_152_wave10_all_six_real_pages_samples_differential_full_matrix() {
 #[test]
 fn suite_153_wave10_host_selective_integration_go_verdict() {
     let audit = run_host_integration_audit();
-    assert_eq!(audit.engine_version, "1.1.1");
+    assert_eq!(audit.engine_version, "1.1.2");
     assert_eq!(audit.abi_version_hex, 0x0100_0000);
     assert!(audit.all_11_waves_completed);
     assert!(audit.real_iwa_schema_verified);
@@ -91,7 +91,7 @@ fn suite_153_wave10_host_selective_integration_go_verdict() {
 #[test]
 fn suite_154_wave10_v100_production_freeze_27_crates_mit_and_specs_audit() {
     let manifest = EngineCapabilityManifest::current();
-    assert_eq!(manifest.engine_version, "1.1.1");
+    assert_eq!(manifest.engine_version, "1.1.2");
     assert_eq!(manifest.abi_version_hex, 0x0100_0000);
     assert_eq!(manifest.active_wave, 10);
     assert_eq!(manifest.total_waves, 10);
