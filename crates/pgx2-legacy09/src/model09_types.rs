@@ -92,11 +92,17 @@ pub struct Pages09CharStyle {
 pub struct Pages09LayoutStyle {
     pub id: String,
     pub ident: String,
+    #[doc(hidden)]
+    pub parent_ident: Option<String>,
     pub columns: ColumnLayoutSpec,
     pub show_column_rule: bool,
     pub continuous: bool,
     pub padding_pt: [f32; 4],
     pub vertical_align: VerticalTextAlign,
+    #[doc(hidden)]
+    pub has_explicit_padding: bool,
+    #[doc(hidden)]
+    pub has_explicit_vertical_align: bool,
 }
 
 impl Default for Pages09LayoutStyle {
@@ -104,11 +110,14 @@ impl Default for Pages09LayoutStyle {
         Self {
             id: String::new(),
             ident: String::new(),
+            parent_ident: None,
             columns: ColumnLayoutSpec::single(),
             show_column_rule: false,
             continuous: true,
             padding_pt: [4.0, 4.0, 4.0, 4.0],
             vertical_align: VerticalTextAlign::Top,
+            has_explicit_padding: false,
+            has_explicit_vertical_align: false,
         }
     }
 }
@@ -157,6 +166,16 @@ pub struct Pages09Cell {
     pub align: CellAlign,
     pub is_header: bool,
     pub bold: bool,
+    #[doc(hidden)]
+    pub row_span: u16,
+    #[doc(hidden)]
+    pub col_span: u16,
+    #[doc(hidden)]
+    pub bg_rgba: Option<u32>,
+    #[doc(hidden)]
+    pub explicit_left: bool,
+    #[doc(hidden)]
+    pub formula: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,7 +185,13 @@ pub struct Pages09Table {
     pub rows: u32,
     pub cols: u32,
     pub header_rows: u32,
+    #[doc(hidden)]
+    pub header_cols: u32,
+    #[doc(hidden)]
+    pub footer_rows: u32,
     pub col_widths_pt: Vec<f32>,
+    #[doc(hidden)]
+    pub row_heights_pt: Vec<f32>,
     pub default_row_height_pt: f32,
     pub cells: BTreeMap<(u32, u32), Pages09Cell>,
     pub floating_pos_pt: Option<(u32, f32, f32)>,
@@ -223,6 +248,10 @@ pub struct Pages09FloatingShape {
     pub text_anchored_attachment_id: Option<String>,
     pub linked_thread_id: Option<u32>,
     pub linked_order_in_thread: Option<u32>,
+    #[doc(hidden)]
+    pub max_attachment_scale_x: Option<f32>,
+    #[doc(hidden)]
+    pub max_attachment_scale_y: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

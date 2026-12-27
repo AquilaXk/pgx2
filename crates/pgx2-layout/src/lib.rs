@@ -78,7 +78,7 @@ pub use paginator::paginate_snapshot_cached;
 pub use scene_types::{
     BlockLayoutMetric, CachedDocMetadata, CachedShapedParagraph, FloatingHitRect,
     FloatingLayoutMetric, FpPt, HitRect, InlineSegment, LayoutMemoCache, PositionedLine,
-    RenderedTableCell, RenderedTableRow,
+    RenderedTableCell, RenderedTableRow, TableCellBorderEdge, TableCellVisualStyle,
 };
 pub use scene_types::{
     HitTarget, KoreanWrapMode, LayoutConfig, PagePrimitive, PageScene, SceneGraph,

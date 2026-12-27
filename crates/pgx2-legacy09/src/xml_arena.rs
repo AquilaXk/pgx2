@@ -335,6 +335,10 @@ impl XmlArena {
             .find(|&cid| self.is_element(cid, local_name))
     }
 
+    pub(crate) fn lookup_id(&self, id: &str) -> Option<NodeId> {
+        self.sfa_id_index.get(id).copied()
+    }
+
     pub fn resolve_ref_node(
         &self,
         mut id: NodeId,

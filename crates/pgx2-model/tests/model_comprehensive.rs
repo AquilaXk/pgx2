@@ -720,3 +720,106 @@ fn character_style_variation_inherits_parent_bold_and_color() {
     assert!(child.italic, "child variation must keep own italic");
     assert_eq!(child.color, Some(RgbaColor::ACCENT_BLUE));
 }
+
+#[test]
+fn known_iwa_message_name_covers_canonical_table_and_style_ids() {
+    for (id, expected) in [
+        (2004u32, "TSWP.NumberAttachmentArchive"),
+        (2031, "TSWP.BookmarkFieldArchive"),
+        (2062, "TSWP.ChangeSessionArchive"),
+        (2411, "TSWP.DocumentBookmarkStorageArchive"),
+        (3016, "TSD.MediaStyleArchive"),
+        (5028, "TSCH.ChartSeriesStyleArchive"),
+        (6003, "TST.TableStyleArchive"),
+        (6008, "TST.TableStylePresetArchive"),
+        (6247, "TST.TableStyleNetworkArchive"),
+        (10_015, "TP.DrawablesZOrderArchive"),
+    ] {
+        assert_eq!(
+            known_iwa_message_name(id),
+            Some(expected),
+            "missing canonical IWA name for {id}"
+        );
+    }
+}
+
+#[test]
+fn extended_styles_number_attachments_and_table_visual_decode() {
+    use pgx2_wire::{encode_reference, ArchiveObject, RawMessage};
+    let mut doc = PagesDocument::new_blank_korean_a4("Body \u{FFFC} end").unwrap();
+
+    let ps_id = doc.allocate_object_id().unwrap();
+    let mut sup = RawMessage::default();
+    sup.set_str(1, "ExactPara");
+    sup.set_bytes(5, encode_reference(doc.stylesheet_id));
+    let mut ls = RawMessage::default();
+    ls.set_varint(1, 1);
+    ls.set_f32(2, 18.0);
+    let mut tab = RawMessage::default();
+    tab.set_f32(1, 144.0);
+    tab.set_varint(2, 2);
+    tab.set_str(3, ".");
+    let mut tabs = RawMessage::default();
+    tabs.replace_repeated_bytes(1, vec![tab.encode()]);
+    let mut pp = RawMessage::default();
+    pp.set_bytes(13, ls.encode());
+    pp.set_f32(19, 24.0);
+    pp.set_bytes(25, tabs.encode());
+    let mut pmsg = RawMessage::default();
+    pmsg.set_bytes(1, sup.encode());
+    pmsg.set_bytes(12, pp.encode());
+    let pobj = ArchiveObject::new_single(ps_id, MSG_PARA_STYLE, vec![1, 0, 5], pmsg);
+    doc.upsert_stylesheet_style(pobj).unwrap();
+
+    let ext_paras = doc.extended_paragraph_styles().unwrap();
+    let ep = ext_paras.get(&ps_id).expect("extended para style");
+    assert_eq!(ep.line_spacing, Some(LineSpacingMode::ExactPt(18.0)));
+    assert!((ep.right_indent_pt - 24.0).abs() < 1e-4);
+    assert_eq!(ep.tabs.len(), 1);
+    assert_eq!(ep.tabs[0].alignment, TabStopAlignment::Right);
+    assert_eq!(ep.tabs[0].leader, ".");
+
+    let na_id = doc.allocate_object_id().unwrap();
+    let mut na_msg = RawMessage::default();
+    na_msg.set_varint(2, 0);
+    na_msg.set_str(3, "1");
+    let na_obj = ArchiveObject::new_single(na_id, MSG_NUMBER_ATTACHMENT, vec![1, 0, 5], na_msg);
+    doc.upsert_document_objects(vec![na_obj]).unwrap();
+    let mut snap = doc.read_body_snapshot().unwrap();
+    snap.attachment_runs.push(StyleRun {
+        utf16_index: 5,
+        style_id: Some(na_id),
+    });
+    doc.write_body_snapshot(&snap).unwrap();
+
+    let num_atts = doc.number_attachments().unwrap();
+    assert_eq!(num_atts.len(), 1);
+    assert_eq!(num_atts[0].kind, NumberAttachmentKind::PageNumber);
+    assert_eq!(num_atts[0].utf16_index, 5);
+
+    let mut tbl = PagesTable {
+        attachment_id: ObjectId(9001),
+        table_info_id: ObjectId(9002),
+        table_model_id: ObjectId(9003),
+        tile_id: ObjectId(9004),
+        string_table_id: ObjectId(9005),
+        anchor_utf16: 0,
+        name: "StyledTable".to_string(),
+        rows: 2,
+        cols: 2,
+        header_rows: 1,
+        repeat_header_rows: true,
+        col_widths_pt: vec![120.0, 120.0],
+        default_row_height_pt: 22.0,
+        cells: std::collections::BTreeMap::new(),
+        ext: TableRichMetadata::default(),
+    };
+    tbl.set_cell(1, 0, TableCell::number(42.0));
+    let mut ts = TableTextStyleSpec::default();
+    ts.align = Some(CellAlign::Auto);
+    ts.explicit_left = true;
+    tbl.ext.cell_text_styles.insert((1, 0), ts);
+    let vis = tbl.resolved_cell_visual(1, 0);
+    assert!(vis.explicit_left);
+    assert_eq!(vis.align, CellAlign::Auto);
+}

@@ -316,6 +316,17 @@ fn measure_glyph_q26(ch: char, font_fp: FpPt, bold: bool, cfg: &LayoutConfig) ->
     }
 }
 
+fn is_cjk_or_fullwidth_thread(ch: char) -> bool {
+    let u = ch as u32;
+    (0xAC00..=0xD7A3).contains(&u)
+        || (0x1100..=0x11FF).contains(&u)
+        || (0x3130..=0x318F).contains(&u)
+        || (0x3040..=0x30FF).contains(&u)
+        || (0x4E00..=0x9FFF).contains(&u)
+        || (0x3400..=0x4DBF).contains(&u)
+        || u >= 0x1F300
+}
+
 fn tokenize_story_paragraph(text: &str, mode: KoreanWrapMode) -> Vec<&str> {
     if text.is_empty() {
         return vec![""];
@@ -326,7 +337,7 @@ fn tokenize_story_paragraph(text: &str, mode: KoreanWrapMode) -> Vec<&str> {
     while i < chars.len() {
         let start = chars[i].0;
         let ch = chars[i].1;
-        if ch == ' ' {
+        if ch == ' ' || ch == '\u{2028}' {
             i += 1;
             let end = chars.get(i).map(|x| x.0).unwrap_or(text.len());
             out.push(&text[start..end]);
@@ -335,16 +346,27 @@ fn tokenize_story_paragraph(text: &str, mode: KoreanWrapMode) -> Vec<&str> {
         match mode {
             KoreanWrapMode::KeepAllWordBoundary => {
                 i += 1;
-                while i < chars.len() && chars[i].1 != ' ' {
+                while i < chars.len() && chars[i].1 != ' ' && chars[i].1 != '\u{2028}' {
                     i += 1;
                 }
                 let end = chars.get(i).map(|x| x.0).unwrap_or(text.len());
                 out.push(&text[start..end]);
             }
             KoreanWrapMode::CjkCharacterBoundary => {
-                i += 1;
-                while i < chars.len() && is_kinsoku_start_prohibited(chars[i].1) {
+                if is_cjk_or_fullwidth_thread(ch) {
                     i += 1;
+                    while i < chars.len() && is_kinsoku_start_prohibited(chars[i].1) {
+                        i += 1;
+                    }
+                } else {
+                    i += 1;
+                    while i < chars.len()
+                        && chars[i].1 != ' '
+                        && chars[i].1 != '\u{2028}'
+                        && !is_cjk_or_fullwidth_thread(chars[i].1)
+                    {
+                        i += 1;
+                    }
                 }
                 let end = chars.get(i).map(|x| x.0).unwrap_or(text.len());
                 out.push(&text[start..end]);

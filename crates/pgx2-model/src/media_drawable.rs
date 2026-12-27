@@ -103,13 +103,23 @@ impl PagesDocument {
             .map(|im| im.image_id)
             .collect();
         let data_names = self.media_data_names().unwrap_or_default();
-        let doc_slot = self
-            .package
-            .iwa_components
-            .get_mut("Index/Document.iwa")
-            .ok_or(ModelError::NotPagesDocument)?;
-        let objs = doc_slot.ensure_decoded()?;
-        let mut scene = DrawableSceneLayer::decode_from_iwa_objects(objs)?;
+        for comp in ["Index/Document.iwa", "Index/DocumentStylesheet.iwa"] {
+            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+                let _ = slot.ensure_decoded()?;
+            }
+        }
+        let mut combined_objs = Vec::new();
+        for comp in ["Index/Document.iwa", "Index/DocumentStylesheet.iwa"] {
+            if let Some(ComponentSlot::Decoded { objects, .. }) =
+                self.package.iwa_components.get(comp)
+            {
+                combined_objs.extend(objects.iter().cloned());
+            }
+        }
+        if combined_objs.is_empty() {
+            return Err(ModelError::NotPagesDocument);
+        }
+        let mut scene = DrawableSceneLayer::decode_from_iwa_objects(&combined_objs)?;
         fn resolve_media_names(nodes: &mut [DrawableNode], data_names: &BTreeMap<u64, String>) {
             for n in nodes {
                 match &mut n.content {

@@ -324,3 +324,133 @@ fn tsd_image_with_nested_media_geometry_defaults_to_no_border_or_fill() {
     assert!((node.transform.frame.min_x - 72.0).abs() < 0.1);
     assert!((node.transform.frame.width() - 240.0).abs() < 0.1);
 }
+
+#[test]
+fn tsd_stroke_pattern_archive_distinguishes_solid_dashed_and_empty_patterns() {
+    use pgx2_wire::RawMessage;
+
+    let mut color = RawMessage::default();
+    color.set_f32(1, 0.2);
+    color.set_f32(2, 0.4);
+    color.set_f32(3, 0.8);
+    color.set_f32(4, 1.0);
+
+    let mut pat_empty = RawMessage::default();
+    pat_empty.set_varint(1, 2);
+    pat_empty.set_varint(3, 0);
+    let mut s_empty = RawMessage::default();
+    s_empty.set_bytes(1, color.encode());
+    s_empty.set_f32(2, 2.0);
+    s_empty.set_bytes(6, pat_empty.encode());
+    assert!(DrawableStroke::decode_tsd_stroke_bytes(&s_empty.encode())
+        .unwrap()
+        .is_none());
+
+    let mut pat_solid = RawMessage::default();
+    pat_solid.set_varint(1, 1);
+    let mut s_solid = RawMessage::default();
+    s_solid.set_bytes(1, color.encode());
+    s_solid.set_f32(2, 1.5);
+    s_solid.set_bytes(6, pat_solid.encode());
+    let dec_solid = DrawableStroke::decode_tsd_stroke_bytes(&s_solid.encode())
+        .unwrap()
+        .expect("solid");
+    assert_eq!(dec_solid.dash, DashPattern::Solid);
+    assert!((dec_solid.width_pt - 1.5).abs() < 1e-4);
+
+    let mut pat_dashed = RawMessage::default();
+    pat_dashed.set_varint(1, 0);
+    pat_dashed.set_f32(2, 1.0);
+    pat_dashed.set_varint(3, 2);
+    let mut packed = Vec::new();
+    packed.extend_from_slice(&6.0f32.to_le_bytes());
+    packed.extend_from_slice(&3.0f32.to_le_bytes());
+    pat_dashed.set_bytes(4, packed);
+    let mut s_dashed = RawMessage::default();
+    s_dashed.set_bytes(1, color.encode());
+    s_dashed.set_f32(2, 2.0);
+    s_dashed.set_bytes(6, pat_dashed.encode());
+    let dec_dashed = DrawableStroke::decode_tsd_stroke_bytes(&s_dashed.encode())
+        .unwrap()
+        .expect("dashed");
+    assert_eq!(dec_dashed.dash, DashPattern::Custom(vec![3.0, 1.5]));
+    assert!((dec_dashed.width_pt - 2.0).abs() < 1e-4);
+}
+
+#[test]
+fn media_style_3016_and_drawables_zorder_10015_decode_and_sort_nodes() {
+    use pgx2_wire::{encode_reference, ArchiveObject, RawMessage};
+
+    let make_image = |oid: u64, x: f32, style_id: Option<ObjectId>| {
+        let mut pos = RawMessage::default();
+        pos.set_f32(1, x);
+        pos.set_f32(2, 72.0);
+        let mut sz = RawMessage::default();
+        sz.set_f32(1, 100.0);
+        sz.set_f32(2, 80.0);
+        let mut geom = RawMessage::default();
+        geom.set_bytes(1, pos.encode());
+        geom.set_bytes(2, sz.encode());
+        let mut drawable_arch = RawMessage::default();
+        drawable_arch.set_bytes(1, geom.encode());
+        let mut media_arch = RawMessage::default();
+        media_arch.set_bytes(1, drawable_arch.encode());
+        let mut data_ref = RawMessage::default();
+        data_ref.set_varint(1, oid);
+        let mut img_msg = RawMessage::default();
+        img_msg.set_bytes(1, media_arch.encode());
+        if let Some(sid) = style_id {
+            img_msg.set_bytes(3, encode_reference(sid));
+        }
+        img_msg.set_bytes(11, data_ref.encode());
+        img_msg.set_str(12, "img.png");
+        ArchiveObject::new_single(ObjectId(oid), MSG_TSD_IMAGE, vec![1, 0, 5], img_msg)
+    };
+
+    let mut color = RawMessage::default();
+    color.set_f32(1, 0.1);
+    color.set_f32(2, 0.2);
+    color.set_f32(3, 0.9);
+    color.set_f32(4, 1.0);
+    let mut pat = RawMessage::default();
+    pat.set_varint(1, 1);
+    let mut stroke = RawMessage::default();
+    stroke.set_bytes(1, color.encode());
+    stroke.set_f32(2, 2.5);
+    stroke.set_bytes(6, pat.encode());
+    let mut mprops = RawMessage::default();
+    mprops.set_bytes(1, stroke.encode());
+    mprops.set_f32(2, 0.75);
+    let mut mstyle = RawMessage::default();
+    mstyle.set_bytes(11, mprops.encode());
+    let style_obj =
+        ArchiveObject::new_single(ObjectId(3016), MSG_TSD_MEDIA_STYLE, vec![1, 0, 5], mstyle);
+
+    let mut zorder_msg = RawMessage::default();
+    zorder_msg.replace_repeated_bytes(
+        1,
+        vec![
+            encode_reference(ObjectId(902)),
+            encode_reference(ObjectId(901)),
+        ],
+    );
+    let zorder_obj = ArchiveObject::new_single(
+        ObjectId(10_015),
+        MSG_TP_DRAWABLES_ZORDER,
+        vec![1, 0, 5],
+        zorder_msg,
+    );
+
+    let objs = vec![
+        style_obj,
+        make_image(901, 50.0, Some(ObjectId(3016))),
+        make_image(902, 180.0, None),
+        zorder_obj,
+    ];
+    let layer = DrawableSceneLayer::decode_from_iwa_objects(&objs).unwrap();
+    assert_eq!(layer.nodes.len(), 2);
+    assert_eq!(layer.nodes[0].id, ObjectId(902));
+    assert_eq!(layer.nodes[1].id, ObjectId(901));
+    assert!((layer.nodes[1].style.opacity - 0.75).abs() < 1e-4);
+    assert!(layer.nodes[1].style.stroke.is_some());
+}

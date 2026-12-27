@@ -482,3 +482,57 @@ fn page_start_before_empty_paragraph_preserves_page_break_and_default_helvetica(
     assert!(body.contains('\u{000C}'));
     assert!(body.contains("Page two after blank line"));
 }
+
+#[test]
+fn legacy09_preserves_lnbr_soft_breaks_and_table_explicit_left_and_row_heights() {
+    let xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<sl:document xmlns:sl=\"http://developer.apple.com/namespaces/sl\" ",
+        "xmlns:sf=\"http://developer.apple.com/namespaces/sf\" ",
+        "xmlns:sfa=\"http://developer.apple.com/namespaces/sfa\">",
+        "<sf:stylesheet>",
+        "<sf:paragraphstyle sfa:ID=\"PS-CELL\" sf:ident=\"ps-cell\">",
+        "<sf:property-map><sf:alignment/></sf:property-map>",
+        "</sf:paragraphstyle>",
+        "<sf:cell-style sfa:ID=\"CS-LEFT\"><sf:property-map>",
+        "<sf:SFTCellStylePropertyLayoutStyle>",
+        "<sf:layoutstyle sfa:ID=\"LS-CELL\"><sf:property-map>",
+        "<sf:layoutParagraphStyle><sf:paragraphstyle-ref sfa:IDREF=\"PS-CELL\"/></sf:layoutParagraphStyle>",
+        "</sf:property-map></sf:layoutstyle>",
+        "</sf:SFTCellStylePropertyLayoutStyle>",
+        "</sf:property-map></sf:cell-style>",
+        "</sf:stylesheet>",
+        "<sf:text-storage><sf:attachments>",
+        "<sf:attachment sfa:ID=\"ATT-TBL\"><sf:tabular-info><sf:tabular-model ",
+        "sf:name=\"T\" sf:num-header-rows=\"1\" sf:num-header-columns=\"1\" sf:num-footer-rows=\"1\">",
+        "<sf:grid sf:numcols=\"2\" sf:numrows=\"3\">",
+        "<sf:columns><sf:grid-column sf:width=\"120\"/><sf:grid-column sf:width=\"120\"/></sf:columns>",
+        "<sf:rows><sf:grid-row sf:height=\"24\"/><sf:grid-row sf:height=\"19\"/><sf:grid-row sf:height=\"22\"/></sf:rows>",
+        "<sf:datasource>",
+        "<sf:t sf:ct=\"0\"><sf:ct sfa:s=\"H1\"/></sf:t><sf:t><sf:ct sfa:s=\"H2\"/></sf:t>",
+        "<sf:t sf:ct=\"255\"><sf:ct sfa:s=\"Row1\"/></sf:t><sf:n sf:s=\"CS-LEFT\" sf:v=\"7\"/>",
+        "<sf:t sf:ct=\"255\"><sf:ct sfa:s=\"Total\"/></sf:t><sf:n sf:v=\"7\"/>",
+        "</sf:datasource></sf:grid></sf:tabular-model></sf:tabular-info></sf:attachment>",
+        "</sf:attachments><sf:text-body><sf:section><sf:layout>",
+        "<sf:p>Line A<sf:lnbr/>Line B</sf:p>",
+        "<sf:p><sf:attachment-ref sfa:IDREF=\"ATT-TBL\"/></sf:p>",
+        "</sf:layout></sf:section></sf:text-body></sf:text-storage>",
+        "</sl:document>"
+    );
+    let parsed = parse_pages09_xml(xml, &SecurityBudget::strict_default()).unwrap();
+    let tbl09 = parsed.tables.get("ATT-TBL").expect("table parsed");
+    assert_eq!(tbl09.header_cols, 1);
+    assert_eq!(tbl09.footer_rows, 1);
+    assert_eq!(tbl09.row_heights_pt, vec![24.0, 19.0, 22.0]);
+    let c11 = tbl09.cells.get(&(1, 1)).expect("cell (1,1)");
+    assert!(c11.explicit_left);
+
+    let mut iwa = migrate_pages09_to_iwa(&parsed).unwrap();
+    let body = iwa.read_body_snapshot().unwrap().text;
+    assert!(body.contains("Line A\u{2028}Line B"));
+    let tables = iwa.tables().unwrap();
+    assert_eq!(tables.len(), 1);
+    let vis = tables[0].resolved_cell_visual(1, 1);
+    assert!(vis.explicit_left);
+    assert_eq!(vis.align, pgx2_model::CellAlign::Auto);
+}

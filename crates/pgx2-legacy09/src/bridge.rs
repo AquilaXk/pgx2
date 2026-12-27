@@ -381,7 +381,7 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                                         u16_pos += 1;
                                     }
                                     Pages09Inline::SoftLineBreak => {
-                                        snap.text.push(' ');
+                                        snap.text.push('\u{2028}');
                                         u16_pos += 1;
                                     }
                                     Pages09Inline::Bookmark { text, .. } => {
@@ -439,7 +439,7 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                             u16_pos += 1;
                         }
                         Pages09Inline::SoftLineBreak => {
-                            snap.text.push(' ');
+                            snap.text.push('\u{2028}');
                             u16_pos += 1;
                         }
                         Pages09Inline::PageBreak => {
@@ -543,18 +543,42 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                                     doc.allocate_object_id().map_err(Legacy09Error::Model)?;
 
                                 let mut cells = BTreeMap::new();
+                                let mut rich_styles = BTreeMap::new();
+                                let mut formulas = BTreeMap::new();
+                                let mut cell_text_styles = BTreeMap::new();
                                 for (&(r, c), cell09) in &tbl09.cells {
                                     cells.insert(
                                         (r, c),
                                         TableCell {
                                             value: cell09.value.clone(),
                                             align: cell09.align,
+                                            row_span: cell09.row_span.max(1),
+                                            col_span: cell09.col_span.max(1),
                                             shaded: cell09.is_header,
                                             bold: cell09.bold,
-                                            ..TableCell::default()
                                         },
                                     );
+                                    if cell09.explicit_left {
+                                        let mut ts = pgx2_model::TableTextStyleSpec::default();
+                                        ts.align = Some(pgx2_model::CellAlign::Auto);
+                                        ts.explicit_left = true;
+                                        cell_text_styles.insert((r, c), ts);
+                                    }
+                                    if let Some(bg) = cell09.bg_rgba {
+                                        rich_styles.insert(
+                                            (r, c),
+                                            pgx2_model::TableRichCellStyle {
+                                                bg_rgba: Some(bg),
+                                                ..pgx2_model::TableRichCellStyle::default()
+                                            },
+                                        );
+                                    }
+                                    if let Some(ref fm) = cell09.formula {
+                                        formulas.insert((r, c), fm.clone());
+                                    }
                                 }
+                                let is_modern_exported_09 =
+                                    tbl09.header_cols > 0 || tbl09.footer_rows > 0;
                                 let ptbl = PagesTable {
                                     attachment_id: att_id,
                                     table_info_id: info_id,
@@ -571,7 +595,13 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                                     default_row_height_pt: tbl09.default_row_height_pt,
                                     cells,
                                     ext: pgx2_model::TableRichMetadata {
-                                        legacy_style: true,
+                                        header_cols: tbl09.header_cols,
+                                        footer_rows: tbl09.footer_rows,
+                                        row_heights_pt: tbl09.row_heights_pt.clone(),
+                                        formulas,
+                                        rich_styles,
+                                        legacy_style: !is_modern_exported_09,
+                                        cell_text_styles,
                                         ..pgx2_model::TableRichMetadata::default()
                                     },
                                 };
@@ -768,21 +798,50 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
         let str_id = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
 
         let mut cells = BTreeMap::new();
+        let mut rich_styles = BTreeMap::new();
+        let mut formulas = BTreeMap::new();
+        let mut cell_text_styles = BTreeMap::new();
         for (&(r, c), cell09) in &tbl09.cells {
             cells.insert(
                 (r, c),
                 TableCell {
                     value: cell09.value.clone(),
                     align: cell09.align,
+                    row_span: cell09.row_span.max(1),
+                    col_span: cell09.col_span.max(1),
                     shaded: cell09.is_header,
                     bold: cell09.bold,
-                    ..TableCell::default()
                 },
             );
+            if cell09.explicit_left {
+                let mut ts = pgx2_model::TableTextStyleSpec::default();
+                ts.align = Some(pgx2_model::CellAlign::Auto);
+                ts.explicit_left = true;
+                cell_text_styles.insert((r, c), ts);
+            }
+            if let Some(bg) = cell09.bg_rgba {
+                rich_styles.insert(
+                    (r, c),
+                    pgx2_model::TableRichCellStyle {
+                        bg_rgba: Some(bg),
+                        ..pgx2_model::TableRichCellStyle::default()
+                    },
+                );
+            }
+            if let Some(ref fm) = cell09.formula {
+                formulas.insert((r, c), fm.clone());
+            }
         }
+        let is_modern_exported_09 = tbl09.header_cols > 0 || tbl09.footer_rows > 0;
         let ext = pgx2_model::TableRichMetadata {
+            header_cols: tbl09.header_cols,
+            footer_rows: tbl09.footer_rows,
+            row_heights_pt: tbl09.row_heights_pt.clone(),
+            formulas,
+            rich_styles,
             floating_pos_pt: Some((page_idx, x_pt, y_pt)),
-            legacy_style: true,
+            legacy_style: !is_modern_exported_09,
+            cell_text_styles,
             ..pgx2_model::TableRichMetadata::default()
         };
         let ptbl = PagesTable {
@@ -897,13 +956,45 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             .and_then(|r| doc09.resolve_layout_style(r))
             .cloned()
             .unwrap_or_default();
-        if sh09
-            .layout_style_ref
-            .as_deref()
-            .is_some_and(|r| r.contains("graphic-shape-layout-style") || gs.fill_color.is_some())
-            && ls.vertical_align == VerticalTextAlign::Top
+        if let Some(mut parent_key) = ls.parent_ident.clone() {
+            for _ in 0..6 {
+                let Some(parent_ls) = doc09.resolve_layout_style(&parent_key) else {
+                    break;
+                };
+                if !ls.has_explicit_padding && parent_ls.has_explicit_padding {
+                    ls.padding_pt = parent_ls.padding_pt;
+                    ls.has_explicit_padding = true;
+                }
+                if !ls.has_explicit_vertical_align && parent_ls.has_explicit_vertical_align {
+                    ls.vertical_align = parent_ls.vertical_align;
+                    ls.has_explicit_vertical_align = true;
+                }
+                match &parent_ls.parent_ident {
+                    Some(next) if next != &parent_key => parent_key = next.clone(),
+                    _ => break,
+                }
+            }
+        }
+        if !ls.has_explicit_vertical_align
+            && sh09.layout_style_ref.as_deref().is_some_and(|r| {
+                r.contains("graphic-shape-layout-style") || gs.fill_color.is_some()
+            })
         {
             ls.vertical_align = VerticalTextAlign::Middle;
+        }
+        if let Some(sx) = sh09.max_attachment_scale_x {
+            if (0.1..0.99).contains(&sx) {
+                let inset_x = sh09.width_pt * (1.0 - sx) * 0.5;
+                ls.padding_pt[0] += inset_x;
+                ls.padding_pt[2] += inset_x;
+            }
+        }
+        if let Some(sy) = sh09.max_attachment_scale_y {
+            if (0.1..0.99).contains(&sy) {
+                let inset_y = sh09.height_pt * (1.0 - sy) * 0.5;
+                ls.padding_pt[1] += inset_y;
+                ls.padding_pt[3] += inset_y;
+            }
         }
 
         let (bx, by, bw, bh) = if sh09.angle_deg.abs() > 0.05 {
@@ -948,7 +1039,7 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                         box_u16 += 1;
                     }
                     Pages09Inline::SoftLineBreak => {
-                        box_text.push(' ');
+                        box_text.push('\u{2028}');
                         box_u16 += 1;
                     }
                     _ => {}
@@ -1268,6 +1359,11 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
                     align: cell.align,
                     is_header: r < tbl.header_rows || cell.shaded,
                     bold: cell.bold,
+                    row_span: cell.row_span.max(1),
+                    col_span: cell.col_span.max(1),
+                    bg_rgba: tbl.ext.rich_styles.get(&(r, c)).and_then(|rs| rs.bg_rgba),
+                    explicit_left: false,
+                    formula: tbl.ext.formulas.get(&(r, c)).cloned(),
                 },
             );
         }
@@ -1279,7 +1375,10 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
                 rows: tbl.rows,
                 cols: tbl.cols,
                 header_rows: tbl.header_rows,
+                header_cols: tbl.ext.header_cols,
+                footer_rows: tbl.ext.footer_rows,
                 col_widths_pt: tbl.col_widths_pt.clone(),
+                row_heights_pt: tbl.ext.row_heights_pt.clone(),
                 default_row_height_pt: tbl.default_row_height_pt,
                 cells,
                 floating_pos_pt: tbl.ext.floating_pos_pt,
@@ -1388,11 +1487,14 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
             Pages09LayoutStyle {
                 id: ls_id.clone(),
                 ident: ls_id.clone(),
+                parent_ident: None,
                 columns: sh.internal_columns.clone(),
                 show_column_rule: false,
                 continuous: true,
                 padding_pt: sh.padding_pt,
                 vertical_align: sh.vertical_align,
+                has_explicit_padding: true,
+                has_explicit_vertical_align: true,
             },
         );
 
@@ -1439,6 +1541,8 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
             text_anchored_attachment_id: anchored_opt,
             linked_thread_id: None,
             linked_order_in_thread: None,
+            max_attachment_scale_x: None,
+            max_attachment_scale_y: None,
         });
     }
 
@@ -1472,6 +1576,7 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
                 Pages09LayoutStyle {
                     id: ls_id.clone(),
                     ident: ls_id.clone(),
+                    parent_ident: None,
                     columns: ColumnLayoutSpec::equal(
                         lf.columns.count.max(1) as u32,
                         lf.columns.gutter_pt,
@@ -1480,6 +1585,8 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
                     continuous: true,
                     padding_pt: [pad_l, pad_t, pad_r, pad_b],
                     vertical_align: lf.vertical_align,
+                    has_explicit_padding: true,
+                    has_explicit_vertical_align: true,
                 },
             );
             let mut paras09 = Vec::new();
@@ -1514,6 +1621,8 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
                 text_anchored_attachment_id: None,
                 linked_thread_id: Some(tid),
                 linked_order_in_thread: Some(ord_idx as u32),
+                max_attachment_scale_x: None,
+                max_attachment_scale_y: None,
             });
         }
     }
@@ -1526,11 +1635,14 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
             Pages09LayoutStyle {
                 id: lay_id.clone(),
                 ident: lay_id.clone(),
+                parent_ident: None,
                 columns: sec.columns.clone(),
                 show_column_rule: sec.show_column_rule,
                 continuous: sec.start_kind == SectionStartKind::ContinuousSamePage,
                 padding_pt: [0.0, 0.0, 0.0, 0.0],
                 vertical_align: VerticalTextAlign::Top,
+                has_explicit_padding: true,
+                has_explicit_vertical_align: true,
             },
         );
 

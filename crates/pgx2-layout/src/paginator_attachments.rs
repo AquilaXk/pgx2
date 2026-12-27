@@ -78,11 +78,12 @@ pub(crate) fn try_paginate_inline_attachment(
     let chart_by_u16 = &maps.chart_by_u16;
     let equation_by_u16 = &maps.equation_by_u16;
     let anchored_shapes_by_u16 = &maps.anchored_shapes_by_u16;
-    let measure_footnotes_reserve =
-        |existing: &[FootnoteEntry],
-         pending: &[FootnoteEntry],
-         wc: &mut pgx2_shaping::ShapingWordCache|
-         -> i32 { measure_footnotes_reserve_q26(existing, pending, base_avail_w, cfg, wc) };
+    let measure_footnotes_reserve = |existing: &[FootnoteEntry],
+                                     pending: &[FootnoteEntry],
+                                     wc: &mut pgx2_shaping::ShapingWordCache|
+     -> i32 {
+        measure_footnotes_reserve_q26(existing, pending, base_avail_w, meta, cfg, wc)
+    };
     let flush_page = |pages: &mut Vec<PageScene>,
                       prims: &mut Vec<PagePrimitive>,
                       lines: &mut Vec<PositionedLine>,
@@ -137,7 +138,7 @@ pub(crate) fn try_paginate_inline_attachment(
                     .get(r as usize)
                     .copied()
                     .unwrap_or(tbl.default_row_height_pt)
-                    .max(18.0);
+                    .max(8.0);
                 FpPt::from_f32(rh_pt)
             };
             let col_widths: Vec<FpPt> = tbl
@@ -147,7 +148,11 @@ pub(crate) fn try_paginate_inline_attachment(
                 .collect();
             let table_w_q26: i32 = col_widths.iter().map(|w| w.0).sum::<i32>().max(col_w);
             let table_h_q26: i32 = (0..tbl.rows).map(|r| row_height_for(r).0).sum();
-            let base_table_y = *cur_y + FpPt::from_f32(4.0).0;
+            let base_table_y = if tbl.ext.legacy_style {
+                *cur_y
+            } else {
+                *cur_y + FpPt::from_f32(4.0).0
+            };
             let raw_cleared_y = cur_wrap_grid.clear_y_below_obstacles(
                 col_x.0,
                 table_w_q26,
@@ -222,7 +227,7 @@ pub(crate) fn try_paginate_inline_attachment(
                     rows: slice_rows,
                 });
             }
-            let post_table_gap = if tbl.ext.legacy_style { 8.0 } else { 3.0 };
+            let post_table_gap = if tbl.ext.legacy_style { 4.0 } else { 3.0 };
             *cur_y += FpPt::from_f32(post_table_gap).0;
             *col_max_y = (*col_max_y).max(*cur_y);
             block_metrics.push(BlockLayoutMetric {

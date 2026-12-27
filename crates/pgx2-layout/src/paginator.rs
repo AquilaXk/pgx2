@@ -20,8 +20,9 @@ use crate::*;
 use pgx2_contracts::{Q26Pt, SecurityBudget};
 use pgx2_model::{
     BodyStorageSnapshot, DocumentMode, FloatingShape, FootnoteEntry, InlineImage, ListKind,
-    ModelError, PagesChart, PagesDocument, PagesEquation, PagesTable, SectionStartKind,
-    ShapeAnchor, TextAlignment, OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
+    ModelError, NumberAttachmentKind, NumberAttachmentSpan, PagesChart, PagesDocument,
+    PagesEquation, PagesTable, SectionStartKind, ShapeAnchor, TextAlignment,
+    OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
 };
 use pgx2_shaping::ShapingWordCache;
 use pgx2_wire::ObjectId;
@@ -75,6 +76,13 @@ pub fn paginate_snapshot_cached(
     } else {
         base_max_y_raw
     };
+    let fn_bottom_y_init = if has_footer {
+        base_max_y_raw
+            .min(footer_y.0 - FpPt::from_f32(9.0).0)
+            .max(top_m.0 + FpPt::SCALE * 60)
+    } else {
+        base_max_y_raw
+    };
     let page_spec = PageMetricsSpec {
         page_w,
         page_h,
@@ -86,6 +94,7 @@ pub fn paginate_snapshot_cached(
         footer_y,
         base_avail_w: base_avail_w_init,
         base_max_y: base_max_y_init,
+        fn_bottom_y: fn_bottom_y_init,
     };
     if cfg.writing_mode.is_vertical() && cfg.active_shaping_face(false).is_some() {
         return Ok(paginate_vertical_writing_mode(
@@ -126,6 +135,10 @@ pub fn paginate_snapshot_cached(
     let mut footnote_by_u16: BTreeMap<u32, &FootnoteEntry> = BTreeMap::new();
     for fn_ent in &meta.footnotes {
         footnote_by_u16.insert(fn_ent.anchor_utf16, fn_ent);
+    }
+    let mut num_att_by_u16: BTreeMap<u32, &NumberAttachmentSpan> = BTreeMap::new();
+    for na in &meta.number_attachments {
+        num_att_by_u16.insert(na.utf16_index, na);
     }
     let mut anchored_shapes_by_u16: BTreeMap<u32, Vec<&FloatingShape>> = BTreeMap::new();
     for sh in &meta.floating_shapes {
@@ -209,7 +222,7 @@ pub fn paginate_snapshot_cached(
 
     let measure_footnotes_reserve =
         |existing: &[FootnoteEntry], pending: &[FootnoteEntry], wc: &mut ShapingWordCache| -> i32 {
-            measure_footnotes_reserve_q26(existing, pending, base_avail_w, cfg, wc)
+            measure_footnotes_reserve_q26(existing, pending, base_avail_w, &meta, cfg, wc)
         };
     let flush_page = |pages: &mut Vec<PageScene>,
                       prims: &mut Vec<PagePrimitive>,
@@ -223,7 +236,8 @@ pub fn paginate_snapshot_cached(
         );
     };
     let mut u16_cursor = 0u32;
-    let mut list_counter = 1u32;
+    let mut list_counters = [1u32; 9];
+    let mut prev_list_level = 0usize;
 
     for (b_idx, &raw_para) in raw_paras.iter().enumerate() {
         let para_u16_len = raw_para.encode_utf16().count() as u32;
@@ -407,20 +421,27 @@ pub fn paginate_snapshot_cached(
             .find(|r| r.utf16_index <= para_content_u16_base)
             .and_then(|r| r.style_id)
             .and_then(|id| meta.char_styles.get(&id));
+        let single_uniform_char_run = !snap
+            .char_runs
+            .iter()
+            .any(|r| r.utf16_index > para_content_u16_base && r.utf16_index < para_u16_end);
         let mut owned_effective_style = base_para_style.clone();
-        if let Some(cs) = leading_cs {
-            if let Some(sz) = cs.font_size_pt {
-                if sz > 1.0 && (sz - owned_effective_style.font_size_pt).abs() > 0.25 {
-                    owned_effective_style.font_size_pt = sz;
+        if single_uniform_char_run {
+            if let Some(cs) = leading_cs {
+                if let Some(sz) = cs.font_size_pt {
+                    if sz > 1.0 && (sz - owned_effective_style.font_size_pt).abs() > 0.25 {
+                        owned_effective_style.font_size_pt = sz;
+                    }
                 }
-            }
-            if let Some(fam) = &cs.font_family {
-                if !fam.is_empty() {
-                    owned_effective_style.font_family = fam.clone();
+                if let Some(fam) = &cs.font_family {
+                    if !fam.is_empty() {
+                        owned_effective_style.font_family = fam.clone();
+                    }
                 }
             }
         }
         let active_style = &owned_effective_style;
+        let ext_para = meta.extended_para_styles.get(&active_style.id);
 
         if (active_style.page_break_before || has_inline_page_break)
             && (!cur_lines.is_empty() || !cur_prims.is_empty())
@@ -475,25 +496,36 @@ pub fn paginate_snapshot_cached(
             .map(|d| d.first)
             .unwrap_or(0);
 
+        let lvl_idx = (list_level as usize).min(list_counters.len() - 1);
+        if active_list_kind != ListKind::None && lvl_idx > prev_list_level {
+            for c in &mut list_counters[(prev_list_level + 1)..=lvl_idx] {
+                *c = 1;
+            }
+        }
         if let Some(restart) = snap
             .para_starts
             .iter()
             .find(|s| s.utf16_index == para_content_u16_base)
         {
             if restart.first > 0 {
-                list_counter = restart.first;
+                list_counters[lvl_idx] = restart.first;
             }
         }
 
         let list_marker = match active_list_kind {
             ListKind::None => {
-                list_counter = 1;
+                list_counters = [1u32; 9];
+                prev_list_level = 0;
                 None
             }
-            ListKind::Bullet => Some("•".to_string()),
+            ListKind::Bullet => {
+                prev_list_level = lvl_idx;
+                Some("•".to_string())
+            }
             ListKind::Numbered => {
-                let m = format!("{}.", list_counter);
-                list_counter += 1;
+                let m = format!("{}.", list_counters[lvl_idx]);
+                list_counters[lvl_idx] += 1;
+                prev_list_level = lvl_idx;
                 Some(m)
             }
         };
@@ -524,6 +556,16 @@ pub fn paginate_snapshot_cached(
                     clean_u16_cursor += m_len;
                     clean_para.push_str(&mark);
                     para_fns.push(fn_ent.clone());
+                } else if let Some(&na) = num_att_by_u16.get(&local_u16) {
+                    let placeholder = match na.kind {
+                        NumberAttachmentKind::PageNumber
+                        | NumberAttachmentKind::SectionPageNumber => '\u{E001}',
+                        NumberAttachmentKind::PageCount
+                        | NumberAttachmentKind::SectionPageCount => '\u{E002}',
+                        _ => '\u{E001}',
+                    };
+                    clean_para.push(placeholder);
+                    clean_u16_cursor += 1;
                 } else if let Some(&eq_item) = equation_by_u16.get(&local_u16) {
                     let tset = eq_item.typeset(&SecurityBudget::strict_default())?;
                     let eq_clean_pos = clean_u16_cursor;
@@ -568,15 +610,27 @@ pub fn paginate_snapshot_cached(
             0
         };
         let left_indent = FpPt::from_f32(active_style.left_indent_pt).0 + list_indent + callout_pad;
+        let right_indent = ext_para
+            .map(|e| FpPt::from_f32(e.right_indent_pt.max(0.0)).0)
+            .unwrap_or(0);
+        let first_line_extra_indent = if active_list_kind == ListKind::None
+            && active_style.first_line_indent_pt > active_style.left_indent_pt + 0.05
+        {
+            FpPt::from_f32(active_style.first_line_indent_pt - active_style.left_indent_pt).0
+        } else {
+            0
+        };
 
         let (_, cur_col_base_w) = cols_geom[cur_col];
-        let base_para_avail_w = (cur_col_base_w - left_indent - callout_pad).max(FpPt::SCALE * 32);
+        let base_para_avail_w =
+            (cur_col_base_w - left_indent - right_indent - callout_pad).max(FpPt::SCALE * 32);
 
         let (shaped_memo, fp) = shape_paragraph_with_runs(
             &clean_para,
             para_content_u16_base,
             base_para_avail_w,
             active_style,
+            ext_para,
             &snap.char_runs,
             &meta.char_styles,
             cfg,
@@ -920,8 +974,15 @@ pub fn paginate_snapshot_cached(
                 }
 
                 let (col_rx, col_w) = cols_geom[cur_col];
-                let line_base_x = left_m.0 + col_rx + left_indent;
-                let line_avail_w = (col_w - left_indent - callout_pad).max(FpPt::SCALE * 32);
+                let line_first_extra = if l_idx == 0 {
+                    first_line_extra_indent
+                } else {
+                    0
+                };
+                let line_base_x = left_m.0 + col_rx + left_indent + line_first_extra;
+                let line_avail_w =
+                    (col_w - left_indent - right_indent - callout_pad - line_first_extra)
+                        .max(FpPt::SCALE * 32);
 
                 let is_last_line = l_idx + 1 == shaped_memo.lines.len();
                 let line_align =
@@ -1129,8 +1190,15 @@ pub fn paginate_snapshot_cached(
                 }
 
                 let (col_rx, col_w) = cols_geom[cur_col];
-                let col_text_x = left_m.0 + col_rx + left_indent;
-                let col_text_w = (col_w - left_indent - callout_pad).max(FpPt::SCALE * 32);
+                let dyn_first_extra = if dyn_line_idx == 0 {
+                    first_line_extra_indent
+                } else {
+                    0
+                };
+                let col_text_x = left_m.0 + col_rx + left_indent + dyn_first_extra;
+                let col_text_w =
+                    (col_w - left_indent - right_indent - callout_pad - dyn_first_extra)
+                        .max(FpPt::SCALE * 32);
 
                 let (band_x, band_w) = match cur_wrap_grid.resolve_band(
                     col_text_x,
@@ -1421,6 +1489,30 @@ pub fn paginate_snapshot_cached(
             &mut cur_wrap_grid,
             &mut cache.word_cache,
         );
+    }
+
+    if !meta.number_attachments.is_empty() {
+        let total_pages_str = pages.len().max(1).to_string();
+        for page in &mut pages {
+            let page_num_str = page.page_number.to_string();
+            for ln in &mut page.lines {
+                if ln.text.contains('\u{E001}') || ln.text.contains('\u{E002}') {
+                    ln.text = ln
+                        .text
+                        .replace('\u{E001}', &page_num_str)
+                        .replace('\u{E002}', &total_pages_str);
+                    for seg in &mut ln.segments {
+                        if seg.text.contains('\u{E001}') || seg.text.contains('\u{E002}') {
+                            seg.text = seg
+                                .text
+                                .replace('\u{E001}', &page_num_str)
+                                .replace('\u{E002}', &total_pages_str);
+                        }
+                    }
+                    ln.shaped = None;
+                }
+            }
+        }
     }
 
     let floating_metrics = attach_floating_page_objects(

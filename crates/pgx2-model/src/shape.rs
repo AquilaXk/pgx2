@@ -2,8 +2,8 @@
 
 use crate::{
     decode_object_attribute_table, encode_object_attribute_table, ColumnLayoutSpec, ModelError,
-    RgbaColor, StyleRun, MSG_DRAWABLE_ATTACHMENT, MSG_FLOATING_DRAWABLES, MSG_SHAPE_INFO,
-    MSG_SHAPE_STYLE, MSG_STORAGE,
+    RgbaColor, StyleRun, MSG_DRAWABLES_ZORDER, MSG_DRAWABLE_ATTACHMENT, MSG_FLOATING_DRAWABLES,
+    MSG_SHAPE_INFO, MSG_SHAPE_STYLE, MSG_STORAGE, MSG_TP_DOCUMENT,
 };
 use pgx2_wire::{
     decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage, WireError,
@@ -285,8 +285,27 @@ fn decode_shape_style(obj: &ArchiveObject) -> Result<Option<DecodedShapeStyle>, 
                     let is_empty_pattern = sm
                         .get_bytes(6)
                         .and_then(|pb| RawMessage::decode(pb).ok())
-                        .and_then(|pm| pm.get_varint(1))
-                        .map(|kind| kind == 2)
+                        .map(|pm| {
+                            let has_pos_dash = pm.fields.iter().any(|f| {
+                                f.field_number == 4
+                                    && match &f.value {
+                                        pgx2_wire::FieldValue::Fixed32(b) => {
+                                            f32::from_le_bytes(*b) > 0.0
+                                        }
+                                        pgx2_wire::FieldValue::LengthDelimited(packed) => packed
+                                            .as_chunks::<4>()
+                                            .0
+                                            .iter()
+                                            .any(|ch| f32::from_le_bytes(*ch) > 0.0),
+                                        _ => false,
+                                    }
+                            });
+                            match pm.get_varint(1) {
+                                Some(0) => !has_pos_dash,
+                                Some(2) => !has_pos_dash,
+                                _ => false,
+                            }
+                        })
                         .unwrap_or(false);
                     if !is_empty_pattern {
                         if let Some(cb) = sm.get_bytes(1) {
@@ -318,10 +337,10 @@ fn decode_shape_style(obj: &ArchiveObject) -> Result<Option<DecodedShapeStyle>, 
             if let Some(pad_b) = wp.get_bytes(6) {
                 let pm = RawMessage::decode(pad_b)?;
                 out.padding_pt = [
-                    pm.get_f32(1).unwrap_or(8.0),
-                    pm.get_f32(2).unwrap_or(6.0),
-                    pm.get_f32(3).unwrap_or(8.0),
-                    pm.get_f32(4).unwrap_or(6.0),
+                    pm.get_f32(1).unwrap_or(0.0).max(0.0),
+                    pm.get_f32(2).unwrap_or(0.0).max(0.0),
+                    pm.get_f32(3).unwrap_or(0.0).max(0.0),
+                    pm.get_f32(4).unwrap_or(0.0).max(0.0),
                 ];
                 out.has_explicit_padding = true;
             }
@@ -775,6 +794,39 @@ pub fn decode_all_floating_shapes(
                 }
             }
         }
+    }
+
+    let mut z_order_map: BTreeMap<ObjectId, u32> = BTreeMap::new();
+    let zorder_id = all_objs
+        .values()
+        .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+        .and_then(|o| o.primary_message())
+        .and_then(|m| m.get_bytes(20))
+        .and_then(|b| decode_reference(b).ok())
+        .or_else(|| {
+            all_objs
+                .values()
+                .find(|o| o.primary_type() == Some(MSG_DRAWABLES_ZORDER))
+                .map(|o| o.id)
+        });
+    if let Some(zid) = zorder_id {
+        if let Some(zobj) = all_objs.get(&zid) {
+            if let Some(zmsg) = zobj.primary_message() {
+                for (idx, rb) in zmsg.get_all_bytes(1).into_iter().enumerate() {
+                    if let Ok(did) = decode_reference(rb) {
+                        z_order_map.entry(did).or_insert(idx as u32);
+                    }
+                }
+            }
+        }
+    }
+    if !z_order_map.is_empty() {
+        for sh in &mut out {
+            if let Some(&auth_z) = z_order_map.get(&sh.shape_id) {
+                sh.z_order = auth_z;
+            }
+        }
+        out.sort_by_key(|sh| (sh.z_order, sh.shape_id.0));
     }
 
     Ok(out)

@@ -9,9 +9,10 @@ use pgx2_model::{CellAlign, CellValue, SectionStartKind};
 use std::collections::BTreeMap;
 
 use crate::model09::{
-    parse_annotations_container, parse_single_drawable_shape, Pages09Cell, Pages09Chart,
-    Pages09Document, Pages09Equation, Pages09Footnote, Pages09Inline, Pages09InlineImage,
-    Pages09LayoutBlock, Pages09Paragraph, Pages09Section, Pages09Table,
+    extract_prop_color, extract_prop_number, parse_annotations_container,
+    parse_single_drawable_shape, Pages09Cell, Pages09Chart, Pages09Document, Pages09Equation,
+    Pages09Footnote, Pages09Inline, Pages09InlineImage, Pages09LayoutBlock, Pages09Paragraph,
+    Pages09Section, Pages09Table,
 };
 
 pub(crate) fn parse_body_text_storage(
@@ -292,6 +293,10 @@ pub(crate) fn parse_tabular_attachment(
         .unwrap_or("Table 1")
         .to_string();
     let header_rows = arena.attr_u32(model_node, "num-header-rows").unwrap_or(1);
+    let header_cols = arena
+        .attr_u32(model_node, "num-header-columns")
+        .unwrap_or(0);
+    let footer_rows = arena.attr_u32(model_node, "num-footer-rows").unwrap_or(0);
 
     let grid_node = match arena.first_child_element(model_node, "grid") {
         Some(g) => g,
@@ -313,13 +318,16 @@ pub(crate) fn parse_tabular_attachment(
     }
 
     let mut default_row_height_pt = 24.0f32;
+    let mut row_heights_pt = Vec::new();
     let mut row_count_seen = 0u32;
     if let Some(rows_el) = arena.first_child_element(grid_node, "rows") {
         for gr in arena.children(rows_el) {
             if arena.is_element(gr, "grid-row") {
+                let rh = arena.attr_f32(gr, "height").unwrap_or(24.0);
                 if row_count_seen == 0 {
-                    default_row_height_pt = arena.attr_f32(gr, "height").unwrap_or(24.0);
+                    default_row_height_pt = rh;
                 }
+                row_heights_pt.push(rh);
                 row_count_seen += 1;
             }
         }
@@ -327,6 +335,66 @@ pub(crate) fn parse_tabular_attachment(
     if rows == 0 {
         rows = row_count_seen.max(1);
     }
+
+    let resolve_cell_style_info = |style_id: &str| -> (Option<u32>, Option<(CellAlign, bool)>) {
+        let Some(cs_node) = arena.lookup_id(style_id) else {
+            return (None, None);
+        };
+        let Some(pm) = arena.first_child_element(cs_node, "property-map") else {
+            return (None, None);
+        };
+        let mut bg_rgba = None;
+        let mut align_info: Option<(CellAlign, bool)> = None;
+        for prop in arena.children(pm) {
+            let Some((_, plocal)) = arena.element_names(prop) else {
+                continue;
+            };
+            if plocal == "fill" {
+                if let Some(col) = extract_prop_color(arena, prop) {
+                    if col.a > 0 {
+                        bg_rgba = Some(
+                            ((col.r as u32) << 24)
+                                | ((col.g as u32) << 16)
+                                | ((col.b as u32) << 8)
+                                | (col.a as u32),
+                        );
+                    }
+                }
+            } else if plocal == "SFTCellStylePropertyLayoutStyle" {
+                for lc in arena.children(prop) {
+                    let Ok(ls_node) = arena.resolve_ref_node(lc, budget) else {
+                        continue;
+                    };
+                    let Some(lpm) = arena.first_child_element(ls_node, "property-map") else {
+                        continue;
+                    };
+                    if let Some(lps) = arena.first_child_element(lpm, "layoutParagraphStyle") {
+                        for pc in arena.children(lps) {
+                            let Ok(ps_node) = arena.resolve_ref_node(pc, budget) else {
+                                continue;
+                            };
+                            if let Some(ppm) = arena.first_child_element(ps_node, "property-map") {
+                                if let Some(al) = arena.first_child_element(ppm, "alignment") {
+                                    if let Some(n) = extract_prop_number(arena, al) {
+                                        let code = n.max(0.0) as u32;
+                                        align_info = Some(match code {
+                                            0 => (CellAlign::Auto, true),
+                                            1 => (CellAlign::Right, false),
+                                            2 => (CellAlign::Center, false),
+                                            _ => (CellAlign::Auto, false),
+                                        });
+                                    } else if arena.children(al).next().is_none() {
+                                        align_info = Some((CellAlign::Auto, true));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (bg_rgba, align_info)
+    };
 
     let mut cells = BTreeMap::new();
     if let Some(ds) = arena.first_child_element(grid_node, "datasource") {
@@ -372,8 +440,26 @@ pub(crate) fn parse_tabular_attachment(
                 rows = rows.max(r + 1);
                 cols = cols.max(c + 1);
 
-                let is_hdr = r < header_rows;
-                let (val, align) = if clocal == "n"
+                let is_hdr_row = r < header_rows;
+                let is_hdr_col = c < header_cols;
+                let is_ftr_row = footer_rows > 0 && r >= rows.saturating_sub(footer_rows);
+                let is_hdr = is_hdr_row || is_hdr_col || is_ftr_row;
+                let row_span = arena
+                    .attr_u32(cell_el, "rowspan")
+                    .or_else(|| arena.attr_u32(cell_el, "rspan"))
+                    .unwrap_or(1)
+                    .clamp(1, 256) as u16;
+                let col_span = arena
+                    .attr_u32(cell_el, "colspan")
+                    .or_else(|| arena.attr_u32(cell_el, "cspan"))
+                    .unwrap_or(1)
+                    .clamp(1, 256) as u16;
+                let (style_bg, style_align) = arena
+                    .attr(cell_el, "s")
+                    .map(resolve_cell_style_info)
+                    .unwrap_or((None, None));
+                let mut formula_str = None;
+                let (val, mut align, mut explicit_left) = if clocal == "n"
                     || clocal == "number-cell"
                     || arena.attr(cell_el, "value-type") == Some("number")
                 {
@@ -388,29 +474,44 @@ pub(crate) fn parse_tabular_attachment(
                                 .parse::<f64>()
                                 .unwrap_or(0.0)
                         });
-                    (CellValue::Number(num), CellAlign::Right)
+                    let has_implicit_cf = arena.first_child_element(cell_el, "cf").is_some()
+                        || arena.first_child_element(cell_el, "cf-ref").is_some();
+                    if style_align == Some((CellAlign::Auto, true))
+                        || (has_implicit_cf && header_cols == 0 && footer_rows == 0)
+                    {
+                        (CellValue::Number(num), CellAlign::Auto, true)
+                    } else {
+                        (CellValue::Number(num), CellAlign::Right, false)
+                    }
                 } else if clocal == "f" {
-                    let mut formula_val: Option<(CellValue, CellAlign)> = None;
+                    if let Some(fo) = arena.first_child_element(cell_el, "fo") {
+                        if let Some(fs) = arena.attr(fo, "s") {
+                            if !fs.is_empty() {
+                                formula_str = Some(fs.to_string());
+                            }
+                        }
+                    }
+                    let mut formula_val: Option<(CellValue, CellAlign, bool)> = None;
                     if let Some(res_el) = arena.first_child_element(cell_el, "r") {
                         if let Some(rn) = arena.first_child_element(res_el, "rn") {
                             if let Some(n) = arena.attr(rn, "v").and_then(|s| s.parse::<f64>().ok())
                             {
-                                formula_val = Some((CellValue::Number(n), CellAlign::Right));
+                                formula_val = Some((CellValue::Number(n), CellAlign::Right, false));
                             }
                         } else if let Some(rt) = arena.first_child_element(res_el, "rt") {
                             if let Some(s) = arena.attr(rt, "s") {
                                 formula_val =
-                                    Some((CellValue::Text(s.to_string()), CellAlign::Auto));
+                                    Some((CellValue::Text(s.to_string()), CellAlign::Auto, false));
                             }
                         } else if let Some(rb) = arena.first_child_element(res_el, "rb") {
                             if let Some(b) = arena.attr_bool(rb, "v") {
-                                formula_val = Some((CellValue::Bool(b), CellAlign::Center));
+                                formula_val = Some((CellValue::Bool(b), CellAlign::Center, false));
                             }
                         }
                     }
                     formula_val.unwrap_or_else(|| {
                         let fallback = arena.collect_text_deep(cell_el).trim().to_string();
-                        (CellValue::Text(fallback), CellAlign::Auto)
+                        (CellValue::Text(fallback), CellAlign::Auto, false)
                     })
                 } else {
                     let ct_child_str = arena
@@ -420,8 +521,17 @@ pub(crate) fn parse_tabular_attachment(
                     let txt = ct_child_str
                         .or_else(|| arena.attr(cell_el, "v").map(|s| s.to_string()))
                         .unwrap_or_else(|| arena.collect_text_deep(cell_el).trim().to_string());
-                    (CellValue::Text(txt), CellAlign::Auto)
+                    (CellValue::Text(txt), CellAlign::Auto, false)
                 };
+                if let Some((sa, sl)) = style_align {
+                    if sa != CellAlign::Auto {
+                        align = sa;
+                        explicit_left = false;
+                    } else if sl {
+                        align = CellAlign::Auto;
+                        explicit_left = true;
+                    }
+                }
 
                 cells.insert(
                     (r, c),
@@ -430,6 +540,11 @@ pub(crate) fn parse_tabular_attachment(
                         align,
                         is_header: is_hdr,
                         bold: is_hdr,
+                        row_span,
+                        col_span,
+                        bg_rgba: style_bg,
+                        explicit_left,
+                        formula: formula_str,
                     },
                 );
             }
@@ -446,7 +561,10 @@ pub(crate) fn parse_tabular_attachment(
         rows,
         cols,
         header_rows,
+        header_cols,
+        footer_rows,
         col_widths_pt,
+        row_heights_pt,
         default_row_height_pt,
         cells,
         floating_pos_pt,

@@ -489,3 +489,157 @@ fn formatting_and_emoji_fixtures_preserve_nbsp_list_indents_and_emoji_line_heigh
         .iter()
         .any(|l| l.text.contains('\u{00A0}')));
 }
+
+#[test]
+fn tracked_changes_tint_insertions_only_and_cjk_breaks_preserve_latin_words() {
+    let cfg = LayoutConfig::with_system_fonts();
+    let root = repo_root();
+
+    let mut fmt_doc =
+        PagesDocument::open_path(&root.join("fixtures/samples/formatting.pages")).unwrap();
+    let fmt_scene = paginate_document(&mut fmt_doc, &cfg).unwrap();
+    let h2_line = fmt_scene.pages[0]
+        .lines
+        .iter()
+        .find(|l| l.text == "Heading 2" && l.tracked_change_bar_hex.is_some())
+        .expect("Heading 2 tracked-change line");
+    assert!(
+        h2_line.segments.iter().all(|s| s.color_hex == "#000000"),
+        "formatting/deletion tracked change on Heading 2 must remain black: {:?}",
+        h2_line.segments
+    );
+
+    let mut pl_doc = PagesDocument::open_path(
+        &root.join("fixtures/samples/native_pages/native_page_layout.pages"),
+    )
+    .unwrap();
+    let cjk_cfg = LayoutConfig {
+        wrap_mode: KoreanWrapMode::CjkCharacterBoundary,
+        ..cfg.clone()
+    };
+    let pl_scene = paginate_document(&mut pl_doc, &cjk_cfg).unwrap();
+    let col_a_lines: Vec<String> = pl_scene.pages[0]
+        .primitives
+        .iter()
+        .filter_map(|p| match p {
+            PagePrimitive::FloatingShapeBox { lines, .. }
+                if lines.iter().any(|l| l.text.contains("Column A")) =>
+            {
+                Some(lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(
+        col_a_lines.iter().any(|t| t.contains("한글 텍")),
+        "UAX #14 CJK line break should split Hangul syllable while keeping Latin intact: {:?}",
+        col_a_lines
+    );
+    assert!(
+        col_a_lines.iter().any(|t| t.contains("floating"))
+            && col_a_lines.iter().any(|t| t.contains("metrics.")),
+        "Latin words must remain intact under CjkCharacterBoundary: {:?}",
+        col_a_lines
+    );
+}
+
+#[test]
+fn table_visual_sidecar_and_inline_number_attachment_resolve_dynamically() {
+    let cfg = LayoutConfig::default();
+    let mut doc = PagesDocument::new_blank_korean_a4("Page \u{FFFC} of \u{FFFC}").unwrap();
+    let na1 = doc.allocate_object_id().unwrap();
+    let na2 = doc.allocate_object_id().unwrap();
+    let mut m1 = pgx2_wire::RawMessage::default();
+    m1.set_varint(2, 0);
+    let mut m2 = pgx2_wire::RawMessage::default();
+    m2.set_varint(2, 1);
+    doc.upsert_document_objects(vec![
+        pgx2_wire::ArchiveObject::new_single(
+            na1,
+            pgx2_model::MSG_NUMBER_ATTACHMENT,
+            vec![1, 0, 5],
+            m1,
+        ),
+        pgx2_wire::ArchiveObject::new_single(
+            na2,
+            pgx2_model::MSG_NUMBER_ATTACHMENT,
+            vec![1, 0, 5],
+            m2,
+        ),
+    ])
+    .unwrap();
+    let mut snap = doc.read_body_snapshot().unwrap();
+    snap.attachment_runs.push(pgx2_model::StyleRun {
+        utf16_index: 5,
+        style_id: Some(na1),
+    });
+    snap.attachment_runs.push(pgx2_model::StyleRun {
+        utf16_index: 10,
+        style_id: Some(na2),
+    });
+    doc.write_body_snapshot(&snap).unwrap();
+
+    let scene = paginate_document(&mut doc, &cfg).unwrap();
+    assert_eq!(scene.pages[0].lines[0].text, "Page 1 of 1");
+
+    let mut tbl_doc = PagesDocument::new_blank_korean_a4("Table:\n\u{FFFC}").unwrap();
+    let att_id = tbl_doc.allocate_object_id().unwrap();
+    let info_id = tbl_doc.allocate_object_id().unwrap();
+    let model_id = tbl_doc.allocate_object_id().unwrap();
+    let tile_id = tbl_doc.allocate_object_id().unwrap();
+    let str_id = tbl_doc.allocate_object_id().unwrap();
+    let mut tbl = pgx2_model::PagesTable {
+        attachment_id: att_id,
+        table_info_id: info_id,
+        table_model_id: model_id,
+        tile_id,
+        string_table_id: str_id,
+        anchor_utf16: 7,
+        name: "VisualSidecarTable".to_string(),
+        rows: 2,
+        cols: 2,
+        header_rows: 1,
+        repeat_header_rows: true,
+        col_widths_pt: vec![120.0, 120.0],
+        default_row_height_pt: 22.0,
+        cells: std::collections::BTreeMap::new(),
+        ext: pgx2_model::TableRichMetadata::default(),
+    };
+    tbl.set_cell(
+        0,
+        0,
+        pgx2_model::TableCell::header("H1", pgx2_model::CellAlign::Auto),
+    );
+    tbl.set_cell(
+        0,
+        1,
+        pgx2_model::TableCell::header("H2", pgx2_model::CellAlign::Auto),
+    );
+    tbl.set_cell(1, 0, pgx2_model::TableCell::number(42.0));
+    tbl.set_cell(1, 1, pgx2_model::TableCell::text("val"));
+    let mut ts = pgx2_model::TableTextStyleSpec::default();
+    ts.align = Some(pgx2_model::CellAlign::Auto);
+    ts.explicit_left = true;
+    tbl.ext.cell_text_styles.insert((1, 0), ts);
+    let tbl_objs = pgx2_model::encode_table_archive_objects(&tbl);
+    tbl_doc.upsert_document_objects(tbl_objs).unwrap();
+    let mut tbl_snap = tbl_doc.read_body_snapshot().unwrap();
+    tbl_snap.attachment_runs.push(pgx2_model::StyleRun {
+        utf16_index: 7,
+        style_id: Some(att_id),
+    });
+    tbl_doc.write_body_snapshot(&tbl_snap).unwrap();
+
+    let tbl_scene = paginate_document(&mut tbl_doc, &LayoutConfig::with_system_fonts()).unwrap();
+    let prim_idx = tbl_scene.pages[0]
+        .primitives
+        .iter()
+        .position(|p| matches!(p, PagePrimitive::TableSlice { .. }))
+        .expect("TableSlice primitive");
+    let vis = tbl_scene.pages[0]
+        .table_cell_visual(prim_idx, 1, 0)
+        .expect("TableCellVisualStyle sidecar");
+    assert!(vis.explicit_left);
+    assert_eq!(vis.align, pgx2_model::CellAlign::Auto);
+}

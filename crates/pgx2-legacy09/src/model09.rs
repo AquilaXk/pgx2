@@ -751,10 +751,12 @@ fn parse_layout_style(arena: &XmlArena, node: NodeId) -> Pages09LayoutStyle {
         .unwrap_or("")
         .to_string();
     let ident = arena.attr(node, "ident").unwrap_or(&id).to_string();
+    let parent_ident = arena.attr(node, "parent-ident").map(|s| s.to_string());
 
     let mut ls = Pages09LayoutStyle {
         id,
         ident,
+        parent_ident,
         ..Pages09LayoutStyle::default()
     };
 
@@ -819,15 +821,31 @@ fn parse_layout_style(arena: &XmlArena, node: NodeId) -> Pages09LayoutStyle {
                             2 => VerticalTextAlign::Bottom,
                             _ => VerticalTextAlign::Top,
                         };
+                        ls.has_explicit_vertical_align = true;
+                    } else if arena.children(prop).next().is_none() {
+                        ls.vertical_align = VerticalTextAlign::Top;
+                        ls.has_explicit_vertical_align = true;
                     }
                 }
                 "padding" => {
-                    for pnode in arena.children(prop) {
-                        let l = arena.attr_f32(pnode, "left").unwrap_or(8.0);
-                        let t = arena.attr_f32(pnode, "top").unwrap_or(8.0);
-                        let r = arena.attr_f32(pnode, "right").unwrap_or(8.0);
-                        let b = arena.attr_f32(pnode, "bottom").unwrap_or(8.0);
-                        ls.padding_pt = [l, t, r, b];
+                    let children: Vec<NodeId> = arena.children(prop).collect();
+                    if children.is_empty() {
+                        ls.padding_pt = [0.0, 0.0, 0.0, 0.0];
+                        ls.has_explicit_padding = true;
+                    } else {
+                        for pnode in children {
+                            if arena.is_element(pnode, "null") {
+                                ls.padding_pt = [0.0, 0.0, 0.0, 0.0];
+                                ls.has_explicit_padding = true;
+                                continue;
+                            }
+                            let l = arena.attr_f32(pnode, "left").unwrap_or(0.0);
+                            let t = arena.attr_f32(pnode, "top").unwrap_or(0.0);
+                            let r = arena.attr_f32(pnode, "right").unwrap_or(0.0);
+                            let b = arena.attr_f32(pnode, "bottom").unwrap_or(0.0);
+                            ls.padding_pt = [l, t, r, b];
+                            ls.has_explicit_padding = true;
+                        }
                     }
                 }
                 _ => {}
@@ -1168,6 +1186,8 @@ pub(crate) fn parse_single_drawable_shape(
 
     let linked_thread_id = arena.attr_u32(resolved, "text-thread-id");
     let linked_order_in_thread = arena.attr_u32(resolved, "order-in-thread");
+    let max_attachment_scale_x = arena.attr_f32(resolved, "max-attachment-scale-x");
+    let max_attachment_scale_y = arena.attr_f32(resolved, "max-attachment-scale-y");
 
     let z = *z_counter;
     *z_counter += 1;
@@ -1189,5 +1209,7 @@ pub(crate) fn parse_single_drawable_shape(
         text_anchored_attachment_id: text_anchor_att,
         linked_thread_id,
         linked_order_in_thread,
+        max_attachment_scale_x,
+        max_attachment_scale_y,
     }))
 }

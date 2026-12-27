@@ -4,8 +4,8 @@
 
 use crate::master_header_footer::horizontal_margins_for_page;
 use crate::shaping_wrap::{
-    build_rendered_table_row, fallback_para_style, layout_floating_shape_box,
-    shape_paragraph_unmemoized,
+    build_rendered_table_row, compute_line_metrics_for_style, fallback_para_style,
+    layout_floating_shape_box, shape_paragraph_unmemoized,
 };
 use crate::wave4_orchestrator::compute_single_page_digest_fnv64;
 use crate::*;
@@ -30,6 +30,7 @@ pub(crate) struct PageMetricsSpec {
     pub(crate) footer_y: FpPt,
     pub(crate) base_avail_w: i32,
     pub(crate) base_max_y: i32,
+    pub(crate) fn_bottom_y: i32,
 }
 
 pub(crate) fn paginate_vertical_writing_mode(
@@ -129,23 +130,41 @@ pub(crate) fn paginate_vertical_writing_mode(
     }
 }
 
+fn resolve_footnote_para_style(meta: &CachedDocMetadata) -> ParagraphStyleSummary {
+    if let Some(st) = meta.style_map.values().find(|s| {
+        let n = s.name.to_ascii_lowercase();
+        let id = s.identifier.to_ascii_lowercase();
+        n.contains("footnote") || id.contains("footnote") || s.name.contains("각주")
+    }) {
+        let mut s = st.clone();
+        if s.font_size_pt > 9.5 || s.font_size_pt < 6.0 {
+            s.font_size_pt = 9.0;
+        }
+        return s;
+    }
+    ParagraphStyleSummary {
+        font_size_pt: 9.0,
+        space_after_pt: 2.0,
+        ..fallback_para_style()
+    }
+}
+
 pub(crate) fn measure_footnotes_reserve_q26(
     existing: &[FootnoteEntry],
     pending: &[FootnoteEntry],
     base_avail_w: i32,
+    meta: &CachedDocMetadata,
     cfg: &LayoutConfig,
     word_cache: &mut ShapingWordCache,
 ) -> i32 {
-    let fn_line_h = FpPt::from_f32(12.5).0;
-    let fn_sep_pad = FpPt::from_f32(12.0).0;
-    let fn_measure_style = ParagraphStyleSummary {
-        font_size_pt: 9.0,
-        space_after_pt: 2.0,
-        ..fallback_para_style()
-    };
     if existing.is_empty() && pending.is_empty() {
         return 0;
     }
+    let fn_measure_style = resolve_footnote_para_style(meta);
+    let fn_font = FpPt::from_f32(fn_measure_style.font_size_pt);
+    let (raw_fn_line_h, _) = compute_line_metrics_for_style(fn_font, &fn_measure_style, cfg);
+    let fn_line_h = raw_fn_line_h.max(FpPt::from_f32(12.5).0);
+    let fn_sep_pad = FpPt::from_f32(16.0).0;
     let mut total_lines = 0i32;
     for f in existing.iter().chain(pending.iter()) {
         let label = format!("{} {}", f.number, f.text);
@@ -159,7 +178,7 @@ pub(crate) fn measure_footnotes_reserve_q26(
         );
         total_lines += (sh.lines.len() as i32).max(1);
     }
-    total_lines * fn_line_h + fn_sep_pad + FpPt::from_f32(4.0).0
+    total_lines * fn_line_h + fn_sep_pad
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -182,15 +201,19 @@ pub(crate) fn flush_page_scene(
     let header_y = spec.header_y;
     let footer_y = spec.footer_y;
     let base_avail_w = spec.base_avail_w;
-    let base_max_y = spec.base_max_y;
-    let fn_font = FpPt::from_f32(9.0);
-    let fn_line_h = FpPt::from_f32(12.5).0;
-    let fn_sep_pad = FpPt::from_f32(12.0).0;
+    let fn_bottom_y = spec.fn_bottom_y;
     if !page_fns.is_empty() {
-        let fn_style = ParagraphStyleSummary {
-            font_size_pt: 9.0,
-            space_after_pt: 2.0,
-            ..fallback_para_style()
+        let fn_style = resolve_footnote_para_style(meta);
+        let fn_font = FpPt::from_f32(fn_style.font_size_pt);
+        let (fn_line_h, fn_baseline_off) = compute_line_metrics_for_style(fn_font, &fn_style, cfg);
+        let fn_color = fn_style
+            .text_color
+            .map(|c| c.to_css_hex())
+            .unwrap_or_else(|| "#000000".to_string());
+        let fn_family = if fn_style.font_family.is_empty() {
+            "HelveticaNeue".to_string()
+        } else {
+            fn_style.font_family.clone()
         };
         let mut shaped_fns = Vec::new();
         let mut total_fn_lines = 0i32;
@@ -209,13 +232,14 @@ pub(crate) fn flush_page_scene(
             shaped_fns.push((f.anchor_utf16, num_str, sh));
         }
         let fn_total_h = total_fn_lines.max(1) * fn_line_h;
-        let sep_y = base_max_y - fn_total_h - (fn_sep_pad / 2);
+        let fn_top_y = fn_bottom_y - fn_total_h;
+        let sep_y = fn_top_y - FpPt::from_f32(4.0).0;
         prims.push(PagePrimitive::FootnoteSeparator {
             x: left_m,
             y: FpPt(sep_y),
             width: FpPt(base_avail_w / 3),
         });
-        let mut fy = base_max_y - fn_total_h + FpPt::from_f32(9.0).0;
+        let mut fy_top = fn_top_y;
         for (anc, num_str, sh) in shaped_fns {
             for (li, (lt, _, _, lw)) in sh.lines.into_iter().enumerate() {
                 let segs = if li == 0 && lt.starts_with(&num_str) {
@@ -229,9 +253,9 @@ pub(crate) fn flush_page_scene(
                         superscript: true,
                         subscript: false,
                         monospace: false,
-                        font_family: Some("HelveticaNeue".to_string()),
+                        font_family: Some(fn_family.clone()),
                         font_size_override: None,
-                        color_hex: "#000000".to_string(),
+                        color_hex: fn_color.clone(),
                         background_hex: None,
                     }];
                     if !rest.is_empty() {
@@ -240,7 +264,7 @@ pub(crate) fn flush_page_scene(
                             false,
                             false,
                             false,
-                            "#000000".to_string(),
+                            fn_color.clone(),
                         ));
                     }
                     v
@@ -250,7 +274,7 @@ pub(crate) fn flush_page_scene(
                         false,
                         false,
                         false,
-                        "#000000".to_string(),
+                        fn_color.clone(),
                     )]
                 };
                 lines.push(PositionedLine {
@@ -258,8 +282,8 @@ pub(crate) fn flush_page_scene(
                     utf16_start: anc,
                     utf16_end: anc + 1,
                     x: left_m,
-                    y: FpPt(fy - FpPt::from_f32(9.0).0),
-                    baseline_y: FpPt(fy),
+                    y: FpPt(fy_top),
+                    baseline_y: FpPt(fy_top + fn_baseline_off),
                     width: FpPt(lw),
                     target_width: FpPt(base_avail_w),
                     height: FpPt(fn_line_h),
@@ -268,14 +292,14 @@ pub(crate) fn flush_page_scene(
                     bold: false,
                     italic: false,
                     underline: false,
-                    color_hex: "#000000".to_string(),
-                    font_family: "HelveticaNeue".to_string(),
+                    color_hex: fn_color.clone(),
+                    font_family: fn_family.clone(),
                     tracked_change_bar_hex: None,
                     list_marker: None,
                     segments: segs,
                     shaped: None,
                 });
-                fy += fn_line_h;
+                fy_top += fn_line_h;
             }
         }
     }
@@ -468,7 +492,7 @@ pub(crate) fn attach_floating_page_objects(
                     .get(r as usize)
                     .copied()
                     .unwrap_or(tbl.default_row_height_pt)
-                    .max(18.0);
+                    .max(8.0);
                 rows_out.push(build_rendered_table_row(tbl, r, FpPt::from_f32(rh_pt)));
             }
             if !rows_out.is_empty() {

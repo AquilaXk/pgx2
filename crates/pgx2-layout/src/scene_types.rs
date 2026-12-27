@@ -16,12 +16,14 @@ use pgx2_font::{FontFace, FontRegistry};
 use pgx2_image::RasterImage;
 use pgx2_model::{
     CellAlign, CharacterStyleSummary, ColumnStyleSummary, CommentSpan, DocumentMode,
-    FacingPagesSpec, FloatingShape, FootnoteEntry, FootnoteLayoutPolicy, HyperlinkSpan,
-    InlineImage, LinkedTextThreadGraph, ListKind, PageSetup, PagesChart, PagesEquation, PagesTable,
-    ParagraphBreakPolicy, ParagraphStyleSummary, SectionMasterSet, SectionStartKind, TextAlignment,
-    TocDefinition, TocResolvedEntry, TrackedChangeSpan,
+    ExtendedCharacterStyle, ExtendedParagraphStyle, FacingPagesSpec, FloatingShape, FootnoteEntry,
+    FootnoteLayoutPolicy, HyperlinkSpan, InlineImage, LinkedTextThreadGraph, ListKind,
+    NumberAttachmentSpan, PageSetup, PagesChart, PagesEquation, PagesTable, ParagraphBreakPolicy,
+    ParagraphStyleSummary, ResolvedTableCellVisual, SectionMasterSet, SectionStartKind,
+    TextAlignment, TocDefinition, TocResolvedEntry, TrackedChangeSpan,
 };
 use pgx2_shaping::{OpenTypeFeatureSet, ShapedLine, ShapingWordCache, WritingMode};
+use pgx2_table::{BncVertAlign, BorderLineStyle, BorderStroke, CellBorderBox};
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -255,10 +257,133 @@ pub struct RenderedTableCell {
     pub legacy_style: bool,
 }
 
+/// Quantized single-edge border descriptor for `TableCellVisualStyle`.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableCellBorderEdge {
+    pub style: BorderLineStyle,
+    pub width: FpPt,
+    pub rgba: u32,
+}
+
+impl TableCellBorderEdge {
+    /// Converts a `BorderStroke` into a fixed-point `TableCellBorderEdge`.
+    #[doc(hidden)]
+    pub fn from_stroke(s: BorderStroke) -> Self {
+        Self {
+            style: s.style,
+            width: FpPt::from_f32(s.width_pt),
+            rgba: s.rgba,
+        }
+    }
+
+    /// Converts this edge back to a `BorderStroke`.
+    #[doc(hidden)]
+    pub fn to_stroke(self) -> BorderStroke {
+        BorderStroke {
+            style: self.style,
+            width_pt: self.width.to_f32(),
+            rgba: self.rgba,
+        }
+    }
+}
+
+/// Unified per-cell visual styling sidecar carried on `RenderedTableRow` for raster and PDF renderers.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableCellVisualStyle {
+    pub bg_fill_rgba: Option<u32>,
+    pub fg_rgba: Option<u32>,
+    pub font_family: String,
+    pub font_size: FpPt,
+    pub bold: bool,
+    pub italic: bool,
+    pub align: CellAlign,
+    pub explicit_left: bool,
+    pub v_align: BncVertAlign,
+    pub borders: [Option<TableCellBorderEdge>; 4],
+    pub row_span: u16,
+    pub col_span: u16,
+    pub padding: [FpPt; 4],
+    pub is_header_row: bool,
+    pub is_header_col: bool,
+    pub is_footer_row: bool,
+    pub legacy_style: bool,
+}
+
+impl TableCellVisualStyle {
+    /// Converts a model-level `ResolvedTableCellVisual` into a layout-level sidecar entry.
+    #[doc(hidden)]
+    pub fn from_resolved(v: ResolvedTableCellVisual) -> Self {
+        Self {
+            bg_fill_rgba: v.bg_rgba,
+            fg_rgba: v.fg_rgba,
+            font_family: v.font_family,
+            font_size: FpPt::from_f32(v.font_size_pt),
+            bold: v.bold,
+            italic: v.italic,
+            align: v.align,
+            explicit_left: v.explicit_left,
+            v_align: v.vert_align,
+            borders: [
+                v.borders.top.map(TableCellBorderEdge::from_stroke),
+                v.borders.right.map(TableCellBorderEdge::from_stroke),
+                v.borders.bottom.map(TableCellBorderEdge::from_stroke),
+                v.borders.left.map(TableCellBorderEdge::from_stroke),
+            ],
+            row_span: v.row_span,
+            col_span: v.col_span,
+            padding: [
+                FpPt::from_f32(v.padding_pt[0]),
+                FpPt::from_f32(v.padding_pt[1]),
+                FpPt::from_f32(v.padding_pt[2]),
+                FpPt::from_f32(v.padding_pt[3]),
+            ],
+            is_header_row: v.is_header_row,
+            is_header_col: v.is_header_col,
+            is_footer_row: v.is_footer_row,
+            legacy_style: v.legacy_style,
+        }
+    }
+
+    /// Returns the font size in points.
+    #[doc(hidden)]
+    pub fn font_size_pt(&self) -> f32 {
+        self.font_size.to_f32()
+    }
+
+    /// Returns `[left, top, right, bottom]` cell padding in points.
+    #[doc(hidden)]
+    pub fn padding_pt(&self) -> [f32; 4] {
+        [
+            self.padding[0].to_f32(),
+            self.padding[1].to_f32(),
+            self.padding[2].to_f32(),
+            self.padding[3].to_f32(),
+        ]
+    }
+
+    /// Reconstructs the 4-edge `CellBorderBox`.
+    #[doc(hidden)]
+    pub fn border_box(&self) -> CellBorderBox {
+        CellBorderBox {
+            top: self.borders[0].map(TableCellBorderEdge::to_stroke),
+            right: self.borders[1].map(TableCellBorderEdge::to_stroke),
+            bottom: self.borders[2].map(TableCellBorderEdge::to_stroke),
+            left: self.borders[3].map(TableCellBorderEdge::to_stroke),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedTableRow {
     pub height: FpPt,
     pub cells: Vec<RenderedTableCell>,
+    /// Per-cell visual style sidecar aligned with `cells`.
+    #[doc(hidden)]
+    pub cell_visuals: Vec<TableCellVisualStyle>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -371,6 +496,22 @@ pub struct PageScene {
     pub canvas_background_hex: Option<String>,
 }
 
+impl PageScene {
+    /// Looks up the resolved `TableCellVisualStyle` sidecar for a `PagePrimitive::TableSlice` cell.
+    #[doc(hidden)]
+    pub fn table_cell_visual(
+        &self,
+        prim_index: usize,
+        row_index: usize,
+        col_index: usize,
+    ) -> Option<&TableCellVisualStyle> {
+        let PagePrimitive::TableSlice { rows, .. } = self.primitives.get(prim_index)? else {
+            return None;
+        };
+        rows.get(row_index)?.cell_visuals.get(col_index)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CachedDocMetadata {
     pub key: (ObjectId, u64),
@@ -384,6 +525,11 @@ pub struct CachedDocMetadata {
     pub break_policies: BTreeMap<ObjectId, ParagraphBreakPolicy>,
     pub style_map: BTreeMap<ObjectId, ParagraphStyleSummary>,
     pub char_styles: BTreeMap<ObjectId, CharacterStyleSummary>,
+    #[doc(hidden)]
+    pub extended_para_styles: BTreeMap<ObjectId, ExtendedParagraphStyle>,
+    #[doc(hidden)]
+    pub extended_char_styles: BTreeMap<ObjectId, ExtendedCharacterStyle>,
+    pub(crate) number_attachments: Vec<NumberAttachmentSpan>,
     pub list_styles: BTreeMap<ObjectId, ListKind>,
     pub(crate) list_style_metrics: BTreeMap<ObjectId, pgx2_model::ListStyleMetrics>,
     pub column_styles: BTreeMap<ObjectId, ColumnStyleSummary>,

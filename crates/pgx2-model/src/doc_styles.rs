@@ -1053,6 +1053,471 @@ impl PagesDocument {
         self.upsert_stylesheet_style(variation_obj)?;
         Ok(new_id)
     }
+
+    /// Decodes extended `TSWP.ParagraphStylePropertiesArchive` properties with bounded parent inheritance.
+    #[doc(hidden)]
+    pub fn extended_paragraph_styles(
+        &mut self,
+    ) -> Result<BTreeMap<ObjectId, ExtendedParagraphStyle>, ModelError> {
+        let mut raw: BTreeMap<ObjectId, ExtendedParagraphStyle> = BTreeMap::new();
+        let mut has_ls: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut has_ri: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut has_tabs: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut has_def_tab: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut has_fill: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut has_rtl: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+        let mut drop_caps: BTreeMap<ObjectId, u32> = BTreeMap::new();
+
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            let Some(slot) = self.package.iwa_components.get_mut(comp) else {
+                continue;
+            };
+            for obj in slot.ensure_decoded()? {
+                if obj.primary_type() == Some(10_024) {
+                    if let Some(m) = obj.primary_message() {
+                        if let Some(props_b) = m.get_bytes(11) {
+                            if let Ok(pm) = RawMessage::decode(props_b) {
+                                if let Some(lines) = pm.get_varint(2) {
+                                    drop_caps.insert(obj.id, (lines as u32).clamp(1, 12));
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if obj.primary_type() != Some(MSG_PARA_STYLE) || raw.contains_key(&obj.id) {
+                    continue;
+                }
+                let Some(msg) = obj.primary_message() else {
+                    continue;
+                };
+                if let Some(sup_b) = msg.get_bytes(1) {
+                    if let Ok(sup) = RawMessage::decode(sup_b) {
+                        if let Some(pid) = sup.get_bytes(3).and_then(|b| decode_reference(b).ok()) {
+                            parents.insert(obj.id, pid);
+                        }
+                    }
+                }
+                let props_msg = match msg.get_bytes(12) {
+                    Some(b) => RawMessage::decode(b)?,
+                    None => RawMessage::default(),
+                };
+                let mut ext = ExtendedParagraphStyle {
+                    id: obj.id,
+                    ..ExtendedParagraphStyle::default()
+                };
+                if let Some(ls_b) = props_msg.get_bytes(13) {
+                    if let Ok(ls) = RawMessage::decode(ls_b) {
+                        let mode = ls.get_varint(1).unwrap_or(0);
+                        let amt = ls.get_f32(2);
+                        ext.baseline_rule = ls.get_f32(3).filter(|v| v.is_finite() && *v > 0.0);
+                        ext.line_spacing = match mode {
+                            0 => {
+                                let m = amt.unwrap_or(1.0);
+                                if m.is_finite() && m > 0.1 && m < 10.0 {
+                                    Some(LineSpacingMode::Multiple(m))
+                                } else {
+                                    Some(LineSpacingMode::Multiple(1.0))
+                                }
+                            }
+                            1 => amt
+                                .filter(|&v| v.is_finite() && v > 0.5 && v < 400.0)
+                                .map(LineSpacingMode::ExactPt),
+                            2 => amt
+                                .filter(|&v| v.is_finite() && v > 0.5 && v < 400.0)
+                                .map(LineSpacingMode::AtLeastPt),
+                            3 | 4 => amt
+                                .filter(|&v| v.is_finite() && (-50.0..400.0).contains(&v))
+                                .map(LineSpacingMode::BetweenPt),
+                            _ => amt
+                                .filter(|&v| v.is_finite() && v > 0.1 && v < 10.0)
+                                .map(LineSpacingMode::Multiple),
+                        };
+                        if ext.line_spacing.is_some() || ext.baseline_rule.is_some() {
+                            has_ls.insert(obj.id, true);
+                        }
+                    }
+                }
+                if let Some(ri) = props_msg.get_f32(19) {
+                    if ri.is_finite() && ri >= 0.0 {
+                        ext.right_indent_pt = ri;
+                        has_ri.insert(obj.id, true);
+                    }
+                }
+                if let Some(dt) = props_msg.get_f32(4) {
+                    if dt.is_finite() && dt > 1.0 {
+                        ext.default_tab_stops_pt = dt;
+                        has_def_tab.insert(obj.id, true);
+                    }
+                }
+                if let Some(tabs_b) = props_msg.get_bytes(25).or_else(|| props_msg.get_bytes(22)) {
+                    if let Ok(tm) = RawMessage::decode(tabs_b) {
+                        let mut parsed_tabs = Vec::new();
+                        for tb in tm.get_all_bytes(1).into_iter().take(64) {
+                            if let Ok(t) = RawMessage::decode(tb) {
+                                if let Some(pos) = t.get_f32(1) {
+                                    if pos.is_finite() && pos >= 0.0 {
+                                        let alignment = TabStopAlignment::from_u64(
+                                            t.get_varint(2).unwrap_or(0),
+                                        );
+                                        let leader =
+                                            t.get_str(3).ok().flatten().unwrap_or("").to_string();
+                                        parsed_tabs.push(TabStopSpec {
+                                            position_pt: pos,
+                                            alignment,
+                                            leader,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        if !parsed_tabs.is_empty() {
+                            ext.tabs = parsed_tabs;
+                            has_tabs.insert(obj.id, true);
+                        }
+                    }
+                }
+                if let Some(fb) = props_msg.get_bytes(6) {
+                    if !fb.is_empty() {
+                        if let Ok(c) = RgbaColor::from_tsp_color_bytes(fb) {
+                            ext.paragraph_fill_rgba = Some(c);
+                            has_fill.insert(obj.id, true);
+                        }
+                    }
+                }
+                if let Some(hyp) = props_msg.get_varint(8) {
+                    ext.hyphenate = Some(hyp != 0);
+                }
+                if let Some(wd) = props_msg.get_varint(31) {
+                    if wd == 2 {
+                        ext.writing_direction_rtl = true;
+                        has_rtl.insert(obj.id, true);
+                    } else if wd == 1 {
+                        has_rtl.insert(obj.id, true);
+                    }
+                }
+                if let Some(dc_ref) = props_msg
+                    .get_bytes(43)
+                    .and_then(|b| decode_reference(b).ok())
+                {
+                    if let Some(&lines) = drop_caps.get(&dc_ref) {
+                        ext.drop_cap_lines = Some(lines);
+                    }
+                }
+                raw.insert(obj.id, ext);
+            }
+        }
+
+        let mut out = BTreeMap::new();
+        for (&id, base) in &raw {
+            let mut merged = base.clone();
+            let mut m_ls = *has_ls.get(&id).unwrap_or(&false);
+            let mut m_ri = *has_ri.get(&id).unwrap_or(&false);
+            let mut m_tabs = *has_tabs.get(&id).unwrap_or(&false);
+            let mut m_def_tab = *has_def_tab.get(&id).unwrap_or(&false);
+            let mut m_fill = *has_fill.get(&id).unwrap_or(&false);
+            let mut m_rtl = *has_rtl.get(&id).unwrap_or(&false);
+            let mut cur = parents.get(&id).copied();
+            let mut hops = 0usize;
+            while let Some(pid) = cur {
+                if pid == id || hops >= 32 {
+                    break;
+                }
+                if let Some(p) = raw.get(&pid) {
+                    if !m_ls && *has_ls.get(&pid).unwrap_or(&false) {
+                        merged.line_spacing = p.line_spacing;
+                        merged.baseline_rule = p.baseline_rule;
+                        m_ls = true;
+                    }
+                    if !m_ri && *has_ri.get(&pid).unwrap_or(&false) {
+                        merged.right_indent_pt = p.right_indent_pt;
+                        m_ri = true;
+                    }
+                    if !m_tabs && *has_tabs.get(&pid).unwrap_or(&false) {
+                        merged.tabs = p.tabs.clone();
+                        m_tabs = true;
+                    }
+                    if !m_def_tab && *has_def_tab.get(&pid).unwrap_or(&false) {
+                        merged.default_tab_stops_pt = p.default_tab_stops_pt;
+                        m_def_tab = true;
+                    }
+                    if !m_fill && *has_fill.get(&pid).unwrap_or(&false) {
+                        merged.paragraph_fill_rgba = p.paragraph_fill_rgba;
+                        m_fill = true;
+                    }
+                    if merged.hyphenate.is_none() {
+                        merged.hyphenate = p.hyphenate;
+                    }
+                    if !m_rtl && *has_rtl.get(&pid).unwrap_or(&false) {
+                        merged.writing_direction_rtl = p.writing_direction_rtl;
+                        m_rtl = true;
+                    }
+                    if merged.drop_cap_lines.is_none() {
+                        merged.drop_cap_lines = p.drop_cap_lines;
+                    }
+                }
+                cur = parents.get(&pid).copied();
+                hops += 1;
+            }
+            out.insert(id, merged);
+        }
+        Ok(out)
+    }
+
+    /// Decodes extended `TSWP.CharacterStylePropertiesArchive` properties with bounded parent inheritance.
+    #[doc(hidden)]
+    pub fn extended_character_styles(
+        &mut self,
+    ) -> Result<BTreeMap<ObjectId, ExtendedCharacterStyle>, ModelError> {
+        let mut raw: BTreeMap<ObjectId, ExtendedCharacterStyle> = BTreeMap::new();
+        let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            let Some(slot) = self.package.iwa_components.get_mut(comp) else {
+                continue;
+            };
+            for obj in slot.ensure_decoded()? {
+                if obj.primary_type() != Some(MSG_CHAR_STYLE) || raw.contains_key(&obj.id) {
+                    continue;
+                }
+                let Some(msg) = obj.primary_message() else {
+                    continue;
+                };
+                if let Some(sup_b) = msg.get_bytes(1) {
+                    if let Ok(sup) = RawMessage::decode(sup_b) {
+                        if let Some(pid) = sup.get_bytes(3).and_then(|b| decode_reference(b).ok()) {
+                            parents.insert(obj.id, pid);
+                        }
+                    }
+                }
+                let props = match msg.get_bytes(11) {
+                    Some(b) => RawMessage::decode(b)?,
+                    None => RawMessage::default(),
+                };
+                let tracking = props.get_f32(19).filter(|v| v.is_finite());
+                let baseline_shift_pt = props.get_f32(4).filter(|v| v.is_finite());
+                let capitalization = props
+                    .get_varint(6)
+                    .map(TextCapitalization::from_u64)
+                    .unwrap_or(TextCapitalization::None);
+                let ligatures = props.get_varint(9).map(|v| v as u32);
+                let underline_color = props
+                    .get_bytes(13)
+                    .filter(|b| !b.is_empty())
+                    .and_then(|b| RgbaColor::from_tsp_color_bytes(b).ok());
+                let strikethrough_color = props
+                    .get_bytes(16)
+                    .or_else(|| props.get_bytes(17))
+                    .filter(|b| !b.is_empty())
+                    .and_then(|b| RgbaColor::from_tsp_color_bytes(b).ok());
+                let background_fill_rgba = props
+                    .get_bytes(26)
+                    .filter(|b| !b.is_empty())
+                    .and_then(|b| RgbaColor::from_tsp_color_bytes(b).ok());
+                let (pill_inset_h_pt, pill_inset_v_pt) = if background_fill_rgba
+                    .is_some_and(|c| !(c.r >= 250 && c.g >= 250 && c.b >= 250))
+                {
+                    (1.5, 1.0)
+                } else {
+                    (0.0, 0.0)
+                };
+                raw.insert(
+                    obj.id,
+                    ExtendedCharacterStyle {
+                        id: obj.id,
+                        tracking,
+                        baseline_shift_pt,
+                        capitalization,
+                        ligatures,
+                        underline_color,
+                        strikethrough_color,
+                        background_fill_rgba,
+                        pill_inset_h_pt,
+                        pill_inset_v_pt,
+                    },
+                );
+            }
+        }
+        let mut out = BTreeMap::new();
+        for (&id, base) in &raw {
+            let mut merged = base.clone();
+            let mut cur = parents.get(&id).copied();
+            let mut hops = 0usize;
+            while let Some(pid) = cur {
+                if pid == id || hops >= 32 {
+                    break;
+                }
+                if let Some(p) = raw.get(&pid) {
+                    if merged.tracking.is_none() {
+                        merged.tracking = p.tracking;
+                    }
+                    if merged.baseline_shift_pt.is_none() {
+                        merged.baseline_shift_pt = p.baseline_shift_pt;
+                    }
+                    if merged.capitalization == TextCapitalization::None {
+                        merged.capitalization = p.capitalization;
+                    }
+                    if merged.ligatures.is_none() {
+                        merged.ligatures = p.ligatures;
+                    }
+                    if merged.underline_color.is_none() {
+                        merged.underline_color = p.underline_color;
+                    }
+                    if merged.strikethrough_color.is_none() {
+                        merged.strikethrough_color = p.strikethrough_color;
+                    }
+                    if merged.background_fill_rgba.is_none() {
+                        merged.background_fill_rgba = p.background_fill_rgba;
+                        if merged.pill_inset_h_pt == 0.0 {
+                            merged.pill_inset_h_pt = p.pill_inset_h_pt;
+                            merged.pill_inset_v_pt = p.pill_inset_v_pt;
+                        }
+                    }
+                }
+                cur = parents.get(&pid).copied();
+                hops += 1;
+            }
+            out.insert(id, merged);
+        }
+        Ok(out)
+    }
+}
+
+/// Decoded `TSWP.LineSpacingArchive` mode and amount.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LineSpacingMode {
+    Multiple(f32),
+    ExactPt(f32),
+    AtLeastPt(f32),
+    BetweenPt(f32),
+}
+
+/// Alignment of a `TSWP.TabArchive` tab stop.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TabStopAlignment {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Decimal,
+}
+
+impl TabStopAlignment {
+    /// Decodes a `TSWP.TabArchive.alignment` enum value.
+    pub const fn from_u64(v: u64) -> Self {
+        match v {
+            1 => Self::Center,
+            2 => Self::Right,
+            3 => Self::Decimal,
+            _ => Self::Left,
+        }
+    }
+}
+
+/// Single decoded tab stop from `TSWP.TabsArchive`.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabStopSpec {
+    pub position_pt: f32,
+    pub alignment: TabStopAlignment,
+    pub leader: String,
+}
+
+/// Text capitalization mode from `TSWP.CharacterStylePropertiesArchive.capitalization`.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextCapitalization {
+    #[default]
+    None,
+    AllCaps,
+    SmallCaps,
+    Title,
+}
+
+impl TextCapitalization {
+    /// Decodes a `TSWP.CharacterStylePropertiesArchive.capitalization` enum value.
+    pub const fn from_u64(v: u64) -> Self {
+        match v {
+            1 => Self::AllCaps,
+            2 => Self::SmallCaps,
+            3 => Self::Title,
+            _ => Self::None,
+        }
+    }
+}
+
+/// Additive extended paragraph style properties (`LineSpacingMode`, tabs, right indent, fill, RTL, drop cap).
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtendedParagraphStyle {
+    pub id: ObjectId,
+    pub line_spacing: Option<LineSpacingMode>,
+    pub baseline_rule: Option<f32>,
+    pub right_indent_pt: f32,
+    pub tabs: Vec<TabStopSpec>,
+    pub default_tab_stops_pt: f32,
+    pub paragraph_fill_rgba: Option<RgbaColor>,
+    pub hyphenate: Option<bool>,
+    pub writing_direction_rtl: bool,
+    pub drop_cap_lines: Option<u32>,
+}
+
+impl Default for ExtendedParagraphStyle {
+    fn default() -> Self {
+        Self {
+            id: ObjectId(0),
+            line_spacing: None,
+            baseline_rule: None,
+            right_indent_pt: 0.0,
+            tabs: Vec::new(),
+            default_tab_stops_pt: 36.0,
+            paragraph_fill_rgba: None,
+            hyphenate: None,
+            writing_direction_rtl: false,
+            drop_cap_lines: None,
+        }
+    }
+}
+
+/// Additive extended character style properties (tracking, baseline shift, capitalization, ligatures, colors, pill insets).
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtendedCharacterStyle {
+    pub id: ObjectId,
+    pub tracking: Option<f32>,
+    pub baseline_shift_pt: Option<f32>,
+    pub capitalization: TextCapitalization,
+    pub ligatures: Option<u32>,
+    pub underline_color: Option<RgbaColor>,
+    pub strikethrough_color: Option<RgbaColor>,
+    pub background_fill_rgba: Option<RgbaColor>,
+    pub pill_inset_h_pt: f32,
+    pub pill_inset_v_pt: f32,
+}
+
+impl Default for ExtendedCharacterStyle {
+    fn default() -> Self {
+        Self {
+            id: ObjectId(0),
+            tracking: None,
+            baseline_shift_pt: None,
+            capitalization: TextCapitalization::None,
+            ligatures: None,
+            underline_color: None,
+            strikethrough_color: None,
+            background_fill_rgba: None,
+            pill_inset_h_pt: 0.0,
+            pill_inset_v_pt: 0.0,
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

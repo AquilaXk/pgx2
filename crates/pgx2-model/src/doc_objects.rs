@@ -1029,4 +1029,258 @@ impl PagesDocument {
         out.sort_by_key(|c| c.utf16_start);
         Ok(out)
     }
+
+    /// Decodes inline `TSWP.NumberAttachmentArchive` (`2004`) attachments in the body storage.
+    #[doc(hidden)]
+    pub fn number_attachments(&mut self) -> Result<Vec<NumberAttachmentSpan>, ModelError> {
+        let snap = self.read_body_snapshot()?;
+        let _ = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        let map = self.decoded_object_map();
+        let mut out = Vec::new();
+        for run in &snap.attachment_runs {
+            let Some(aid) = run.style_id else {
+                continue;
+            };
+            let Some(obj) = map.get(&aid) else {
+                continue;
+            };
+            if obj.primary_type() != Some(MSG_NUMBER_ATTACHMENT) {
+                continue;
+            }
+            let Some(m) = obj.primary_message() else {
+                continue;
+            };
+            let kind = NumberAttachmentKind::from_u64(m.get_varint(2).unwrap_or(0));
+            let string_value = m.get_str(3).ok().flatten().map(|s| s.to_string());
+            out.push(NumberAttachmentSpan {
+                attachment_id: aid,
+                utf16_index: run.utf16_index,
+                kind,
+                string_value,
+            });
+        }
+        out.sort_by_key(|s| s.utf16_index);
+        Ok(out)
+    }
+
+    /// Decodes native `TSWP.DocumentBookmarkStorageArchive` (`2411`) bookmarks and bookmark fields.
+    #[doc(hidden)]
+    pub fn bookmarks(&mut self) -> Result<Vec<BookmarkSpan>, ModelError> {
+        let snap = self.read_body_snapshot()?;
+        let total_u16 = snap.text.encode_utf16().count() as u32;
+        let _ = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        let map = self.decoded_object_map();
+        let mut out = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+
+        for (i, run) in snap.smartfield_runs.iter().enumerate() {
+            let Some(fid) = run.style_id else {
+                continue;
+            };
+            let Some(fobj) = map.get(&fid) else {
+                continue;
+            };
+            if matches!(fobj.primary_type(), Some(2031 | 2411)) {
+                if let Some(m) = fobj.primary_message() {
+                    let name = m
+                        .get_str(2)
+                        .ok()
+                        .flatten()
+                        .or_else(|| m.get_str(1).ok().flatten())
+                        .unwrap_or("")
+                        .to_string();
+                    let end = snap
+                        .smartfield_runs
+                        .get(i + 1)
+                        .filter(|nr| nr.style_id.is_none() && nr.utf16_index > run.utf16_index)
+                        .map(|nr| nr.utf16_index)
+                        .unwrap_or_else(|| (run.utf16_index + 1).min(total_u16));
+                    if seen.insert(fid) {
+                        out.push(BookmarkSpan {
+                            bookmark_id: fid,
+                            name,
+                            utf16_start: run.utf16_index,
+                            utf16_end: end,
+                        });
+                    }
+                }
+            }
+        }
+
+        for (&oid, &obj) in &map {
+            if obj.primary_type() != Some(MSG_BOOKMARK_STORAGE) {
+                continue;
+            }
+            if let Some(m) = obj.primary_message() {
+                for rb in m.get_all_bytes(1).into_iter().take(4_096) {
+                    if let Ok(bid) = decode_reference(rb) {
+                        if !seen.insert(bid) {
+                            continue;
+                        }
+                        if let Some(bobj) = map.get(&bid) {
+                            if let Some(bm) = bobj.primary_message() {
+                                let name = bm
+                                    .get_str(2)
+                                    .ok()
+                                    .flatten()
+                                    .or_else(|| bm.get_str(1).ok().flatten())
+                                    .unwrap_or("")
+                                    .to_string();
+                                out.push(BookmarkSpan {
+                                    bookmark_id: bid,
+                                    name,
+                                    utf16_start: 0,
+                                    utf16_end: 0,
+                                });
+                            }
+                        }
+                    } else if let Ok(ent) = RawMessage::decode(rb) {
+                        let name = ent
+                            .get_str(1)
+                            .ok()
+                            .flatten()
+                            .or_else(|| ent.get_str(2).ok().flatten())
+                            .unwrap_or("")
+                            .to_string();
+                        if !name.is_empty() && seen.insert(oid) {
+                            out.push(BookmarkSpan {
+                                bookmark_id: oid,
+                                name,
+                                utf16_start: ent.get_varint(3).unwrap_or(0) as u32,
+                                utf16_end: ent.get_varint(4).unwrap_or(0) as u32,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Resolves `TSWP.ChangeArchive` (`2060`) -> `TSWP.ChangeSessionArchive` (`2062`) -> author (`212`) + timestamp.
+    #[doc(hidden)]
+    pub fn tracked_change_metadata(&mut self) -> Result<Vec<TrackedChangeMetadata>, ModelError> {
+        let changes = self.tracked_changes()?;
+        let authors = self.annotation_authors()?;
+        let author_by_id: BTreeMap<ObjectId, AnnotationAuthorInfo> =
+            authors.into_iter().map(|a| (a.id, a)).collect();
+        let map = self.decoded_object_map();
+        let mut out = Vec::with_capacity(changes.len());
+        let mut seen = std::collections::BTreeSet::new();
+        for ch in changes {
+            if !seen.insert(ch.change_id) {
+                continue;
+            }
+            let Some(cobj) = map.get(&ch.change_id) else {
+                continue;
+            };
+            let Some(cmsg) = cobj.primary_message() else {
+                continue;
+            };
+            let session_id = cmsg.get_bytes(2).and_then(|b| decode_reference(b).ok());
+            let mut cf_absolute_time = cmsg
+                .get_bytes(3)
+                .and_then(|b| RawMessage::decode(b).ok())
+                .and_then(|dm| dm.get_f64(1));
+            let mut author_name = None;
+            let mut author_color = None;
+            if let Some(sid) = session_id {
+                if let Some(sobj) = map
+                    .get(&sid)
+                    .filter(|o| o.primary_type() == Some(MSG_CHANGE_SESSION))
+                {
+                    if let Some(smsg) = sobj.primary_message() {
+                        if let Some(aid) = smsg.get_bytes(2).and_then(|b| decode_reference(b).ok())
+                        {
+                            if let Some(auth) = author_by_id.get(&aid) {
+                                author_name = Some(auth.name.clone());
+                                author_color = Some(auth.color);
+                            }
+                        }
+                        if cf_absolute_time.is_none() {
+                            cf_absolute_time = smsg
+                                .get_bytes(3)
+                                .and_then(|b| RawMessage::decode(b).ok())
+                                .and_then(|dm| dm.get_f64(1));
+                        }
+                    }
+                }
+            }
+            out.push(TrackedChangeMetadata {
+                change_id: ch.change_id,
+                session_id,
+                author_name,
+                author_color,
+                cf_absolute_time,
+            });
+        }
+        Ok(out)
+    }
+}
+
+/// Kind of inline `TSWP.NumberAttachmentArchive` (`2004`).
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumberAttachmentKind {
+    PageNumber,
+    PageCount,
+    SectionPageCount,
+    SectionPageNumber,
+}
+
+impl NumberAttachmentKind {
+    /// Decodes a `TSWP.NumberAttachmentArchive.number_type` field value.
+    pub const fn from_u64(v: u64) -> Self {
+        match v {
+            1 => Self::PageCount,
+            2 => Self::SectionPageCount,
+            3 => Self::SectionPageNumber,
+            _ => Self::PageNumber,
+        }
+    }
+}
+
+/// Decoded inline number attachment span (`2004`).
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NumberAttachmentSpan {
+    pub attachment_id: ObjectId,
+    pub utf16_index: u32,
+    pub kind: NumberAttachmentKind,
+    pub string_value: Option<String>,
+}
+
+/// Decoded native bookmark span (`2411` / bookmark smartfield).
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookmarkSpan {
+    pub bookmark_id: ObjectId,
+    pub name: String,
+    pub utf16_start: u32,
+    pub utf16_end: u32,
+}
+
+/// Decoded author and timestamp metadata for a tracked change (`2060` -> `2062` -> `212`).
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackedChangeMetadata {
+    pub change_id: ObjectId,
+    pub session_id: Option<ObjectId>,
+    pub author_name: Option<String>,
+    pub author_color: Option<RgbaColor>,
+    pub cf_absolute_time: Option<f64>,
 }

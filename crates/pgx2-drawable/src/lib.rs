@@ -30,8 +30,9 @@ pub use contour_wrap::{
 #[doc(hidden)]
 pub use node::{
     DrawableContent, DrawableHitResult, DrawableHitZone, DrawableTransformSpec, DrawableWrapSpec,
-    ImageMaskSpec, RasterMediaSpec, VectorPathSource, MSG_TSD_CONNECTION_LINE, MSG_TSD_GROUP,
-    MSG_TSD_IMAGE, MSG_TSD_MASK, MSG_TSD_SHAPE,
+    ImageMaskSpec, RasterMediaSpec, VectorPathSource, MSG_TP_DRAWABLES_ZORDER,
+    MSG_TSD_CONNECTION_LINE, MSG_TSD_GROUP, MSG_TSD_IMAGE, MSG_TSD_MASK, MSG_TSD_MEDIA_STYLE,
+    MSG_TSD_SHAPE,
 };
 pub use node::{DrawableNode, DrawableSceneLayer, PagesMaskPreset7};
 #[doc(hidden)]

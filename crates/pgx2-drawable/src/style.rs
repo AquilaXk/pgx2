@@ -678,18 +678,68 @@ impl DrawableStroke {
         let miter_limit = msg.get_f32(5).unwrap_or(4.0).max(1.0);
         let dash = if let Some(db) = msg.get_bytes(6) {
             let dm = RawMessage::decode(db)?;
-            let mut custom = Vec::new();
-            for idx in 1..=8 {
-                if let Some(v) = dm.get_f32(idx) {
-                    if v > 0.0 {
-                        custom.push(v);
+            let mut pattern_f4: Vec<f32> = Vec::new();
+            for f in &dm.fields {
+                if f.field_number == 4 {
+                    match &f.value {
+                        pgx2_wire::FieldValue::Fixed32(b) => {
+                            let v = f32::from_le_bytes(*b);
+                            if v.is_finite() && v > 0.0 {
+                                pattern_f4.push(v);
+                            }
+                        }
+                        pgx2_wire::FieldValue::LengthDelimited(packed) => {
+                            for ch in packed.as_chunks::<4>().0 {
+                                let v = f32::from_le_bytes(*ch);
+                                if v.is_finite() && v > 0.0 {
+                                    pattern_f4.push(v);
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
-            if custom.is_empty() {
-                DashPattern::Solid
+            if let Some(pat_kind) = dm.get_varint(1) {
+                let count = dm.get_varint(3).unwrap_or(pattern_f4.len() as u64) as usize;
+                let mut dashes = pattern_f4;
+                if count > 0 && dashes.len() > count {
+                    dashes.truncate(count);
+                }
+                match pat_kind {
+                    0 => {
+                        if dashes.is_empty() {
+                            return Ok(None);
+                        }
+                        let norm = width_pt.max(0.75);
+                        let scaled = dashes.into_iter().map(|d| d / norm).collect();
+                        DashPattern::Custom(scaled)
+                    }
+                    1 => DashPattern::Solid,
+                    2 => {
+                        if dashes.is_empty() {
+                            return Ok(None);
+                        }
+                        let norm = width_pt.max(0.75);
+                        let scaled = dashes.into_iter().map(|d| d / norm).collect();
+                        DashPattern::Custom(scaled)
+                    }
+                    _ => DashPattern::Solid,
+                }
             } else {
-                DashPattern::Custom(custom)
+                let mut custom = Vec::new();
+                for idx in 1..=8 {
+                    if let Some(v) = dm.get_f32(idx) {
+                        if v.is_finite() && v > 0.0 {
+                            custom.push(v);
+                        }
+                    }
+                }
+                if custom.is_empty() {
+                    DashPattern::Solid
+                } else {
+                    DashPattern::Custom(custom)
+                }
             }
         } else {
             DashPattern::Solid
@@ -789,6 +839,25 @@ impl Default for ReflectionSpec {
             fade_height_ratio: 0.42,
             gap_pt: 2.0,
         }
+    }
+}
+
+impl ReflectionSpec {
+    /// Decodes a `TSD.ReflectionArchive` message (`f1` = opacity).
+    #[doc(hidden)]
+    pub fn decode_tsd_reflection_bytes(bytes: &[u8]) -> Result<Option<Self>, WireError> {
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        let msg = RawMessage::decode(bytes)?;
+        let opacity = msg.get_f32(1).unwrap_or(0.0);
+        if !opacity.is_finite() || opacity <= 0.0 {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            opacity: opacity.clamp(0.0, 1.0),
+            ..Self::default()
+        }))
     }
 }
 

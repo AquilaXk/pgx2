@@ -66,9 +66,11 @@ pub use shape::{
 #[doc(hidden)]
 pub use table::{
     decode_cell_style_properties_archive, decode_cell_style_properties_message,
-    decode_table_from_info_object, decode_table_from_objects, decode_tsd_stroke_archive,
-    encode_cell_style_properties_archive, encode_table_archive_objects, encode_tsd_stroke_archive,
-    CellStyleProperties, TableRichCellStyle, TableRichMetadata, TST_EMPTY_CELL_SENTINEL,
+    decode_table_from_info_object, decode_table_from_objects, decode_table_style_network,
+    decode_tsd_stroke_archive, encode_cell_style_properties_archive, encode_table_archive_objects,
+    encode_tsd_stroke_archive, CellStyleProperties, ResolvedTableCellVisual, TableRichCellStyle,
+    TableRichMetadata, TableStyleNetwork, TableStyleProperties, TableTextStyleSpec,
+    MSG_TABLE_STYLE, MSG_TABLE_STYLE_NETWORK, MSG_TABLE_STYLE_PRESET, TST_EMPTY_CELL_SENTINEL,
     TST_TILE_OFFSET_BYTES,
 };
 pub use table::{CellAlign, CellValue, PagesTable, TableCell};
@@ -91,18 +93,26 @@ mod doc_types;
 
 pub use doc_core::{known_iwa_message_name, IwaObjectCoverageReport, UnknownIwaTypeStat};
 #[doc(hidden)]
-pub use doc_styles::{build_paragraph_style_full, build_paragraph_style_rich};
+pub use doc_objects::{
+    BookmarkSpan, NumberAttachmentKind, NumberAttachmentSpan, TrackedChangeMetadata,
+};
+#[doc(hidden)]
+pub use doc_styles::{
+    build_paragraph_style_full, build_paragraph_style_rich, ExtendedCharacterStyle,
+    ExtendedParagraphStyle, LineSpacingMode, TabStopAlignment, TabStopSpec, TextCapitalization,
+};
 pub(crate) use doc_types::ParaBorderSpec;
 #[doc(hidden)]
 pub use doc_types::{
     decode_object_attribute_table, encode_object_attribute_table, AnnotationAuthorInfo,
     ParagraphBreakPolicy, ParagraphStyleSummary, StyleRun, MSG_ANNOTATION_AUTHOR,
-    MSG_ANNOTATION_AUTHOR_LEGACY, MSG_CHANGE, MSG_CHAR_STYLE, MSG_COLUMN_STYLE, MSG_COMMENT,
-    MSG_COMMENT_STORAGE, MSG_DRAWABLE_ATTACHMENT, MSG_FLOATING_DRAWABLES, MSG_FOOTNOTE_ATTACHMENT,
+    MSG_ANNOTATION_AUTHOR_LEGACY, MSG_BOOKMARK_STORAGE, MSG_CHANGE, MSG_CHANGE_SESSION,
+    MSG_CHAR_STYLE, MSG_COLUMN_STYLE, MSG_COMMENT, MSG_COMMENT_STORAGE, MSG_DRAWABLES_ZORDER,
+    MSG_DRAWABLE_ATTACHMENT, MSG_FLOATING_DRAWABLES, MSG_FOOTNOTE_ATTACHMENT,
     MSG_HEADER_FOOTER_FRAGMENT, MSG_HYPERLINK_FIELD, MSG_IMAGE, MSG_LIST_STYLE,
-    MSG_PACKAGE_METADATA, MSG_PARA_STYLE, MSG_SECTION, MSG_SHAPE_INFO, MSG_SHAPE_STYLE,
-    MSG_STORAGE, MSG_STYLESHEET, MSG_TABLE_DATA_LIST, MSG_TABLE_INFO, MSG_TABLE_MODEL,
-    MSG_TABLE_RICH_PAYLOAD, MSG_TABLE_TILE, MSG_TP_DOCUMENT, MSG_TP_SETTINGS,
+    MSG_NUMBER_ATTACHMENT, MSG_PACKAGE_METADATA, MSG_PARA_STYLE, MSG_SECTION, MSG_SHAPE_INFO,
+    MSG_SHAPE_STYLE, MSG_STORAGE, MSG_STYLESHEET, MSG_TABLE_DATA_LIST, MSG_TABLE_INFO,
+    MSG_TABLE_MODEL, MSG_TABLE_RICH_PAYLOAD, MSG_TABLE_TILE, MSG_TP_DOCUMENT, MSG_TP_SETTINGS,
     OBJECT_REPLACEMENT_CHAR,
 };
 pub use doc_types::{BodyStorageSnapshot, ModelError, PageSetup, PagesDocument, TextAlignment};

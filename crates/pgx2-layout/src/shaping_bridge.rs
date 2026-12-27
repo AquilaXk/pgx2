@@ -163,7 +163,8 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
         );
     }
 
-    if full_shaped.total_advance.0 <= avail_width_q26 {
+    let has_soft_break = display_text.contains('\u{2028}');
+    if full_shaped.total_advance.0 <= avail_width_q26 && !has_soft_break {
         return vec![(
             display_text.to_string(),
             para_u16_base,
@@ -205,7 +206,9 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
     let mut lines = Vec::with_capacity(line_char_ranges.len().max(1));
     for (c_start, c_end) in line_char_ranges {
         let mut trim_end = c_end;
-        while trim_end > c_start && chars[trim_end - 1] == ' ' {
+        while trim_end > c_start
+            && (chars[trim_end - 1] == ' ' || chars[trim_end - 1] == '\u{2028}')
+        {
             trim_end -= 1;
         }
         let b0 = char_byte_starts[c_start];
@@ -280,7 +283,7 @@ fn count_chars_in_u16_span(slice: &[char], target_u16_len: u16) -> usize {
 #[inline]
 const fn is_zero_width_char(ch: char) -> bool {
     let u = ch as u32;
-    (u >= 0x0300 && u <= 0x036F) || (u >= 0x200B && u <= 0x200F) || u == 0xFEFF
+    (u >= 0x0300 && u <= 0x036F) || (u >= 0x200B && u <= 0x200F) || u == 0x2028 || u == 0xFEFF
 }
 
 pub(crate) fn greedy_break_from_opportunities(
@@ -306,6 +309,12 @@ pub(crate) fn greedy_break_from_opportunities(
         let mut broke = false;
 
         while idx < n {
+            if chars[idx] == '\u{2028}' {
+                out.push((line_start, idx + 1));
+                line_start = idx + 1;
+                broke = true;
+                break;
+            }
             let cw = advs[idx];
             if idx > line_start && cur_w + cw > avail_w && chars[idx] != ' ' {
                 let split_at = last_allowed.unwrap_or(idx);

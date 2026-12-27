@@ -297,7 +297,7 @@ pub fn paginate_page_layout_mode(
                 .get(r as usize)
                 .copied()
                 .unwrap_or(tbl.default_row_height_pt)
-                .max(18.0);
+                .max(8.0);
             rows_out.push(crate::build_rendered_table_row(
                 tbl,
                 r,

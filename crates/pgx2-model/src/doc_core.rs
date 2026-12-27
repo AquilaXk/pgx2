@@ -889,7 +889,12 @@ impl PagesDocument {
     pub fn paragraph_break_policies(
         &mut self,
     ) -> Result<BTreeMap<ObjectId, ParagraphBreakPolicy>, ModelError> {
-        let mut out = BTreeMap::new();
+        let mut raw_keep: BTreeMap<ObjectId, Option<bool>> = BTreeMap::new();
+        let mut raw_wo: BTreeMap<ObjectId, Option<bool>> = BTreeMap::new();
+        let mut raw_wmin: BTreeMap<ObjectId, Option<u8>> = BTreeMap::new();
+        let mut raw_omin: BTreeMap<ObjectId, Option<u8>> = BTreeMap::new();
+        let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+        let mut ids: Vec<ObjectId> = Vec::new();
         for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
             let Some(slot) = self.package.iwa_components.get_mut(comp) else {
                 continue;
@@ -898,27 +903,81 @@ impl PagesDocument {
                 if obj.primary_type() != Some(MSG_PARA_STYLE) {
                     continue;
                 }
+                if raw_keep.contains_key(&obj.id) {
+                    continue;
+                }
                 let Some(msg) = obj.primary_message() else {
                     continue;
                 };
+                if let Some(sup_b) = msg.get_bytes(1) {
+                    if let Ok(sup) = RawMessage::decode(sup_b) {
+                        if let Some(pid) = sup.get_bytes(3).and_then(|b| decode_reference(b).ok()) {
+                            parents.insert(obj.id, pid);
+                        }
+                    }
+                }
                 let props_msg = match msg.get_bytes(12) {
                     Some(b) => RawMessage::decode(b)?,
                     None => RawMessage::default(),
                 };
-                let keep_lines_together = props_msg.get_varint(9).unwrap_or(0) != 0;
-                let widow_orphan_control = props_msg.get_varint(26).unwrap_or(1) != 0;
-                let widow_min = (props_msg.get_varint(41).unwrap_or(2) as u8).clamp(1, 8);
-                let orphan_min = (props_msg.get_varint(42).unwrap_or(2) as u8).clamp(1, 8);
-                out.insert(
+                ids.push(obj.id);
+                raw_keep.insert(obj.id, props_msg.get_varint(9).map(|v| v != 0));
+                raw_wo.insert(obj.id, props_msg.get_varint(26).map(|v| v != 0));
+                raw_wmin.insert(
                     obj.id,
-                    ParagraphBreakPolicy {
-                        keep_lines_together,
-                        widow_orphan_control,
-                        widow_min_lines: if widow_orphan_control { widow_min } else { 1 },
-                        orphan_min_lines: if widow_orphan_control { orphan_min } else { 1 },
-                    },
+                    props_msg.get_varint(41).map(|v| (v as u8).clamp(1, 8)),
+                );
+                raw_omin.insert(
+                    obj.id,
+                    props_msg.get_varint(42).map(|v| (v as u8).clamp(1, 8)),
                 );
             }
+        }
+        let mut out = BTreeMap::new();
+        for id in ids {
+            let mut keep = raw_keep.get(&id).copied().flatten();
+            let mut wo = raw_wo.get(&id).copied().flatten();
+            let mut wmin = raw_wmin.get(&id).copied().flatten();
+            let mut omin = raw_omin.get(&id).copied().flatten();
+            let mut cur = parents.get(&id).copied();
+            let mut hops = 0usize;
+            while let Some(pid) = cur {
+                if pid == id || hops >= 32 {
+                    break;
+                }
+                if keep.is_none() {
+                    keep = raw_keep.get(&pid).copied().flatten();
+                }
+                if wo.is_none() {
+                    wo = raw_wo.get(&pid).copied().flatten();
+                }
+                if wmin.is_none() {
+                    wmin = raw_wmin.get(&pid).copied().flatten();
+                }
+                if omin.is_none() {
+                    omin = raw_omin.get(&pid).copied().flatten();
+                }
+                cur = parents.get(&pid).copied();
+                hops += 1;
+            }
+            let widow_orphan_control = wo.unwrap_or(true);
+            out.insert(
+                id,
+                ParagraphBreakPolicy {
+                    keep_lines_together: keep.unwrap_or(false),
+                    widow_orphan_control,
+                    widow_min_lines: if widow_orphan_control {
+                        wmin.unwrap_or(2)
+                    } else {
+                        1
+                    },
+                    orphan_min_lines: if widow_orphan_control {
+                        omin.unwrap_or(2)
+                    } else {
+                        1
+                    },
+                },
+            );
         }
         Ok(out)
     }
@@ -1112,13 +1171,52 @@ impl PagesDocument {
                 .find(|o| o.id == oid && o.primary_type() == Some(MSG_STORAGE))
                 .and_then(|o| o.primary_message())
                 .map(|m| {
-                    let mut s = String::new();
+                    let mut raw = String::new();
                     for ch in m.get_all_bytes(3) {
                         if let Ok(part) = std::str::from_utf8(ch) {
-                            s.push_str(part);
+                            raw.push_str(part);
                         }
                     }
-                    s
+                    if !raw.contains(OBJECT_REPLACEMENT_CHAR) {
+                        return raw;
+                    }
+                    let att_runs = m
+                        .get_bytes(9)
+                        .and_then(|b| decode_object_attribute_table(b).ok())
+                        .unwrap_or_default();
+                    if att_runs.is_empty() {
+                        return raw;
+                    }
+                    let mut out = String::with_capacity(raw.len() + 8);
+                    let mut u16_pos = 0u32;
+                    for ch in raw.chars() {
+                        if ch == OBJECT_REPLACEMENT_CHAR {
+                            let placeholder = att_runs
+                                .iter()
+                                .find(|r| r.utf16_index == u16_pos)
+                                .and_then(|r| r.style_id)
+                                .and_then(|aid| {
+                                    doc_objs.iter().find(|o| {
+                                        o.id == aid
+                                            && o.primary_type() == Some(MSG_NUMBER_ATTACHMENT)
+                                    })
+                                })
+                                .and_then(|o| o.primary_message())
+                                .map(|nm| match nm.get_varint(2).unwrap_or(0) {
+                                    1 | 2 => "{pages}",
+                                    _ => "{page}",
+                                });
+                            if let Some(ph) = placeholder {
+                                out.push_str(ph);
+                            } else {
+                                out.push(ch);
+                            }
+                        } else {
+                            out.push(ch);
+                        }
+                        u16_pos += ch.len_utf16() as u32;
+                    }
+                    out
                 })
                 .unwrap_or_default()
         };
@@ -1475,10 +1573,18 @@ impl IwaObjectCoverageReport {
 /// Returns the canonical subsystem name for a recognized IWA message type ID, or `None` if unknown.
 pub const fn known_iwa_message_name(type_id: u32) -> Option<&'static str> {
     match type_id {
+        210 => Some("TSK.ViewStateArchive"),
         MSG_ANNOTATION_AUTHOR => Some("TSK.AnnotationAuthorArchive"),
+        213 => Some("TSK.AnnotationAuthorStorageArchive"),
+        219 => Some("TSK.CommandHistoryArchive"),
+        222 => Some("TSK.DocumentSupportArchive"),
+        258 => Some("TSK.CollaborationStateArchive"),
         MSG_STYLESHEET => Some("TSS.StylesheetArchive"),
+        601 => Some("TSK.CustomFormatListArchive"),
         MSG_STORAGE => Some("TSWP.StorageArchive"),
+        2002 => Some("TSWP.SelectionArchive"),
         MSG_DRAWABLE_ATTACHMENT => Some("TSWP.DrawableAttachmentArchive"),
+        MSG_NUMBER_ATTACHMENT => Some("TSWP.NumberAttachmentArchive"),
         MSG_FOOTNOTE_ATTACHMENT => Some("TSWP.FootnoteReferenceAttachmentArchive"),
         MSG_SHAPE_INFO => Some("TSWP.ShapeInfoArchive"),
         MSG_COMMENT_STORAGE => Some("TSWP.HighlightArchive"),
@@ -1487,29 +1593,76 @@ pub const fn known_iwa_message_name(type_id: u32) -> Option<&'static str> {
         MSG_LIST_STYLE => Some("TSWP.ListStyleArchive"),
         MSG_COLUMN_STYLE => Some("TSWP.ColumnStyleArchive"),
         MSG_SHAPE_STYLE => Some("TSWP.ShapeStyleArchive"),
+        2026 => Some("TSWP.TOCEntryStyleArchive"),
+        2031 => Some("TSWP.BookmarkFieldArchive"),
         MSG_HYPERLINK_FIELD => Some("TSWP.HyperlinkFieldArchive"),
+        2051 => Some("TSWP.TOCSettingsArchive"),
         MSG_CHANGE => Some("TSWP.ChangeArchive"),
+        MSG_CHANGE_SESSION => Some("TSWP.ChangeSessionArchive"),
+        MSG_BOOKMARK_STORAGE => Some("TSWP.DocumentBookmarkStorageArchive"),
         MSG_IMAGE => Some("TSD.ImageArchive"),
+        pgx2_drawable::MSG_TSD_MEDIA_STYLE => Some("TSD.MediaStyleArchive"),
+        3047 => Some("TSD.GuideStorageArchive"),
         MSG_ANNOTATION_AUTHOR_LEGACY => Some("TSK.AnnotationAuthorLegacyArchive"),
         MSG_COMMENT => Some("TSD.CommentStorageArchive"),
+        3061 => Some("TSD.CanvasSelectionArchive"),
+        3091 => Some("TSD.ViewStateSelectionArchive"),
+        3097 => Some("TSD.DrawableSelectionArchive"),
         4000 => Some("TSCE.CalculationEngineArchive"),
+        4003 => Some("TSCE.DependencyTrackerArchive"),
+        4004 => Some("TSCE.OwnerDependenciesArchive"),
+        4008 => Some("TSCE.FormulaOwnerDependenciesArchive"),
+        4009 => Some("TSCE.CellDependenciesArchive"),
+        4010 => Some("TSCE.VolatileDependenciesArchive"),
+        4011 => Some("TSCE.NamedReferenceManagerArchive"),
+        5022 => Some("TSCH.ChartStyleArchive"),
+        5024 => Some("TSCH.LegendStyleArchive"),
+        5026 => Some("TSCH.ChartAxisStyleArchive"),
+        5028 => Some("TSCH.ChartSeriesStyleArchive"),
+        5030 => Some("TSCH.ReferenceLineStyleArchive"),
         MSG_TABLE_INFO => Some("TST.TableInfoArchive"),
         MSG_TABLE_MODEL => Some("TST.TableModelArchive"),
         MSG_TABLE_TILE => Some("TST.TileArchive"),
-        MSG_TABLE_DATA_LIST => Some("TST.TableDataListArchive"),
+        crate::table::MSG_TABLE_STYLE => Some("TST.TableStyleArchive"),
         crate::table::MSG_TABLE_CELL_STYLE => Some("TST.CellStyleArchive"),
+        MSG_TABLE_DATA_LIST => Some("TST.TableDataListArchive"),
         crate::table::MSG_TABLE_HEADER_BUCKET => Some("TST.HeaderStorageBucket"),
+        crate::table::MSG_TABLE_STYLE_PRESET => Some("TST.TableStylePresetArchive"),
+        6204 => Some("TST.HiddenStateFormulaOwnerArchive"),
+        MSG_TABLE_RICH_PAYLOAD => Some("TST.TableRichPayloadArchive"),
+        6220 => Some("TST.TableFilterSetArchive"),
+        crate::table::MSG_TABLE_STYLE_NETWORK => Some("TST.TableStyleNetworkArchive"),
+        6267 => Some("TST.TableUIDMapArchive"),
         crate::table::MSG_TABLE_STROKE_LAYER => Some("TST.StrokeLayerArchive"),
         crate::table::MSG_TABLE_STROKE_PRESET => Some("TST.StrokePresetArchive"),
-        MSG_TABLE_RICH_PAYLOAD => Some("TST.TableRichPayloadArchive"),
+        6316 => Some("TST.CategoryOwnerArchive"),
+        6317 => Some("TST.CategoryOrderArchive"),
+        6318 => Some("TST.CategoryMapArchive"),
+        6365 => Some("TST.HeaderNameMgrTileArchive"),
+        6366 => Some("TST.HeaderNameMgrArchive"),
+        6372 => Some("TST.PivotOwnerRefArchive"),
+        6373 => Some("TST.SummaryModelArchive"),
+        6383 => Some("TST.SummaryGroupArchive"),
         MSG_TP_DOCUMENT => Some("TP.DocumentArchive"),
+        10_001 => Some("TP.ThemeArchive"),
         MSG_FLOATING_DRAWABLES => Some("TP.FloatingDrawablesArchive"),
         MSG_SECTION => Some("TP.SectionArchive"),
         MSG_TP_SETTINGS => Some("TP.SettingsArchive"),
+        MSG_DRAWABLES_ZORDER => Some("TP.DrawablesZOrderArchive"),
+        10_016 => Some("TP.SectionHintArchive"),
+        10_017 => Some("TP.PageTemplateArchive"),
+        10_024 => Some("TSWP.DropCapStyleArchive"),
+        10_131 => Some("TP.ViewStateArchive"),
+        10_132 => Some("TP.UIStateArchive"),
+        10_133 => Some("TP.CanvasSelectionArchive"),
         MSG_HEADER_FOOTER_FRAGMENT => Some("TP.HeaderFooterFragmentArchive"),
+        10_147 => Some("TP.DocumentViewStateArchive"),
         MSG_PAGE_MASTER => Some("TP.PageMasterArchive"),
         crate::page_master::MSG_PAGE_MASTER_LEGACY => Some("TP.PageMasterLegacyArchive"),
         MSG_PACKAGE_METADATA => Some("TSP.PackageMetadata"),
+        11_011 => Some("TSP.DocumentMetadata"),
+        11_014 => Some("TSP.ObjectContainer"),
+        11_015 => Some("TSP.SupportMetadata"),
         crate::chart_equation::MSG_CHART_MEDIATOR => Some("TSCH.ChartMediatorArchive"),
         crate::chart_equation::MSG_CHART_GRID => Some("TSCH.ChartGridArchive"),
         crate::chart_equation::MSG_CHART_PRESET_MODEL => Some("TSCH.ChartPresetModelArchive"),

@@ -5,7 +5,9 @@ use crate::connector::{solve_connector_route, ConnectorCurveKind, ConnectorEndpo
 use crate::contour_wrap::{ContourObstacle, ContourWrapBitGrid, WrapFitMode, WrapSidePolicy};
 use crate::path_ops::{path_contains_point, path_hits_stroke, FillRule};
 use crate::presets::ParametricPresetSpec;
-use crate::style::{DrawableFill, DrawableGraphicStyle, DrawableStroke, DropShadowSpec};
+use crate::style::{
+    DrawableFill, DrawableGraphicStyle, DrawableStroke, DropShadowSpec, ReflectionSpec,
+};
 use pgx2_contracts::{Affine2DQ26, PointQ26, Q26Pt, RectQ26, SecurityBudget};
 use pgx2_image::{AlphaMaskBitGrid, ImageAdjustments, ImageScaleFit, RasterImage};
 use pgx2_wire::{
@@ -24,6 +26,10 @@ pub const MSG_TSD_GROUP: u32 = 3008;
 /// `TSD.ConnectionLineArchive` IWA message identifier (`3009`).
 pub const MSG_TSD_CONNECTION_LINE: u32 = 3009;
 pub const MSG_TSD_CONNECTION_LINE_LEGACY: u32 = 3014;
+/// `TSD.MediaStyleArchive` IWA message identifier (`3016`).
+pub const MSG_TSD_MEDIA_STYLE: u32 = 3016;
+/// `TP.DrawablesZOrderArchive` IWA message identifier (`10015`).
+pub const MSG_TP_DRAWABLES_ZORDER: u32 = 10_015;
 
 /// Seven standard IWA shape-mask presets for `TSD.MaskArchive`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -695,6 +701,7 @@ impl DrawableSceneLayer {
     pub fn decode_from_iwa_objects(objects: &[ArchiveObject]) -> Result<Self, DrawableError> {
         let mut by_id: BTreeMap<ObjectId, &ArchiveObject> = BTreeMap::new();
         let mut child_ids = std::collections::BTreeSet::new();
+        let mut z_order_map: BTreeMap<ObjectId, u32> = BTreeMap::new();
         for obj in objects {
             by_id.insert(obj.id, obj);
             if obj.primary_type() == Some(MSG_TSD_GROUP) {
@@ -702,6 +709,14 @@ impl DrawableSceneLayer {
                     for cb in msg.get_all_bytes(2) {
                         if let Ok(cid) = decode_reference(cb) {
                             child_ids.insert(cid);
+                        }
+                    }
+                }
+            } else if obj.primary_type() == Some(MSG_TP_DRAWABLES_ZORDER) {
+                if let Some(msg) = obj.primary_message() {
+                    for (idx, rb) in msg.get_all_bytes(1).into_iter().enumerate() {
+                        if let Ok(did) = decode_reference(rb) {
+                            z_order_map.entry(did).or_insert(idx as u32);
                         }
                     }
                 }
@@ -723,7 +738,10 @@ impl DrawableSceneLayer {
                         | MSG_TSD_CONNECTION_LINE_LEGACY
                 )
             ) {
-                if let Some(node) = decode_node_recursive(obj, &by_id, 0)? {
+                if let Some(mut node) = decode_node_recursive(obj, &by_id, 0)? {
+                    if let Some(&auth_z) = z_order_map.get(&node.id) {
+                        node.z_order = auth_z;
+                    }
                     nodes.push(node);
                 }
             }
@@ -1074,6 +1092,76 @@ fn decode_base_envelope(
     Ok((transform, wrap, desc, locked, page_index, z_order, style))
 }
 
+fn decode_media_style_3016(
+    style_id: ObjectId,
+    by_id: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Option<DrawableGraphicStyle> {
+    let mut chain: Vec<&RawMessage> = Vec::new();
+    let mut visited: Vec<ObjectId> = Vec::new();
+    let mut cur = style_id;
+    for _ in 0..16 {
+        if visited.contains(&cur) {
+            break;
+        }
+        visited.push(cur);
+        let obj = by_id.get(&cur)?;
+        if obj.primary_type() != Some(MSG_TSD_MEDIA_STYLE) {
+            break;
+        }
+        let msg = obj.primary_message()?;
+        chain.push(msg);
+        let next_parent = msg
+            .get_bytes(1)
+            .and_then(|b| RawMessage::decode(b).ok())
+            .and_then(|sup| sup.get_bytes(3).map(|x| x.to_vec()))
+            .and_then(|pb| decode_reference(&pb).ok());
+        match next_parent {
+            Some(pid) => cur = pid,
+            None => break,
+        }
+    }
+    if chain.is_empty() {
+        return None;
+    }
+    let mut style = DrawableGraphicStyle {
+        fill: DrawableFill::None,
+        stroke: None,
+        opacity: 1.0,
+        shadow: None,
+        reflection: None,
+        text_inset_ltrb_pt: [0.0; 4],
+    };
+    for msg in chain.into_iter().rev() {
+        let Some(pb) = msg.get_bytes(11) else {
+            continue;
+        };
+        let Ok(props) = RawMessage::decode(pb) else {
+            continue;
+        };
+        if let Some(sb) = props.get_bytes(1) {
+            if let Ok(st_opt) = DrawableStroke::decode_tsd_stroke_bytes(sb) {
+                style.stroke = st_opt;
+            }
+        }
+        if let Some(op) = props.get_f32(2) {
+            if op.is_finite() {
+                style.opacity = op.clamp(0.0, 1.0);
+            }
+        }
+        if let Some(shb) = props.get_bytes(3) {
+            if let Ok(sh_opt) = DropShadowSpec::decode_tsd_shadow_bytes(shb) {
+                style.shadow = sh_opt;
+            }
+        }
+        if let Some(rb) = props.get_bytes(4) {
+            if let Ok(rf_opt) = ReflectionSpec::decode_tsd_reflection_bytes(rb) {
+                style.reflection = rf_opt;
+            }
+        }
+    }
+    Some(style)
+}
+
 fn decode_node_recursive(
     obj: &ArchiveObject,
     by_id: &BTreeMap<ObjectId, &ArchiveObject>,
@@ -1094,8 +1182,24 @@ fn decode_node_recursive(
         None => return Ok(None),
     };
     let is_image = obj.primary_type() == Some(MSG_TSD_IMAGE);
-    let (transform, wrap, accessibility_description, locked, page_index, z_order, style) =
+    let (transform, wrap, accessibility_description, locked, page_index, z_order, mut style) =
         decode_base_envelope(dr_bytes, is_image)?;
+    if is_image {
+        let media_style_id = msg
+            .get_bytes(3)
+            .and_then(|b| decode_reference(b).ok())
+            .or_else(|| {
+                RawMessage::decode(dr_bytes)
+                    .ok()
+                    .and_then(|dr| dr.get_bytes(2).map(|b| b.to_vec()))
+                    .and_then(|b| decode_reference(&b).ok())
+            });
+        if let Some(ms_id) = media_style_id {
+            if let Some(resolved_ms) = decode_media_style_3016(ms_id, by_id) {
+                style = resolved_ms;
+            }
+        }
+    }
 
     let content = match obj.primary_type() {
         Some(MSG_TSD_SHAPE) => {
