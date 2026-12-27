@@ -17,6 +17,7 @@ use crate::sfnt::{
 use crate::truetype::{decode_truetype_glyph, LocaTable};
 use crate::varfont::{AvarTable, FvarTable, HvarTable};
 use pgx2_contracts::{fnv1a64_fingerprint, PointQ26, Q26Pt, SecurityBudget};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,8 @@ use std::sync::{Arc, OnceLock};
 
 static SHARED_SYSTEM_REGISTRY: OnceLock<Arc<FontRegistry>> = OnceLock::new();
 static SHARED_EMOJI_FACE: OnceLock<Option<FontFace>> = OnceLock::new();
+static SHARED_DEFAULT_UNICODE_FACE: OnceLock<Option<(usize, FontFace)>> = OnceLock::new();
+static SHARED_DEFAULT_UNICODE_BOLD_FACE: OnceLock<Option<(usize, FontFace)>> = OnceLock::new();
 
 #[derive(Debug, Clone)]
 pub struct FontFace {
@@ -807,10 +810,16 @@ impl FallbackScriptGroup {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct FontRegistry {
+struct FontRegistryInner {
     faces: Vec<FontFace>,
+    face_canon_names: Vec<(String, String)>,
     alias_to_face: BTreeMap<String, usize>,
     fallback_order: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FontRegistry {
+    inner: Arc<FontRegistryInner>,
     system_emoji_enabled: bool,
 }
 
@@ -877,9 +886,9 @@ impl FontRegistry {
     }
 
     pub fn load_font_dir(&mut self, dir: &Path, budget: &SecurityBudget) -> usize {
-        let before = self.faces.len();
+        let before = self.inner.faces.len();
         let loaded = self.load_font_dir_raw(dir, budget);
-        if self.faces.len() > before {
+        if self.inner.faces.len() > before {
             self.register_fallback_style_aliases(before);
         }
         loaded
@@ -1274,23 +1283,24 @@ impl FontRegistry {
         if manifest_cand.is_dir() && !dirs.contains(&manifest_cand) {
             dirs.push(manifest_cand);
         }
-        let before = self.faces.len();
+        let before = self.inner.faces.len();
         for dir in dirs {
             if self.load_font_dir_raw(&dir, budget) > 0 {
                 break;
             }
         }
-        if self.faces.len() > before {
+        if self.inner.faces.len() > before {
             self.register_fallback_style_aliases(before);
         }
     }
 
     fn register_fallback_style_aliases(&mut self, start_idx: usize) {
+        let inner = Arc::make_mut(&mut self.inner);
         let mut reg_id = None;
         let mut bold_id = None;
         let mut italic_id = None;
         let mut bold_italic_id = None;
-        for (offset, f) in self.faces[start_idx..].iter().enumerate() {
+        for (offset, f) in inner.faces[start_idx..].iter().enumerate() {
             let id = start_idx + offset;
             let is_fixed = f.post.as_ref().is_some_and(|p| p.is_fixed_pitch);
             if is_fixed {
@@ -1320,7 +1330,7 @@ impl FontRegistry {
             }
         }
         if reg_id.is_none() {
-            for (offset, f) in self.faces[start_idx..].iter().enumerate() {
+            for (offset, f) in inner.faces[start_idx..].iter().enumerate() {
                 if !f.is_bold() && !f.is_italic() {
                     reg_id = Some(start_idx + offset);
                     break;
@@ -1343,7 +1353,7 @@ impl FontRegistry {
                 "couriernewpsmt",
                 "menloregular",
             ] {
-                self.alias_to_face.entry(alias.to_string()).or_insert(id);
+                inner.alias_to_face.entry(alias.to_string()).or_insert(id);
             }
         }
         if let Some(id) = bold_id.or(reg_id) {
@@ -1361,7 +1371,7 @@ impl FontRegistry {
                 "couriernewpsboldmt",
                 "menlobold",
             ] {
-                self.alias_to_face.entry(alias.to_string()).or_insert(id);
+                inner.alias_to_face.entry(alias.to_string()).or_insert(id);
             }
         }
         if let Some(id) = italic_id.or(reg_id) {
@@ -1376,7 +1386,7 @@ impl FontRegistry {
                 "courieroblique",
                 "couriernewpsitalicmt",
             ] {
-                self.alias_to_face.entry(alias.to_string()).or_insert(id);
+                inner.alias_to_face.entry(alias.to_string()).or_insert(id);
             }
         }
         if let Some(id) = bold_italic_id.or(bold_id).or(italic_id).or(reg_id) {
@@ -1391,20 +1401,22 @@ impl FontRegistry {
                 "courierboldoblique",
                 "couriernewpsbolditalicmt",
             ] {
-                self.alias_to_face.entry(alias.to_string()).or_insert(id);
+                inner.alias_to_face.entry(alias.to_string()).or_insert(id);
             }
         }
     }
 
     pub fn register_face(&mut self, face: FontFace) -> usize {
         if let Some(existing) = self
+            .inner
             .faces
             .iter()
             .position(|f| f.fingerprint == face.fingerprint)
         {
             return existing;
         }
-        let id = self.faces.len();
+        let inner = Arc::make_mut(&mut self.inner);
+        let id = inner.faces.len();
         let ps = canonical_font_key(&face.names.postscript_name);
         let fam = canonical_font_key(face.names.effective_family());
         let full = canonical_font_key(&face.names.full_name);
@@ -1420,22 +1432,26 @@ impl FontRegistry {
 
         for key in [ps.clone(), full] {
             if !key.is_empty() {
-                self.alias_to_face.entry(key).or_insert(id);
+                inner.alias_to_face.entry(key).or_insert(id);
             }
         }
         if !fam.is_empty() {
-            match self.alias_to_face.get(&fam).copied() {
+            match inner.alias_to_face.get(&fam).copied() {
                 None => {
-                    self.alias_to_face.insert(fam.clone(), id);
+                    inner.alias_to_face.insert(fam.clone(), id);
                 }
                 Some(existing_id) if is_regular_face => {
-                    if let Some(existing) = self.faces.get(existing_id) {
-                        let existing_ps = canonical_font_key(&existing.names.postscript_name);
+                    if let Some(existing) = inner.faces.get(existing_id) {
+                        let existing_ps = inner
+                            .face_canon_names
+                            .get(existing_id)
+                            .map(|(p, _)| p.as_str())
+                            .unwrap_or("");
                         let existing_regular = !existing.is_bold()
                             && !existing.is_italic()
-                            && extract_explicit_weight(&existing_ps).is_none();
+                            && extract_explicit_weight(existing_ps).is_none();
                         if !existing_regular {
-                            self.alias_to_face.insert(fam.clone(), id);
+                            inner.alias_to_face.insert(fam.clone(), id);
                         }
                     }
                 }
@@ -1443,7 +1459,8 @@ impl FontRegistry {
             }
         }
         if ps.starts_with("applesdgothicneo") && ps_weight.is_none() && !is_true_bold {
-            self.alias_to_face
+            inner
+                .alias_to_face
                 .entry("applesdgothicneo".to_string())
                 .or_insert(id);
         }
@@ -1454,43 +1471,49 @@ impl FontRegistry {
                 } else {
                     wt.canonical_suffix().to_string()
                 };
-                self.alias_to_face
+                inner
+                    .alias_to_face
                     .entry(format!("{}{}", fam, suf))
                     .or_insert(id);
             }
         } else if is_true_bold && face.is_italic() && !fam.is_empty() {
-            self.alias_to_face
+            inner
+                .alias_to_face
                 .entry(format!("{}bolditalic", fam))
                 .or_insert(id);
         } else if is_true_bold && !fam.is_empty() {
-            self.alias_to_face
+            inner
+                .alias_to_face
                 .entry(format!("{}bold", fam))
                 .or_insert(id);
         } else if face.is_italic() && !fam.is_empty() {
-            self.alias_to_face
+            inner
+                .alias_to_face
                 .entry(format!("{}italic", fam))
                 .or_insert(id);
         }
-        self.fallback_order.push(id);
-        self.faces.push(face);
+        inner.fallback_order.push(id);
+        inner.face_canon_names.push((ps, fam));
+        inner.faces.push(face);
         id
     }
 
     pub fn add_alias(&mut self, alias_name: &str, face_id: usize) {
-        if face_id < self.faces.len() {
-            self.alias_to_face
+        if face_id < self.inner.faces.len() {
+            Arc::make_mut(&mut self.inner)
+                .alias_to_face
                 .insert(canonical_font_key(alias_name), face_id);
         }
     }
 
     #[inline]
     pub fn face(&self, face_id: usize) -> Option<&FontFace> {
-        self.faces.get(face_id)
+        self.inner.faces.get(face_id)
     }
 
     #[inline]
     pub fn face_count(&self) -> usize {
-        self.faces.len()
+        self.inner.faces.len()
     }
 
     pub fn resolve_font_style(
@@ -1500,7 +1523,8 @@ impl FontRegistry {
         italic: bool,
         monospace: bool,
     ) -> Option<(usize, &FontFace)> {
-        if self.faces.is_empty() {
+        let inner = &self.inner;
+        if inner.faces.is_empty() {
             return None;
         }
         let eff_name = if monospace && pages_font_name.is_empty() {
@@ -1518,31 +1542,31 @@ impl FontRegistry {
             let preserve_explicit = wt.preserves_under_bold_flag() || !bold;
             if preserve_explicit {
                 for cand in explicit_weight_alias_candidates(base_family, wt, italic) {
-                    if let Some(&id) = self.alias_to_face.get(cand.as_str()) {
-                        return Some((id, &self.faces[id]));
+                    if let Some(&id) = inner.alias_to_face.get(cand.as_str()) {
+                        return Some((id, &inner.faces[id]));
                     }
                 }
                 if !italic {
-                    if let Some(&id) = self.alias_to_face.get(key.as_str()) {
-                        return Some((id, &self.faces[id]));
+                    if let Some(&id) = inner.alias_to_face.get(key.as_str()) {
+                        return Some((id, &inner.faces[id]));
                     }
                 }
             }
         }
 
         let mapped = map_pages_postscript_alias_styled(&key, bold, italic, monospace);
-        for candidate in [mapped.as_str(), key.as_str()] {
+        for candidate in [mapped.as_ref(), key.as_str()] {
             if candidate.is_empty() {
                 continue;
             }
-            if let Some(&id) = self.alias_to_face.get(candidate) {
-                return Some((id, &self.faces[id]));
+            if let Some(&id) = inner.alias_to_face.get(candidate) {
+                return Some((id, &inner.faces[id]));
             }
         }
         if matches!(base_family, "times" | "timesroman") {
             let tnr = map_pages_postscript_alias_styled("timesnewroman", bold, italic, false);
-            if let Some(&id) = self.alias_to_face.get(tnr.as_str()) {
-                return Some((id, &self.faces[id]));
+            if let Some(&id) = inner.alias_to_face.get(tnr.as_ref()) {
+                return Some((id, &inner.faces[id]));
             }
         }
 
@@ -1552,9 +1576,8 @@ impl FontRegistry {
             _ => 400,
         };
         let mut best: Option<(i32, usize)> = None;
-        for (id, face) in self.faces.iter().enumerate() {
-            let ps = canonical_font_key(&face.names.postscript_name);
-            let fam = canonical_font_key(face.names.effective_family());
+        for (id, face) in inner.faces.iter().enumerate() {
+            let (ps, fam) = &inner.face_canon_names[id];
             let mut score = 0i32;
             if !base_family.is_empty() && (ps.contains(base_family) || fam.contains(base_family)) {
                 score += 200;
@@ -1588,8 +1611,8 @@ impl FontRegistry {
                 best = Some((score, id));
             }
         }
-        best.map(|(_, id)| (id, &self.faces[id]))
-            .or_else(|| self.faces.first().map(|f| (0, f)))
+        best.map(|(_, id)| (id, &inner.faces[id]))
+            .or_else(|| inner.faces.first().map(|f| (0, f)))
     }
 
     pub fn resolve_pages_font(
@@ -1597,32 +1620,33 @@ impl FontRegistry {
         pages_font_name: &str,
         bold: bool,
     ) -> Option<(usize, &FontFace)> {
+        let inner = &self.inner;
         let key = canonical_font_key(pages_font_name);
         let explicit_weight = extract_explicit_weight(&key);
         if let Some(wt) = explicit_weight {
             if wt.preserves_under_bold_flag() || !bold {
                 let base_family = strip_style_suffix(&key);
                 for cand in explicit_weight_alias_candidates(base_family, wt, false) {
-                    if let Some(&id) = self.alias_to_face.get(cand.as_str()) {
-                        return Some((id, &self.faces[id]));
+                    if let Some(&id) = inner.alias_to_face.get(cand.as_str()) {
+                        return Some((id, &inner.faces[id]));
                     }
                 }
-                if let Some(&id) = self.alias_to_face.get(key.as_str()) {
-                    return Some((id, &self.faces[id]));
+                if let Some(&id) = inner.alias_to_face.get(key.as_str()) {
+                    return Some((id, &inner.faces[id]));
                 }
             }
         }
         let mapped = map_pages_postscript_alias(&key, bold);
-        for candidate in [mapped.as_str(), key.as_str()] {
+        for candidate in [mapped.as_ref(), key.as_str()] {
             if candidate.is_empty() {
                 continue;
             }
-            if let Some(&id) = self.alias_to_face.get(candidate) {
-                return Some((id, &self.faces[id]));
+            if let Some(&id) = inner.alias_to_face.get(candidate) {
+                return Some((id, &inner.faces[id]));
             }
-            if let Some((id, face)) = self.faces.iter().enumerate().find(|(_, f)| {
-                canonical_font_key(&f.names.postscript_name).contains(candidate)
-                    || canonical_font_key(f.names.effective_family()).contains(candidate)
+            if let Some((id, face)) = inner.faces.iter().enumerate().find(|(id, _)| {
+                let (ps, fam) = &inner.face_canon_names[*id];
+                ps.contains(candidate) || fam.contains(candidate)
             }) {
                 if !bold || face.is_bold() {
                     return Some((id, face));
@@ -1631,15 +1655,16 @@ impl FontRegistry {
             }
         }
         if bold {
-            if let Some((id, f)) = self.faces.iter().enumerate().find(|(_, f)| f.is_bold()) {
+            if let Some((id, f)) = inner.faces.iter().enumerate().find(|(_, f)| f.is_bold()) {
                 return Some((id, f));
             }
         }
-        self.faces.first().map(|f| (0, f))
+        inner.faces.first().map(|f| (0, f))
     }
 
     pub fn resolve_char_fallback(&self, primary_face_id: usize, ch: char) -> Option<(usize, u16)> {
-        if let Some(primary) = self.faces.get(primary_face_id) {
+        let inner = &self.inner;
+        if let Some(primary) = inner.faces.get(primary_face_id) {
             let gid = primary.glyph_id(ch);
             if gid != 0 {
                 return Some((primary_face_id, gid));
@@ -1647,11 +1672,11 @@ impl FontRegistry {
         }
         let _group = FallbackScriptGroup::classify_char(ch);
         let bit_opt = UnicodeRangeMask128::os2_bit_for_codepoint(ch as u32);
-        for &fid in &self.fallback_order {
+        for &fid in &inner.fallback_order {
             if fid == primary_face_id {
                 continue;
             }
-            let face = &self.faces[fid];
+            let face = &inner.faces[fid];
             if let (Some(bit), Some(os2)) = (bit_opt, &face.os2) {
                 if (os2.unicode_range.low_64 != 0 || os2.unicode_range.high_64 != 0)
                     && !os2.unicode_range.has_bit(bit)
@@ -1710,7 +1735,7 @@ impl FontRegistry {
         if budget.validate().is_err() {
             return None;
         }
-        let candidates: &[(&str, &str)] = &[
+        const CANDIDATES: &[(&str, &str)] = &[
             (
                 "/System/Library/Fonts/AppleSDGothicNeo.ttc",
                 "AppleSDGothicNeo-Regular",
@@ -1729,7 +1754,18 @@ impl FontRegistry {
             ("C:\\Windows\\Fonts\\arial.ttf", "Arial"),
             ("/System/Library/Fonts/Helvetica.ttc", "Helvetica"),
         ];
-        Self::discover_first_face(candidates, false, budget)
+        let cached = SHARED_DEFAULT_UNICODE_FACE.get_or_init(|| {
+            let default_budget = SecurityBudget::strict_default();
+            Self::discover_first_face_with_len(CANDIDATES, false, &default_budget)
+        });
+        if let Some((raw_len, face)) = cached {
+            if budget.check_total_bytes(*raw_len).is_ok() {
+                return Some(face.clone());
+            }
+        } else if budget.max_total_bytes() <= SecurityBudget::strict_default().max_total_bytes() {
+            return None;
+        }
+        Self::discover_first_face_with_len(CANDIDATES, false, budget).map(|(_, face)| face)
     }
 
     /// Finds the first installed bold system face from the default Unicode fallback families.
@@ -1740,7 +1776,7 @@ impl FontRegistry {
         if budget.validate().is_err() {
             return None;
         }
-        let candidates: &[(&str, &str)] = &[
+        const CANDIDATES: &[(&str, &str)] = &[
             (
                 "/System/Library/Fonts/AppleSDGothicNeo.ttc",
                 "AppleSDGothicNeo-Bold",
@@ -1756,14 +1792,25 @@ impl FontRegistry {
             ("C:\\Windows\\Fonts\\arialbd.ttf", "Arial"),
             ("/System/Library/Fonts/Helvetica.ttc", "Helvetica-Bold"),
         ];
-        Self::discover_first_face(candidates, true, budget)
+        let cached = SHARED_DEFAULT_UNICODE_BOLD_FACE.get_or_init(|| {
+            let default_budget = SecurityBudget::strict_default();
+            Self::discover_first_face_with_len(CANDIDATES, true, &default_budget)
+        });
+        if let Some((raw_len, face)) = cached {
+            if budget.check_total_bytes(*raw_len).is_ok() {
+                return Some(face.clone());
+            }
+        } else if budget.max_total_bytes() <= SecurityBudget::strict_default().max_total_bytes() {
+            return None;
+        }
+        Self::discover_first_face_with_len(CANDIDATES, true, budget).map(|(_, face)| face)
     }
 
-    fn discover_first_face(
+    fn discover_first_face_with_len(
         candidates: &[(&str, &str)],
         require_bold: bool,
         budget: &SecurityBudget,
-    ) -> Option<FontFace> {
+    ) -> Option<(usize, FontFace)> {
         for &(path_str, query) in candidates {
             let p = Path::new(path_str);
             if !p.exists() {
@@ -1772,6 +1819,7 @@ impl FontRegistry {
             let Ok(bytes) = fs::read(p).map(Arc::new) else {
                 continue;
             };
+            let raw_len = bytes.len();
             let face = if require_bold {
                 FontFace::from_arc_matching(bytes, query, budget)
                     .ok()
@@ -1781,8 +1829,8 @@ impl FontRegistry {
                     .or_else(|_| FontFace::from_arc(bytes, 0, budget))
                     .ok()
             };
-            if face.is_some() {
-                return face;
+            if let Some(f) = face {
+                return Some((raw_len, f));
             }
         }
         None
@@ -1986,172 +2034,158 @@ fn map_pages_postscript_alias_styled(
     bold: bool,
     italic: bool,
     monospace: bool,
-) -> String {
+) -> Cow<'static, str> {
     let base = strip_style_suffix(canon);
     if base == "courier" {
-        return match (bold, italic) {
-            (true, true) => "courierboldoblique".to_string(),
-            (true, false) => "courierbold".to_string(),
-            (false, true) => "courieroblique".to_string(),
-            (false, false) => "courier".to_string(),
-        };
+        return Cow::Borrowed(match (bold, italic) {
+            (true, true) => "courierboldoblique",
+            (true, false) => "courierbold",
+            (false, true) => "courieroblique",
+            (false, false) => "courier",
+        });
     }
     if base == "couriernew" || base == "couriernewps" {
-        return match (bold, italic) {
-            (true, true) => "couriernewpsbolditalicmt".to_string(),
-            (true, false) => "couriernewpsboldmt".to_string(),
-            (false, true) => "couriernewpsitalicmt".to_string(),
-            (false, false) => "couriernewpsmt".to_string(),
-        };
+        return Cow::Borrowed(match (bold, italic) {
+            (true, true) => "couriernewpsbolditalicmt",
+            (true, false) => "couriernewpsboldmt",
+            (false, true) => "couriernewpsitalicmt",
+            (false, false) => "couriernewpsmt",
+        });
     }
     if monospace || matches!(base, "menlo" | "monaco" | "consolas") {
-        return match (bold, italic) {
-            (true, true) => "menlobolditalic".to_string(),
-            (true, false) => "menlobold".to_string(),
-            (false, true) => "menloitalic".to_string(),
-            (false, false) => "menloregular".to_string(),
-        };
+        return Cow::Borrowed(match (bold, italic) {
+            (true, true) => "menlobolditalic",
+            (true, false) => "menlobold",
+            (false, true) => "menloitalic",
+            (false, false) => "menloregular",
+        });
     }
     match base {
-        "helveticaneue" => match (bold, italic) {
-            (true, true) => "helveticaneuebolditalic".to_string(),
-            (true, false) => "helveticaneuebold".to_string(),
-            (false, true) => "helveticaneueitalic".to_string(),
-            (false, false) => "helveticaneue".to_string(),
-        },
-        "helvetica" => match (bold, italic) {
-            (true, true) => "helveticaboldoblique".to_string(),
-            (true, false) => "helveticabold".to_string(),
-            (false, true) => "helveticaoblique".to_string(),
-            (false, false) => "helvetica".to_string(),
-        },
-        "times" | "timesroman" => match (bold, italic) {
-            (true, true) => "timesbolditalic".to_string(),
-            (true, false) => "timesbold".to_string(),
-            (false, true) => "timesitalic".to_string(),
-            (false, false) => "timesroman".to_string(),
-        },
-        "timesnewroman" | "timesnewromanps" => match (bold, italic) {
-            (true, true) => "timesnewromanpsbolditalicmt".to_string(),
-            (true, false) => "timesnewromanpsboldmt".to_string(),
-            (false, true) => "timesnewromanpsitalicmt".to_string(),
-            (false, false) => "timesnewromanpsmt".to_string(),
-        },
-        "arial" => match (bold, italic) {
-            (true, true) => "arialbolditalicmt".to_string(),
-            (true, false) => "arialboldmt".to_string(),
-            (false, true) => "arialitalicmt".to_string(),
-            (false, false) => "arialmt".to_string(),
-        },
-        "georgia" => match (bold, italic) {
-            (true, true) => "georgiabolditalic".to_string(),
-            (true, false) => "georgiabold".to_string(),
-            (false, true) => "georgiaitalic".to_string(),
-            (false, false) => "georgia".to_string(),
-        },
-        "gillsans" => match (bold, italic) {
-            (true, true) => "gillsansbolditalic".to_string(),
-            (true, false) => "gillsansbold".to_string(),
-            (false, true) => "gillsansitalic".to_string(),
-            (false, false) => "gillsans".to_string(),
-        },
-        "palatino" => match (bold, italic) {
-            (true, true) => "palatinobolditalic".to_string(),
-            (true, false) => "palatinobold".to_string(),
-            (false, true) => "palatinoitalic".to_string(),
-            (false, false) => "palatinoroman".to_string(),
-        },
-        "avenir" => match (bold, italic) {
-            (true, true) => "avenirheavyoblique".to_string(),
-            (true, false) => "avenirheavy".to_string(),
-            (false, true) => "aveniroblique".to_string(),
-            (false, false) => "avenirbook".to_string(),
-        },
-        "avenirnext" => match (bold, italic) {
-            (true, true) => "avenirnextbolditalic".to_string(),
-            (true, false) => "avenirnextbold".to_string(),
-            (false, true) => "avenirnextitalic".to_string(),
-            (false, false) => "avenirnextregular".to_string(),
-        },
-        "optima" => match (bold, italic) {
-            (true, true) => "optimabolditalic".to_string(),
-            (true, false) => "optimabold".to_string(),
-            (false, true) => "optimaitalic".to_string(),
-            (false, false) => "optimaregular".to_string(),
-        },
-        "baskerville" => match (bold, italic) {
-            (true, true) => "baskervillebolditalic".to_string(),
-            (true, false) => "baskervillebold".to_string(),
-            (false, true) => "baskervilleitalic".to_string(),
-            (false, false) => "baskerville".to_string(),
-        },
-        "futura" => match (bold, italic) {
-            (true, _) => "futurabold".to_string(),
-            (false, true) => "futuramediumitalic".to_string(),
-            (false, false) => "futuramedium".to_string(),
-        },
-        "verdana" => match (bold, italic) {
-            (true, true) => "verdanabolditalic".to_string(),
-            (true, false) => "verdanabold".to_string(),
-            (false, true) => "verdanaitalic".to_string(),
-            (false, false) => "verdana".to_string(),
-        },
+        "helveticaneue" => Cow::Borrowed(match (bold, italic) {
+            (true, true) => "helveticaneuebolditalic",
+            (true, false) => "helveticaneuebold",
+            (false, true) => "helveticaneueitalic",
+            (false, false) => "helveticaneue",
+        }),
+        "helvetica" => Cow::Borrowed(match (bold, italic) {
+            (true, true) => "helveticaboldoblique",
+            (true, false) => "helveticabold",
+            (false, true) => "helveticaoblique",
+            (false, false) => "helvetica",
+        }),
+        "times" | "timesroman" => Cow::Borrowed(match (bold, italic) {
+            (true, true) => "timesbolditalic",
+            (true, false) => "timesbold",
+            (false, true) => "timesitalic",
+            (false, false) => "timesroman",
+        }),
+        "timesnewroman" | "timesnewromanps" => Cow::Borrowed(match (bold, italic) {
+            (true, true) => "timesnewromanpsbolditalicmt",
+            (true, false) => "timesnewromanpsboldmt",
+            (false, true) => "timesnewromanpsitalicmt",
+            (false, false) => "timesnewromanpsmt",
+        }),
+        "arial" => Cow::Borrowed(match (bold, italic) {
+            (true, true) => "arialbolditalicmt",
+            (true, false) => "arialboldmt",
+            (false, true) => "arialitalicmt",
+            (false, false) => "arialmt",
+        }),
+        "georgia" => Cow::Borrowed(match (bold, italic) {
+            (true, true) => "georgiabolditalic",
+            (true, false) => "georgiabold",
+            (false, true) => "georgiaitalic",
+            (false, false) => "georgia",
+        }),
+        "gillsans" => Cow::Borrowed(match (bold, italic) {
+            (true, true) => "gillsansbolditalic",
+            (true, false) => "gillsansbold",
+            (false, true) => "gillsansitalic",
+            (false, false) => "gillsans",
+        }),
+        "palatino" => Cow::Borrowed(match (bold, italic) {
+            (true, true) => "palatinobolditalic",
+            (true, false) => "palatinobold",
+            (false, true) => "palatinoitalic",
+            (false, false) => "palatinoroman",
+        }),
+        "avenir" => Cow::Borrowed(match (bold, italic) {
+            (true, true) => "avenirheavyoblique",
+            (true, false) => "avenirheavy",
+            (false, true) => "aveniroblique",
+            (false, false) => "avenirbook",
+        }),
+        "avenirnext" => Cow::Borrowed(match (bold, italic) {
+            (true, true) => "avenirnextbolditalic",
+            (true, false) => "avenirnextbold",
+            (false, true) => "avenirnextitalic",
+            (false, false) => "avenirnextregular",
+        }),
+        "optima" => Cow::Borrowed(match (bold, italic) {
+            (true, true) => "optimabolditalic",
+            (true, false) => "optimabold",
+            (false, true) => "optimaitalic",
+            (false, false) => "optimaregular",
+        }),
+        "baskerville" => Cow::Borrowed(match (bold, italic) {
+            (true, true) => "baskervillebolditalic",
+            (true, false) => "baskervillebold",
+            (false, true) => "baskervilleitalic",
+            (false, false) => "baskerville",
+        }),
+        "futura" => Cow::Borrowed(match (bold, italic) {
+            (true, _) => "futurabold",
+            (false, true) => "futuramediumitalic",
+            (false, false) => "futuramedium",
+        }),
+        "verdana" => Cow::Borrowed(match (bold, italic) {
+            (true, true) => "verdanabolditalic",
+            (true, false) => "verdanabold",
+            (false, true) => "verdanaitalic",
+            (false, false) => "verdana",
+        }),
         "applesdgothicneo" | "applegothic" | "nanumgothic" | "notosanscjkkr" | "malgungothic" => {
-            if bold {
-                "applesdgothicneobold".to_string()
+            Cow::Borrowed(if bold {
+                "applesdgothicneobold"
             } else {
-                "applesdgothicneoregular".to_string()
-            }
+                "applesdgothicneoregular"
+            })
         }
         _ => map_pages_postscript_alias(canon, bold),
     }
 }
 
-fn map_pages_postscript_alias(canon: &str, bold: bool) -> String {
+fn map_pages_postscript_alias(canon: &str, bold: bool) -> Cow<'static, str> {
     match canon {
         "helvetica" | "helveticaneue" => {
-            if bold {
-                "helveticabold".to_string()
-            } else {
-                "helvetica".to_string()
-            }
+            Cow::Borrowed(if bold { "helveticabold" } else { "helvetica" })
         }
         "times" | "timesroman" | "timesnewroman" | "timesnewromanpsmt" => {
-            "timesnewromanpsmt".to_string()
+            Cow::Borrowed("timesnewromanpsmt")
         }
-        "arial" | "arialmt" => "arialmt".to_string(),
+        "arial" | "arialmt" => Cow::Borrowed("arialmt"),
         "applesdgothicneo"
         | "applesdgothicneoregular"
         | "applegothic"
         | "nanumgothic"
         | "notosanscjkkr"
-        | "malgungothic" => {
-            if bold {
-                "applesdgothicneobold".to_string()
-            } else {
-                "applesdgothicneoregular".to_string()
-            }
-        }
-        "courier" => {
-            if bold {
-                "courierbold".to_string()
-            } else {
-                "courier".to_string()
-            }
-        }
-        "couriernew" | "couriernewpsmt" => {
-            if bold {
-                "couriernewpsboldmt".to_string()
-            } else {
-                "couriernewpsmt".to_string()
-            }
-        }
-        "menlo" | "monaco" => "menloregular".to_string(),
+        | "malgungothic" => Cow::Borrowed(if bold {
+            "applesdgothicneobold"
+        } else {
+            "applesdgothicneoregular"
+        }),
+        "courier" => Cow::Borrowed(if bold { "courierbold" } else { "courier" }),
+        "couriernew" | "couriernewpsmt" => Cow::Borrowed(if bold {
+            "couriernewpsboldmt"
+        } else {
+            "couriernewpsmt"
+        }),
+        "menlo" | "monaco" => Cow::Borrowed("menloregular"),
         _ => {
             if bold && !canon.ends_with("bold") {
-                format!("{}bold", canon)
+                Cow::Owned(format!("{}bold", canon))
             } else {
-                canon.to_string()
+                Cow::Owned(canon.to_string())
             }
         }
     }
@@ -2615,4 +2649,36 @@ pub fn substitute_font_metrics(
         fixed_mono_em_x1000: None,
         ascii_widths: ascii_tbl,
     })
+}
+
+#[cfg(test)]
+mod cow_tests {
+    use super::*;
+
+    #[test]
+    fn font_registry_clone_is_arc_cow_and_isolates_mutations() {
+        let base = FontRegistry::shared_system_defaults();
+        let cloned = (*base).clone();
+        assert!(
+            Arc::ptr_eq(&base.inner, &cloned.inner),
+            "cloning FontRegistry must share inner Arc in O(1)"
+        );
+        assert_eq!(base.allows_system_emoji(), cloned.allows_system_emoji());
+        assert_eq!(base.face_count(), cloned.face_count());
+
+        if cloned.face_count() > 0 {
+            let mut mutated = cloned.clone();
+            assert!(Arc::ptr_eq(&base.inner, &mutated.inner));
+            mutated.add_alias("pgx2-cow-probe-alias", 0);
+            assert!(
+                !Arc::ptr_eq(&base.inner, &mutated.inner),
+                "mutating a cloned FontRegistry must detach via Arc::make_mut"
+            );
+            assert!(mutated
+                .inner
+                .alias_to_face
+                .contains_key("pgx2cowprobealias"));
+            assert!(!base.inner.alias_to_face.contains_key("pgx2cowprobealias"));
+        }
+    }
 }

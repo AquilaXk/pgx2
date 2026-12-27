@@ -771,6 +771,44 @@ impl PdfContentStream {
     }
 }
 
+#[inline]
+fn push_hex_u16_str(out: &mut String, val: u16) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let bytes = [
+        HEX[((val >> 12) & 0xF) as usize],
+        HEX[((val >> 8) & 0xF) as usize],
+        HEX[((val >> 4) & 0xF) as usize],
+        HEX[(val & 0xF) as usize],
+    ];
+    if let Ok(s) = std::str::from_utf8(&bytes) {
+        out.push_str(s);
+    }
+}
+
+#[inline]
+fn push_i32_str(out: &mut String, v: i32) {
+    let mut tmp = [0u8; 16];
+    let mut pos = tmp.len();
+    let neg = v < 0;
+    let mut mag = v.unsigned_abs();
+    if mag == 0 {
+        out.push('0');
+        return;
+    }
+    while mag > 0 {
+        pos -= 1;
+        tmp[pos] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+    }
+    if neg {
+        pos -= 1;
+        tmp[pos] = b'-';
+    }
+    if let Ok(s) = std::str::from_utf8(&tmp[pos..]) {
+        out.push_str(s);
+    }
+}
+
 fn emit_tj_items_into(items: &[PdfTjItem], out: &mut String) {
     let has_adjust = items
         .iter()
@@ -779,7 +817,7 @@ fn emit_tj_items_into(items: &[PdfTjItem], out: &mut String) {
         out.push('<');
         for it in items {
             if let PdfTjItem::Cid(cid) = it {
-                let _ = write!(out, "{:04X}", cid);
+                push_hex_u16_str(out, *cid);
             }
         }
         out.push_str("> Tj\n");
@@ -795,14 +833,16 @@ fn emit_tj_items_into(items: &[PdfTjItem], out: &mut String) {
                     out.push('<');
                     in_hex = true;
                 }
-                let _ = write!(out, "{:04X}", cid);
+                push_hex_u16_str(out, cid);
             }
             PdfTjItem::Adjust(adj) if adj != 0 => {
                 if in_hex {
                     out.push('>');
                     in_hex = false;
                 }
-                let _ = write!(out, " {} ", adj);
+                out.push(' ');
+                push_i32_str(out, adj);
+                out.push(' ');
             }
             PdfTjItem::Adjust(_) => {}
         }

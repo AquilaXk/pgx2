@@ -133,12 +133,19 @@ struct SlotGlyphEntry {
     fallback_face_id: Option<usize>,
 }
 
+/// Lightweight face backing stored in an [`EmbeddedFontSlot`] to avoid deep-cloning `FontFace`.
+#[derive(Debug, Clone)]
+enum SlotFaceSource {
+    Registry(usize),
+    Owned(Arc<FontFace>),
+}
+
 /// Embedded TrueType CIDFontType2 subset slot for a `(family, bold, italic)` variant.
 #[derive(Debug, Clone)]
 struct EmbeddedFontSlot {
     resource_name: String,
     ps_base_name: String,
-    face: FontFace,
+    face_source: SlotFaceSource,
     bold: bool,
     italic: bool,
     synthetic_bold: bool,
@@ -147,22 +154,45 @@ struct EmbeddedFontSlot {
 }
 
 /// Document-wide PDF font registry managing per-family TrueType CID subsets and Base14 fallback.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct PdfFontTable {
     char_to_cid: BTreeMap<char, u16>,
     cid_to_char: Vec<(u16, char)>,
     cid_widths_1000: Vec<(u16, u16)>,
     cid_bold_widths_1000: Vec<u16>,
-    injected_face: Option<FontFace>,
-    bold_face: Option<FontFace>,
-    italic_face: Option<FontFace>,
-    bold_italic_face: Option<FontFace>,
+    injected_face: Option<Arc<FontFace>>,
+    bold_face: Option<Arc<FontFace>>,
+    italic_face: Option<Arc<FontFace>>,
+    bold_italic_face: Option<Arc<FontFace>>,
     host_injected: bool,
     registry: Option<FontRegistry>,
+    ascii_global_cid: [u16; 128],
     global_cid_map: BTreeMap<CidKey, u16>,
     next_global_cid: u16,
     slot_lookup: BTreeMap<EmbeddedFontKey, usize>,
     embedded_slots: Vec<EmbeddedFontSlot>,
+}
+
+impl Default for PdfFontTable {
+    fn default() -> Self {
+        Self {
+            char_to_cid: BTreeMap::new(),
+            cid_to_char: Vec::new(),
+            cid_widths_1000: Vec::new(),
+            cid_bold_widths_1000: Vec::new(),
+            injected_face: None,
+            bold_face: None,
+            italic_face: None,
+            bold_italic_face: None,
+            host_injected: false,
+            registry: None,
+            ascii_global_cid: [0; 128],
+            global_cid_map: BTreeMap::new(),
+            next_global_cid: 0,
+            slot_lookup: BTreeMap::new(),
+            embedded_slots: Vec::new(),
+        }
+    }
 }
 
 /// Parses `raw` and picks the face whose name best matches `query`.
@@ -261,27 +291,75 @@ fn canonical_face_tag(face: &FontFace) -> String {
     }
 }
 
-/// Slices a UTF-16 cluster range from `line_text`, returning an empty string if out of range.
-fn slice_utf16_cluster(line_text: &str, rel_u16_start: u32, rel_u16_len: u16) -> String {
-    if rel_u16_len == 0 {
-        return String::new();
-    }
-    let start = rel_u16_start as usize;
-    let end = start.saturating_add(rel_u16_len as usize);
-    let mut cur_u16 = 0usize;
-    let mut out = String::new();
-    for ch in line_text.chars() {
-        let len_u16 = ch.len_utf16();
-        let next_u16 = cur_u16 + len_u16;
-        if next_u16 > start && cur_u16 < end {
-            out.push(ch);
-        }
-        cur_u16 = next_u16;
-        if cur_u16 >= end {
-            break;
+/// Zero-allocation monotonic UTF-16 cluster slicer over a single line's UTF-8 text.
+struct Utf16ClusterSlicer<'a> {
+    text: &'a str,
+    cur_u16: usize,
+    cur_byte: usize,
+}
+
+impl<'a> Utf16ClusterSlicer<'a> {
+    #[inline]
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            cur_u16: 0,
+            cur_byte: 0,
         }
     }
-    out
+
+    fn slice(&mut self, rel_u16_start: u32, rel_u16_len: u16) -> &'a str {
+        if rel_u16_len == 0 {
+            return "";
+        }
+        let start = rel_u16_start as usize;
+        let end = start.saturating_add(rel_u16_len as usize);
+        if start < self.cur_u16 {
+            self.cur_u16 = 0;
+            self.cur_byte = 0;
+        }
+        let mut u16_pos = self.cur_u16;
+        let mut byte_pos = self.cur_byte;
+        let mut match_start: Option<usize> = None;
+        let mut match_end = 0usize;
+        for ch in self.text[byte_pos..].chars() {
+            let len_u16 = ch.len_utf16();
+            let len_u8 = ch.len_utf8();
+            let next_u16 = u16_pos + len_u16;
+            if next_u16 > start && u16_pos < end {
+                if match_start.is_none() {
+                    match_start = Some(byte_pos);
+                    self.cur_u16 = u16_pos;
+                    self.cur_byte = byte_pos;
+                }
+                match_end = byte_pos + len_u8;
+            }
+            u16_pos = next_u16;
+            byte_pos += len_u8;
+            if u16_pos >= end {
+                break;
+            }
+        }
+        match match_start {
+            Some(s) => &self.text[s..match_end],
+            None => "",
+        }
+    }
+}
+
+/// Appends 4 uppercase hexadecimal ASCII digits for `val` directly into `out`.
+#[inline]
+fn push_hex_u16(out: &mut String, val: u16) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let bytes = [
+        HEX[((val >> 12) & 0xF) as usize],
+        HEX[((val >> 8) & 0xF) as usize],
+        HEX[((val >> 4) & 0xF) as usize],
+        HEX[(val & 0xF) as usize],
+    ];
+    if let Ok(s) = std::str::from_utf8(&bytes) {
+        out.push_str(s);
+    }
 }
 
 impl PdfFontTable {
@@ -309,7 +387,7 @@ impl PdfFontTable {
         bold_ttf: Option<&[u8]>,
         budget: &SecurityBudget,
     ) -> Self {
-        Self::for_scene(None, None, None, regular_ttf, bold_ttf, budget)
+        Self::for_scene_internal(None, None, None, regular_ttf, bold_ttf, true, budget)
     }
 
     /// Builds a font table aware of the scene's `FontRegistry`, shaping faces, and optional host fonts.
@@ -321,6 +399,27 @@ impl PdfFontTable {
         bold_ttf: Option<&[u8]>,
         budget: &SecurityBudget,
     ) -> Self {
+        Self::for_scene_internal(
+            scene_registry,
+            scene_regular,
+            scene_bold,
+            regular_ttf,
+            bold_ttf,
+            false,
+            budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn for_scene_internal(
+        scene_registry: Option<&FontRegistry>,
+        scene_regular: Option<&FontFace>,
+        scene_bold: Option<&FontFace>,
+        regular_ttf: Option<&[u8]>,
+        bold_ttf: Option<&[u8]>,
+        eager_legacy_faces: bool,
+        budget: &SecurityBudget,
+    ) -> Self {
         if budget.validate().is_err() {
             return Self::new();
         }
@@ -329,30 +428,6 @@ impl PdfFontTable {
             .as_ref()
             .and_then(|arc| face_from_bytes(Arc::clone(arc), "Regular", budget));
         let host_injected = injected_regular.is_some() || bold_ttf.is_some();
-        let bold_face = resolve_bold_face(
-            regular_arc.as_ref(),
-            bold_ttf,
-            injected_regular.is_some(),
-            budget,
-        );
-        let italic_face = if injected_regular.is_some() {
-            regular_arc
-                .as_ref()
-                .and_then(|arc| FontFace::from_arc_matching(Arc::clone(arc), "Italic", budget).ok())
-                .filter(|f| f.is_italic() && !f.is_bold())
-        } else {
-            None
-        };
-        let bold_italic_face = if injected_regular.is_some() {
-            regular_arc
-                .as_ref()
-                .and_then(|arc| {
-                    FontFace::from_arc_matching(Arc::clone(arc), "BoldItalic", budget).ok()
-                })
-                .filter(|f| f.is_bold() && f.is_italic())
-        } else {
-            None
-        };
 
         let registry = if host_injected {
             None
@@ -368,13 +443,54 @@ impl PdfFontTable {
             (sys.face_count() > 0).then(|| (*sys).clone())
         };
 
-        let face = injected_regular
-            .or_else(|| scene_regular.cloned())
-            .or_else(|| FontRegistry::discover_default_unicode_face(budget));
+        let need_fallback_faces = host_injected || eager_legacy_faces || registry.is_none();
+
+        let bold_face = if need_fallback_faces {
+            resolve_bold_face(
+                regular_arc.as_ref(),
+                bold_ttf,
+                injected_regular.is_some(),
+                budget,
+            )
+            .map(Arc::new)
+        } else {
+            None
+        };
+        let italic_face = if injected_regular.is_some() {
+            regular_arc
+                .as_ref()
+                .and_then(|arc| FontFace::from_arc_matching(Arc::clone(arc), "Italic", budget).ok())
+                .filter(|f| f.is_italic() && !f.is_bold())
+                .map(Arc::new)
+        } else {
+            None
+        };
+        let bold_italic_face = if injected_regular.is_some() {
+            regular_arc
+                .as_ref()
+                .and_then(|arc| {
+                    FontFace::from_arc_matching(Arc::clone(arc), "BoldItalic", budget).ok()
+                })
+                .filter(|f| f.is_bold() && f.is_italic())
+                .map(Arc::new)
+        } else {
+            None
+        };
+
+        let face = if need_fallback_faces {
+            injected_regular
+                .or_else(|| scene_regular.cloned())
+                .or_else(|| FontRegistry::discover_default_unicode_face(budget))
+                .map(Arc::new)
+        } else {
+            None
+        };
         let final_bold = if host_injected {
             bold_face
+        } else if need_fallback_faces {
+            bold_face.or_else(|| scene_bold.cloned().map(Arc::new))
         } else {
-            bold_face.or_else(|| scene_bold.cloned())
+            None
         };
 
         Self {
@@ -413,14 +529,14 @@ impl PdfFontTable {
 
     fn resolve_char_width_1000(&self, ch: char) -> u16 {
         self.injected_face
-            .as_ref()
+            .as_deref()
             .and_then(|face| face_width_1000(face, ch))
             .unwrap_or_else(|| unicode_char_width_1000(ch))
     }
 
     fn resolve_bold_char_width_1000(&self, ch: char, regular_width: u16) -> u16 {
         self.bold_face
-            .as_ref()
+            .as_deref()
             .and_then(|face| face_width_1000(face, ch))
             .unwrap_or(regular_width)
     }
@@ -439,26 +555,116 @@ impl PdfFontTable {
         next_cid
     }
 
+    #[inline]
+    fn alloc_global_char_cid(&mut self, ch: char) -> u16 {
+        let code = ch as u32;
+        if code < 128 {
+            let cached = self.ascii_global_cid[code as usize];
+            if cached != 0 {
+                return cached;
+            }
+            let next = self.next_global_cid.saturating_add(1).min(65534);
+            self.next_global_cid = next;
+            self.ascii_global_cid[code as usize] = next;
+            self.global_cid_map.insert(CidKey::Char(ch), next);
+            return next;
+        }
+        self.alloc_global_cid(CidKey::Char(ch))
+    }
+
     fn alloc_global_cid(&mut self, key: CidKey) -> u16 {
         if let Some(&cid) = self.global_cid_map.get(&key) {
             return cid;
         }
         let next = self.next_global_cid.saturating_add(1).min(65534);
         self.next_global_cid = next;
+        if let CidKey::Char(ch) = key {
+            if (ch as u32) < 128 {
+                self.ascii_global_cid[ch as usize] = next;
+            }
+        }
         self.global_cid_map.insert(key, next);
         next
     }
 
-    /// Resolves `(face, synthetic_bold, synthetic_italic)` for a requested `(family, bold, italic, monospace)`.
-    fn resolve_style_face(
+    #[inline]
+    fn slot_face(&self, slot_idx: usize) -> Option<&FontFace> {
+        match &self.embedded_slots[slot_idx].face_source {
+            SlotFaceSource::Registry(fid) => self.registry.as_ref().and_then(|r| r.face(*fid)),
+            SlotFaceSource::Owned(arc) => Some(arc.as_ref()),
+        }
+    }
+
+    #[inline]
+    fn resolve_face_from_source<'a>(&'a self, source: &'a SlotFaceSource) -> Option<&'a FontFace> {
+        match source {
+            SlotFaceSource::Registry(fid) => self.registry.as_ref().and_then(|r| r.face(*fid)),
+            SlotFaceSource::Owned(arc) => Some(arc.as_ref()),
+        }
+    }
+
+    /// Resolves `(face_ref, synthetic_bold, synthetic_italic)` for a requested style without cloning `FontFace`.
+    fn resolve_style_face_ref(
         &self,
         family: &str,
         bold: bool,
         italic: bool,
         monospace: bool,
-    ) -> Option<(FontFace, bool, bool)> {
+    ) -> Option<(&FontFace, bool, bool)> {
         if self.host_injected {
             let face_ref = match (bold, italic) {
+                (true, true) => self
+                    .bold_italic_face
+                    .as_deref()
+                    .or(self.bold_face.as_deref())
+                    .or(self.italic_face.as_deref())
+                    .or(self.injected_face.as_deref())?,
+                (true, false) => self
+                    .bold_face
+                    .as_deref()
+                    .or(self.injected_face.as_deref())?,
+                (false, true) => self
+                    .italic_face
+                    .as_deref()
+                    .or(self.injected_face.as_deref())?,
+                (false, false) => self
+                    .injected_face
+                    .as_deref()
+                    .or(self.bold_face.as_deref())?,
+            };
+            return Some((
+                face_ref,
+                bold && !face_ref.is_bold(),
+                italic && !face_ref.is_italic(),
+            ));
+        }
+
+        if let Some(ref reg) = self.registry {
+            if let Some((_, face)) = reg.resolve_font_style(family, bold, italic, monospace) {
+                return Some((face, bold && !face.is_bold(), italic && !face.is_italic()));
+            }
+        }
+
+        if bold {
+            if let Some(ref f) = self.bold_face {
+                return Some((f.as_ref(), !f.is_bold(), italic && !f.is_italic()));
+            }
+        }
+        self.injected_face
+            .as_deref()
+            .map(|f| (f, bold && !f.is_bold(), italic && !f.is_italic()))
+    }
+
+    /// Resolves `(SlotFaceSource, synthetic_bold, synthetic_italic)` with O(1) cost and zero `FontFace` clones.
+    fn resolve_style_face_source(
+        &self,
+        family: &str,
+        bold: bool,
+        italic: bool,
+        monospace: bool,
+    ) -> Option<(SlotFaceSource, bool, bool)> {
+        if self.host_injected {
+            let face_arc = match (bold, italic) {
                 (true, true) => self
                     .bold_italic_face
                     .as_ref()
@@ -470,76 +676,94 @@ impl PdfFontTable {
                 (false, false) => self.injected_face.as_ref().or(self.bold_face.as_ref())?,
             };
             return Some((
-                face_ref.clone(),
-                bold && !face_ref.is_bold(),
-                italic && !face_ref.is_italic(),
+                SlotFaceSource::Owned(Arc::clone(face_arc)),
+                bold && !face_arc.is_bold(),
+                italic && !face_arc.is_italic(),
             ));
         }
 
         if let Some(ref reg) = self.registry {
-            if let Some((_, face)) = reg.resolve_font_style(family, bold, italic, monospace) {
+            if let Some((fid, face)) = reg.resolve_font_style(family, bold, italic, monospace) {
                 let syn_b = bold && !face.is_bold();
                 let syn_i = italic && !face.is_italic();
-                return Some((face.clone(), syn_b, syn_i));
+                return Some((SlotFaceSource::Registry(fid), syn_b, syn_i));
             }
         }
 
         if bold {
             if let Some(ref f) = self.bold_face {
-                return Some((f.clone(), !f.is_bold(), italic && !f.is_italic()));
+                return Some((
+                    SlotFaceSource::Owned(Arc::clone(f)),
+                    !f.is_bold(),
+                    italic && !f.is_italic(),
+                ));
             }
         }
-        self.injected_face
-            .as_ref()
-            .map(|f| (f.clone(), bold && !f.is_bold(), italic && !f.is_italic()))
+        self.injected_face.as_ref().map(|f| {
+            (
+                SlotFaceSource::Owned(Arc::clone(f)),
+                bold && !f.is_bold(),
+                italic && !f.is_italic(),
+            )
+        })
     }
 
-    /// Interns or fetches the embedded slot index for a resolved `FontFace` and style flags.
-    fn ensure_slot_for_face(
+    /// Interns or fetches the embedded slot index for a resolved [`SlotFaceSource`] and style flags.
+    fn ensure_slot_for_source(
         &mut self,
-        face: FontFace,
+        face_source: SlotFaceSource,
         bold: bool,
         italic: bool,
         synthetic_bold: bool,
         synthetic_italic: bool,
     ) -> usize {
-        let face_key = if self.host_injected {
-            "injected".to_string()
-        } else {
-            canonical_face_tag(&face)
+        let (face_key, ps_base_name) = {
+            let Some(face) = self.resolve_face_from_source(&face_source) else {
+                return 0;
+            };
+            let fk = if self.host_injected {
+                "injected".to_string()
+            } else {
+                canonical_face_tag(face)
+            };
+            let key = EmbeddedFontKey {
+                face_key: fk.clone(),
+                bold,
+                italic,
+            };
+            if let Some(&idx) = self.slot_lookup.get(&key) {
+                return idx;
+            }
+            let fallback_ps = if bold {
+                SUBSET_FAMILY_BOLD
+            } else {
+                SUBSET_FAMILY_REGULAR
+            };
+            let raw_ps = if !face.names.postscript_name.trim().is_empty() {
+                face.names.postscript_name.as_str()
+            } else {
+                face.names.effective_family()
+            };
+            let mut ps_name = sanitize_ps_font_name(raw_ps, fallback_ps);
+            if synthetic_bold && !ps_name.contains("Bold") {
+                ps_name.push_str("-Bold");
+            }
+            if synthetic_italic && !ps_name.contains("Italic") && !ps_name.contains("Oblique") {
+                ps_name.push_str("-Italic");
+            }
+            (fk, ps_name)
         };
         let key = EmbeddedFontKey {
             face_key,
             bold,
             italic,
         };
-        if let Some(&idx) = self.slot_lookup.get(&key) {
-            return idx;
-        }
         let idx = self.embedded_slots.len();
         let resource_name = format!("F{}", idx + 5);
-        let fallback_ps = if bold {
-            SUBSET_FAMILY_BOLD
-        } else {
-            SUBSET_FAMILY_REGULAR
-        };
-        let raw_ps = if !face.names.postscript_name.trim().is_empty() {
-            face.names.postscript_name.as_str()
-        } else {
-            face.names.effective_family()
-        };
-        let mut ps_base_name = sanitize_ps_font_name(raw_ps, fallback_ps);
-        if synthetic_bold && !ps_base_name.contains("Bold") {
-            ps_base_name.push_str("-Bold");
-        }
-        if synthetic_italic && !ps_base_name.contains("Italic") && !ps_base_name.contains("Oblique")
-        {
-            ps_base_name.push_str("-Italic");
-        }
         self.embedded_slots.push(EmbeddedFontSlot {
             resource_name,
             ps_base_name,
-            face,
+            face_source,
             bold,
             italic,
             synthetic_bold,
@@ -550,32 +774,65 @@ impl PdfFontTable {
         idx
     }
 
+    /// Interns or fetches the embedded slot index for a borrowed external `FontFace`, cloning it only on cache miss.
+    fn ensure_slot_for_borrowed_face(
+        &mut self,
+        face: &FontFace,
+        bold: bool,
+        italic: bool,
+        synthetic_bold: bool,
+        synthetic_italic: bool,
+    ) -> usize {
+        let face_key = if self.host_injected {
+            "injected".to_string()
+        } else {
+            canonical_face_tag(face)
+        };
+        let key = EmbeddedFontKey {
+            face_key,
+            bold,
+            italic,
+        };
+        if let Some(&idx) = self.slot_lookup.get(&key) {
+            return idx;
+        }
+        self.ensure_slot_for_source(
+            SlotFaceSource::Owned(Arc::new(face.clone())),
+            bold,
+            italic,
+            synthetic_bold,
+            synthetic_italic,
+        )
+    }
+
     /// Interns a character into `slot_idx` and returns `(global_cid, width_1000, real_gid_in_slot_face)`.
     fn intern_char_in_slot(&mut self, slot_idx: usize, ch: char) -> (u16, u16, u16) {
-        let cid = self.alloc_global_cid(CidKey::Char(ch));
-        let face = &self.embedded_slots[slot_idx].face;
-        let primary_gid = face.glyph_id(ch);
+        let cid = self.alloc_global_char_cid(ch);
+        let primary_gid = self
+            .slot_face(slot_idx)
+            .map(|f| f.glyph_id(ch))
+            .unwrap_or(0);
 
         if let Some(existing) = self.embedded_slots[slot_idx].used_glyphs.get(&cid) {
             return (cid, existing.width_1000, primary_gid);
         }
 
+        let slot_bold = self.embedded_slots[slot_idx].bold;
         let (width_1000, fallback_face_id) = if primary_gid != 0 {
-            (face_gid_width_1000(face, primary_gid), None)
+            let w = self
+                .slot_face(slot_idx)
+                .map(|f| face_gid_width_1000(f, primary_gid))
+                .unwrap_or_else(|| default_char_width_1000(ch, slot_bold));
+            (w, None)
         } else if let Some(ref reg) = self.registry {
             if let Some((fb_id, fb_gid)) = reg.resolve_char_fallback(0, ch) {
                 let w = reg
                     .face(fb_id)
                     .map(|fb| face_gid_width_1000(fb, fb_gid))
-                    .unwrap_or_else(|| {
-                        default_char_width_1000(ch, self.embedded_slots[slot_idx].bold)
-                    });
+                    .unwrap_or_else(|| default_char_width_1000(ch, slot_bold));
                 (w, Some(fb_id))
             } else {
-                (
-                    default_char_width_1000(ch, self.embedded_slots[slot_idx].bold),
-                    None,
-                )
+                (default_char_width_1000(ch, slot_bold), None)
             }
         } else {
             let sys = FontRegistry::shared_system_defaults();
@@ -583,15 +840,10 @@ impl PdfFontTable {
                 let w = sys
                     .face(fb_id)
                     .map(|fb| face_gid_width_1000(fb, fb_gid))
-                    .unwrap_or_else(|| {
-                        default_char_width_1000(ch, self.embedded_slots[slot_idx].bold)
-                    });
+                    .unwrap_or_else(|| default_char_width_1000(ch, slot_bold));
                 (w, None)
             } else {
-                (
-                    default_char_width_1000(ch, self.embedded_slots[slot_idx].bold),
-                    None,
-                )
+                (default_char_width_1000(ch, slot_bold), None)
             }
         };
 
@@ -621,23 +873,24 @@ impl PdfFontTable {
             (Some(c), None) if !is_ligature => Some(c),
             _ => None,
         };
-        let key = match single_char {
-            Some(c) => CidKey::Char(c),
-            None => CidKey::Ligature {
+        let cid = match single_char {
+            Some(c) => self.alloc_global_char_cid(c),
+            None => self.alloc_global_cid(CidKey::Ligature {
                 unicode: cluster_text.to_string(),
                 glyph_id,
-            },
+            }),
         };
-        let cid = self.alloc_global_cid(key);
         if let Some(existing) = self.embedded_slots[slot_idx].used_glyphs.get(&cid) {
             return (cid, existing.width_1000);
         }
 
-        let face = &self.embedded_slots[slot_idx].face;
+        let slot_bold = self.embedded_slots[slot_idx].bold;
         let width_1000 = if glyph_id != 0 {
-            face_gid_width_1000(face, glyph_id)
+            self.slot_face(slot_idx)
+                .map(|face| face_gid_width_1000(face, glyph_id))
+                .unwrap_or(500)
         } else if let Some(ch) = single_char {
-            default_char_width_1000(ch, self.embedded_slots[slot_idx].bold)
+            default_char_width_1000(ch, slot_bold)
         } else {
             500
         };
@@ -667,7 +920,8 @@ impl PdfFontTable {
         monospace: bool,
         extra_word_space_pt: f32,
     ) -> Vec<StyledPdfSpan> {
-        let Some((face, syn_b, syn_i)) = self.resolve_style_face(family, bold, italic, monospace)
+        let Some((face_source, syn_b, syn_i)) =
+            self.resolve_style_face_source(family, bold, italic, monospace)
         else {
             return self
                 .segment_and_encode_text(text, bold, italic)
@@ -707,8 +961,11 @@ impl PdfFontTable {
                 .collect();
         };
 
-        let slot_idx = self.ensure_slot_for_face(face, bold, italic, syn_b, syn_i);
-        let upem = (self.embedded_slots[slot_idx].face.units_per_em().max(1)) as f32;
+        let slot_idx = self.ensure_slot_for_source(face_source, bold, italic, syn_b, syn_i);
+        let upem = self
+            .slot_face(slot_idx)
+            .map(|f| f.units_per_em().max(1))
+            .unwrap_or(1000) as f32;
         let kern_scale = 1000.0 / upem;
         let extra_word_1000 = if extra_word_space_pt.abs() > 1.0e-3 && font_size_pt > 0.5 {
             ((extra_word_space_pt / font_size_pt) * 1000.0).round() as i32
@@ -716,34 +973,26 @@ impl PdfFontTable {
             0
         };
 
-        let chars: Vec<char> = text
-            .chars()
-            .filter_map(|ch| {
-                if ch == '\u{2007}' {
-                    None
-                } else if ch == '\u{00A0}' {
-                    Some(' ')
-                } else if (ch as u32) < 0x20 {
-                    None
-                } else {
-                    Some(ch)
-                }
-            })
-            .collect();
-        if chars.is_empty() {
-            return Vec::new();
-        }
-
-        let mut items: Vec<PdfTjItem> = Vec::with_capacity(chars.len() * 2);
-        let mut total_adv_1000 = 0i32;
-
-        let mut glyph_info: Vec<(u16, u16, u16, char)> = Vec::with_capacity(chars.len());
-        for &ch in &chars {
+        let mut glyph_info: Vec<(u16, u16, u16, char)> = Vec::with_capacity(text.len());
+        for raw_ch in text.chars() {
+            let ch = if raw_ch == '\u{2007}' || (raw_ch as u32) < 0x20 {
+                continue;
+            } else if raw_ch == '\u{00A0}' {
+                ' '
+            } else {
+                raw_ch
+            };
             let (cid, w1000, gid) = self.intern_char_in_slot(slot_idx, ch);
             glyph_info.push((cid, w1000, gid, ch));
         }
+        if glyph_info.is_empty() {
+            return Vec::new();
+        }
 
-        let face_ref = &self.embedded_slots[slot_idx].face;
+        let mut items: Vec<PdfTjItem> = Vec::with_capacity(glyph_info.len() * 2);
+        let mut total_adv_1000 = 0i32;
+
+        let face_ref = self.slot_face(slot_idx);
         for i in 0..glyph_info.len() {
             let (cid, w1000, gid, ch) = glyph_info[i];
             items.push(PdfTjItem::Cid(cid));
@@ -756,10 +1005,12 @@ impl PdfFontTable {
             if i + 1 < glyph_info.len() {
                 let next_gid = glyph_info[i + 1].2;
                 if gid != 0 && next_gid != 0 {
-                    let kern_units = face_ref.pair_kerning_units(gid, next_gid);
-                    if kern_units != 0 {
-                        let kern_1000 = ((kern_units as f32) * kern_scale).round() as i32;
-                        delta_adv_1000 += kern_1000;
+                    if let Some(fref) = face_ref {
+                        let kern_units = fref.pair_kerning_units(gid, next_gid);
+                        if kern_units != 0 {
+                            let kern_1000 = ((kern_units as f32) * kern_scale).round() as i32;
+                            delta_adv_1000 += kern_1000;
+                        }
                     }
                 }
             }
@@ -798,9 +1049,9 @@ impl PdfFontTable {
             0
         };
 
-        let mut spans: Vec<StyledPdfSpan> = Vec::new();
+        let mut spans: Vec<StyledPdfSpan> = Vec::with_capacity(2);
         let mut cur_slot_idx: Option<usize> = None;
-        let mut cur_items: Vec<PdfTjItem> = Vec::new();
+        let mut cur_items: Vec<PdfTjItem> = Vec::with_capacity(shaped.glyphs.len() * 2);
         let mut cur_adv_1000 = 0i32;
 
         let flush = |slot_opt: &mut Option<usize>,
@@ -823,42 +1074,39 @@ impl PdfFontTable {
             }
         };
 
+        let host_slot_idx = if self.host_injected {
+            let (src, syn_b, syn_i) =
+                self.resolve_style_face_source(&line.font_family, line.bold, line.italic, false)?;
+            Some(self.ensure_slot_for_source(src, line.bold, line.italic, syn_b, syn_i))
+        } else {
+            None
+        };
+        let mut last_resolved_face: Option<(usize, usize)> = None;
+        let mut slicer = Utf16ClusterSlicer::new(&line.text);
+
         for g in &shaped.glyphs {
             let rel_u16 = g.cluster_utf16.saturating_sub(line.utf16_start);
-            let cluster_text = slice_utf16_cluster(&line.text, rel_u16, g.cluster_utf16_len.max(1));
+            let cluster_text = slicer.slice(rel_u16, g.cluster_utf16_len.max(1));
             if cluster_text.is_empty() {
                 continue;
             }
 
-            let resolved_face = if self.host_injected {
-                self.resolve_style_face(&line.font_family, line.bold, line.italic, false)
+            let slot_idx = if let Some(hs) = host_slot_idx {
+                hs
+            } else if let Some((prev_fid, prev_slot)) = last_resolved_face {
+                if prev_fid == g.face_id {
+                    prev_slot
+                } else {
+                    let s_idx = self.resolve_shaped_glyph_slot(g.face_id, line, page)?;
+                    last_resolved_face = Some((g.face_id, s_idx));
+                    s_idx
+                }
             } else {
-                page.font_registry
-                    .as_ref()
-                    .and_then(|r| r.face(g.face_id))
-                    .or_else(|| {
-                        if line.bold {
-                            page.bold_shaping_face
-                                .as_ref()
-                                .or(page.shaping_face.as_ref())
-                        } else {
-                            page.shaping_face.as_ref()
-                        }
-                    })
-                    .map(|f| {
-                        (
-                            f.clone(),
-                            line.bold && !f.is_bold(),
-                            line.italic && !f.is_italic(),
-                        )
-                    })
-                    .or_else(|| {
-                        self.resolve_style_face(&line.font_family, line.bold, line.italic, false)
-                    })
+                let s_idx = self.resolve_shaped_glyph_slot(g.face_id, line, page)?;
+                last_resolved_face = Some((g.face_id, s_idx));
+                s_idx
             };
 
-            let (face, syn_b, syn_i) = resolved_face?;
-            let slot_idx = self.ensure_slot_for_face(face, line.bold, line.italic, syn_b, syn_i);
             if cur_slot_idx != Some(slot_idx) {
                 flush(
                     &mut cur_slot_idx,
@@ -873,7 +1121,10 @@ impl PdfFontTable {
             let effective_gid = if self.host_injected {
                 let mut chs = cluster_text.chars();
                 match (chs.next(), chs.next()) {
-                    (Some(c), None) => self.embedded_slots[slot_idx].face.glyph_id(c),
+                    (Some(c), None) => self
+                        .slot_face(slot_idx)
+                        .map(|f| f.glyph_id(c))
+                        .unwrap_or(g.glyph_id),
                     _ => g.glyph_id,
                 }
             } else {
@@ -883,7 +1134,7 @@ impl PdfFontTable {
             let (cid, w1000) = self.intern_shaped_glyph_in_slot(
                 slot_idx,
                 effective_gid,
-                &cluster_text,
+                cluster_text,
                 g.is_ligature,
             );
 
@@ -914,6 +1165,63 @@ impl PdfFontTable {
         Some(spans)
     }
 
+    /// Resolves the embedded slot index for a shaped glyph without cloning `FontFace`.
+    fn resolve_shaped_glyph_slot(
+        &mut self,
+        face_id: usize,
+        line: &PositionedLine,
+        page: &PageScene,
+    ) -> Option<usize> {
+        if let Some(page_face) = page.font_registry.as_ref().and_then(|r| r.face(face_id)) {
+            let syn_b = line.bold && !page_face.is_bold();
+            let syn_i = line.italic && !page_face.is_italic();
+            if self
+                .registry
+                .as_ref()
+                .and_then(|sr| sr.face(face_id))
+                .is_some_and(|sf| sf.fingerprint == page_face.fingerprint)
+            {
+                return Some(self.ensure_slot_for_source(
+                    SlotFaceSource::Registry(face_id),
+                    line.bold,
+                    line.italic,
+                    syn_b,
+                    syn_i,
+                ));
+            }
+            return Some(self.ensure_slot_for_borrowed_face(
+                page_face,
+                line.bold,
+                line.italic,
+                syn_b,
+                syn_i,
+            ));
+        }
+
+        let shaping_face = if line.bold {
+            page.bold_shaping_face
+                .as_ref()
+                .or(page.shaping_face.as_ref())
+        } else {
+            page.shaping_face.as_ref()
+        };
+        if let Some(f) = shaping_face {
+            let syn_b = line.bold && !f.is_bold();
+            let syn_i = line.italic && !f.is_italic();
+            return Some(self.ensure_slot_for_borrowed_face(
+                f,
+                line.bold,
+                line.italic,
+                syn_b,
+                syn_i,
+            ));
+        }
+
+        let (src, syn_b, syn_i) =
+            self.resolve_style_face_source(&line.font_family, line.bold, line.italic, false)?;
+        Some(self.ensure_slot_for_source(src, line.bold, line.italic, syn_b, syn_i))
+    }
+
     /// Measures a text run's exact advance width in points using resolved TrueType font metrics and
     /// GPOS/legacy pair kerning (falling back to Base14 estimates when no TrueType font is loaded).
     #[allow(clippy::too_many_arguments)]
@@ -930,7 +1238,8 @@ impl PdfFontTable {
         if text.is_empty() || font_size_pt <= 0.0 {
             return 0.0;
         }
-        let Some((face, _, _)) = self.resolve_style_face(family, bold, italic, monospace) else {
+        let Some((face, _, _)) = self.resolve_style_face_ref(family, bold, italic, monospace)
+        else {
             let mut sum_1000 = 0u32;
             let mut spaces = 0usize;
             for ch in text.chars() {
@@ -949,31 +1258,25 @@ impl PdfFontTable {
 
         let upem = (face.units_per_em().max(1)) as f32;
         let kern_scale = 1000.0 / upem;
-        let chars: Vec<char> = text
-            .chars()
-            .filter_map(|ch| {
-                if ch == '\u{2007}' {
-                    None
-                } else if ch == '\u{00A0}' {
-                    Some(' ')
-                } else if (ch as u32) < 0x20 {
-                    None
-                } else {
-                    Some(ch)
-                }
-            })
-            .collect();
         let mut total_1000 = 0i32;
         let mut spaces = 0usize;
         let mut prev_gid = 0u16;
+        let mut has_prev = false;
 
-        for (idx, &ch) in chars.iter().enumerate() {
+        for raw_ch in text.chars() {
+            let ch = if raw_ch == '\u{2007}' || (raw_ch as u32) < 0x20 {
+                continue;
+            } else if raw_ch == '\u{00A0}' {
+                ' '
+            } else {
+                raw_ch
+            };
             if ch == ' ' {
                 spaces += 1;
             }
             let gid = face.glyph_id(ch);
             let w1000 = if gid != 0 {
-                face_gid_width_1000(&face, gid)
+                face_gid_width_1000(face, gid)
             } else if let Some(ref reg) = self.registry {
                 reg.resolve_char_fallback(0, ch)
                     .and_then(|(fb_id, fb_gid)| {
@@ -984,13 +1287,14 @@ impl PdfFontTable {
                 default_char_width_1000(ch, bold)
             };
             total_1000 += w1000 as i32;
-            if idx > 0 && prev_gid != 0 && gid != 0 {
+            if has_prev && prev_gid != 0 && gid != 0 {
                 let kern = face.pair_kerning_units(prev_gid, gid);
                 if kern != 0 {
                     total_1000 += ((kern as f32) * kern_scale).round() as i32;
                 }
             }
             prev_gid = gid;
+            has_prev = true;
         }
         (total_1000.max(0) as f32) * font_size_pt * 0.001 + (spaces as f32) * extra_word_space_pt
     }
@@ -1077,12 +1381,34 @@ impl PdfFontTable {
     }
 
     pub fn build_tounicode_cmap_bytes(&self) -> Vec<u8> {
-        let entries: Vec<(u16, String)> = self
-            .cid_to_char
-            .iter()
-            .map(|&(cid, ch)| (cid, ch.to_string()))
-            .collect();
-        build_tounicode_cmap_from_entries(&entries)
+        let mut buf = String::with_capacity(512 + self.cid_to_char.len() * 24);
+        buf.push_str("/CIDInit /ProcSet findresource begin\n");
+        buf.push_str("12 dict begin\n");
+        buf.push_str("begincmap\n");
+        buf.push_str("/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n");
+        buf.push_str("/CMapName /Adobe-Identity-UCS def\n");
+        buf.push_str("/CMapType 2 def\n");
+        buf.push_str("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
+
+        let mut u16_buf = [0u16; 2];
+        for chunk in self.cid_to_char.chunks(100) {
+            let _ = writeln!(buf, "{} beginbfchar", chunk.len());
+            for &(cid, ch) in chunk {
+                buf.push('<');
+                push_hex_u16(&mut buf, cid);
+                buf.push_str("> <");
+                for &unit in ch.encode_utf16(&mut u16_buf).iter() {
+                    push_hex_u16(&mut buf, unit);
+                }
+                buf.push_str(">\n");
+            }
+            buf.push_str("endbfchar\n");
+        }
+
+        buf.push_str("endcmap\n");
+        buf.push_str("CMapName currentdict /CMap defineresource pop\n");
+        buf.push_str("end\nend\n");
+        buf.into_bytes()
     }
 
     pub fn build_cid_to_gid_map_bytes(&self) -> Vec<u8> {
@@ -1098,11 +1424,18 @@ impl PdfFontTable {
         if budget.validate().is_err() {
             return (Vec::new(), Vec::new());
         }
-        let active_face = injected_ttf
-            .and_then(|raw| face_from_bytes(Arc::new(raw.to_vec()), "Regular", budget))
-            .or_else(|| self.injected_face.clone())
-            .or_else(|| FontRegistry::discover_default_unicode_face(budget));
-        self.build_subset_sfnt_from_face(active_face.as_ref(), false)
+        let owned_face =
+            injected_ttf.and_then(|raw| face_from_bytes(Arc::new(raw.to_vec()), "Regular", budget));
+        let discovered;
+        let active_face = if let Some(ref f) = owned_face {
+            Some(f)
+        } else if let Some(ref f) = self.injected_face {
+            Some(f.as_ref())
+        } else {
+            discovered = FontRegistry::discover_default_unicode_face(budget);
+            discovered.as_ref()
+        };
+        self.build_subset_sfnt_from_face(active_face, false)
     }
 
     /// Builds the bold TrueType subset with the same CID order as the regular subset.
@@ -1116,12 +1449,16 @@ impl PdfFontTable {
         if budget.validate().is_err() {
             return (Vec::new(), Vec::new());
         }
-        let active_face = self
-            .bold_face
-            .clone()
-            .or_else(|| self.injected_face.clone())
-            .or_else(|| FontRegistry::discover_default_unicode_face(budget));
-        self.build_subset_sfnt_from_face(active_face.as_ref(), true)
+        let discovered;
+        let active_face = if let Some(ref f) = self.bold_face {
+            Some(f.as_ref())
+        } else if let Some(ref f) = self.injected_face {
+            Some(f.as_ref())
+        } else {
+            discovered = FontRegistry::discover_default_unicode_face(budget);
+            discovered.as_ref()
+        };
+        self.build_subset_sfnt_from_face(active_face, true)
     }
 
     fn build_subset_sfnt_from_face(
@@ -1129,7 +1466,7 @@ impl PdfFontTable {
         active_face: Option<&FontFace>,
         bold: bool,
     ) -> (Vec<u8>, Vec<(u16, u16)>) {
-        let entries: Vec<(u16, SlotGlyphEntry)> = self
+        let owned_entries: Vec<(u16, SlotGlyphEntry)> = self
             .cid_to_char
             .iter()
             .map(|&(cid, ch)| {
@@ -1145,13 +1482,15 @@ impl PdfFontTable {
                 )
             })
             .collect();
+        let entry_refs: Vec<(u16, &SlotGlyphEntry)> =
+            owned_entries.iter().map(|(cid, e)| (*cid, e)).collect();
         let family_name = if bold {
             SUBSET_FAMILY_BOLD
         } else {
             SUBSET_FAMILY_REGULAR
         };
         let (sfnt, widths, _) = build_sfnt_from_entries(
-            &entries,
+            &entry_refs,
             active_face,
             self.registry.as_ref(),
             family_name,
@@ -1197,25 +1536,23 @@ impl PdfFontTable {
                 if slot.used_glyphs.is_empty() {
                     continue;
                 }
-                let entries: Vec<(u16, SlotGlyphEntry)> = slot
-                    .used_glyphs
+                let slot_face = self.resolve_face_from_source(&slot.face_source);
+                let entries: Vec<(u16, &SlotGlyphEntry)> =
+                    slot.used_glyphs.iter().map(|(&cid, e)| (cid, e)).collect();
+                let cmap_pairs: Vec<(u16, &str)> = entries
                     .iter()
-                    .map(|(&cid, e)| (cid, e.clone()))
-                    .collect();
-                let cmap_pairs: Vec<(u16, String)> = entries
-                    .iter()
-                    .map(|(cid, e)| (*cid, e.unicode.clone()))
+                    .map(|&(cid, e)| (cid, e.unicode.as_str()))
                     .collect();
                 let cmap_bytes = build_tounicode_cmap_from_entries(&cmap_pairs);
                 let cmap_id = doc.add_stream(Vec::new(), cmap_bytes, false, budget)?;
 
-                let cids: Vec<u16> = entries.iter().map(|(cid, _)| *cid).collect();
+                let cids: Vec<u16> = entries.iter().map(|&(cid, _)| cid).collect();
                 let cid_to_gid_bytes = build_cid_to_gid_map_from_cids(&cids);
                 let cid_to_gid_id = doc.add_stream(Vec::new(), cid_to_gid_bytes, false, budget)?;
 
                 let (subset_sfnt, resolved_widths, metrics) = build_sfnt_from_entries(
                     &entries,
-                    Some(&slot.face),
+                    slot_face,
                     self.registry.as_ref(),
                     &slot.ps_base_name,
                     slot.bold,
@@ -1238,7 +1575,8 @@ impl PdfFontTable {
                 let w_array = build_pdf_w_array(&resolved_widths);
                 let weight: i64 = if slot.bold { 700 } else { 400 };
                 let stem_v: i64 = if slot.bold { 136 } else { 88 };
-                let italic_angle: i64 = if slot.italic || slot.face.is_italic() {
+                let italic_angle: i64 = if slot.italic || slot_face.is_some_and(FontFace::is_italic)
+                {
                     -12
                 } else {
                     0
@@ -1470,7 +1808,7 @@ fn build_pdf_w_array(resolved_widths: &[(u16, u16)]) -> Vec<PdfValue> {
 }
 
 /// Builds a PDF `/ToUnicode` CMap stream from `(cid, unicode_str)` pairs (supports multi-char ligatures).
-fn build_tounicode_cmap_from_entries(entries: &[(u16, String)]) -> Vec<u8> {
+fn build_tounicode_cmap_from_entries(entries: &[(u16, &str)]) -> Vec<u8> {
     let mut s = String::with_capacity(512 + entries.len() * 24);
     s.push_str("/CIDInit /ProcSet findresource begin\n");
     s.push_str("12 dict begin\n");
@@ -1482,10 +1820,12 @@ fn build_tounicode_cmap_from_entries(entries: &[(u16, String)]) -> Vec<u8> {
 
     for chunk in entries.chunks(100) {
         let _ = writeln!(s, "{} beginbfchar", chunk.len());
-        for (cid, text) in chunk {
-            let _ = write!(s, "<{:04X}> <", cid);
+        for &(cid, text) in chunk {
+            s.push('<');
+            push_hex_u16(&mut s, cid);
+            s.push_str("> <");
             for unit in text.encode_utf16() {
-                let _ = write!(s, "{:04X}", unit);
+                push_hex_u16(&mut s, unit);
             }
             s.push_str(">\n");
         }
@@ -1514,22 +1854,24 @@ fn build_cid_to_gid_map_from_cids(cids: &[u16]) -> Vec<u8> {
 
 /// Assembles a standalone TrueType SFNT binary containing exactly the used glyphs for one slot.
 fn build_sfnt_from_entries(
-    entries: &[(u16, SlotGlyphEntry)],
+    entries: &[(u16, &SlotGlyphEntry)],
     active_face: Option<&FontFace>,
     registry: Option<&FontRegistry>,
     ps_family: &str,
     bold: bool,
     italic: bool,
 ) -> (Vec<u8>, Vec<(u16, u16)>, SubsetFontMetrics) {
-    let sys_reg = FontRegistry::shared_system_defaults();
+    let mut sys_reg_cache: Option<Arc<FontRegistry>> = None;
     let num_glyphs = (entries.len() + 1).min(65535);
-    let mut glyf_buf: Vec<u8> = Vec::with_capacity(num_glyphs * 96);
+    let mut glyf_buf: Vec<u8> = Vec::with_capacity(num_glyphs * 160);
     let mut loca_offsets: Vec<u32> = Vec::with_capacity(num_glyphs + 1);
     let mut hmtx_buf: Vec<u8> = Vec::with_capacity(num_glyphs * 4);
     let mut resolved_widths: Vec<(u16, u16)> = Vec::with_capacity(entries.len());
     let mut cmap_pairs: Vec<(u16, char)> = Vec::with_capacity(entries.len());
     let mut max_points: u16 = 4;
     let mut max_contours: u16 = 1;
+    let mut end_pts_scratch: Vec<u16> = Vec::with_capacity(16);
+    let mut all_pts_scratch: Vec<TtPoint> = Vec::with_capacity(128);
 
     let metrics = active_face
         .map(|face| {
@@ -1555,8 +1897,13 @@ fn build_sfnt_from_entries(
         .unwrap_or_default();
 
     loca_offsets.push(0);
-    let notdef_glyf = encode_simple_truetype_glyph(&[rect_contour(80, 0, 520, 720)]);
-    glyf_buf.extend_from_slice(&notdef_glyf);
+    let notdef_contours = [rect_contour(80, 0, 520, 720)];
+    encode_simple_truetype_glyph_into(
+        &notdef_contours,
+        &mut end_pts_scratch,
+        &mut all_pts_scratch,
+        &mut glyf_buf,
+    );
     while !glyf_buf.len().is_multiple_of(4) {
         glyf_buf.push(0);
     }
@@ -1585,7 +1932,7 @@ fn build_sfnt_from_entries(
         None
     };
 
-    for (slot_pos, (cid, entry)) in entries.iter().enumerate() {
+    for (slot_pos, &(cid, entry)) in entries.iter().enumerate() {
         let ch_opt = entry.source_char;
         let is_ws = ch_opt.is_some_and(char::is_whitespace);
         if let Some(ch) = ch_opt {
@@ -1608,6 +1955,8 @@ fn build_sfnt_from_entries(
         }
         if used_real.is_none() {
             if let Some(ch) = ch_opt {
+                let sys_reg =
+                    sys_reg_cache.get_or_insert_with(FontRegistry::shared_system_defaults);
                 if let Some((fb_id, _)) = sys_reg.resolve_char_fallback(0, ch) {
                     if let Some(fb_face) = sys_reg.face(fb_id) {
                         used_real = extract_gid(fb_face, fb_face.glyph_id(ch), is_ws);
@@ -1627,7 +1976,7 @@ fn build_sfnt_from_entries(
                 None => (Vec::new(), entry.width_1000),
             },
         };
-        resolved_widths.push((*cid, adv_w));
+        resolved_widths.push((cid, adv_w));
 
         let lsb = contours
             .iter()
@@ -1638,8 +1987,12 @@ fn build_sfnt_from_entries(
             let pts_cnt: usize = contours.iter().map(|c| c.len()).sum();
             max_points = max_points.max(pts_cnt.min(65535) as u16);
             max_contours = max_contours.max(contours.len().min(65535) as u16);
-            let gbytes = encode_simple_truetype_glyph(&contours);
-            glyf_buf.extend_from_slice(&gbytes);
+            encode_simple_truetype_glyph_into(
+                &contours,
+                &mut end_pts_scratch,
+                &mut all_pts_scratch,
+                &mut glyf_buf,
+            );
             while !glyf_buf.len().is_multiple_of(4) {
                 glyf_buf.push(0);
             }
@@ -1878,16 +2231,21 @@ fn synthesize_procedural_unicode_contours(ch: char, width_1000: u16) -> Vec<Vec<
     out
 }
 
-fn encode_simple_truetype_glyph(contours: &[Vec<TtPoint>]) -> Vec<u8> {
+fn encode_simple_truetype_glyph_into(
+    contours: &[Vec<TtPoint>],
+    end_pts: &mut Vec<u16>,
+    all_pts: &mut Vec<TtPoint>,
+    out: &mut Vec<u8>,
+) {
     if contours.is_empty() {
-        return Vec::new();
+        return;
     }
     let mut x_min = i16::MAX;
     let mut y_min = i16::MAX;
     let mut x_max = i16::MIN;
     let mut y_max = i16::MIN;
-    let mut end_pts: Vec<u16> = Vec::with_capacity(contours.len());
-    let mut all_pts: Vec<TtPoint> = Vec::new();
+    end_pts.clear();
+    all_pts.clear();
 
     for c in contours {
         if c.is_empty() {
@@ -1903,36 +2261,35 @@ fn encode_simple_truetype_glyph(contours: &[Vec<TtPoint>]) -> Vec<u8> {
         end_pts.push((all_pts.len() - 1) as u16);
     }
     if all_pts.is_empty() {
-        return Vec::new();
+        return;
     }
 
-    let mut out = Vec::with_capacity(12 + end_pts.len() * 2 + all_pts.len() * 5);
+    out.reserve(12 + end_pts.len() * 2 + all_pts.len() * 5);
     out.extend_from_slice(&(end_pts.len() as i16).to_be_bytes());
     out.extend_from_slice(&x_min.to_be_bytes());
     out.extend_from_slice(&y_min.to_be_bytes());
     out.extend_from_slice(&x_max.to_be_bytes());
     out.extend_from_slice(&y_max.to_be_bytes());
-    for &ep in &end_pts {
+    for &ep in end_pts.iter() {
         out.extend_from_slice(&ep.to_be_bytes());
     }
     out.extend_from_slice(&0u16.to_be_bytes());
 
-    for &(_, _, on) in &all_pts {
+    for &(_, _, on) in all_pts.iter() {
         out.push(if on { 0x01 } else { 0x00 });
     }
     let mut prev_x = 0i16;
-    for &(x, _, _) in &all_pts {
+    for &(x, _, _) in all_pts.iter() {
         let dx = x.wrapping_sub(prev_x);
         out.extend_from_slice(&dx.to_be_bytes());
         prev_x = x;
     }
     let mut prev_y = 0i16;
-    for &(_, y, _) in &all_pts {
+    for &(_, y, _) in all_pts.iter() {
         let dy = y.wrapping_sub(prev_y);
         out.extend_from_slice(&dy.to_be_bytes());
         prev_y = y;
     }
-    out
 }
 
 fn build_format12_cmap_from_gid_pairs(gid_to_char: &[(u16, char)]) -> Vec<u8> {

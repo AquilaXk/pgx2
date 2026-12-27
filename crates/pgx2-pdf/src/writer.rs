@@ -943,8 +943,7 @@ fn emit_single_page_pdf(
                     media_cache,
                     budget,
                 ) {
-                    let im_copy = img.clone();
-                    let im_name = res.register_raster_image(doc, &im_copy, budget)?;
+                    let im_name = res.register_raster_image(doc, img, budget)?;
                     cs.draw_image_xobject(&im_name, ix, iy, iw, ih);
                 } else {
                     cs.save_state();
@@ -1625,8 +1624,7 @@ fn emit_pdf_drawable_node(
                 media_cache,
                 budget,
             ) {
-                let im_copy = img.clone();
-                Some(res.register_raster_image(doc, &im_copy, budget)?)
+                Some(res.register_raster_image(doc, img, budget)?)
             } else {
                 None
             };
@@ -1912,19 +1910,12 @@ fn emit_pdf_positioned_line(
             }
         }
 
-        let mut text_buf = String::new();
-        let flush_buf = |buf: &mut String,
-                         px: &mut f32,
-                         cs_mut: &mut PdfContentStream,
-                         fonts_mut: &mut PdfFontTable| {
-            if buf.is_empty() {
-                return;
-            }
-            *px = cs_mut.draw_styled_text_run_topdown(
-                fonts_mut,
-                buf,
+        if !has_emoji_or_special {
+            pen_x = cs.draw_styled_text_run_topdown(
+                fonts,
+                &seg.text,
                 eff_family,
-                *px,
+                pen_x,
                 eff_baseline,
                 eff_fsz,
                 eff_bold,
@@ -1933,41 +1924,64 @@ fn emit_pdf_positioned_line(
                 col,
                 extra_word_pt,
             );
-            buf.clear();
-        };
+        } else {
+            let mut text_buf = String::with_capacity(seg.text.len());
+            let flush_buf = |buf: &mut String,
+                             px: &mut f32,
+                             cs_mut: &mut PdfContentStream,
+                             fonts_mut: &mut PdfFontTable| {
+                if buf.is_empty() {
+                    return;
+                }
+                *px = cs_mut.draw_styled_text_run_topdown(
+                    fonts_mut,
+                    buf,
+                    eff_family,
+                    *px,
+                    eff_baseline,
+                    eff_fsz,
+                    eff_bold,
+                    eff_italic,
+                    seg.monospace,
+                    col,
+                    extra_word_pt,
+                );
+                buf.clear();
+            };
 
-        for ch in seg.text.chars() {
-            if (ch as u32) >= 0x1F300 {
-                if let Some(eface) = pgx2_font::FontRegistry::shared_emoji_face() {
-                    let egid = eface.glyph_id(ch);
-                    if egid != 0 {
-                        if let Some(bmp) = eface.extract_sbix_bitmap(egid, 64) {
-                            if bmp.graphic_type == pgx2_font::SfntTag::from_bytes(*b"png ") {
-                                if let Ok(img) = pgx2_image::decode_png(bmp.payload, budget) {
-                                    flush_buf(&mut text_buf, &mut pen_x, cs, fonts);
-                                    if let Ok(im_name) =
-                                        res.register_raster_image(doc, &img, budget)
-                                    {
-                                        cs.draw_image_xobject(
-                                            &im_name,
-                                            pen_x,
-                                            eff_baseline - eff_fsz * 0.85,
-                                            eff_fsz * 1.05,
-                                            eff_fsz * 1.05,
-                                        );
-                                        pen_x += eff_fsz * 1.15;
-                                        let _ = fonts.intern_unicode_char(ch);
-                                        continue;
+            for ch in seg.text.chars() {
+                if (ch as u32) >= 0x1F300 {
+                    if let Some(eface) = pgx2_font::FontRegistry::shared_emoji_face() {
+                        let egid = eface.glyph_id(ch);
+                        if egid != 0 {
+                            if let Some(bmp) = eface.extract_sbix_bitmap(egid, 64) {
+                                if bmp.graphic_type == pgx2_font::SfntTag::from_bytes(*b"png ") {
+                                    if let Ok(img) = pgx2_image::decode_png(bmp.payload, budget) {
+                                        flush_buf(&mut text_buf, &mut pen_x, cs, fonts);
+                                        if let Ok(im_name) =
+                                            res.register_raster_image(doc, &img, budget)
+                                        {
+                                            cs.draw_image_xobject(
+                                                &im_name,
+                                                pen_x,
+                                                eff_baseline - eff_fsz * 0.85,
+                                                eff_fsz * 1.05,
+                                                eff_fsz * 1.05,
+                                            );
+                                            pen_x += eff_fsz * 1.15;
+                                            let _ = fonts.intern_unicode_char(ch);
+                                            continue;
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+                text_buf.push(ch);
             }
-            text_buf.push(ch);
+            flush_buf(&mut text_buf, &mut pen_x, cs, fonts);
         }
-        flush_buf(&mut text_buf, &mut pen_x, cs, fonts);
 
         if seg.underline || line.underline {
             draw_pdf_line(

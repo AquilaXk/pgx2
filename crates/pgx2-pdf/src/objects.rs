@@ -3,8 +3,101 @@
 use pgx2_contracts::{fnv1a64_fingerprint, BudgetViolation, SecurityBudget};
 use pgx2_drawable::DrawableError;
 use pgx2_image::{zlib_compress, zlib_decompress, ImageError};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
+
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+
+struct StackFmtBuf<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> StackFmtBuf<N> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            buf: [0u8; N],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+}
+
+impl<const N: usize> fmt::Write for StackFmtBuf<N> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let bytes = s.as_bytes();
+        let avail = N.saturating_sub(self.len);
+        if bytes.len() > avail {
+            return Err(fmt::Error);
+        }
+        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+        self.len += bytes.len();
+        Ok(())
+    }
+}
+
+#[inline]
+fn write_i64_ascii(v: i64, out: &mut Vec<u8>) {
+    let mut tmp = [0u8; 24];
+    let mut pos = tmp.len();
+    let neg = v < 0;
+    let mut mag = v.unsigned_abs();
+    if mag == 0 {
+        out.push(b'0');
+        return;
+    }
+    while mag > 0 {
+        pos -= 1;
+        tmp[pos] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+    }
+    if neg {
+        pos -= 1;
+        tmp[pos] = b'-';
+    }
+    out.extend_from_slice(&tmp[pos..]);
+}
+
+#[inline]
+fn write_usize_ascii(mut v: usize, out: &mut Vec<u8>) {
+    let mut tmp = [0u8; 24];
+    let mut pos = tmp.len();
+    if v == 0 {
+        out.push(b'0');
+        return;
+    }
+    while v > 0 {
+        pos -= 1;
+        tmp[pos] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+    out.extend_from_slice(&tmp[pos..]);
+}
+
+#[inline]
+fn write_pdf_name(n: &str, out: &mut Vec<u8>) {
+    out.push(b'/');
+    for &b in n.as_bytes() {
+        if (0x21..=0x7E).contains(&b)
+            && !matches!(
+                b,
+                b'#' | b'/' | b'%' | b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}'
+            )
+        {
+            out.push(b);
+        } else {
+            out.push(b'#');
+            out.push(HEX_UPPER[(b >> 4) as usize]);
+            out.push(HEX_UPPER[(b & 0xF) as usize]);
+        }
+    }
+}
 
 #[non_exhaustive]
 #[derive(Debug)]
@@ -93,59 +186,50 @@ impl PdfValue {
         match self {
             Self::Null => out.extend_from_slice(b"null"),
             Self::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
-            Self::Int(v) => {
-                let mut s = String::new();
-                let _ = write!(s, "{}", v);
-                out.extend_from_slice(s.as_bytes());
-            }
+            Self::Int(v) => write_i64_ascii(*v, out),
             Self::Real(v) => {
                 let clean = if !v.is_finite() || v.abs() < 1.0e-5 {
                     0.0
                 } else {
                     *v
                 };
-                let mut s = String::new();
-                let _ = write!(s, "{:.3}", clean);
-                if s.contains('.') {
-                    while s.ends_with('0') {
-                        s.pop();
+                let mut sb = StackFmtBuf::<32>::new();
+                if write!(sb, "{:.3}", clean).is_ok() {
+                    let bytes = sb.as_bytes();
+                    let mut end = bytes.len();
+                    if bytes.contains(&b'.') {
+                        while end > 0 && bytes[end - 1] == b'0' {
+                            end -= 1;
+                        }
+                        if end > 0 && bytes[end - 1] == b'.' {
+                            end -= 1;
+                        }
                     }
-                    if s.ends_with('.') {
-                        s.pop();
-                    }
-                }
-                if s == "-0" || s.is_empty() {
-                    out.push(b'0');
-                } else {
-                    out.extend_from_slice(s.as_bytes());
-                }
-            }
-            Self::Name(n) => {
-                out.push(b'/');
-                for &b in n.as_bytes() {
-                    if (0x21..=0x7E).contains(&b)
-                        && !matches!(
-                            b,
-                            b'#' | b'/'
-                                | b'%'
-                                | b'('
-                                | b')'
-                                | b'<'
-                                | b'>'
-                                | b'['
-                                | b']'
-                                | b'{'
-                                | b'}'
-                        )
-                    {
-                        out.push(b);
+                    let trimmed = &bytes[..end];
+                    if trimmed == b"-0" || trimmed.is_empty() {
+                        out.push(b'0');
                     } else {
-                        let mut h = String::new();
-                        let _ = write!(h, "#{:02X}", b);
-                        out.extend_from_slice(h.as_bytes());
+                        out.extend_from_slice(trimmed);
+                    }
+                } else {
+                    let mut s = String::new();
+                    let _ = write!(s, "{:.3}", clean);
+                    if s.contains('.') {
+                        while s.ends_with('0') {
+                            s.pop();
+                        }
+                        if s.ends_with('.') {
+                            s.pop();
+                        }
+                    }
+                    if s == "-0" || s.is_empty() {
+                        out.push(b'0');
+                    } else {
+                        out.extend_from_slice(s.as_bytes());
                     }
                 }
             }
+            Self::Name(n) => write_pdf_name(n, out),
             Self::LiteralStr(s) => {
                 out.push(b'(');
                 for &b in s.as_bytes() {
@@ -158,9 +242,10 @@ impl PdfValue {
                         b'\t' => out.extend_from_slice(b"\\t"),
                         0x20..=0x7E => out.push(b),
                         _ => {
-                            let mut oct = String::new();
-                            let _ = write!(oct, "\\{:03o}", b);
-                            out.extend_from_slice(oct.as_bytes());
+                            out.push(b'\\');
+                            out.push(b'0' + ((b >> 6) & 7));
+                            out.push(b'0' + ((b >> 3) & 7));
+                            out.push(b'0' + (b & 7));
                         }
                     }
                 }
@@ -169,18 +254,18 @@ impl PdfValue {
             Self::Utf16BeHexStr(s) => {
                 out.extend_from_slice(b"<FEFF");
                 for unit in s.encode_utf16() {
-                    let mut hex = String::new();
-                    let _ = write!(hex, "{:04X}", unit);
-                    out.extend_from_slice(hex.as_bytes());
+                    out.push(HEX_UPPER[((unit >> 12) & 0xF) as usize]);
+                    out.push(HEX_UPPER[((unit >> 8) & 0xF) as usize]);
+                    out.push(HEX_UPPER[((unit >> 4) & 0xF) as usize]);
+                    out.push(HEX_UPPER[(unit & 0xF) as usize]);
                 }
                 out.push(b'>');
             }
             Self::RawHexStr(bytes) => {
                 out.push(b'<');
                 for &b in bytes {
-                    let mut hex = String::new();
-                    let _ = write!(hex, "{:02X}", b);
-                    out.extend_from_slice(hex.as_bytes());
+                    out.push(HEX_UPPER[(b >> 4) as usize]);
+                    out.push(HEX_UPPER[(b & 0xF) as usize]);
                 }
                 out.push(b'>');
             }
@@ -198,16 +283,15 @@ impl PdfValue {
                 out.extend_from_slice(b"<<");
                 for (k, v) in entries {
                     out.push(b' ');
-                    PdfValue::Name(k.clone()).write_into(out);
+                    write_pdf_name(k, out);
                     out.push(b' ');
                     v.write_into(out);
                 }
                 out.extend_from_slice(b" >>");
             }
             Self::Ref(id) => {
-                let mut s = String::new();
-                let _ = write!(s, "{} 0 R", id.0);
-                out.extend_from_slice(s.as_bytes());
+                write_usize_ascii(id.0 as usize, out);
+                out.extend_from_slice(b" 0 R");
             }
         }
     }
@@ -317,18 +401,26 @@ impl PdfDocumentBuilder {
         catalog_id: PdfObjId,
         info_id: Option<PdfObjId>,
     ) -> Result<Vec<u8>, PdfError> {
-        let mut buf: Vec<u8> = Vec::with_capacity(self.objects.len() * 512 + 256);
+        let est_cap: usize = self
+            .objects
+            .iter()
+            .map(|slot| match slot {
+                Some(PdfObjectBody::Stream { payload, .. }) => payload.len() + 128,
+                _ => 128,
+            })
+            .sum::<usize>()
+            .saturating_add(512);
+        let mut buf: Vec<u8> = Vec::with_capacity(est_cap);
         buf.extend_from_slice(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
 
         let mut offsets: Vec<usize> = Vec::with_capacity(self.objects.len() + 1);
         offsets.push(0);
 
         for (i, slot) in self.objects.iter().enumerate() {
-            let obj_num = (i as u32) + 1;
+            let obj_num = i + 1;
             offsets.push(buf.len());
-            let mut hdr = String::new();
-            let _ = writeln!(hdr, "{} 0 obj", obj_num);
-            buf.extend_from_slice(hdr.as_bytes());
+            write_usize_ascii(obj_num, &mut buf);
+            buf.extend_from_slice(b" 0 obj\n");
 
             match slot {
                 Some(PdfObjectBody::Value(val)) => {
@@ -340,29 +432,35 @@ impl PdfDocumentBuilder {
                     payload,
                     already_compressed,
                 }) => {
-                    let mut final_dict = dict.clone();
-                    let encoded_bytes =
+                    let mut use_flate = false;
+                    let encoded_bytes: Cow<'_, [u8]> =
                         if !*already_compressed && self.compress_streams && payload.len() >= 48 {
                             let compressed = zlib_compress(payload);
                             if compressed.len() + 24 < payload.len() {
-                                final_dict.push((
-                                    "Filter".to_string(),
-                                    PdfValue::Name("FlateDecode".to_string()),
-                                ));
-                                compressed
+                                use_flate = true;
+                                Cow::Owned(compressed)
                             } else {
-                                payload.clone()
+                                Cow::Borrowed(payload.as_slice())
                             }
                         } else {
-                            payload.clone()
+                            Cow::Borrowed(payload.as_slice())
                         };
-                    final_dict.retain(|(k, _)| k != "Length");
-                    final_dict.push((
-                        "Length".to_string(),
-                        PdfValue::Int(encoded_bytes.len() as i64),
-                    ));
-                    PdfValue::Dict(final_dict).write_into(&mut buf);
-                    buf.extend_from_slice(b"\nstream\n");
+                    buf.extend_from_slice(b"<<");
+                    for (k, v) in dict {
+                        if k == "Length" {
+                            continue;
+                        }
+                        buf.push(b' ');
+                        write_pdf_name(k, &mut buf);
+                        buf.push(b' ');
+                        v.write_into(&mut buf);
+                    }
+                    if use_flate {
+                        buf.extend_from_slice(b" /Filter /FlateDecode");
+                    }
+                    buf.extend_from_slice(b" /Length ");
+                    write_usize_ascii(encoded_bytes.len(), &mut buf);
+                    buf.extend_from_slice(b" >>\nstream\n");
                     buf.extend_from_slice(&encoded_bytes);
                     buf.extend_from_slice(b"\nendstream\n");
                 }
@@ -375,15 +473,18 @@ impl PdfDocumentBuilder {
 
         let xref_offset = buf.len();
         let total_entries = self.objects.len() + 1;
-        let mut xref_hdr = String::new();
-        let _ = write!(xref_hdr, "xref\n0 {}\n", total_entries);
-        buf.extend_from_slice(xref_hdr.as_bytes());
-        buf.extend_from_slice(b"0000000000 65535 f \n");
+        buf.extend_from_slice(b"xref\n0 ");
+        write_usize_ascii(total_entries, &mut buf);
+        buf.extend_from_slice(b"\n0000000000 65535 f \n");
 
         for &off in &offsets[1..] {
-            let mut row = String::new();
-            let _ = writeln!(row, "{:010} 00000 n ", off);
-            buf.extend_from_slice(row.as_bytes());
+            let mut row = *b"0000000000 00000 n \n";
+            let mut n = off;
+            for digit in row[..10].iter_mut().rev() {
+                *digit = b'0' + (n % 10) as u8;
+                n /= 10;
+            }
+            buf.extend_from_slice(&row);
         }
 
         let doc_hash = fnv1a64_fingerprint(&buf);
@@ -408,9 +509,9 @@ impl PdfDocumentBuilder {
 
         buf.extend_from_slice(b"trailer\n");
         PdfValue::Dict(trailer_dict).write_into(&mut buf);
-        let mut tail = String::new();
-        let _ = write!(tail, "\nstartxref\n{}\n%%EOF\n", xref_offset);
-        buf.extend_from_slice(tail.as_bytes());
+        buf.extend_from_slice(b"\nstartxref\n");
+        write_usize_ascii(xref_offset, &mut buf);
+        buf.extend_from_slice(b"\n%%EOF\n");
         Ok(buf)
     }
 }
