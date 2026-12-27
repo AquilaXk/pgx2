@@ -18,6 +18,26 @@ use super::fallback_glyphs::synthesize_fallback_glyph_paths_px;
 use super::primitives::draw_line_px;
 use super::tiles::{decode_sbix_png_cached, parse_css_color, RasterConfig};
 
+/// Quantizes a text baseline toward integer pixel rows at display/print scales (`pt_px >= 0.85`
+/// and `font_size_px >= 7.5px`), eliminating sub-pixel baseline blur while using a continuous
+/// transition across the `0.5px` ambiguity zone to prevent full-pixel cliff discontinuities.
+#[inline]
+pub(crate) fn snap_baseline_px(raw_y: f32, font_size_px: f32, pt_px: f32) -> f32 {
+    if pt_px < 0.85 || font_size_px < 7.5 {
+        return raw_y;
+    }
+    let base = raw_y.floor();
+    let frac = raw_y - base;
+    let snapped_frac = if frac <= 0.35 {
+        0.0
+    } else if frac >= 0.65 {
+        1.0
+    } else {
+        (frac - 0.35) / 0.30
+    };
+    base + frac + 0.32 * (snapped_frac - frac)
+}
+
 pub(super) fn render_positioned_line(
     canvas: &mut RasterCanvas,
     page: &PageScene,
@@ -28,8 +48,8 @@ pub(super) fn render_positioned_line(
     let q26_px = canvas.q26_to_px();
     let pt_px = canvas.pt_to_px();
     let lx = (line.x.0 as f32) * q26_px;
-    let baseline = (line.baseline_y.0 as f32) * q26_px;
     let fsz_px = ((line.font_size.0 as f32) * q26_px).max(4.0);
+    let baseline = snap_baseline_px((line.baseline_y.0 as f32) * q26_px, fsz_px, pt_px);
 
     let line_box = IntRectPx::new(
         (lx - 28.0 * pt_px).floor() as i32,
@@ -236,9 +256,17 @@ pub(super) fn render_positioned_line(
             .map(|fp| ((fp.0 as f32) * q26_px).max(4.0))
             .unwrap_or(fsz_px);
         let (eff_fsz, eff_baseline) = if seg.superscript {
-            (base_seg_fsz * 0.65, baseline - base_seg_fsz * 0.34)
+            let sub_fsz = base_seg_fsz * 0.65;
+            (
+                sub_fsz,
+                snap_baseline_px(baseline - base_seg_fsz * 0.34, sub_fsz, pt_px),
+            )
         } else if seg.subscript {
-            (base_seg_fsz * 0.65, baseline + base_seg_fsz * 0.16)
+            let sub_fsz = base_seg_fsz * 0.65;
+            (
+                sub_fsz,
+                snap_baseline_px(baseline + base_seg_fsz * 0.16, sub_fsz, pt_px),
+            )
         } else {
             (base_seg_fsz, baseline)
         };
@@ -367,8 +395,14 @@ fn render_shaped_line_from_font(
     budget: &SecurityBudget,
 ) -> Result<bool, RasterError> {
     let q_size = Q26Pt(line.font_size.0);
+    let line_fsz_px = ((q_size.0 as f32) * q26_px).max(4.0);
+    let baseline_px = snap_baseline_px(
+        (line.baseline_y.0 as f32) * q26_px,
+        line_fsz_px,
+        canvas.pt_to_px(),
+    );
     let mut pen_x_q26 = line.x.0;
-    let mut pen_y_q26 = line.baseline_y.0;
+    let mut pen_y_off_q26 = 0i32;
     let mut seg_ranges: Vec<(u32, u32, ColorRgba8, bool)> = Vec::with_capacity(line.segments.len());
     let mut cur_u16 = line.utf16_start;
     for seg in &line.segments {
@@ -383,14 +417,14 @@ fn render_shaped_line_from_font(
     for g in &shaped.glyphs {
         let active_face = registry_opt.and_then(|r| r.face(g.face_id)).unwrap_or(face);
         let gx = Q26Pt(pen_x_q26 + g.x_offset.0);
-        let gy = Q26Pt(pen_y_q26 - g.y_offset.0);
+        let glyph_y_px = baseline_px + ((pen_y_off_q26 - g.y_offset.0) as f32) * q26_px;
         let (col, italic) = seg_ranges
             .iter()
             .find(|&&(s0, s1, _, _)| g.cluster_utf16 >= s0 && g.cluster_utf16 < s1)
             .map(|&(_, _, c, it)| (c, it))
             .unwrap_or((default_col, line.italic));
 
-        let origin = PointQ26::new(gx, gy);
+        let origin = PointQ26::new(gx, Q26Pt(0));
         let mut drew_color = false;
         if let Ok(Some(layers)) = active_face.extract_colored_outline_layers(
             g.glyph_id,
@@ -401,7 +435,12 @@ fn render_shaped_line_from_font(
         ) {
             for layer in layers {
                 if !layer.outline.commands.is_empty() {
-                    let gp = RasterPath2D::from_glyph_outline_px(&layer.outline, q26_px, 0.0, 0.0);
+                    let gp = RasterPath2D::from_glyph_outline_px(
+                        &layer.outline,
+                        q26_px,
+                        0.0,
+                        glyph_y_px,
+                    );
                     let lc = ColorRgba8::rgba(
                         layer.rgba[0],
                         layer.rgba[1],
@@ -432,7 +471,7 @@ fn render_shaped_line_from_font(
                 let x_off = 0.5 * (adv_px - em_box);
                 let dst = RectF32::from_xywh(
                     (gx.0 as f32) * q26_px + x_off,
-                    (gy.0 as f32) * q26_px - em_box * 0.84,
+                    glyph_y_px - em_box * 0.84,
                     em_box,
                     em_box,
                 );
@@ -470,7 +509,7 @@ fn render_shaped_line_from_font(
                 active_face.extract_scaled_outline(g.glyph_id, eff_q_size, origin, italic)
             {
                 if !outline.commands.is_empty() {
-                    let gp = RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, 0.0);
+                    let gp = RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, glyph_y_px);
                     canvas.fill_text_path_sized(
                         &gp,
                         FillRule::NonZero,
@@ -485,7 +524,7 @@ fn render_shaped_line_from_font(
             }
         }
         pen_x_q26 += g.x_advance.0;
-        pen_y_q26 -= g.y_advance.0;
+        pen_y_off_q26 -= g.y_advance.0;
     }
 
     Ok(rendered_any || line.text.trim().is_empty())
@@ -815,9 +854,9 @@ pub(super) fn render_text_run_styled(
     force_procedural: bool,
     budget: &SecurityBudget,
 ) -> Result<f32, RasterError> {
-    let mut pen_x = start_x_px;
     let q26_px = canvas.q26_to_px();
     let pt_px = canvas.pt_to_px();
+    let mut pen_x = start_x_px;
     let margin_left_px = (page.left_margin.0 as f32) * q26_px;
     let q_size = Q26Pt(((font_size_px / q26_px).round() as i32).max(64));
     let font_size_pt = (q_size.0 as f32) / 64.0;
@@ -919,10 +958,8 @@ pub(super) fn render_text_run_styled(
                             pen_x += adv_px;
                             drew_lig = true;
                         } else {
-                            let origin = PointQ26::new(
-                                Q26Pt((pen_x / q26_px).round() as i32),
-                                Q26Pt((baseline_y_px / q26_px).round() as i32),
-                            );
+                            let origin =
+                                PointQ26::new(Q26Pt((pen_x / q26_px).round() as i32), Q26Pt(0));
                             if let Ok(Some(layers)) = face.extract_colored_outline_layers(
                                 gid,
                                 0,
@@ -936,7 +973,7 @@ pub(super) fn render_text_run_styled(
                                             &layer.outline,
                                             q26_px,
                                             0.0,
-                                            0.0,
+                                            baseline_y_px,
                                         );
                                         let lc = ColorRgba8::rgba(
                                             layer.rgba[0],
@@ -996,7 +1033,7 @@ pub(super) fn render_text_run_styled(
                 }
                 let origin = PointQ26::new(
                     Q26Pt((pen_x / q26_px).round() as i32 + x_center_delta_q26),
-                    Q26Pt((baseline_y_px / q26_px).round() as i32),
+                    Q26Pt(0),
                 );
                 if let Ok(Some(layers)) = face.extract_colored_outline_layers(
                     gid,
@@ -1011,7 +1048,7 @@ pub(super) fn render_text_run_styled(
                                 &layer.outline,
                                 q26_px,
                                 0.0,
-                                0.0,
+                                baseline_y_px,
                             );
                             let lc = ColorRgba8::rgba(
                                 layer.rgba[0],
@@ -1068,8 +1105,12 @@ pub(super) fn render_text_run_styled(
                         face.extract_scaled_outline(gid, eff_q_size, origin, italic)
                     {
                         if !outline.commands.is_empty() {
-                            let gp =
-                                RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, 0.0);
+                            let gp = RasterPath2D::from_glyph_outline_px(
+                                &outline,
+                                q26_px,
+                                0.0,
+                                baseline_y_px,
+                            );
                             canvas.fill_text_path_sized(
                                 &gp,
                                 FillRule::NonZero,
@@ -1098,13 +1139,11 @@ pub(super) fn render_text_run_styled(
             let mut drew_design_fallback = false;
             if let Some(design) = synthesize_fallback_design_outline(ch) {
                 if !design.commands.is_empty() {
-                    let origin = PointQ26::new(
-                        Q26Pt((pen_x / q26_px).round() as i32),
-                        Q26Pt((baseline_y_px / q26_px).round() as i32),
-                    );
+                    let origin = PointQ26::new(Q26Pt((pen_x / q26_px).round() as i32), Q26Pt(0));
                     let shear_q16 = if italic { 13_926 } else { 0 };
                     let scaled = design.scale_to_page_q26(1000, q_size, origin, shear_q16);
-                    let gp = RasterPath2D::from_glyph_outline_px(&scaled, q26_px, 0.0, 0.0);
+                    let gp =
+                        RasterPath2D::from_glyph_outline_px(&scaled, q26_px, 0.0, baseline_y_px);
                     let synth_bold_px = if bold {
                         (font_size_px * 0.045).clamp(0.45, 2.0)
                     } else {
@@ -1266,12 +1305,13 @@ pub fn render_plain_text_run(
     force_procedural: bool,
     budget: &SecurityBudget,
 ) -> Result<(), RasterError> {
+    let snapped_y = snap_baseline_px(baseline_y_px, font_size_px, canvas.pt_to_px());
     let _ = render_text_run_styled(
         canvas,
         page,
         text,
         x_px,
-        baseline_y_px,
+        snapped_y,
         font_size_px,
         "HelveticaNeue",
         bold,

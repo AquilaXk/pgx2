@@ -475,4 +475,102 @@ mod tests {
             "tab character must advance to a tab stop rather than collapsing to zero width"
         );
     }
+
+    #[test]
+    fn baseline_snapping_and_low_dpi_optical_calibration_invariants() {
+        let budget = SecurityBudget::strict_default();
+
+        let s_low = glyph_scene::snap_baseline_px(91.24, 14.0, 1.333);
+        let s_high = glyph_scene::snap_baseline_px(91.76, 14.0, 1.333);
+        assert!(
+            s_low > 91.0 && s_low < 91.20,
+            "expected damped snap toward 91.0, got {}",
+            s_low
+        );
+        assert!(
+            s_high > 91.80 && s_high < 92.0,
+            "expected damped snap toward 92.0, got {}",
+            s_high
+        );
+        assert!((glyph_scene::snap_baseline_px(91.50, 14.0, 1.333) - 91.5).abs() < 1.0e-6);
+        assert!((glyph_scene::snap_baseline_px(91.00, 14.0, 1.333) - 91.0).abs() < 1.0e-6);
+        assert!((glyph_scene::snap_baseline_px(91.24, 6.0, 1.333) - 91.24).abs() < 1.0e-6);
+        assert!((glyph_scene::snap_baseline_px(91.24, 12.0, 0.608) - 91.24).abs() < 1.0e-6);
+
+        let mut prev = glyph_scene::snap_baseline_px(50.0, 14.0, 1.333);
+        for step in 1..=100 {
+            let y = 50.0 + (step as f32) * 0.01;
+            let cur = glyph_scene::snap_baseline_px(y, 14.0, 1.333);
+            assert!(
+                cur >= prev - 1.0e-6,
+                "snap_baseline_px must be monotonic: y={} cur={} prev={}",
+                y,
+                cur,
+                prev
+            );
+            prev = cur;
+        }
+
+        let thin_stem = RasterPath2D::rect_px(10.25, 10.0, 0.5, 10.0);
+        let mut c_tiny = RasterCanvas::new_rgba(32, 32, 96, ColorRgba8::WHITE, &budget).unwrap();
+        let mut c_body = RasterCanvas::new_rgba(32, 32, 96, ColorRgba8::WHITE, &budget).unwrap();
+        let mut c_head = RasterCanvas::new_rgba(32, 32, 96, ColorRgba8::WHITE, &budget).unwrap();
+        c_tiny
+            .fill_text_path_sized(
+                &thin_stem,
+                FillRule::NonZero,
+                &PaintShader::Solid(ColorRgba8::BLACK),
+                BlendMode::SrcOver,
+                0.0,
+                5.5,
+                &budget,
+            )
+            .unwrap();
+        c_body
+            .fill_text_path_sized(
+                &thin_stem,
+                FillRule::NonZero,
+                &PaintShader::Solid(ColorRgba8::BLACK),
+                BlendMode::SrcOver,
+                0.0,
+                12.0,
+                &budget,
+            )
+            .unwrap();
+        c_head
+            .fill_text_path_sized(
+                &thin_stem,
+                FillRule::NonZero,
+                &PaintShader::Solid(ColorRgba8::BLACK),
+                BlendMode::SrcOver,
+                0.0,
+                22.0,
+                &budget,
+            )
+            .unwrap();
+
+        let sum_ink = |rgba: &[u8]| -> u64 {
+            rgba.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|px| (255u64).saturating_sub(px[0] as u64))
+                .sum()
+        };
+        let tiny_ink = sum_ink(&c_tiny.rgba);
+        let body_ink = sum_ink(&c_body.rgba);
+        let head_ink = sum_ink(&c_head.rgba);
+        assert!(tiny_ink > 0 && body_ink > 0 && head_ink > 0);
+        assert!(
+            tiny_ink < body_ink,
+            "low-DPI <7.5px stem ink ({}) must stay attenuated below body size ({})",
+            tiny_ink,
+            body_ink
+        );
+        assert!(
+            head_ink < body_ink,
+            "heading >14.5px stem ink ({}) should taper smoothly below body peak ({})",
+            head_ink,
+            body_ink
+        );
+    }
 }

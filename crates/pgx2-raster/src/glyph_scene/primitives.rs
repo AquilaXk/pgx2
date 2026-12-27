@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use super::svg_parity::rasterize_svg_group_fragment;
 use super::text_render::{
     estimate_text_width_px, measure_text_run_styled_px, render_plain_text_run,
-    render_positioned_line, render_text_run_styled, wrap_cell_text_measured_px,
+    render_positioned_line, render_text_run_styled, snap_baseline_px, wrap_cell_text_measured_px,
 };
 use super::tiles::{parse_css_color, RasterConfig, SpatialPageTileBuckets};
 
@@ -1668,12 +1668,13 @@ fn render_table_slice(
                 CellAlign::Center => (cur_cx + 0.5 * (eff_cw - line_w)).max(cur_cx + 3.0),
                 CellAlign::Auto => cur_cx + pad_l,
             };
+            let cell_baseline = snap_baseline_px(first_base + (li as f32) * line_step, fsz, pt_px);
             let _ = render_text_run_styled(
                 canvas,
                 page,
                 ctext,
                 tx_pos,
-                first_base + (li as f32) * line_step,
+                cell_baseline,
                 fsz,
                 font_family,
                 bold,

@@ -1199,15 +1199,17 @@ impl RasterCanvas {
         font_size_px: f32,
         budget: &SecurityBudget,
     ) -> Result<(), RasterError> {
-        let stem_scale = if font_size_px < 9.5 {
-            let t = ((font_size_px - 4.5) / 5.0).clamp(0.0, 1.0);
-            (105.0 + 150.0 * t).round() as u8
+        let stem_scale = if font_size_px < 7.5 {
+            44u8
+        } else if font_size_px < 9.5 {
+            let t = ((font_size_px - 7.5) / 2.0).clamp(0.0, 1.0);
+            (44.0 + 211.0 * t).round() as u8
         } else if font_size_px <= 14.5 {
             255u8
         } else {
             let ratio = 14.5 / font_size_px;
             let curve = ratio * ratio;
-            (120.0 + 135.0 * curve).round().clamp(120.0, 255.0) as u8
+            (155.0 + 100.0 * curve).round().clamp(155.0, 255.0) as u8
         };
         let smooth_radius_px = if bold_dilate_px <= 1.0e-4 && font_size_px < 9.8 {
             let dark_solid = match shader {
@@ -1219,7 +1221,9 @@ impl RasterCanvas {
                 _ => false,
             };
             if dark_solid {
-                0.24 * ((9.8 - font_size_px) / 2.0).clamp(0.0, 1.0)
+                let ramp = ((9.8 - font_size_px) / 2.0).clamp(0.0, 1.0);
+                let low_dpi_att = if font_size_px < 7.5 { 0.76 } else { 1.0 };
+                0.24 * ramp * low_dpi_att
             } else {
                 0.0
             }
