@@ -47,7 +47,7 @@ pub fn paginate_snapshot_cached(
     let mut top_m = FpPt::from_f32(setup.top_margin_pt);
     let bot_m = FpPt::from_f32(setup.bottom_margin_pt);
     let mut header_y = FpPt::from_f32(setup.header_margin_pt);
-    let footer_y = FpPt(page_h.0 - FpPt::from_f32(setup.footer_margin_pt + 3.0).0);
+    let footer_y = FpPt(page_h.0 - FpPt::from_f32(setup.footer_margin_pt + 2.85).0);
 
     let has_header = !setup.header_text.is_empty()
         || meta.section_masters.iter().any(|m| {
@@ -65,7 +65,7 @@ pub fn paginate_snapshot_cached(
         && setup.top_margin_pt <= setup.header_margin_pt + 12.0
     {
         header_y = FpPt(header_y.0 + FpPt::from_f32(9.1).0);
-        top_m = FpPt(top_m.0.max(FpPt::from_f32(setup.header_margin_pt + 11.5).0));
+        top_m = FpPt(top_m.0.max(FpPt::from_f32(setup.header_margin_pt + 11.6).0));
     }
 
     let base_avail_w_init = (page_w.0 - left_m.0 - right_m.0).max(FpPt::SCALE * 40);

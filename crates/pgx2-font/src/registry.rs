@@ -2539,7 +2539,7 @@ impl SubstituteFontMetrics {
         if code < 0x0250 || ((0xAC00..=0xD7AF).contains(&code) && self.advance_scale_x1000 < 1000) {
             self.scale_advance_q26(orig_adv, font_size)
         } else if (self.asc_ratio_x1000 == 940 || self.asc_ratio_x1000 == 920)
-            && self.line_height_x1000 == 1200
+            && self.line_height_x1000 == 1220
         {
             if code == 0x30FB {
                 let v = ((font_size.0 as i64) * 303 + 500) / 1000;
@@ -2717,7 +2717,7 @@ pub fn substitute_font_metrics(
             let bold = resolved_face.is_bold();
             return Some(SubstituteFontMetrics {
                 asc_ratio_x1000: if font_size_pt >= 18.0 { 920 } else { 940 },
-                line_height_x1000: 1200,
+                line_height_x1000: 1220,
                 advance_scale_x1000: 1000,
                 optical_scale_x1000: 1000,
                 fixed_mono_em_x1000: None,
@@ -2847,7 +2847,9 @@ pub fn substitute_font_metrics(
                 )
             }
             _ => (
-                if bold && font_size_pt > 12.5 {
+                if bold && font_size_pt >= 26.0 {
+                    1020
+                } else if bold && font_size_pt > 12.5 {
                     1060
                 } else if bold {
                     975
@@ -2904,7 +2906,7 @@ pub fn substitute_font_metrics(
             }),
         ),
         "lucidagrande" => (
-            967,
+            980,
             1233,
             if bold { 555 } else { 529 },
             723,

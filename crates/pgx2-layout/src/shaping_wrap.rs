@@ -160,10 +160,12 @@ pub(crate) fn compute_line_metrics_for_style_ext(
             let is_hn_reg_display = !style.bold_heading
                 && style.font_size_pt >= 19.5
                 && (style.font_family == "HelveticaNeue" || style.font_family == "Helvetica Neue");
+            let is_lucida_sub = style.font_family.contains("Lucida");
             let lh = if cfg.line_height_ratio_x64 == 78 {
                 if is_ios_helv_sub && style.font_size_pt >= 12.5 {
                     ((font_size.0 as i64 * 79) >> 6) as i32
-                } else if is_hn_reg_display || is_helv_small_sub || is_ios_helv_sub {
+                } else if is_hn_reg_display || is_helv_small_sub || is_ios_helv_sub || is_lucida_sub
+                {
                     let raw = sub.line_height_q26(Q26Pt(font_size.0)).0;
                     ((raw + (FpPt::SCALE >> 1)) / FpPt::SCALE) * FpPt::SCALE
                 } else {
@@ -235,7 +237,8 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                         65
                     };
                     let raw_lh = face.natural_line_height_q26(Q26Pt(font_size.0), lead_x64).0;
-                    if is_hn_reg_display || (helv_no_gap && style.font_size_pt < 12.5) {
+                    if is_hn_reg_display || is_lucida || (helv_no_gap && style.font_size_pt < 12.5)
+                    {
                         ((raw_lh + (FpPt::SCALE >> 1)) / FpPt::SCALE) * FpPt::SCALE
                     } else {
                         raw_lh
@@ -250,6 +253,8 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 ((font_size.0 * 97) / 100).min(lh - (font_size.0 >> 3))
             } else if helv_no_gap && style.font_size_pt < 12.5 {
                 ((font_size.0 * 88) / 100).min(lh - (font_size.0 >> 3))
+            } else if is_lucida {
+                ((font_size.0 * 980) / 1000).min(lh - (font_size.0 >> 3))
             } else if is_hn_reg_display {
                 ((font_size.0 * 99) / 100).min(lh - (font_size.0 >> 3))
             } else if is_hn_bold_display {
@@ -409,7 +414,7 @@ pub(crate) fn apply_cjk_fallback_line_metrics(
             || face.names.family.contains("Noto Sans KR")
             || face.names.postscript_name.contains("NotoSansKR")
     });
-    let gap_cap = (font_fp.0 * 14) / 100;
+    let gap_cap = (font_fp.0 * 9) / 100;
     let prev_gap = max_gap;
     max_asc = max_asc.max(
         fb.design_units_to_q26(fb.typographic_ascender().max(0) as i32, q_size)
