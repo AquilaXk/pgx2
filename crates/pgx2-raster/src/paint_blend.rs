@@ -2,8 +2,8 @@
 
 use crate::subpixel_edge::{
     accumulate_analytic_deltas, analytic_winding_to_alpha_u8, dilate_coverage_row_horizontal,
-    rasterize_path_coverage_analytic, IntRectPx, PixelCoverageMask, RasterError, RasterPath2D,
-    RasterVerbPx,
+    rasterize_path_coverage_analytic, smooth_coverage_row_symmetric, IntRectPx, PixelCoverageMask,
+    RasterError, RasterPath2D, RasterVerbPx,
 };
 use pgx2_contracts::SecurityBudget;
 use pgx2_drawable::{
@@ -301,26 +301,27 @@ const fn build_inv_gamma_lut(fwd: &[u16; 256]) -> [u8; 4096] {
 /// Compile-time inverse LUT mapping 12-bit linear light back to encoded 8-bit sRGB.
 const TEXT_GAMMA_INV_LUT: [u8; 4096] = build_inv_gamma_lut(&TEXT_GAMMA_FWD_LUT);
 
-/// Static 256-entry stem-darkening contrast LUT compensating linear-light thinning on dark glyphs
-/// (`a_eff = a * (1 + 1.25) / (1 + 1.25 * a)`), paired with piecewise gamma 1.80 blending.
-const TEXT_STEM_DARKEN_LUT: [u8; 256] = [
-    0, 2, 4, 7, 9, 11, 13, 15, 17, 19, 21, 23, 26, 27, 29, 31, 33, 35, 37, 39, 41, 43, 45, 47, 48,
-    50, 52, 54, 55, 57, 59, 61, 62, 64, 66, 67, 69, 70, 72, 74, 75, 77, 78, 80, 81, 83, 84, 86, 87,
-    89, 90, 92, 93, 95, 96, 97, 99, 100, 102, 103, 104, 106, 107, 108, 110, 111, 112, 113, 115,
-    116, 117, 119, 120, 121, 122, 123, 125, 126, 127, 128, 129, 130, 132, 133, 134, 135, 136, 137,
-    138, 139, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157,
-    158, 159, 160, 161, 162, 163, 164, 165, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 174,
-    175, 176, 177, 178, 179, 179, 180, 181, 182, 183, 184, 184, 185, 186, 187, 188, 188, 189, 190,
-    191, 191, 192, 193, 194, 194, 195, 196, 197, 197, 198, 199, 200, 200, 201, 202, 202, 203, 204,
-    205, 205, 206, 207, 207, 208, 209, 209, 210, 211, 211, 212, 213, 213, 214, 215, 215, 216, 216,
-    217, 218, 218, 219, 220, 220, 221, 221, 222, 223, 223, 224, 224, 225, 225, 226, 227, 227, 228,
-    228, 229, 230, 230, 231, 231, 232, 232, 233, 233, 234, 234, 235, 236, 236, 237, 237, 238, 238,
-    239, 239, 240, 240, 241, 241, 242, 242, 243, 243, 244, 244, 245, 245, 246, 246, 247, 247, 248,
-    248, 249, 249, 250, 250, 250, 251, 251, 252, 252, 253, 253, 254, 254, 255, 255,
-];
+/// Builds a compile-time 256-entry stem-darkening contrast LUT
+/// (`a_eff = a * (1 + k) / (1 + k * a)` with `k = k_q8 / 256.0`),
+/// paired with piecewise gamma 1.80 blending.
+const fn build_stem_darken_lut(k_q8: u32) -> [u8; 256] {
+    let mut lut = [0u8; 256];
+    let mut i = 1u32;
+    while i < 256 {
+        let num = i * (256 + k_q8) * 255;
+        let den = 256 * 255 + k_q8 * i;
+        let v = (num + (den >> 1)) / den;
+        lut[i as usize] = if v > 255 { 255 } else { v as u8 };
+        i += 1;
+    }
+    lut
+}
+
+/// Static 256-entry stem-darkening contrast LUT (`k = 474 / 256 ≈ 1.85`).
+const TEXT_STEM_DARKEN_LUT: [u8; 256] = build_stem_darken_lut(474);
 
 /// Blends an antialiased foreground sample onto an RGBA8 pixel in gamma-calibrated linear light,
-/// applying luminance-weighted stem darkening scaled by `stem_scale` (`0..=255`).
+/// applying foreground-vs-background contrast-weighted stem darkening scaled by `stem_scale`.
 #[inline]
 pub(crate) fn blend_pixel_gamma_rgba8(
     dst: &mut [u8],
@@ -338,12 +339,15 @@ pub(crate) fn blend_pixel_gamma_rgba8(
     }
     let src_luma =
         (77u32 * (src[0] as u32) + 150u32 * (src[1] as u32) + 29u32 * (src[2] as u32)) >> 8;
-    let eff_cov = if stem_scale > 0 && src_luma < 128 && cov_alpha < 255 {
+    let dst_luma =
+        (77u32 * (dst[0] as u32) + 150u32 * (dst[1] as u32) + 29u32 * (dst[2] as u32)) >> 8;
+    let eff_cov = if stem_scale > 0 && dst_luma > src_luma && cov_alpha < 255 {
         let dark_cov = TEXT_STEM_DARKEN_LUT[cov_alpha as usize] as u32;
         let base_cov = cov_alpha as u32;
-        let weight = ((128 - src_luma) * (stem_scale as u32) + 127) / 255;
-        let keep = 128 - weight;
-        ((base_cov * keep + dark_cov * weight + 64) >> 7).min(255) as u8
+        let contrast = dst_luma - src_luma;
+        let weight = (contrast * (stem_scale as u32) + 127) / 255;
+        let keep = 255 - weight;
+        ((base_cov * keep + dark_cov * weight + 127) / 255).min(255) as u8
     } else {
         cov_alpha
     };
@@ -1153,7 +1157,7 @@ impl RasterCanvas {
         mode: BlendMode,
         budget: &SecurityBudget,
     ) -> Result<(), RasterError> {
-        self.fill_path_analytic_internal(path, fill_rule, shader, mode, false, 0, 0.0, budget)
+        self.fill_path_analytic_internal(path, fill_rule, shader, mode, false, 0, 0.0, 0.0, budget)
     }
 
     /// Fills a glyph outline using 256-level analytic coverage, gamma-calibrated blending,
@@ -1176,12 +1180,14 @@ impl RasterCanvas {
             true,
             255,
             bold_dilate_px,
+            0.0,
             budget,
         )
     }
 
-    /// Fills a glyph outline with pixel-size-aware stem darkening (`font_size_px` attenuates
-    /// stem darkening below 10px to avoid over-darkening tiny low-DPI glyphs).
+    /// Fills a glyph outline with optical pixel-size-aware stem darkening and sub-10px symmetric
+    /// horizontal pre-filtering to prevent undersampled low-DPI stems from thinning out without
+    /// shifting glyph centroids.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn fill_text_path_sized(
         &mut self,
@@ -1193,10 +1199,32 @@ impl RasterCanvas {
         font_size_px: f32,
         budget: &SecurityBudget,
     ) -> Result<(), RasterError> {
-        let stem_scale = if font_size_px >= 8.8 {
+        let stem_scale = if font_size_px < 9.5 {
+            let t = ((font_size_px - 4.5) / 5.0).clamp(0.0, 1.0);
+            (105.0 + 150.0 * t).round() as u8
+        } else if font_size_px <= 14.5 {
             255u8
         } else {
-            (((font_size_px - 4.0) / 4.8).clamp(0.0, 1.0) * 255.0).round() as u8
+            let ratio = 14.5 / font_size_px;
+            let curve = ratio * ratio;
+            (120.0 + 135.0 * curve).round().clamp(120.0, 255.0) as u8
+        };
+        let smooth_radius_px = if bold_dilate_px <= 1.0e-4 && font_size_px < 9.8 {
+            let dark_solid = match shader {
+                PaintShader::Solid(c) => {
+                    let luma =
+                        (77u32 * (c.r as u32) + 150u32 * (c.g as u32) + 29u32 * (c.b as u32)) >> 8;
+                    luma < 128
+                }
+                _ => false,
+            };
+            if dark_solid {
+                0.24 * ((9.8 - font_size_px) / 2.0).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        } else {
+            0.0
         };
         self.fill_path_analytic_internal(
             path,
@@ -1206,6 +1234,7 @@ impl RasterCanvas {
             true,
             stem_scale,
             bold_dilate_px,
+            smooth_radius_px,
             budget,
         )
     }
@@ -1220,6 +1249,7 @@ impl RasterCanvas {
         use_gamma: bool,
         stem_scale: u8,
         bold_dilate_px: f32,
+        smooth_radius_px: f32,
         budget: &SecurityBudget,
     ) -> Result<(), RasterError> {
         budget.validate()?;
@@ -1238,6 +1268,11 @@ impl RasterCanvas {
         }
 
         let dilate = bold_dilate_px.clamp(0.0, 3.0);
+        let smooth_r = if dilate <= 1.0e-4 {
+            smooth_radius_px.clamp(0.0, 0.5)
+        } else {
+            0.0
+        };
         let raster_clip = if dilate > 1.0e-4 {
             let pad = (dilate.ceil() as i32) + 1;
             let full = IntRectPx::new(0, 0, self.width as i32, self.height as i32);
@@ -1245,6 +1280,15 @@ impl RasterCanvas {
                 self.scissor.x0.saturating_sub(pad),
                 self.scissor.y0,
                 self.scissor.x1,
+                self.scissor.y1,
+            )
+            .intersect(full)
+        } else if smooth_r > 1.0e-4 {
+            let full = IntRectPx::new(0, 0, self.width as i32, self.height as i32);
+            IntRectPx::new(
+                self.scissor.x0.saturating_sub(1),
+                self.scissor.y0,
+                self.scissor.x1.saturating_add(1),
                 self.scissor.y1,
             )
             .intersect(full)
@@ -1266,6 +1310,81 @@ impl RasterCanvas {
         let canvas_w = self.width as usize;
         let active_clip = self.clip_stack.last();
         self.draw_calls += 1;
+
+        if smooth_r > 1.0e-4 {
+            let ext_w = w_usize + 2;
+            let mut cov_row = std::mem::take(&mut self.scratch_cov_row);
+            let mut sm_row = std::mem::take(&mut self.scratch_dilated_row);
+            cov_row.clear();
+            cov_row.resize(ext_w, 0);
+            sm_row.clear();
+            sm_row.resize(ext_w, 0);
+
+            for ly in 0..h_usize {
+                let cy_i = bbox.y0 + (ly as i32);
+                if cy_i < self.scissor.y0 || cy_i >= self.scissor.y1 {
+                    continue;
+                }
+                let cy = cy_i as u32;
+                let fy = (cy as f32) + 0.5;
+                let delta_row = &deltas[ly * stride..ly * stride + w_usize];
+                cov_row[0] = 0;
+                let mut acc = 0i32;
+                for lx in 0..w_usize {
+                    acc += delta_row[lx];
+                    cov_row[lx + 1] = if acc != 0 {
+                        analytic_winding_to_alpha_u8(acc, fill_rule)
+                    } else {
+                        0
+                    };
+                }
+                cov_row[w_usize + 1] = 0;
+                smooth_coverage_row_symmetric(&cov_row, &mut sm_row, smooth_r);
+
+                let dst_row = (cy as usize) * canvas_w * 4;
+                for (ex, &raw_cov) in sm_row.iter().enumerate() {
+                    if raw_cov == 0 {
+                        continue;
+                    }
+                    let cx_i = bbox.x0 - 1 + (ex as i32);
+                    if cx_i < self.scissor.x0 || cx_i >= self.scissor.x1 {
+                        continue;
+                    }
+                    let cx = cx_i as u32;
+                    let mut cov = raw_cov;
+                    if let Some(clip) = active_clip {
+                        let ca = clip.alpha_at_canvas(cx, cy);
+                        if ca == 0 {
+                            continue;
+                        }
+                        if ca < 255 {
+                            cov = div255_u32((cov as u32) * (ca as u32));
+                            if cov == 0 {
+                                continue;
+                            }
+                        }
+                    }
+                    self.subpixel_aa_pixels += 1;
+                    let src_px = shader.sample_rgba((cx as f32) + 0.5, fy);
+                    let dst_idx = dst_row + (cx as usize) * 4;
+                    if use_gamma {
+                        blend_pixel_gamma_rgba8(
+                            &mut self.rgba[dst_idx..dst_idx + 4],
+                            src_px,
+                            cov,
+                            mode,
+                            stem_scale,
+                        );
+                    } else {
+                        blend_pixel_rgba8(&mut self.rgba[dst_idx..dst_idx + 4], src_px, cov, mode);
+                    }
+                }
+            }
+            self.scratch_cov_row = cov_row;
+            self.scratch_dilated_row = sm_row;
+            self.scratch_deltas = deltas;
+            return Ok(());
+        }
 
         if dilate > 1.0e-4 {
             let extra_r = (dilate.ceil() as usize) + 1;

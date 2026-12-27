@@ -121,16 +121,33 @@ pub(super) fn render_positioned_line(
                     budget,
                 )? {
                     if line.underline || line.segments.iter().any(|s| s.underline) {
-                        let uc = parse_css_color(&line.color_hex, ColorRgba8::rgb(0, 0, 0));
+                        let ul_hex = line
+                            .segments
+                            .first()
+                            .map(|s| s.color_hex.as_str())
+                            .unwrap_or(&line.color_hex);
+                        let uc = parse_css_color(ul_hex, ColorRgba8::rgb(0, 0, 0));
                         let uw = ((line.width.0 as f32) * q26_px).max(2.0);
-                        let ul_y = baseline + (fsz_px * 0.085).max(0.8);
-                        draw_line_px(
+                        let ul_face = shaped
+                            .glyphs
+                            .first()
+                            .and_then(|g| {
+                                page.font_registry.as_ref().and_then(|r| r.face(g.face_id))
+                            })
+                            .unwrap_or(face);
+                        let (ul_off, ul_th) = resolve_underline_metrics_px(
+                            Some(ul_face),
+                            &line.font_family,
+                            fsz_px,
+                            q26_px,
+                            false,
+                        );
+                        draw_text_decoration_rule_px(
                             canvas,
                             lx,
-                            ul_y,
                             lx + uw,
-                            ul_y,
-                            (fsz_px * 0.065).max(0.8),
+                            baseline + ul_off,
+                            ul_th,
                             uc,
                             budget,
                         )?;
@@ -292,26 +309,45 @@ pub(super) fn render_positioned_line(
         let text_end_x = pen_x;
 
         if seg.underline || line.underline {
-            let ul_y = eff_baseline + (eff_fsz * 0.085).max(0.8);
-            draw_line_px(
+            let ul_face = resolve_char_face_and_gid(
+                page,
+                eff_family,
+                eff_bold,
+                eff_italic,
+                seg.monospace,
+                'x',
+            )
+            .map(|(f, _)| f);
+            let (ul_off, ul_th) =
+                resolve_underline_metrics_px(ul_face, eff_family, eff_fsz, q26_px, seg.monospace);
+            draw_text_decoration_rule_px(
                 canvas,
                 text_start_x,
-                ul_y,
                 text_end_x,
-                ul_y,
-                (eff_fsz * 0.065).max(0.8),
+                eff_baseline + ul_off,
+                ul_th,
                 col,
                 budget,
             )?;
         }
         if seg.strikethrough {
-            draw_line_px(
+            let st_face = resolve_char_face_and_gid(
+                page,
+                eff_family,
+                eff_bold,
+                eff_italic,
+                seg.monospace,
+                'x',
+            )
+            .map(|(f, _)| f);
+            let (st_off, st_th) =
+                resolve_strikeout_metrics_px(st_face, eff_family, eff_fsz, q26_px, seg.monospace);
+            draw_text_decoration_rule_px(
                 canvas,
                 text_start_x,
-                eff_baseline - eff_fsz * 0.30,
                 text_end_x,
-                eff_baseline - eff_fsz * 0.30,
-                (eff_fsz * 0.075).max(0.85),
+                eff_baseline - st_off,
+                st_th,
                 col,
                 budget,
             )?;
@@ -1074,12 +1110,13 @@ pub(super) fn render_text_run_styled(
                     } else {
                         0.0
                     };
-                    canvas.fill_text_path(
+                    canvas.fill_text_path_sized(
                         &gp,
                         FillRule::NonZero,
                         &shader,
                         BlendMode::SrcOver,
                         synth_bold_px,
+                        font_size_px,
                         budget,
                     )?;
                     drew_design_fallback = true;
@@ -1095,12 +1132,13 @@ pub(super) fn render_text_run_styled(
                     italic,
                 );
                 if !fill_path.is_empty() {
-                    canvas.fill_text_path(
+                    canvas.fill_text_path_sized(
                         &fill_path,
                         FillRule::NonZero,
                         &shader,
                         BlendMode::SrcOver,
                         0.0,
+                        font_size_px,
                         budget,
                     )?;
                 }
@@ -1119,6 +1157,99 @@ pub(super) fn render_text_run_styled(
     }
 
     Ok(pen_x)
+}
+
+/// Resolves font-metric underline center offset below the baseline and stroke thickness in pixels.
+fn resolve_underline_metrics_px(
+    face_opt: Option<&FontFace>,
+    font_family: &str,
+    font_size_px: f32,
+    q26_px: f32,
+    monospace: bool,
+) -> (f32, f32) {
+    let font_size_pt = (font_size_px / (q26_px * 64.0)).max(1.0);
+    if let Some(face) = face_opt {
+        if substitute_font_metrics(font_family, face, font_size_pt, monospace).is_none() {
+            if let Some(post) = &face.post {
+                let upem_u16 = face.units_per_em().max(1);
+                let upem = upem_u16 as f32;
+                let pos_ratio = (-(post.underline_position as f32) / upem).clamp(0.085, 0.16);
+                let thk_ratio =
+                    ((post.underline_thickness.max(1) as f32) / upem).clamp(0.048, 0.12);
+                let thk_px = (font_size_px * thk_ratio).max(0.5);
+                let half_thk = if upem_u16 > 1000 { 0.5 * thk_px } else { 0.0 };
+                let center_off = (font_size_px * pos_ratio + half_thk).max(0.8);
+                return (center_off, thk_px);
+            }
+        }
+    }
+    let thk_px = (font_size_px * 0.052).max(0.5);
+    let center_off = (font_size_px * 0.114).max(0.8);
+    (center_off, thk_px)
+}
+
+/// Resolves font-metric strikethrough center offset above the baseline and stroke thickness in pixels.
+fn resolve_strikeout_metrics_px(
+    face_opt: Option<&FontFace>,
+    font_family: &str,
+    font_size_px: f32,
+    q26_px: f32,
+    monospace: bool,
+) -> (f32, f32) {
+    let font_size_pt = (font_size_px / (q26_px * 64.0)).max(1.0);
+    if let Some(face) = face_opt {
+        if substitute_font_metrics(font_family, face, font_size_pt, monospace).is_none() {
+            if let Some(os2) = &face.os2 {
+                let upem = (face.units_per_em().max(1)) as f32;
+                let pos_ratio = ((os2.strikeout_position as f32) / upem).clamp(0.18, 0.42);
+                let thk_ratio = ((os2.strikeout_size.max(1) as f32) / upem).clamp(0.035, 0.12);
+                let thk_px = (font_size_px * thk_ratio).max(0.5);
+                let center_off = font_size_px * pos_ratio;
+                return (center_off, thk_px);
+            }
+        }
+    }
+    let thk_px = (font_size_px * 0.050).max(0.5);
+    let center_off = font_size_px * 0.255;
+    (center_off, thk_px)
+}
+
+/// Draws a horizontal text decoration rule with pixel-boundary stroke adjustment for rules
+/// `>= 0.75px` thick so 1px underlines remain crisp rather than splitting across two scanlines.
+#[allow(clippy::too_many_arguments)]
+fn draw_text_decoration_rule_px(
+    canvas: &mut RasterCanvas,
+    x0: f32,
+    x1: f32,
+    center_y: f32,
+    thickness_px: f32,
+    color: ColorRgba8,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    let lx = x0.min(x1);
+    let rw = (x1 - x0).abs();
+    if rw <= 0.1 || color.a == 0 {
+        return Ok(());
+    }
+    let th = thickness_px.max(0.5);
+    let (top, height) = if th >= 0.75 {
+        let y0 = (center_y - 0.5 * th).round();
+        let mut y1 = (center_y + 0.5 * th).round();
+        if y1 <= y0 {
+            y1 = y0 + 1.0;
+        }
+        (y0, y1 - y0)
+    } else {
+        (center_y - 0.5 * th, th)
+    };
+    let rect = RasterPath2D::rect_px(lx, top, rw, height);
+    canvas.fill_path(
+        &rect,
+        FillRule::NonZero,
+        &PaintShader::Solid(color),
+        BlendMode::SrcOver,
+        budget,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -9,7 +9,7 @@ use pgx2_drawable::{BezierPath, ColorRgba8, DashPattern, FillRule};
 use pgx2_image::RasterImage;
 use pgx2_layout::PageScene;
 
-use super::text_render::{estimate_text_width_px, render_plain_text_run};
+use super::text_render::{measure_text_run_styled_px, render_plain_text_run};
 use super::tiles::parse_css_color;
 
 #[allow(clippy::too_many_arguments)]
@@ -163,21 +163,35 @@ pub fn rasterize_svg_group_fragment(
                         let ty = attr_f32(clean_tag, "y", 0.0) * pt_to_px + cur_oy;
                         let fsz = (attr_f32(clean_tag, "font-size", 10.0) * pt_to_px).max(4.5);
                         let anchor = extract_xml_attr(clean_tag, "text-anchor").unwrap_or("start");
-                        let est = estimate_text_width_px(&text_str, fsz);
-                        if anchor == "middle" {
-                            tx -= 0.5 * est;
-                        } else if anchor == "end" {
-                            tx -= est;
-                        }
-                        let fill_c = extract_xml_attr(clean_tag, "fill")
-                            .map(|f| parse_css_color(f, ColorRgba8::SLATE_900))
-                            .unwrap_or(ColorRgba8::SLATE_900);
                         let bold = extract_xml_attr(clean_tag, "font-weight")
                             .map(|w| w == "bold" || w == "700" || w == "600")
                             .unwrap_or(false);
                         let italic = extract_xml_attr(clean_tag, "font-style")
                             .map(|s| s == "italic")
                             .unwrap_or(false);
+                        if anchor == "middle" || anchor == "end" {
+                            let measured = measure_text_run_styled_px(
+                                page,
+                                &text_str,
+                                0.0,
+                                fsz,
+                                "HelveticaNeue",
+                                bold,
+                                italic,
+                                false,
+                                0.0,
+                                pt_to_px / 64.0,
+                                force_procedural,
+                            );
+                            if anchor == "middle" {
+                                tx -= 0.5 * measured;
+                            } else {
+                                tx -= measured;
+                            }
+                        }
+                        let fill_c = extract_xml_attr(clean_tag, "fill")
+                            .map(|f| parse_css_color(f, ColorRgba8::SLATE_900))
+                            .unwrap_or(ColorRgba8::SLATE_900);
                         render_plain_text_run(
                             canvas,
                             page,

@@ -261,9 +261,23 @@ mod tests {
             255,
         );
         assert!(
-            (115..=145).contains(&dark_on_white[0]),
-            "dark-on-white 50% coverage should stay balanced, got {:?}",
+            (96..=128).contains(&dark_on_white[0]),
+            "dark-on-white 50% coverage with optical stem darkening should reinforce stems, got {:?}",
             dark_on_white
+        );
+
+        let mut dark_unweighted = [255u8, 255, 255, 255];
+        paint_blend::blend_pixel_gamma_rgba8(
+            &mut dark_unweighted,
+            [0, 0, 0, 255],
+            128,
+            BlendMode::SrcOver,
+            0,
+        );
+        assert!(
+            dark_unweighted[0] > dark_on_white[0] && dark_unweighted[0] > 150,
+            "stem_scale=0 should remain pure linear-light gamma blend, got {:?}",
+            dark_unweighted
         );
 
         let mut white_on_dark = [0u8, 0, 0, 255];
@@ -279,6 +293,15 @@ mod tests {
             "white-on-dark 50% coverage should brighten in linear light, got {:?}",
             white_on_dark
         );
+
+        let pulse = [0u8, 0, 255, 0, 0];
+        let mut smoothed = [0u8; 5];
+        subpixel_edge::smooth_coverage_row_symmetric(&pulse, &mut smoothed, 0.25);
+        assert_eq!(smoothed[0], 0);
+        assert_eq!(smoothed[2], 255);
+        assert_eq!(smoothed[1], smoothed[3]);
+        assert!((60..=68).contains(&smoothed[1]), "got {:?}", smoothed);
+        assert_eq!(smoothed[4], 0);
 
         let src_row = [0u8, 0, 255, 0, 0, 0];
         let mut dst_row = [0u8; 6];

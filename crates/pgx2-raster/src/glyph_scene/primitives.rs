@@ -699,7 +699,19 @@ fn render_page_filtered_into_canvas(
             budget,
         )?;
         let fsz = 9.0 * pt_px;
-        let est = estimate_text_width_px(&page.footer_resolved, fsz);
+        let est = measure_text_run_styled_px(
+            page,
+            &page.footer_resolved,
+            0.0,
+            fsz,
+            "HelveticaNeue",
+            false,
+            false,
+            false,
+            0.0,
+            q26_px,
+            cfg.force_procedural_glyphs,
+        );
         render_plain_text_run(
             canvas,
             page,
@@ -816,7 +828,19 @@ fn render_drawable_node(
                     .interior_text_box(node.transform.frame, node.style.text_inset_ltrb_pt);
                 let center_pt = world_xf.transform_point(tbox.center().to_q26());
                 let fsz = 11.0 * pt_px;
-                let est = estimate_text_width_px(text_caption, fsz);
+                let est = measure_text_run_styled_px(
+                    page,
+                    text_caption,
+                    0.0,
+                    fsz,
+                    "HelveticaNeue",
+                    true,
+                    false,
+                    false,
+                    0.0,
+                    canvas.q26_to_px(),
+                    cfg.force_procedural_glyphs,
+                );
                 let cx = center_pt.x.to_pt_f32() * pt_px - 0.5 * est;
                 let cy = center_pt.y.to_pt_f32() * pt_px + 0.35 * fsz;
                 render_plain_text_run(
@@ -1295,15 +1319,64 @@ fn draw_table_border_edge(
     match edge.style {
         BorderLineStyle::None => Ok(()),
         BorderLineStyle::Solid | BorderLineStyle::Hairline => {
-            let mut p = RasterPath2D::with_capacity(2);
-            p.move_to(x0, y0).line_to(x1, y1);
-            canvas.stroke_path(
-                &p,
-                &StrokeStylePx::solid(w_px),
-                &PaintShader::Solid(col),
-                BlendMode::SrcOver,
-                budget,
-            )
+            let eff_w = w_px.max(0.5);
+            if (y1 - y0).abs() <= 1.0e-4 {
+                let lx = x0.min(x1);
+                let rx = x0.max(x1);
+                let (rx0, ry0, rw, rh) = if eff_w >= 1.25 {
+                    let top = (y0 - 0.5 * eff_w).round();
+                    let mut bot = (y0 + 0.5 * eff_w).round();
+                    if bot <= top {
+                        bot = top + 1.0;
+                    }
+                    let sx0 = (lx - 0.5 * eff_w).round();
+                    let sx1 = (rx + 0.5 * eff_w).round();
+                    (sx0, top, (sx1 - sx0).max(1.0), bot - top)
+                } else {
+                    (lx, y0 - 0.5 * eff_w, (rx - lx).max(0.5), eff_w)
+                };
+                let rect = RasterPath2D::rect_px(rx0, ry0, rw, rh);
+                canvas.fill_path(
+                    &rect,
+                    FillRule::NonZero,
+                    &PaintShader::Solid(col),
+                    BlendMode::SrcOver,
+                    budget,
+                )
+            } else if (x1 - x0).abs() <= 1.0e-4 {
+                let ty = y0.min(y1);
+                let by = y0.max(y1);
+                let (rx0, ry0, rw, rh) = if eff_w >= 1.25 {
+                    let left = (x0 - 0.5 * eff_w).round();
+                    let mut right = (x0 + 0.5 * eff_w).round();
+                    if right <= left {
+                        right = left + 1.0;
+                    }
+                    let sy0 = (ty - 0.5 * eff_w).round();
+                    let sy1 = (by + 0.5 * eff_w).round();
+                    (left, sy0, right - left, (sy1 - sy0).max(1.0))
+                } else {
+                    (x0 - 0.5 * eff_w, ty, eff_w, (by - ty).max(0.5))
+                };
+                let rect = RasterPath2D::rect_px(rx0, ry0, rw, rh);
+                canvas.fill_path(
+                    &rect,
+                    FillRule::NonZero,
+                    &PaintShader::Solid(col),
+                    BlendMode::SrcOver,
+                    budget,
+                )
+            } else {
+                let mut p = RasterPath2D::with_capacity(2);
+                p.move_to(x0, y0).line_to(x1, y1);
+                canvas.stroke_path(
+                    &p,
+                    &StrokeStylePx::solid(eff_w),
+                    &PaintShader::Solid(col),
+                    BlendMode::SrcOver,
+                    budget,
+                )
+            }
         }
         BorderLineStyle::Dashed | BorderLineStyle::Dotted => {
             let mut p = RasterPath2D::with_capacity(2);

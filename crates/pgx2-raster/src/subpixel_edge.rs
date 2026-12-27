@@ -1269,6 +1269,33 @@ pub(crate) fn rasterize_path_coverage_analytic(
     rasterize_segments_coverage_analytic(&segs, fill_rule, clip_bounds)
 }
 
+/// Symmetrically widens a single scanline's 0..=255 coverage row on both left and right edges by
+/// `radius_px` (`0.0..=0.5`) without shifting horizontal glyph centroids.
+pub(crate) fn smooth_coverage_row_symmetric(src: &[u8], dst: &mut [u8], radius_px: f32) {
+    let w = src.len();
+    if w == 0 || dst.len() < w {
+        return;
+    }
+    let r = radius_px.clamp(0.0, 0.5);
+    let r_q8 = (r * 256.0).round() as u32;
+    if r_q8 == 0 {
+        dst[..w].copy_from_slice(src);
+        return;
+    }
+    for x in 0..w {
+        let c = src[x] as u32;
+        let left = if x > 0 { src[x - 1] as u32 } else { 0 };
+        let right = if x + 1 < w { src[x + 1] as u32 } else { 0 };
+        let nbr = left.max(right);
+        let out = if nbr > c {
+            c + (((nbr - c) * r_q8 + 128) >> 8)
+        } else {
+            c
+        };
+        dst[x] = out.min(255) as u8;
+    }
+}
+
 /// Dilates a single scanline's 0..=255 coverage row horizontally right by `shift_px` for synthetic bold.
 pub(crate) fn dilate_coverage_row_horizontal(src: &[u8], dst: &mut [u8], shift_px: f32) {
     let w = src.len();
