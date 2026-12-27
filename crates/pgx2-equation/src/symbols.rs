@@ -127,6 +127,13 @@ pub enum AccentKind {
     Breve,
     Overbrace,
     Underbrace,
+    Boxed,
+    Cancel,
+    BackCancel,
+    CrossCancel,
+    Phantom,
+    HPhantom,
+    VPhantom,
 }
 
 impl AccentKind {
@@ -149,6 +156,11 @@ impl AccentKind {
             AccentKind::Breve => "˘",
             AccentKind::Overbrace => "⏞",
             AccentKind::Underbrace => "⏟",
+            AccentKind::Boxed => "□",
+            AccentKind::Cancel => "╱",
+            AccentKind::BackCancel => "╲",
+            AccentKind::CrossCancel => "╳",
+            AccentKind::Phantom | AccentKind::HPhantom | AccentKind::VPhantom => "",
         }
     }
 }

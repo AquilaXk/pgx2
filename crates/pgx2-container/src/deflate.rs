@@ -444,3 +444,220 @@ pub fn inflate_raw_deflate(
 
     Ok(out)
 }
+
+struct BitWriter64 {
+    out: Vec<u8>,
+    buf: u64,
+    bits: u32,
+}
+
+impl BitWriter64 {
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            out: Vec::with_capacity(cap),
+            buf: 0,
+            bits: 0,
+        }
+    }
+
+    #[inline]
+    fn write_bits(&mut self, val: u32, n: u32) {
+        if n == 0 {
+            return;
+        }
+        self.buf |= (val as u64) << self.bits;
+        self.bits += n;
+        while self.bits >= 8 {
+            self.out.push((self.buf & 0xFF) as u8);
+            self.buf >>= 8;
+            self.bits -= 8;
+        }
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        if self.bits > 0 {
+            self.out.push((self.buf & 0xFF) as u8);
+        }
+        self.out
+    }
+}
+
+#[inline]
+fn fixed_lit_code(sym: u16) -> (u32, u32) {
+    let (code, len) = match sym {
+        0..=143 => (0x30 + (sym as u32), 8),
+        144..=255 => (0x190 + ((sym - 144) as u32), 9),
+        256..=279 => ((sym - 256) as u32, 7),
+        _ => (0xC0 + ((sym - 280) as u32), 8),
+    };
+    (reverse_low_bits(code, len), len)
+}
+
+#[inline]
+fn encode_length_symbol(length: usize) -> (u16, u32, u32) {
+    for idx in (0..LEN_BASE.len()).rev() {
+        let base = LEN_BASE[idx] as usize;
+        if length >= base {
+            return (
+                257 + (idx as u16),
+                (length - base) as u32,
+                LEN_EXTRA[idx] as u32,
+            );
+        }
+    }
+    (257, 0, 0)
+}
+
+#[inline]
+fn encode_dist_symbol(dist: usize) -> (u32, u32, u32) {
+    for idx in (0..DIST_BASE.len()).rev() {
+        let base = DIST_BASE[idx] as usize;
+        if dist >= base {
+            return (
+                reverse_low_bits(idx as u32, 5),
+                (dist - base) as u32,
+                DIST_EXTRA[idx] as u32,
+            );
+        }
+    }
+    (0, 0, 0)
+}
+
+fn deflate_stored_blocks(input: &[u8]) -> Vec<u8> {
+    if input.is_empty() {
+        return vec![0x01, 0x00, 0x00, 0xFF, 0xFF];
+    }
+    let chunks = input.len().div_ceil(65_535);
+    let mut out = Vec::with_capacity(input.len().saturating_add(chunks * 5));
+    let mut pos = 0usize;
+    while pos < input.len() {
+        let chunk_len = (input.len() - pos).min(65_535);
+        let is_final = pos + chunk_len == input.len();
+        out.push(if is_final { 0x01 } else { 0x00 });
+        let len16 = chunk_len as u16;
+        let nlen16 = !len16;
+        out.extend_from_slice(&len16.to_le_bytes());
+        out.extend_from_slice(&nlen16.to_le_bytes());
+        out.extend_from_slice(&input[pos..pos + chunk_len]);
+        pos += chunk_len;
+    }
+    out
+}
+
+#[inline]
+fn hash3(b0: u8, b1: u8, b2: u8) -> usize {
+    let v = ((b0 as u32) << 16) | ((b1 as u32) << 8) | (b2 as u32);
+    ((v.wrapping_mul(0x1E35_A7BD)) >> 20) as usize
+}
+
+/// Compresses `input` into a deterministic RFC 1951 raw DEFLATE stream using bounded-chain LZ77
+/// and fixed Huffman coding, falling back to stored blocks when incompressible.
+#[doc(hidden)]
+pub fn deflate_raw_compress(input: &[u8]) -> Vec<u8> {
+    if input.len() < 12 {
+        return deflate_stored_blocks(input);
+    }
+
+    const HASH_SIZE: usize = 4096;
+    const WINDOW_SIZE: usize = 32_768;
+    const WINDOW_MASK: usize = WINDOW_SIZE - 1;
+    const MAX_CHAIN: usize = 16;
+    const MAX_MATCH: usize = 258;
+    const NONE_POS: u32 = u32::MAX;
+
+    let mut head = vec![NONE_POS; HASH_SIZE];
+    let mut prev = vec![NONE_POS; WINDOW_SIZE];
+    let mut bw = BitWriter64::with_capacity(input.len() / 2 + 16);
+
+    bw.write_bits(1, 1);
+    bw.write_bits(1, 2);
+
+    let len = input.len();
+    let mut pos = 0usize;
+    let max_fixed_bytes = input.len().saturating_add(input.len().div_ceil(65_535) * 5);
+
+    while pos < len {
+        if bw.out.len() > max_fixed_bytes {
+            return deflate_stored_blocks(input);
+        }
+
+        let mut best_len = 0usize;
+        let mut best_dist = 0usize;
+
+        if pos + 3 <= len {
+            let h = hash3(input[pos], input[pos + 1], input[pos + 2]);
+            let mut cand = head[h];
+            prev[pos & WINDOW_MASK] = cand;
+            head[h] = pos as u32;
+
+            let max_l = (len - pos).min(MAX_MATCH);
+            let mut steps = 0usize;
+            while cand != NONE_POS && steps < MAX_CHAIN {
+                let cpos = cand as usize;
+                let dist = pos - cpos;
+                if dist == 0 || dist > WINDOW_SIZE {
+                    break;
+                }
+                if best_len < max_l
+                    && input[cpos + best_len] == input[pos + best_len]
+                    && input[cpos] == input[pos]
+                    && input[cpos + 1] == input[pos + 1]
+                    && input[cpos + 2] == input[pos + 2]
+                {
+                    let mut m = 3usize;
+                    while m < max_l && input[cpos + m] == input[pos + m] {
+                        m += 1;
+                    }
+                    if m > best_len {
+                        best_len = m;
+                        best_dist = dist;
+                        if best_len == max_l {
+                            break;
+                        }
+                    }
+                }
+                let next = prev[cpos & WINDOW_MASK];
+                if next >= cand {
+                    break;
+                }
+                cand = next;
+                steps += 1;
+            }
+        }
+
+        if best_len >= 3 {
+            let (lsym, lextra, lbits) = encode_length_symbol(best_len);
+            let (lc, lclen) = fixed_lit_code(lsym);
+            bw.write_bits(lc, lclen);
+            bw.write_bits(lextra, lbits);
+
+            let (dc, dextra, dbits) = encode_dist_symbol(best_dist);
+            bw.write_bits(dc, 5);
+            bw.write_bits(dextra, dbits);
+
+            let end_match = pos + best_len;
+            let mut insert_p = pos + 1;
+            while insert_p < end_match && insert_p + 3 <= len {
+                let h = hash3(input[insert_p], input[insert_p + 1], input[insert_p + 2]);
+                prev[insert_p & WINDOW_MASK] = head[h];
+                head[h] = insert_p as u32;
+                insert_p += 1;
+            }
+            pos = end_match;
+        } else {
+            let (lc, lclen) = fixed_lit_code(input[pos] as u16);
+            bw.write_bits(lc, lclen);
+            pos += 1;
+        }
+    }
+
+    let (eob_code, eob_len) = fixed_lit_code(256);
+    bw.write_bits(eob_code, eob_len);
+    let compressed = bw.finish();
+
+    if compressed.len() < max_fixed_bytes {
+        compressed
+    } else {
+        deflate_stored_blocks(input)
+    }
+}

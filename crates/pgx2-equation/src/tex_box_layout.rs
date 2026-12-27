@@ -973,6 +973,67 @@ fn layout_radical(degree: Option<&MathNode>, radicand: &MathNode, ctx: TypesetCt
 fn layout_accent(kind: AccentKind, base: &MathNode, ctx: TypesetCtx) -> MathBox {
     let b_box = layout_node(base, ctx);
     let theta = ctx.rule_thickness();
+    if matches!(
+        kind,
+        AccentKind::Phantom | AccentKind::HPhantom | AccentKind::VPhantom
+    ) {
+        return match kind {
+            AccentKind::Phantom => MathBox {
+                width: b_box.width,
+                ascent: b_box.ascent,
+                descent: b_box.descent,
+                class: b_box.class,
+                italic_corr: b_box.italic_corr,
+                cmds: Vec::new(),
+            },
+            AccentKind::HPhantom => MathBox {
+                width: b_box.width,
+                ascent: 0.0,
+                descent: 0.0,
+                class: b_box.class,
+                italic_corr: 0.0,
+                cmds: Vec::new(),
+            },
+            AccentKind::VPhantom => MathBox {
+                width: 0.0,
+                ascent: b_box.ascent,
+                descent: b_box.descent,
+                class: b_box.class,
+                italic_corr: 0.0,
+                cmds: Vec::new(),
+            },
+            _ => MathBox::empty(),
+        };
+    }
+
+    if kind == AccentKind::Boxed {
+        let pad = (ctx.font_size() * 0.22).max(2.0);
+        let box_w = b_box.width + pad * 2.0;
+        let box_asc = b_box.ascent + pad;
+        let box_desc = b_box.descent + pad;
+        let mut cmds = Vec::with_capacity(b_box.cmds.len() + 1);
+        shift_cmds(&b_box.cmds, pad, 0.0, &mut cmds);
+        let path = format!(
+            "M 0.00 {:.2} L {:.2} {:.2} L {:.2} {:.2} L 0.00 {:.2} Z",
+            -box_asc, box_w, -box_asc, box_w, box_desc, box_desc
+        );
+        cmds.push(LocalMathCmd::StrokePath {
+            x_off: 0.0,
+            y_off: 0.0,
+            path_d: path,
+            stroke_width: theta * 1.1,
+            color_rgba: ctx.color_rgba,
+        });
+        return MathBox {
+            width: box_w,
+            ascent: box_asc,
+            descent: box_desc,
+            class: AtomClass::Ord,
+            italic_corr: 0.0,
+            cmds,
+        };
+    }
+
     let mut cmds = Vec::new();
     shift_cmds(&b_box.cmds, 0.0, 0.0, &mut cmds);
 
@@ -981,6 +1042,27 @@ fn layout_accent(kind: AccentKind, base: &MathNode, ctx: TypesetCtx) -> MathBox 
     let w = b_box.width.max(ctx.font_size() * 0.45);
 
     match kind {
+        AccentKind::Cancel | AccentKind::BackCancel | AccentKind::CrossCancel => {
+            let y_top = -(b_box.ascent + theta);
+            let y_bot = b_box.descent + theta;
+            let path = match kind {
+                AccentKind::Cancel => format!("M 0.00 {:.2} L {:.2} {:.2}", y_bot, w, y_top),
+                AccentKind::BackCancel => format!("M 0.00 {:.2} L {:.2} {:.2}", y_top, w, y_bot),
+                _ => format!(
+                    "M 0.00 {:.2} L {:.2} {:.2} M 0.00 {:.2} L {:.2} {:.2}",
+                    y_bot, w, y_top, y_top, w, y_bot
+                ),
+            };
+            cmds.push(LocalMathCmd::StrokePath {
+                x_off: 0.0,
+                y_off: 0.0,
+                path_d: path,
+                stroke_width: theta * 1.1,
+                color_rgba: ctx.color_rgba,
+            });
+            asc += theta;
+            desc += theta;
+        }
         AccentKind::Overline | AccentKind::Bar => {
             let y = -(b_box.ascent + theta * 2.0);
             cmds.push(LocalMathCmd::Rule {
@@ -1250,7 +1332,11 @@ fn layout_matrix(env: MatrixEnvKind, rows: &[Vec<MathNode>], ctx: TypesetCtx) ->
     } else {
         cell_ctx.font_size() * 0.72
     };
-    let row_gap = cell_ctx.font_size() * 0.34;
+    let row_gap = if matches!(env, MatrixEnvKind::Gathered | MatrixEnvKind::Aligned) {
+        cell_ctx.font_size() * 0.42
+    } else {
+        cell_ctx.font_size() * 0.34
+    };
 
     let inner_w: f32 =
         col_widths.iter().sum::<f32>() + col_gap * ((num_cols.saturating_sub(1)) as f32);
@@ -1269,7 +1355,7 @@ fn layout_matrix(env: MatrixEnvKind, rows: &[Vec<MathNode>], ctx: TypesetCtx) ->
         for ci in 0..num_cols {
             let cell = &grid[ri][ci];
             let align_offset = match env {
-                MatrixEnvKind::Cases => 0.0,
+                MatrixEnvKind::Cases | MatrixEnvKind::RightCases => 0.0,
                 MatrixEnvKind::Aligned => {
                     if (ci & 1) == 0 {
                         col_widths[ci] - cell.width

@@ -15,8 +15,11 @@ pub struct ExifMetadata {
     pub has_gps_ifd: bool,
 }
 
+const MAX_EXIF_BLOCK_BYTES: usize = 16 * 1024 * 1024;
+const MAX_EXIF_IFD_ENTRIES: usize = 512;
+
 pub fn parse_exif_tiff_block(tiff: &[u8]) -> Option<ExifMetadata> {
-    if tiff.len() < 8 {
+    if tiff.len() < 8 || tiff.len() > MAX_EXIF_BLOCK_BYTES {
         return None;
     }
     let le = match &tiff[..4] {
@@ -25,7 +28,8 @@ pub fn parse_exif_tiff_block(tiff: &[u8]) -> Option<ExifMetadata> {
         _ => return None,
     };
     let rd_u16 = |off: usize| -> Option<u16> {
-        if off + 2 > tiff.len() {
+        let end = off.checked_add(2)?;
+        if end > tiff.len() {
             return None;
         }
         Some(if le {
@@ -35,7 +39,8 @@ pub fn parse_exif_tiff_block(tiff: &[u8]) -> Option<ExifMetadata> {
         })
     };
     let rd_u32 = |off: usize| -> Option<u32> {
-        if off + 4 > tiff.len() {
+        let end = off.checked_add(4)?;
+        if end > tiff.len() {
             return None;
         }
         let b = [tiff[off], tiff[off + 1], tiff[off + 2], tiff[off + 3]];
@@ -46,12 +51,12 @@ pub fn parse_exif_tiff_block(tiff: &[u8]) -> Option<ExifMetadata> {
         })
     };
     let read_ascii = |count: u32, val_pos: usize| -> Option<String> {
-        let len = count as usize;
+        let len = (count as usize).min(4096);
         if len == 0 {
             return None;
         }
         let slice = if len <= 4 {
-            tiff.get(val_pos..val_pos + len)?
+            tiff.get(val_pos..val_pos.checked_add(len)?)?
         } else {
             let off = rd_u32(val_pos)? as usize;
             tiff.get(off..off.checked_add(len)?)?
@@ -81,7 +86,7 @@ pub fn parse_exif_tiff_block(tiff: &[u8]) -> Option<ExifMetadata> {
         }
         let off = rd_u32(val_pos)? as usize;
         let num = rd_u32(off)?;
-        let den = rd_u32(off + 4)?;
+        let den = rd_u32(off.checked_add(4)?)?;
         if den == 0 {
             None
         } else {
@@ -91,7 +96,11 @@ pub fn parse_exif_tiff_block(tiff: &[u8]) -> Option<ExifMetadata> {
 
     let ifd0_off = rd_u32(4)? as usize;
     let count0 = rd_u16(ifd0_off)? as usize;
-    if ifd0_off.checked_add(2 + count0 * 12)? > tiff.len() {
+    if count0 > MAX_EXIF_IFD_ENTRIES {
+        return None;
+    }
+    let ifd0_bytes = count0.checked_mul(12)?.checked_add(2)?;
+    if ifd0_off.checked_add(ifd0_bytes)? > tiff.len() {
         return None;
     }
 
@@ -143,24 +152,30 @@ pub fn parse_exif_tiff_block(tiff: &[u8]) -> Option<ExifMetadata> {
     }
 
     if let Some(sub_off) = exif_sub_ifd {
-        if let Some(sub_cnt_u16) = rd_u16(sub_off) {
-            let sub_cnt = sub_cnt_u16 as usize;
-            if sub_off.saturating_add(2 + sub_cnt * 12) <= tiff.len() {
-                for i in 0..sub_cnt {
-                    let e = sub_off + 2 + i * 12;
-                    let tag = rd_u16(e)?;
-                    let etype = rd_u16(e + 2)?;
-                    let cnt = rd_u32(e + 4)?;
-                    let vp = e + 8;
-                    match tag {
-                        0xA001 => {
-                            if let Some(cs) = read_int(etype, cnt, vp) {
-                                meta.color_space_srgb = Some(cs == 1);
+        if sub_off != ifd0_off {
+            if let Some(sub_cnt_u16) = rd_u16(sub_off) {
+                let sub_cnt = sub_cnt_u16 as usize;
+                let sub_end = sub_cnt
+                    .checked_mul(12)
+                    .and_then(|n| n.checked_add(2))
+                    .and_then(|n| sub_off.checked_add(n));
+                if sub_cnt <= MAX_EXIF_IFD_ENTRIES && sub_end.is_some_and(|end| end <= tiff.len()) {
+                    for i in 0..sub_cnt {
+                        let e = sub_off + 2 + i * 12;
+                        let tag = rd_u16(e)?;
+                        let etype = rd_u16(e + 2)?;
+                        let cnt = rd_u32(e + 4)?;
+                        let vp = e + 8;
+                        match tag {
+                            0xA001 => {
+                                if let Some(cs) = read_int(etype, cnt, vp) {
+                                    meta.color_space_srgb = Some(cs == 1);
+                                }
                             }
+                            0xA002 => meta.pixel_x_dimension = read_int(etype, cnt, vp),
+                            0xA003 => meta.pixel_y_dimension = read_int(etype, cnt, vp),
+                            _ => {}
                         }
-                        0xA002 => meta.pixel_x_dimension = read_int(etype, cnt, vp),
-                        0xA003 => meta.pixel_y_dimension = read_int(etype, cnt, vp),
-                        _ => {}
                     }
                 }
             }
@@ -224,14 +239,22 @@ pub fn apply_exif_orientation_rgba(
 ) -> (u32, u32, Vec<u8>) {
     let w = width as usize;
     let h = height as usize;
-    if orientation == ExifOrientation::Normal || w == 0 || h == 0 || rgba.len() < w * h * 4 {
+    let expected_src = w.checked_mul(h).and_then(|p| p.checked_mul(4));
+    if orientation == ExifOrientation::Normal
+        || w == 0
+        || h == 0
+        || expected_src.is_none_or(|need| rgba.len() < need)
+    {
         return (width, height, rgba.to_vec());
     }
 
     let (dst_w, dst_h) = orientation.oriented_dimensions(width, height);
     let dw = dst_w as usize;
     let dh = dst_h as usize;
-    let mut dst = vec![0u8; dw * dh * 4];
+    let Some(dst_len) = dw.checked_mul(dh).and_then(|p| p.checked_mul(4)) else {
+        return (width, height, rgba.to_vec());
+    };
+    let mut dst = vec![0u8; dst_len];
 
     for sy in 0..h {
         for sx in 0..w {

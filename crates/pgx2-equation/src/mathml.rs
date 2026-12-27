@@ -193,12 +193,39 @@ fn emit_mathml_node(
                 out.push_str("</msqrt>");
             }
         }
-        MathNode::Accent { kind, base } => {
-            let tag = if kind.is_under() { "munder" } else { "mover" };
-            let _ = write!(out, "<{} accent=\"true\">", tag);
-            emit_mathml_node(base, display_mode, inherited_variant, out);
-            let _ = write!(out, "<mo>{}</mo></{}>", kind.mathml_glyph(), tag);
-        }
+        MathNode::Accent { kind, base } => match kind {
+            AccentKind::Boxed => {
+                out.push_str("<menclose notation=\"box\">");
+                emit_mathml_node(base, display_mode, inherited_variant, out);
+                out.push_str("</menclose>");
+            }
+            AccentKind::Cancel => {
+                out.push_str("<menclose notation=\"updiagonalstrike\">");
+                emit_mathml_node(base, display_mode, inherited_variant, out);
+                out.push_str("</menclose>");
+            }
+            AccentKind::BackCancel => {
+                out.push_str("<menclose notation=\"downdiagonalstrike\">");
+                emit_mathml_node(base, display_mode, inherited_variant, out);
+                out.push_str("</menclose>");
+            }
+            AccentKind::CrossCancel => {
+                out.push_str("<menclose notation=\"updiagonalstrike downdiagonalstrike\">");
+                emit_mathml_node(base, display_mode, inherited_variant, out);
+                out.push_str("</menclose>");
+            }
+            AccentKind::Phantom | AccentKind::HPhantom | AccentKind::VPhantom => {
+                out.push_str("<mphantom>");
+                emit_mathml_node(base, display_mode, inherited_variant, out);
+                out.push_str("</mphantom>");
+            }
+            _ => {
+                let tag = if kind.is_under() { "munder" } else { "mover" };
+                let _ = write!(out, "<{} accent=\"true\">", tag);
+                emit_mathml_node(base, display_mode, inherited_variant, out);
+                let _ = write!(out, "<mo>{}</mo></{}>", kind.mathml_glyph(), tag);
+            }
+        },
         MathNode::LeftRight { left, right, body } => {
             out.push_str("<mrow>");
             if *left != DelimiterKind::DotNone {
@@ -469,7 +496,7 @@ fn convert_mathml_elem(
 ) -> Result<MathNode, EquationError> {
     budget.check_equation_ast_depth(depth)?;
     match elem.tag.as_str() {
-        "math" | "mrow" | "mstyle" | "mpadded" | "menclose" => {
+        "math" | "mrow" | "mstyle" | "mpadded" => {
             let first_stretchy = elem
                 .children
                 .first()
@@ -771,6 +798,45 @@ fn convert_mathml_elem(
                 left,
                 right,
                 body: Box::new(MathNode::Row(items)),
+            })
+        }
+        "menclose" => {
+            let notation = elem.attr("notation").unwrap_or("box");
+            let has_up = notation.contains("updiagonalstrike");
+            let has_down = notation.contains("downdiagonalstrike");
+            let kind = match (has_up, has_down) {
+                (true, true) => AccentKind::CrossCancel,
+                (true, false) => AccentKind::Cancel,
+                (false, true) => AccentKind::BackCancel,
+                (false, false) => AccentKind::Boxed,
+            };
+            let mut items = Vec::with_capacity(elem.children.len());
+            for c in &elem.children {
+                items.push(convert_mathml_elem(c, out_tex, depth + 1, budget)?);
+            }
+            let base = if items.len() == 1 {
+                items.pop().unwrap_or_else(|| MathNode::Row(Vec::new()))
+            } else {
+                MathNode::Row(items)
+            };
+            Ok(MathNode::Accent {
+                kind,
+                base: Box::new(base),
+            })
+        }
+        "mphantom" => {
+            let mut items = Vec::with_capacity(elem.children.len());
+            for c in &elem.children {
+                items.push(convert_mathml_elem(c, out_tex, depth + 1, budget)?);
+            }
+            let base = if items.len() == 1 {
+                items.pop().unwrap_or_else(|| MathNode::Row(Vec::new()))
+            } else {
+                MathNode::Row(items)
+            };
+            Ok(MathNode::Accent {
+                kind: AccentKind::Phantom,
+                base: Box::new(base),
             })
         }
         "mtable" => {

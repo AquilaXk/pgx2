@@ -81,15 +81,25 @@ pub enum BytecodeOp {
     LoadCell(CellRef),
     LoadRange(RangeRef),
     LoadFullAxis(FullAxisRef),
-    BuildArray { rows: usize, cols: usize },
+    BuildArray {
+        rows: usize,
+        cols: usize,
+    },
     Unary(UnaryOp),
     Binary(BinaryOp),
     CoerceZeroIfEmpty,
     Jump(usize),
     JumpIfFalsePop(usize),
+    JumpIfFalseOrErrPop {
+        false_target: usize,
+        err_target: usize,
+    },
     JumpIfNotErrorKeep(usize),
     JumpIfNotNaKeep(usize),
-    CallBuiltin { name: String, argc: usize },
+    CallBuiltin {
+        name: String,
+        argc: usize,
+    },
 }
 
 /// Defines the `CellResolver` contract in `bytecode`.
@@ -244,6 +254,20 @@ impl CompiledFormula {
                         Err(e) => {
                             stack.push(CalcValue::Error(e));
                             return Ok(CalcValue::Error(e));
+                        }
+                    }
+                }
+                BytecodeOp::JumpIfFalseOrErrPop {
+                    false_target,
+                    err_target,
+                } => {
+                    let cond = stack.pop().unwrap_or(CalcValue::Empty);
+                    match cond.coerce_bool() {
+                        Ok(true) => pc += 1,
+                        Ok(false) => pc = *false_target,
+                        Err(e) => {
+                            stack.push(CalcValue::Error(e));
+                            pc = *err_target;
                         }
                     }
                 }
@@ -616,6 +640,10 @@ impl BytecodeCompiler {
                     self.emit_short_circuit_if(args);
                     return;
                 }
+                if upper == "IFS" && args.len() >= 2 && args.len().is_multiple_of(2) {
+                    self.emit_short_circuit_ifs(args);
+                    return;
+                }
                 if upper == "IFERROR" && args.len() == 2 {
                     self.emit_short_circuit_iferror(args, false);
                     return;
@@ -644,7 +672,10 @@ impl BytecodeCompiler {
     fn emit_short_circuit_if(&mut self, args: &[FormulaExpr]) {
         self.emit_expr(&args[0]);
         let jfalse_idx = self.ops.len();
-        self.ops.push(BytecodeOp::JumpIfFalsePop(0));
+        self.ops.push(BytecodeOp::JumpIfFalseOrErrPop {
+            false_target: 0,
+            err_target: 0,
+        });
 
         if let Some(t_expr) = args.get(1) {
             if matches!(t_expr, FormulaExpr::EmptyArg) {
@@ -661,7 +692,6 @@ impl BytecodeCompiler {
         self.ops.push(BytecodeOp::Jump(0));
 
         let else_pc = self.ops.len();
-        self.ops[jfalse_idx] = BytecodeOp::JumpIfFalsePop(else_pc);
 
         if let Some(f_expr) = args.get(2) {
             if matches!(f_expr, FormulaExpr::EmptyArg) {
@@ -675,7 +705,52 @@ impl BytecodeCompiler {
         }
 
         let end_pc = self.ops.len();
+        self.ops[jfalse_idx] = BytecodeOp::JumpIfFalseOrErrPop {
+            false_target: else_pc,
+            err_target: end_pc,
+        };
         self.ops[jend_idx] = BytecodeOp::Jump(end_pc);
+    }
+
+    fn emit_short_circuit_ifs(&mut self, args: &[FormulaExpr]) {
+        let pair_count = args.len() / 2;
+        let mut cond_jumps: Vec<(usize, usize)> = Vec::with_capacity(pair_count);
+        let mut end_jumps: Vec<usize> = Vec::with_capacity(pair_count);
+
+        for p in 0..pair_count {
+            self.emit_expr(&args[p * 2]);
+            let j_idx = self.ops.len();
+            self.ops.push(BytecodeOp::JumpIfFalseOrErrPop {
+                false_target: 0,
+                err_target: 0,
+            });
+            let val_expr = &args[p * 2 + 1];
+            if matches!(val_expr, FormulaExpr::EmptyArg) {
+                self.ops.push(BytecodeOp::PushConst(CalcValue::Number(0.0)));
+            } else {
+                self.emit_expr(val_expr);
+                self.ops.push(BytecodeOp::CoerceZeroIfEmpty);
+            }
+            let end_j = self.ops.len();
+            self.ops.push(BytecodeOp::Jump(0));
+            end_jumps.push(end_j);
+            let next_pc = self.ops.len();
+            cond_jumps.push((j_idx, next_pc));
+        }
+
+        self.ops
+            .push(BytecodeOp::PushConst(CalcValue::Error(CalcError::Na)));
+        let end_pc = self.ops.len();
+
+        for (j_idx, next_pc) in cond_jumps {
+            self.ops[j_idx] = BytecodeOp::JumpIfFalseOrErrPop {
+                false_target: next_pc,
+                err_target: end_pc,
+            };
+        }
+        for end_j in end_jumps {
+            self.ops[end_j] = BytecodeOp::Jump(end_pc);
+        }
     }
 
     fn emit_short_circuit_iferror(&mut self, args: &[FormulaExpr], na_only: bool) {

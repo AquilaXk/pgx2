@@ -893,27 +893,54 @@ impl<'a> PrattParser<'a> {
 
     fn finish_axis_or_range(
         &mut self,
-        table_name: Option<String>,
+        mut table_name: Option<String>,
         left_tok: &str,
     ) -> Result<FormulaExpr, FormulaParseError> {
         self.cursor += 1;
-        let right_str = match self.peek() {
-            Some(FormulaToken::Ident(s)) => {
-                let c = s.clone();
-                self.cursor += 1;
-                c
-            }
-            Some(FormulaToken::Number(n)) => {
-                let c = format!("{}", (*n as u64));
-                self.cursor += 1;
-                c
-            }
-            _ => {
-                return Err(FormulaParseError::InvalidRangeEndpoint {
-                    detail: left_tok.to_string(),
-                });
+        let mut right_table: Option<String> = None;
+        let right_str = loop {
+            match self.peek() {
+                Some(FormulaToken::QuotedQualifier(q))
+                    if matches!(self.peek_n(1), Some(FormulaToken::ScopeSep)) =>
+                {
+                    right_table = Some(q.clone());
+                    self.cursor += 2;
+                }
+                Some(FormulaToken::Ident(s))
+                    if matches!(self.peek_n(1), Some(FormulaToken::ScopeSep)) =>
+                {
+                    right_table = Some(s.clone());
+                    self.cursor += 2;
+                }
+                Some(FormulaToken::Ident(s)) => {
+                    let c = s.clone();
+                    self.cursor += 1;
+                    break c;
+                }
+                Some(FormulaToken::Number(n)) => {
+                    let c = format!("{}", (*n as u64));
+                    self.cursor += 1;
+                    break c;
+                }
+                _ => {
+                    return Err(FormulaParseError::InvalidRangeEndpoint {
+                        detail: left_tok.to_string(),
+                    });
+                }
             }
         };
+
+        if let Some(rt) = right_table {
+            match &table_name {
+                Some(lt) if !lt.eq_ignore_ascii_case(&rt) => {
+                    return Err(FormulaParseError::InvalidRangeEndpoint {
+                        detail: format!("{}::{} vs {}::{}", lt, left_tok, rt, right_str),
+                    });
+                }
+                None => table_name = Some(rt),
+                _ => {}
+            }
+        }
 
         if let (Some(c0), Some(c1)) = (
             parse_bare_cell_ref(left_tok, None),

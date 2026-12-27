@@ -807,3 +807,88 @@ impl<'a> CellResolver for WorkbookResolver<'a> {
         self.workbook.epoch_serial_now
     }
 }
+
+/// Additive cross-table formula evaluation context supporting workbook sheets and an optional
+/// external table fallback resolver without altering `1.x` frozen types.
+#[doc(hidden)]
+pub struct FormulaEvalContext<'a> {
+    workbook: &'a CalcWorkbook,
+    current_table_idx: usize,
+    external_resolver: Option<&'a dyn CellResolver>,
+}
+
+impl<'a> FormulaEvalContext<'a> {
+    /// Creates a formula evaluation context bound to `current_table_idx` in `workbook`.
+    pub fn new(workbook: &'a CalcWorkbook, current_table_idx: usize) -> Self {
+        Self {
+            workbook,
+            current_table_idx,
+            external_resolver: None,
+        }
+    }
+
+    /// Attaches a fallback `CellResolver` consulted when a cross-table reference names a table
+    /// absent from the local workbook.
+    pub fn with_external_resolver(mut self, resolver: &'a dyn CellResolver) -> Self {
+        self.external_resolver = Some(resolver);
+        self
+    }
+
+    /// Compiles and evaluates `formula` at `caller` under the workbook's `SecurityBudget`.
+    pub fn eval_formula(
+        &self,
+        formula: &str,
+        caller: CellCoord,
+    ) -> Result<CalcValue, FormulaParseError> {
+        let compiled = CompiledFormula::compile_str(formula, &self.workbook.budget)?;
+        let mut steps = 0usize;
+        Ok(compiled.execute(caller, self, &mut steps, &self.workbook.budget))
+    }
+}
+
+impl<'a> CellResolver for FormulaEvalContext<'a> {
+    fn current_table_name(&self) -> &str {
+        self.workbook
+            .sheets
+            .get(self.current_table_idx)
+            .map(|s| s.name.as_str())
+            .unwrap_or("")
+    }
+
+    fn table_dimensions(&self, table_name: Option<&str>) -> Option<(u32, u32)> {
+        let local_idx = match table_name {
+            None => Some(self.current_table_idx),
+            Some(name) => self.workbook.sheet_index(name),
+        };
+        if let Some(idx) = local_idx {
+            if let Some(sh) = self.workbook.sheets.get(idx) {
+                return Some((sh.rows, sh.cols));
+            }
+        }
+        self.external_resolver
+            .and_then(|ext| ext.table_dimensions(table_name))
+    }
+
+    fn resolve_cell(&self, table_name: Option<&str>, coord: CellCoord) -> CalcValue {
+        let local_idx = match table_name {
+            None => Some(self.current_table_idx),
+            Some(name) => self.workbook.sheet_index(name),
+        };
+        if let Some(idx) = local_idx {
+            if let Some(sh) = self.workbook.sheets.get(idx) {
+                return match sh.get_slot(coord) {
+                    Some(sl) => sl.cached_value.scalar(),
+                    None => CalcValue::Error(CalcError::Ref),
+                };
+            }
+        }
+        if let Some(ext) = self.external_resolver {
+            return ext.resolve_cell(table_name, coord);
+        }
+        CalcValue::Error(CalcError::Ref)
+    }
+
+    fn epoch_serial_now(&self) -> f64 {
+        self.workbook.epoch_serial_now
+    }
+}

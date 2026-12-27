@@ -4,9 +4,14 @@
 
 pub(crate) mod crc32_fast;
 mod deflate;
+mod plist;
 
 pub use crc32_fast::{crc32_ieee_fast as crc32_ieee, fnv1a_64};
+#[doc(hidden)]
+pub use deflate::deflate_raw_compress;
 pub use deflate::{inflate_raw_deflate, DeflateError};
+#[doc(hidden)]
+pub use plist::{update_properties_plist_xml, PropertiesPlistUpdates};
 
 use pgx2_contracts::{BudgetViolation, ContainerFormatKind, SecurityBudget};
 use pgx2_wire::{decode_iwa_objects_with_limit, encode_iwa_objects, ArchiveObject, WireError};
@@ -249,58 +254,263 @@ struct CdRecordMeta {
     data_start: usize,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct Zip64ExtraValues {
+    uncomp_size: Option<u64>,
+    comp_size: Option<u64>,
+    local_offset: Option<u64>,
+    disk_start: Option<u32>,
+}
+
+fn read_le_u16_at(bytes: &[u8], off: usize) -> Result<u16, ContainerError> {
+    let end = off
+        .checked_add(2)
+        .ok_or(ContainerError::InvalidZipSignature)?;
+    if end > bytes.len() {
+        return Err(ContainerError::InvalidZipSignature);
+    }
+    Ok(u16::from_le_bytes([bytes[off], bytes[off + 1]]))
+}
+
+fn read_le_u32_at(bytes: &[u8], off: usize) -> Result<u32, ContainerError> {
+    let end = off
+        .checked_add(4)
+        .ok_or(ContainerError::InvalidZipSignature)?;
+    if end > bytes.len() {
+        return Err(ContainerError::InvalidZipSignature);
+    }
+    Ok(u32::from_le_bytes([
+        bytes[off],
+        bytes[off + 1],
+        bytes[off + 2],
+        bytes[off + 3],
+    ]))
+}
+
+fn read_le_u64_at(bytes: &[u8], off: usize) -> Result<u64, ContainerError> {
+    let end = off
+        .checked_add(8)
+        .ok_or(ContainerError::InvalidZipSignature)?;
+    if end > bytes.len() {
+        return Err(ContainerError::InvalidZipSignature);
+    }
+    Ok(u64::from_le_bytes([
+        bytes[off],
+        bytes[off + 1],
+        bytes[off + 2],
+        bytes[off + 3],
+        bytes[off + 4],
+        bytes[off + 5],
+        bytes[off + 6],
+        bytes[off + 7],
+    ]))
+}
+
+fn parse_zip64_extra_field(
+    extra: &[u8],
+    need_uncomp: bool,
+    need_comp: bool,
+    need_offset: bool,
+    need_disk: bool,
+) -> Result<Zip64ExtraValues, ContainerError> {
+    let mut vals = Zip64ExtraValues::default();
+    let mut ep = 0usize;
+    let mut found = false;
+
+    while ep < extra.len() {
+        if ep.checked_add(4).is_none_or(|e| e > extra.len()) {
+            return Err(ContainerError::InvalidZipSignature);
+        }
+        let hdr_id = u16::from_le_bytes([extra[ep], extra[ep + 1]]);
+        let dsz = u16::from_le_bytes([extra[ep + 2], extra[ep + 3]]) as usize;
+        let data_start = ep + 4;
+        let data_end = data_start
+            .checked_add(dsz)
+            .ok_or(ContainerError::InvalidZipSignature)?;
+        if data_end > extra.len() {
+            return Err(ContainerError::InvalidZipSignature);
+        }
+
+        if hdr_id == 0x0001 {
+            found = true;
+            let block = &extra[data_start..data_end];
+            let mut p = 0usize;
+            if need_uncomp {
+                if p.checked_add(8).is_none_or(|e| e > block.len()) {
+                    return Err(ContainerError::InvalidZipSignature);
+                }
+                vals.uncomp_size = Some(read_le_u64_at(block, p)?);
+                p += 8;
+            }
+            if need_comp {
+                if p.checked_add(8).is_none_or(|e| e > block.len()) {
+                    return Err(ContainerError::InvalidZipSignature);
+                }
+                vals.comp_size = Some(read_le_u64_at(block, p)?);
+                p += 8;
+            }
+            if need_offset {
+                if p.checked_add(8).is_none_or(|e| e > block.len()) {
+                    return Err(ContainerError::InvalidZipSignature);
+                }
+                vals.local_offset = Some(read_le_u64_at(block, p)?);
+                p += 8;
+            }
+            if need_disk {
+                if p.checked_add(4).is_none_or(|e| e > block.len()) {
+                    return Err(ContainerError::InvalidZipSignature);
+                }
+                vals.disk_start = Some(read_le_u32_at(block, p)?);
+                p += 4;
+            }
+            if !need_uncomp && !need_comp && !need_offset && !need_disk {
+                if !matches!(block.len(), 0 | 8 | 16 | 20 | 24 | 28) {
+                    return Err(ContainerError::InvalidZipSignature);
+                }
+                if block.len() >= 8 {
+                    vals.uncomp_size = Some(read_le_u64_at(block, 0)?);
+                }
+                if block.len() >= 16 {
+                    vals.comp_size = Some(read_le_u64_at(block, 8)?);
+                }
+                if block.len() >= 24 {
+                    vals.local_offset = Some(read_le_u64_at(block, 16)?);
+                }
+            } else if p > block.len() {
+                return Err(ContainerError::InvalidZipSignature);
+            }
+        }
+        ep = data_end;
+    }
+
+    if (need_uncomp || need_comp || need_offset || need_disk) && !found {
+        return Err(ContainerError::InvalidZipSignature);
+    }
+    Ok(vals)
+}
+
+fn parse_zip64_eocd(
+    bytes: &[u8],
+    eocd_pos: usize,
+) -> Result<Option<(usize, usize, usize, usize)>, ContainerError> {
+    if eocd_pos < 20 || bytes[eocd_pos - 20..eocd_pos - 16] != [0x50, 0x4B, 0x06, 0x07] {
+        return Ok(None);
+    }
+    let loc_pos = eocd_pos - 20;
+    let z64_disk = read_le_u32_at(bytes, loc_pos + 4)?;
+    let z64_eocd_off_u64 = read_le_u64_at(bytes, loc_pos + 8)?;
+    let total_disks = read_le_u32_at(bytes, loc_pos + 16)?;
+    if z64_disk != 0 || total_disks > 1 {
+        return Err(ContainerError::ZipLimitExceeded(
+            "multi-disk ZIP64 unsupported",
+        ));
+    }
+    let z64_off = usize::try_from(z64_eocd_off_u64)
+        .map_err(|_| ContainerError::ZipLimitExceeded("ZIP64 EOCD offset overflow"))?;
+    let z64_min_end = z64_off
+        .checked_add(56)
+        .ok_or(ContainerError::InvalidZipSignature)?;
+    if z64_min_end > loc_pos || bytes[z64_off..z64_off + 4] != [0x50, 0x4B, 0x06, 0x06] {
+        return Err(ContainerError::InvalidZipSignature);
+    }
+    let record_size_u64 = read_le_u64_at(bytes, z64_off + 4)?;
+    if record_size_u64 < 44 {
+        return Err(ContainerError::InvalidZipSignature);
+    }
+    let record_size = usize::try_from(record_size_u64)
+        .map_err(|_| ContainerError::ZipLimitExceeded("ZIP64 EOCD size overflow"))?;
+    let z64_end = z64_off
+        .checked_add(12)
+        .and_then(|v| v.checked_add(record_size))
+        .ok_or(ContainerError::InvalidZipSignature)?;
+    if z64_end > loc_pos {
+        return Err(ContainerError::InvalidZipSignature);
+    }
+    let disk_no = read_le_u32_at(bytes, z64_off + 16)?;
+    let cd_disk = read_le_u32_at(bytes, z64_off + 20)?;
+    if disk_no != 0 || cd_disk != 0 {
+        return Err(ContainerError::ZipLimitExceeded(
+            "multi-disk ZIP64 unsupported",
+        ));
+    }
+    let count_disk = read_le_u64_at(bytes, z64_off + 24)?;
+    let count_total = read_le_u64_at(bytes, z64_off + 32)?;
+    if count_disk != count_total {
+        return Err(ContainerError::ZipLimitExceeded(
+            "multi-disk ZIP64 count mismatch",
+        ));
+    }
+    let cd_size_u64 = read_le_u64_at(bytes, z64_off + 40)?;
+    let cd_offset_u64 = read_le_u64_at(bytes, z64_off + 48)?;
+
+    let cd_count = usize::try_from(count_total)
+        .map_err(|_| ContainerError::ZipLimitExceeded("ZIP64 entry count overflow"))?;
+    let cd_size = usize::try_from(cd_size_u64)
+        .map_err(|_| ContainerError::ZipLimitExceeded("ZIP64 CD size overflow"))?;
+    let cd_offset = usize::try_from(cd_offset_u64)
+        .map_err(|_| ContainerError::ZipLimitExceeded("ZIP64 CD offset overflow"))?;
+
+    Ok(Some((cd_count, cd_size, cd_offset, z64_off)))
+}
+
 fn parse_and_validate_central_directory(
     bytes: &[u8],
     eocd_pos: usize,
     budget: &SecurityBudget,
 ) -> Result<Vec<CdRecordMeta>, ContainerError> {
-    if eocd_pos >= 20 && bytes[eocd_pos - 20..eocd_pos - 16] == [0x50, 0x4B, 0x06, 0x07] {
-        return Err(ContainerError::ZipLimitExceeded(
-            "ZIP64 locator unsupported",
-        ));
-    }
-    let disk_no = u16::from_le_bytes([bytes[eocd_pos + 4], bytes[eocd_pos + 5]]);
-    let cd_disk = u16::from_le_bytes([bytes[eocd_pos + 6], bytes[eocd_pos + 7]]);
-    if disk_no != 0 || cd_disk != 0 {
+    let z64 = parse_zip64_eocd(bytes, eocd_pos)?;
+    let disk_no = read_le_u16_at(bytes, eocd_pos + 4)?;
+    let cd_disk = read_le_u16_at(bytes, eocd_pos + 6)?;
+    if (disk_no != 0 && !(z64.is_some() && disk_no == u16::MAX))
+        || (cd_disk != 0 && !(z64.is_some() && cd_disk == u16::MAX))
+    {
         return Err(ContainerError::ZipLimitExceeded(
             "multi-disk ZIP unsupported",
         ));
     }
-    let cd_count_raw = u16::from_le_bytes([bytes[eocd_pos + 10], bytes[eocd_pos + 11]]);
-    let cd_size_raw = u32::from_le_bytes([
-        bytes[eocd_pos + 12],
-        bytes[eocd_pos + 13],
-        bytes[eocd_pos + 14],
-        bytes[eocd_pos + 15],
-    ]);
-    let cd_offset_raw = u32::from_le_bytes([
-        bytes[eocd_pos + 16],
-        bytes[eocd_pos + 17],
-        bytes[eocd_pos + 18],
-        bytes[eocd_pos + 19],
-    ]);
-    if cd_count_raw == u16::MAX || cd_size_raw == u32::MAX || cd_offset_raw == u32::MAX {
-        return Err(ContainerError::ZipLimitExceeded(
-            "ZIP64 header sentinel unsupported",
-        ));
-    }
+    let cd_count_raw = read_le_u16_at(bytes, eocd_pos + 10)?;
+    let cd_size_raw = read_le_u32_at(bytes, eocd_pos + 12)?;
+    let cd_offset_raw = read_le_u32_at(bytes, eocd_pos + 16)?;
 
-    let cd_count = cd_count_raw as usize;
-    let cd_size = cd_size_raw as usize;
-    let cd_offset = cd_offset_raw as usize;
+    let (cd_count, cd_size, cd_offset, cd_upper_bound) = match z64 {
+        Some((z_cnt, z_sz, z_off, z64_eocd_pos)) => {
+            if cd_count_raw != u16::MAX && (cd_count_raw as usize) != z_cnt {
+                return Err(ContainerError::InvalidZipSignature);
+            }
+            if cd_size_raw != u32::MAX && (cd_size_raw as usize) != z_sz {
+                return Err(ContainerError::InvalidZipSignature);
+            }
+            if cd_offset_raw != u32::MAX && (cd_offset_raw as usize) != z_off {
+                return Err(ContainerError::InvalidZipSignature);
+            }
+            (z_cnt, z_sz, z_off, z64_eocd_pos)
+        }
+        None => {
+            if cd_count_raw == u16::MAX || cd_size_raw == u32::MAX || cd_offset_raw == u32::MAX {
+                return Err(ContainerError::InvalidZipSignature);
+            }
+            (
+                cd_count_raw as usize,
+                cd_size_raw as usize,
+                cd_offset_raw as usize,
+                eocd_pos,
+            )
+        }
+    };
 
     budget.check_zip_entry_count(cd_count)?;
     let cd_end = cd_offset
         .checked_add(cd_size)
         .ok_or(ContainerError::InvalidZipSignature)?;
-    if cd_end > eocd_pos || cd_end > bytes.len() {
+    if cd_end > cd_upper_bound || cd_end > bytes.len() {
         return Err(ContainerError::InvalidZipSignature);
     }
 
     let mut pos = cd_offset;
-    let mut records = Vec::with_capacity(cd_count);
+    let mut records = Vec::with_capacity(cd_count.min(4096));
     let mut seen_names = BTreeSet::new();
     let mut total_uncomp = 0usize;
+    let mut parsed_cd_entries = 0usize;
 
     while pos < cd_end {
         if pos.checked_add(46).map(|e| e > cd_end).unwrap_or(true)
@@ -308,49 +518,29 @@ fn parse_and_validate_central_directory(
         {
             return Err(ContainerError::InvalidZipSignature);
         }
-        let gp_flags = u16::from_le_bytes([bytes[pos + 8], bytes[pos + 9]]);
+        parsed_cd_entries = parsed_cd_entries.saturating_add(1);
+        budget.check_zip_entry_count(parsed_cd_entries)?;
+
+        let gp_flags = read_le_u16_at(bytes, pos + 8)?;
         if (gp_flags & 0x0001) != 0 {
             return Err(ContainerError::ZipLimitExceeded(
                 "ZIP traditional/AES GP bit encryption unsupported",
             ));
         }
-        let method = u16::from_le_bytes([bytes[pos + 10], bytes[pos + 11]]);
-        let expected_crc = u32::from_le_bytes([
-            bytes[pos + 16],
-            bytes[pos + 17],
-            bytes[pos + 18],
-            bytes[pos + 19],
-        ]);
-        let comp_u32 = u32::from_le_bytes([
-            bytes[pos + 20],
-            bytes[pos + 21],
-            bytes[pos + 22],
-            bytes[pos + 23],
-        ]);
-        let uncomp_u32 = u32::from_le_bytes([
-            bytes[pos + 24],
-            bytes[pos + 25],
-            bytes[pos + 26],
-            bytes[pos + 27],
-        ]);
-        let local_u32 = u32::from_le_bytes([
-            bytes[pos + 42],
-            bytes[pos + 43],
-            bytes[pos + 44],
-            bytes[pos + 45],
-        ]);
-        if comp_u32 == u32::MAX || uncomp_u32 == u32::MAX || local_u32 == u32::MAX {
+        let method = read_le_u16_at(bytes, pos + 10)?;
+        let expected_crc = read_le_u32_at(bytes, pos + 16)?;
+        let comp_u32 = read_le_u32_at(bytes, pos + 20)?;
+        let uncomp_u32 = read_le_u32_at(bytes, pos + 24)?;
+        let name_len = read_le_u16_at(bytes, pos + 28)? as usize;
+        let extra_len = read_le_u16_at(bytes, pos + 30)? as usize;
+        let comment_len = read_le_u16_at(bytes, pos + 32)? as usize;
+        let disk_start_u16 = read_le_u16_at(bytes, pos + 34)?;
+        let local_u32 = read_le_u32_at(bytes, pos + 42)?;
+        if disk_start_u16 != 0 && disk_start_u16 != u16::MAX {
             return Err(ContainerError::ZipLimitExceeded(
-                "ZIP64 entry sentinel unsupported",
+                "multi-disk ZIP entry unsupported",
             ));
         }
-
-        let comp_size = comp_u32 as usize;
-        let uncomp_size = uncomp_u32 as usize;
-        let local_off = local_u32 as usize;
-        let name_len = u16::from_le_bytes([bytes[pos + 28], bytes[pos + 29]]) as usize;
-        let extra_len = u16::from_le_bytes([bytes[pos + 30], bytes[pos + 31]]) as usize;
-        let comment_len = u16::from_le_bytes([bytes[pos + 32], bytes[pos + 33]]) as usize;
         pos += 46;
 
         let meta_tail = name_len
@@ -362,20 +552,61 @@ fn parse_and_validate_central_directory(
             return Err(ContainerError::InvalidZipSignature);
         }
 
-        for ex_chunk_pos in [pos + name_len] {
-            let ex_slice = &bytes[ex_chunk_pos..ex_chunk_pos + extra_len];
-            let mut ep = 0usize;
-            while ep + 4 <= ex_slice.len() {
-                let hdr_id = u16::from_le_bytes([ex_slice[ep], ex_slice[ep + 1]]);
-                let dsz = u16::from_le_bytes([ex_slice[ep + 2], ex_slice[ep + 3]]) as usize;
-                if hdr_id == 0x0001 {
-                    return Err(ContainerError::ZipLimitExceeded(
-                        "ZIP64 extra field unsupported",
-                    ));
-                }
-                ep = ep.saturating_add(4).saturating_add(dsz);
-            }
+        let need_uncomp = uncomp_u32 == u32::MAX;
+        let need_comp = comp_u32 == u32::MAX;
+        let need_offset = local_u32 == u32::MAX;
+        let need_disk = disk_start_u16 == u16::MAX;
+        let ex_slice = &bytes[pos + name_len..pos + name_len + extra_len];
+        let z64_ex =
+            parse_zip64_extra_field(ex_slice, need_uncomp, need_comp, need_offset, need_disk)?;
+        if z64_ex.disk_start.is_some_and(|d| d != 0) {
+            return Err(ContainerError::ZipLimitExceeded(
+                "multi-disk ZIP64 entry unsupported",
+            ));
         }
+        let uncomp_u64 = if need_uncomp {
+            z64_ex
+                .uncomp_size
+                .ok_or(ContainerError::InvalidZipSignature)?
+        } else {
+            if let Some(ex_u) = z64_ex.uncomp_size {
+                if ex_u != (uncomp_u32 as u64) {
+                    return Err(ContainerError::InvalidZipSignature);
+                }
+            }
+            uncomp_u32 as u64
+        };
+        let comp_u64 = if need_comp {
+            z64_ex
+                .comp_size
+                .ok_or(ContainerError::InvalidZipSignature)?
+        } else {
+            if let Some(ex_c) = z64_ex.comp_size {
+                if ex_c != (comp_u32 as u64) {
+                    return Err(ContainerError::InvalidZipSignature);
+                }
+            }
+            comp_u32 as u64
+        };
+        let local_u64 = if need_offset {
+            z64_ex
+                .local_offset
+                .ok_or(ContainerError::InvalidZipSignature)?
+        } else {
+            if let Some(ex_o) = z64_ex.local_offset {
+                if ex_o != (local_u32 as u64) {
+                    return Err(ContainerError::InvalidZipSignature);
+                }
+            }
+            local_u32 as u64
+        };
+
+        let uncomp_size = usize::try_from(uncomp_u64)
+            .map_err(|_| ContainerError::ZipLimitExceeded("ZIP64 entry size overflow"))?;
+        let comp_size = usize::try_from(comp_u64)
+            .map_err(|_| ContainerError::ZipLimitExceeded("ZIP64 compressed size overflow"))?;
+        let local_off = usize::try_from(local_u64)
+            .map_err(|_| ContainerError::ZipLimitExceeded("ZIP64 local offset overflow"))?;
 
         let name = std::str::from_utf8(&bytes[pos..pos + name_len])
             .map_err(|_| ContainerError::InvalidZipSignature)?
@@ -409,47 +640,20 @@ fn parse_and_validate_central_directory(
         {
             return Err(ContainerError::InvalidZipSignature);
         }
-        let l_gp_flags = u16::from_le_bytes([bytes[local_off + 6], bytes[local_off + 7]]);
+        let l_gp_flags = read_le_u16_at(bytes, local_off + 6)?;
         if (l_gp_flags & 0x0001) != 0 {
             return Err(ContainerError::ZipLimitExceeded(
                 "LFH encrypted GP bit unsupported",
             ));
         }
-        let l_method = u16::from_le_bytes([bytes[local_off + 8], bytes[local_off + 9]]);
+        let l_method = read_le_u16_at(bytes, local_off + 8)?;
         if l_method != method {
             return Err(ContainerError::ZipLimitExceeded(
                 "LFH/CD compression method mismatch",
             ));
         }
-        if (l_gp_flags & 0x0008) == 0 {
-            let l_crc = u32::from_le_bytes([
-                bytes[local_off + 14],
-                bytes[local_off + 15],
-                bytes[local_off + 16],
-                bytes[local_off + 17],
-            ]);
-            let l_comp = u32::from_le_bytes([
-                bytes[local_off + 18],
-                bytes[local_off + 19],
-                bytes[local_off + 20],
-                bytes[local_off + 21],
-            ]) as usize;
-            let l_uncomp = u32::from_le_bytes([
-                bytes[local_off + 22],
-                bytes[local_off + 23],
-                bytes[local_off + 24],
-                bytes[local_off + 25],
-            ]) as usize;
-            if l_crc != expected_crc || l_comp != comp_size || l_uncomp != uncomp_size {
-                return Err(ContainerError::ZipLimitExceeded(
-                    "LFH/CD size or CRC mismatch",
-                ));
-            }
-        }
-        let l_name_len =
-            u16::from_le_bytes([bytes[local_off + 26], bytes[local_off + 27]]) as usize;
-        let l_extra_len =
-            u16::from_le_bytes([bytes[local_off + 28], bytes[local_off + 29]]) as usize;
+        let l_name_len = read_le_u16_at(bytes, local_off + 26)? as usize;
+        let l_extra_len = read_le_u16_at(bytes, local_off + 28)? as usize;
         let l_name_end = local_off
             .checked_add(30)
             .and_then(|v| v.checked_add(l_name_len))
@@ -462,6 +666,29 @@ fn parse_and_validate_central_directory(
             .ok_or(ContainerError::InvalidZipSignature)?;
         if lfh_span_end > cd_offset || lfh_span_end > bytes.len() {
             return Err(ContainerError::InvalidZipSignature);
+        }
+        if (l_gp_flags & 0x0008) == 0 {
+            let l_crc = read_le_u32_at(bytes, local_off + 14)?;
+            let l_comp_u32 = read_le_u32_at(bytes, local_off + 18)?;
+            let l_uncomp_u32 = read_le_u32_at(bytes, local_off + 22)?;
+            let l_extra = &bytes[l_name_end..data_start];
+            let l_z64_needed = l_comp_u32 == u32::MAX || l_uncomp_u32 == u32::MAX;
+            let (l_comp, l_uncomp) = if l_z64_needed {
+                let lz = parse_zip64_extra_field(l_extra, true, true, false, false)?;
+                let lu =
+                    usize::try_from(lz.uncomp_size.ok_or(ContainerError::InvalidZipSignature)?)
+                        .map_err(|_| ContainerError::ZipLimitExceeded("ZIP64 LFH size overflow"))?;
+                let lc = usize::try_from(lz.comp_size.ok_or(ContainerError::InvalidZipSignature)?)
+                    .map_err(|_| ContainerError::ZipLimitExceeded("ZIP64 LFH size overflow"))?;
+                (lc, lu)
+            } else {
+                (l_comp_u32 as usize, l_uncomp_u32 as usize)
+            };
+            if l_crc != expected_crc || l_comp != comp_size || l_uncomp != uncomp_size {
+                return Err(ContainerError::ZipLimitExceeded(
+                    "LFH/CD size or CRC mismatch",
+                ));
+            }
         }
         let l_name = std::str::from_utf8(&bytes[local_off + 30..l_name_end])
             .map_err(|_| ContainerError::InvalidZipSignature)?;
@@ -479,6 +706,10 @@ fn parse_and_validate_central_directory(
             lfh_span_end,
             data_start,
         });
+    }
+
+    if parsed_cd_entries != cd_count {
+        return Err(ContainerError::InvalidZipSignature);
     }
 
     if records.len() > budget.max_zip_entries() {
@@ -569,27 +800,10 @@ pub fn read_zip_entries_with_budget(
             bytes[pos + 16],
             bytes[pos + 17],
         ]);
-        let comp_u32 = u32::from_le_bytes([
-            bytes[pos + 18],
-            bytes[pos + 19],
-            bytes[pos + 20],
-            bytes[pos + 21],
-        ]);
-        let uncomp_u32 = u32::from_le_bytes([
-            bytes[pos + 22],
-            bytes[pos + 23],
-            bytes[pos + 24],
-            bytes[pos + 25],
-        ]);
-        if comp_u32 == u32::MAX || uncomp_u32 == u32::MAX {
-            return Err(ContainerError::ZipLimitExceeded(
-                "ZIP64 sentinel unsupported",
-            ));
-        }
-        let comp_size = comp_u32 as usize;
-        let uncomp_size = uncomp_u32 as usize;
-        let name_len = u16::from_le_bytes([bytes[pos + 26], bytes[pos + 27]]) as usize;
-        let extra_len = u16::from_le_bytes([bytes[pos + 28], bytes[pos + 29]]) as usize;
+        let comp_u32 = read_le_u32_at(bytes, pos + 18)?;
+        let uncomp_u32 = read_le_u32_at(bytes, pos + 22)?;
+        let name_len = read_le_u16_at(bytes, pos + 26)? as usize;
+        let extra_len = read_le_u16_at(bytes, pos + 28)? as usize;
         pos += 30;
 
         let header_end = name_len
@@ -599,6 +813,22 @@ pub fn read_zip_entries_with_budget(
         if header_end > bytes.len() {
             return Err(ContainerError::InvalidZipSignature);
         }
+        let (comp_size, uncomp_size) = if comp_u32 == u32::MAX || uncomp_u32 == u32::MAX {
+            let lz = parse_zip64_extra_field(
+                &bytes[pos + name_len..header_end],
+                true,
+                true,
+                false,
+                false,
+            )?;
+            let lu = usize::try_from(lz.uncomp_size.ok_or(ContainerError::InvalidZipSignature)?)
+                .map_err(|_| ContainerError::ZipLimitExceeded("ZIP64 LFH size overflow"))?;
+            let lc = usize::try_from(lz.comp_size.ok_or(ContainerError::InvalidZipSignature)?)
+                .map_err(|_| ContainerError::ZipLimitExceeded("ZIP64 LFH size overflow"))?;
+            (lc, lu)
+        } else {
+            (comp_u32 as usize, uncomp_u32 as usize)
+        };
         let name = std::str::from_utf8(&bytes[pos..pos + name_len])
             .map_err(|_| ContainerError::InvalidZipSignature)?
             .to_string();
@@ -914,84 +1144,255 @@ pub fn write_stored_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, Contai
     write_stored_zip_slices(&refs)
 }
 
-pub fn write_stored_zip_slices(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, ContainerError> {
-    if entries.len() >= (u16::MAX as usize) {
-        return Err(ContainerError::ZipLimitExceeded("entry count exceeds u16"));
+/// Configuration options for pure-Rust ZIP / ZIP64 archive writing.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ZipWriteOptions {
+    /// When `true`, encodes compressible entries with raw DEFLATE (method 8) and keeps Stored
+    /// (method 0) whenever compression does not shrink the entry.
+    pub compress: bool,
+    /// When `true`, forces ZIP64 extra fields (`0x0001`), ZIP64 EOCD, and ZIP64 EOCD Locator
+    /// even when sizes and counts fit in 32-bit / 16-bit headers.
+    pub force_zip64: bool,
+}
+
+impl ZipWriteOptions {
+    /// Stored-only deterministic ZIP writer options (default).
+    pub const fn stored() -> Self {
+        Self {
+            compress: false,
+            force_zip64: false,
+        }
     }
+
+    /// Deflate-compressed deterministic ZIP writer options.
+    pub const fn deflated() -> Self {
+        Self {
+            compress: true,
+            force_zip64: false,
+        }
+    }
+
+    /// Enables or disables forced ZIP64 record emission.
+    pub const fn with_force_zip64(mut self, force_zip64: bool) -> Self {
+        self.force_zip64 = force_zip64;
+        self
+    }
+}
+
+fn should_skip_deflate_for_extension(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".png")
+        || lower.ends_with(".gif")
+        || lower.ends_with(".webp")
+        || lower.ends_with(".heic")
+        || lower.ends_with(".heif")
+        || lower.ends_with(".mp4")
+        || lower.ends_with(".mov")
+        || lower.ends_with(".zip")
+        || lower.ends_with(".gz")
+}
+
+/// Writes a pure-Rust ZIP or ZIP64 archive with optional Deflate (method 8) compression.
+#[doc(hidden)]
+pub fn write_zip_slices_with_options(
+    entries: &[(&str, &[u8])],
+    options: ZipWriteOptions,
+) -> Result<Vec<u8>, ContainerError> {
     let approx_total: usize = entries
         .iter()
         .map(|(n, d)| {
             n.len()
                 .saturating_mul(2)
                 .saturating_add(d.len())
-                .saturating_add(80)
+                .saturating_add(96)
         })
         .sum();
-    let mut out = Vec::with_capacity(approx_total.saturating_add(32));
-    let mut central_dir = Vec::with_capacity(entries.len().saturating_mul(64));
+    let mut out = Vec::with_capacity(approx_total.saturating_add(128));
+    let mut central_dir = Vec::with_capacity(entries.len().saturating_mul(80));
+    let mut archive_needs_zip64 = options.force_zip64 || entries.len() >= (u16::MAX as usize);
 
     for (name, data) in entries {
         validate_safe_path(name)?;
-        let local_offset = u32::try_from(out.len())
-            .map_err(|_| ContainerError::ZipLimitExceeded("archive size exceeds 4 GiB"))?;
+        let local_offset_u64 = out.len() as u64;
         let crc = crc32_ieee(data);
-        let size = u32::try_from(data.len())
-            .map_err(|_| ContainerError::ZipLimitExceeded("entry size exceeds 4 GiB"))?;
+        let uncomp_len_u64 = data.len() as u64;
+
+        let compressed_buf =
+            if options.compress && data.len() >= 32 && !should_skip_deflate_for_extension(name) {
+                let deflated = deflate_raw_compress(data);
+                if deflated.len() < data.len() {
+                    Some(deflated)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+        let (method, payload_bytes): (u16, &[u8]) = match compressed_buf.as_deref() {
+            Some(c) => (8u16, c),
+            None => (0u16, *data),
+        };
+        let comp_len_u64 = payload_bytes.len() as u64;
+
         let name_bytes = name.as_bytes();
         let name_len = u16::try_from(name_bytes.len())
             .map_err(|_| ContainerError::ZipLimitExceeded("filename exceeds u16"))?;
 
+        let entry_size_z64 = options.force_zip64
+            || uncomp_len_u64 >= (u32::MAX as u64)
+            || comp_len_u64 >= (u32::MAX as u64);
+        let entry_off_z64 = options.force_zip64 || local_offset_u64 >= (u32::MAX as u64);
+        if entry_size_z64 || entry_off_z64 {
+            archive_needs_zip64 = true;
+        }
+        let ver_needed: u16 = if entry_size_z64 || entry_off_z64 {
+            45
+        } else {
+            20
+        };
+
+        let mut lfh_extra = Vec::new();
+        let (lfh_comp_u32, lfh_uncomp_u32) = if entry_size_z64 {
+            lfh_extra.extend_from_slice(&0x0001u16.to_le_bytes());
+            lfh_extra.extend_from_slice(&16u16.to_le_bytes());
+            lfh_extra.extend_from_slice(&uncomp_len_u64.to_le_bytes());
+            lfh_extra.extend_from_slice(&comp_len_u64.to_le_bytes());
+            (u32::MAX, u32::MAX)
+        } else {
+            (comp_len_u64 as u32, uncomp_len_u64 as u32)
+        };
+
         out.extend_from_slice(&[0x50, 0x4B, 0x03, 0x04]);
-        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&ver_needed.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&method.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&lfh_comp_u32.to_le_bytes());
+        out.extend_from_slice(&lfh_uncomp_u32.to_le_bytes());
         out.extend_from_slice(&name_len.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(lfh_extra.len() as u16).to_le_bytes());
         out.extend_from_slice(name_bytes);
-        out.extend_from_slice(data);
+        out.extend_from_slice(&lfh_extra);
+        out.extend_from_slice(payload_bytes);
+
+        let mut cd_extra = Vec::new();
+        let mut cd_z64_payload = Vec::new();
+        let cd_uncomp_u32 = if entry_size_z64 {
+            cd_z64_payload.extend_from_slice(&uncomp_len_u64.to_le_bytes());
+            u32::MAX
+        } else {
+            uncomp_len_u64 as u32
+        };
+        let cd_comp_u32 = if entry_size_z64 {
+            cd_z64_payload.extend_from_slice(&comp_len_u64.to_le_bytes());
+            u32::MAX
+        } else {
+            comp_len_u64 as u32
+        };
+        let cd_local_u32 = if entry_off_z64 {
+            cd_z64_payload.extend_from_slice(&local_offset_u64.to_le_bytes());
+            u32::MAX
+        } else {
+            local_offset_u64 as u32
+        };
+        if !cd_z64_payload.is_empty() {
+            cd_extra.extend_from_slice(&0x0001u16.to_le_bytes());
+            cd_extra.extend_from_slice(&(cd_z64_payload.len() as u16).to_le_bytes());
+            cd_extra.extend_from_slice(&cd_z64_payload);
+        }
 
         central_dir.extend_from_slice(&[0x50, 0x4B, 0x01, 0x02]);
-        central_dir.extend_from_slice(&20u16.to_le_bytes());
-        central_dir.extend_from_slice(&20u16.to_le_bytes());
+        central_dir.extend_from_slice(&ver_needed.to_le_bytes());
+        central_dir.extend_from_slice(&ver_needed.to_le_bytes());
         central_dir.extend_from_slice(&0u16.to_le_bytes());
-        central_dir.extend_from_slice(&0u16.to_le_bytes());
+        central_dir.extend_from_slice(&method.to_le_bytes());
         central_dir.extend_from_slice(&0u16.to_le_bytes());
         central_dir.extend_from_slice(&0u16.to_le_bytes());
         central_dir.extend_from_slice(&crc.to_le_bytes());
-        central_dir.extend_from_slice(&size.to_le_bytes());
-        central_dir.extend_from_slice(&size.to_le_bytes());
+        central_dir.extend_from_slice(&cd_comp_u32.to_le_bytes());
+        central_dir.extend_from_slice(&cd_uncomp_u32.to_le_bytes());
         central_dir.extend_from_slice(&name_len.to_le_bytes());
-        central_dir.extend_from_slice(&0u16.to_le_bytes());
+        central_dir.extend_from_slice(&(cd_extra.len() as u16).to_le_bytes());
         central_dir.extend_from_slice(&0u16.to_le_bytes());
         central_dir.extend_from_slice(&0u16.to_le_bytes());
         central_dir.extend_from_slice(&0u16.to_le_bytes());
         central_dir.extend_from_slice(&0u32.to_le_bytes());
-        central_dir.extend_from_slice(&local_offset.to_le_bytes());
+        central_dir.extend_from_slice(&cd_local_u32.to_le_bytes());
         central_dir.extend_from_slice(name_bytes);
+        central_dir.extend_from_slice(&cd_extra);
     }
 
-    let cd_offset = u32::try_from(out.len())
-        .map_err(|_| ContainerError::ZipLimitExceeded("CD offset exceeds 4 GiB"))?;
-    let cd_size = u32::try_from(central_dir.len())
-        .map_err(|_| ContainerError::ZipLimitExceeded("CD size exceeds 4 GiB"))?;
-    let count = entries.len() as u16;
+    let cd_offset_u64 = out.len() as u64;
+    let cd_size_u64 = central_dir.len() as u64;
+    let count_u64 = entries.len() as u64;
     out.extend_from_slice(&central_dir);
+
+    if cd_offset_u64 >= (u32::MAX as u64) || cd_size_u64 >= (u32::MAX as u64) {
+        archive_needs_zip64 = true;
+    }
+
+    if archive_needs_zip64 {
+        let z64_eocd_offset = out.len() as u64;
+        out.extend_from_slice(&[0x50, 0x4B, 0x06, 0x06]);
+        out.extend_from_slice(&44u64.to_le_bytes());
+        out.extend_from_slice(&45u16.to_le_bytes());
+        out.extend_from_slice(&45u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&count_u64.to_le_bytes());
+        out.extend_from_slice(&count_u64.to_le_bytes());
+        out.extend_from_slice(&cd_size_u64.to_le_bytes());
+        out.extend_from_slice(&cd_offset_u64.to_le_bytes());
+
+        out.extend_from_slice(&[0x50, 0x4B, 0x06, 0x07]);
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&z64_eocd_offset.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes());
+    }
+
+    let eocd_count = if options.force_zip64 || count_u64 >= (u16::MAX as u64) {
+        u16::MAX
+    } else {
+        count_u64 as u16
+    };
+    let eocd_cd_size = if options.force_zip64 || cd_size_u64 >= (u32::MAX as u64) {
+        u32::MAX
+    } else {
+        cd_size_u64 as u32
+    };
+    let eocd_cd_offset = if options.force_zip64 || cd_offset_u64 >= (u32::MAX as u64) {
+        u32::MAX
+    } else {
+        cd_offset_u64 as u32
+    };
 
     out.extend_from_slice(&[0x50, 0x4B, 0x05, 0x06]);
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&cd_size.to_le_bytes());
-    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&eocd_count.to_le_bytes());
+    out.extend_from_slice(&eocd_count.to_le_bytes());
+    out.extend_from_slice(&eocd_cd_size.to_le_bytes());
+    out.extend_from_slice(&eocd_cd_offset.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
 
     Ok(out)
+}
+
+/// Writes a Deflate-compressed (method 8) pure-Rust ZIP archive, keeping Stored (method 0) for
+/// entries that do not shrink.
+#[doc(hidden)]
+pub fn write_deflated_zip_slices(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, ContainerError> {
+    write_zip_slices_with_options(entries, ZipWriteOptions::deflated())
+}
+
+pub fn write_stored_zip_slices(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, ContainerError> {
+    write_zip_slices_with_options(entries, ZipWriteOptions::stored())
 }
 
 #[derive(Debug, Clone)]
@@ -1333,6 +1734,23 @@ impl PagesPackage {
         &self,
         override_iwa: Option<(&str, &[u8])>,
     ) -> Result<Vec<u8>, ContainerError> {
+        self.to_zip_bytes_with_options(override_iwa, ZipWriteOptions::stored())
+    }
+
+    /// Serializes this package to a compact Deflate-compressed `.pages` ZIP archive.
+    #[doc(hidden)]
+    pub fn to_compressed_zip_bytes(&self) -> Result<Vec<u8>, ContainerError> {
+        self.to_zip_bytes_with_options(None, ZipWriteOptions::deflated())
+    }
+
+    /// Serializes this package to a ZIP or ZIP64 archive with configurable compression and ZIP64
+    /// options.
+    #[doc(hidden)]
+    pub fn to_zip_bytes_with_options(
+        &self,
+        override_iwa: Option<(&str, &[u8])>,
+        options: ZipWriteOptions,
+    ) -> Result<Vec<u8>, ContainerError> {
         let mut encoded_dirty: Vec<(&str, Vec<u8>)> = Vec::new();
         for (name, slot) in &self.iwa_components {
             if let Some((ov_name, _)) = override_iwa {
@@ -1391,7 +1809,7 @@ impl PagesPackage {
                 for (name, data) in &self.raw_assets {
                     refs.push((name.as_str(), data.as_slice()));
                 }
-                write_stored_zip_slices(&refs)
+                write_zip_slices_with_options(&refs, options)
             }
             ContainerTopology::NestedIndexZip => {
                 let mut inner_refs: Vec<(&str, &[u8])> =
@@ -1402,16 +1820,34 @@ impl PagesPackage {
                         lookup_iwa_slice(name.as_str(), slot, override_iwa, &encoded_dirty),
                     ));
                 }
-                let inner_zip = write_stored_zip_slices(&inner_refs)?;
+                let inner_zip = write_zip_slices_with_options(&inner_refs, options)?;
                 let mut outer_refs: Vec<(&str, &[u8])> =
                     Vec::with_capacity(self.raw_assets.len() + 1);
                 outer_refs.push(("Index.zip", inner_zip.as_slice()));
                 for (name, data) in &self.raw_assets {
                     outer_refs.push((name.as_str(), data.as_slice()));
                 }
-                write_stored_zip_slices(&outer_refs)
+                write_zip_slices_with_options(&outer_refs, options)
             }
         }
+    }
+
+    /// Updates or inserts `Metadata/Properties.plist` in `raw_assets` using canonical XML plist
+    /// serialization bounded by `budget`.
+    #[doc(hidden)]
+    pub fn sync_properties_plist(
+        &mut self,
+        updates: &PropertiesPlistUpdates,
+        budget: &SecurityBudget,
+    ) -> Result<(), ContainerError> {
+        let existing = self
+            .raw_assets
+            .get("Metadata/Properties.plist")
+            .map(Vec::as_slice);
+        let refreshed = update_properties_plist_xml(existing, updates, budget)?;
+        self.raw_assets
+            .insert("Metadata/Properties.plist".to_string(), refreshed);
+        Ok(())
     }
 
     pub fn save_zip_atomic(&self, dst: &Path) -> Result<(), ContainerError> {

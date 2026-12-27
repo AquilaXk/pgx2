@@ -16,27 +16,35 @@ pub enum MatrixEnvKind {
     VBar,
     DoubleVBar,
     Cases,
+    RightCases,
     Aligned,
+    Gathered,
 }
 
 impl MatrixEnvKind {
     pub fn from_env_name(name: &str) -> Option<Self> {
         match name.trim() {
-            "matrix" | "array" => Some(MatrixEnvKind::Plain),
+            "matrix" | "array" | "smallmatrix" => Some(MatrixEnvKind::Plain),
             "pmatrix" => Some(MatrixEnvKind::Paren),
             "bmatrix" => Some(MatrixEnvKind::Bracket),
             "Bmatrix" => Some(MatrixEnvKind::Brace),
             "vmatrix" => Some(MatrixEnvKind::VBar),
             "Vmatrix" => Some(MatrixEnvKind::DoubleVBar),
-            "cases" => Some(MatrixEnvKind::Cases),
-            "aligned" | "align" | "align*" | "split" => Some(MatrixEnvKind::Aligned),
+            "cases" | "dcases" => Some(MatrixEnvKind::Cases),
+            "rcases" | "drcases" => Some(MatrixEnvKind::RightCases),
+            "aligned" | "align" | "align*" | "split" | "eqnarray" | "eqnarray*" => {
+                Some(MatrixEnvKind::Aligned)
+            }
+            "gather" | "gather*" | "gathered" | "multline" | "multline*" => {
+                Some(MatrixEnvKind::Gathered)
+            }
             _ => None,
         }
     }
 
     pub const fn surrounding_delimiters(self) -> (DelimiterKind, DelimiterKind) {
         match self {
-            MatrixEnvKind::Plain | MatrixEnvKind::Aligned => {
+            MatrixEnvKind::Plain | MatrixEnvKind::Aligned | MatrixEnvKind::Gathered => {
                 (DelimiterKind::DotNone, DelimiterKind::DotNone)
             }
             MatrixEnvKind::Paren => (DelimiterKind::ParenL, DelimiterKind::ParenR),
@@ -45,6 +53,7 @@ impl MatrixEnvKind {
             MatrixEnvKind::VBar => (DelimiterKind::Pipe, DelimiterKind::Pipe),
             MatrixEnvKind::DoubleVBar => (DelimiterKind::DoublePipe, DelimiterKind::DoublePipe),
             MatrixEnvKind::Cases => (DelimiterKind::BraceL, DelimiterKind::DotNone),
+            MatrixEnvKind::RightCases => (DelimiterKind::DotNone, DelimiterKind::BraceR),
         }
     }
 }
@@ -639,6 +648,59 @@ impl<'a> LatexParser<'a> {
             "breve" => self.parse_accent(AccentKind::Breve, depth + 1),
             "overbrace" => self.parse_accent(AccentKind::Overbrace, depth + 1),
             "underbrace" => self.parse_accent(AccentKind::Underbrace, depth + 1),
+            "boxed" => self.parse_accent(AccentKind::Boxed, depth + 1),
+            "cancel" => self.parse_accent(AccentKind::Cancel, depth + 1),
+            "bcancel" => self.parse_accent(AccentKind::BackCancel, depth + 1),
+            "xcancel" => self.parse_accent(AccentKind::CrossCancel, depth + 1),
+            "phantom" => self.parse_accent(AccentKind::Phantom, depth + 1),
+            "hphantom" => self.parse_accent(AccentKind::HPhantom, depth + 1),
+            "vphantom" => self.parse_accent(AccentKind::VPhantom, depth + 1),
+            "overset" | "stackrel" => {
+                let top = self.parse_required_arg(depth + 1)?;
+                let base = self.parse_required_arg(depth + 1)?;
+                match base {
+                    MathNode::SubSup {
+                        base: inner,
+                        sub: Some(sb),
+                        sup: None,
+                        limits_override: Some(true),
+                    } => Ok(MathNode::SubSup {
+                        base: inner,
+                        sub: Some(sb),
+                        sup: Some(Box::new(top)),
+                        limits_override: Some(true),
+                    }),
+                    other => Ok(MathNode::SubSup {
+                        base: Box::new(other),
+                        sub: None,
+                        sup: Some(Box::new(top)),
+                        limits_override: Some(true),
+                    }),
+                }
+            }
+            "underset" => {
+                let bot = self.parse_required_arg(depth + 1)?;
+                let base = self.parse_required_arg(depth + 1)?;
+                match base {
+                    MathNode::SubSup {
+                        base: inner,
+                        sub: None,
+                        sup: Some(sp),
+                        limits_override: Some(true),
+                    } => Ok(MathNode::SubSup {
+                        base: inner,
+                        sub: Some(Box::new(bot)),
+                        sup: Some(sp),
+                        limits_override: Some(true),
+                    }),
+                    other => Ok(MathNode::SubSup {
+                        base: Box::new(other),
+                        sub: Some(Box::new(bot)),
+                        sup: None,
+                        limits_override: Some(true),
+                    }),
+                }
+            }
             "textcolor" | "color" => {
                 let color_name = self.parse_raw_braced_text()?;
                 let rgba = parse_color_spec_rgba(&color_name);
@@ -779,6 +841,8 @@ impl<'a> LatexParser<'a> {
         while scan < self.src.len() {
             if self.src[scan..].starts_with(&begin_marker) {
                 nested += 1;
+                self.budget
+                    .check_equation_ast_depth(depth.saturating_add(nested))?;
                 scan += begin_marker.len();
                 continue;
             }
@@ -894,6 +958,17 @@ fn parse_color_spec_rgba(spec: &str) -> u32 {
             if let Ok(rgb) = u32::from_str_radix(hex, 16) {
                 return (rgb << 8) | 0xFF;
             }
+        } else if hex.len() == 8 {
+            if let Ok(rgba) = u32::from_str_radix(hex, 16) {
+                return rgba;
+            }
+        } else if hex.len() == 3 {
+            if let Ok(rgb12) = u32::from_str_radix(hex, 16) {
+                let r = ((rgb12 >> 8) & 0xF) * 0x11;
+                let g = ((rgb12 >> 4) & 0xF) * 0x11;
+                let b = (rgb12 & 0xF) * 0x11;
+                return (r << 24) | (g << 16) | (b << 8) | 0xFF;
+            }
         }
     }
     match s.to_ascii_lowercase().as_str() {
@@ -901,8 +976,19 @@ fn parse_color_spec_rgba(spec: &str) -> u32 {
         "blue" => 0x2563_EBFF,
         "green" => 0x16A3_4AFF,
         "orange" => 0xEA58_0CFF,
-        "purple" => 0x9333_EAFF,
+        "purple" | "violet" => 0x9333_EAFF,
         "teal" => 0x0D94_88FF,
+        "cyan" => 0x0891_B2FF,
+        "magenta" => 0xC026_D3FF,
+        "yellow" | "gold" => 0xCA8A_04FF,
+        "brown" | "maroon" => 0x7F1D_1DFF,
+        "pink" => 0xDB27_77FF,
+        "navy" => 0x1E3A_8AFF,
+        "olive" => 0x4D7C_0FFF,
+        "lime" => 0x65A3_0DFF,
+        "white" => 0xFFFF_FFFF,
+        "black" => 0x0000_00FF,
+        "silver" => 0x94A3_B8FF,
         "gray" | "grey" => 0x6474_8BFF,
         _ => 0x0F17_2AFF,
     }

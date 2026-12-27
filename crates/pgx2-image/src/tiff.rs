@@ -688,6 +688,7 @@ pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
 
     let (final_w, final_h, final_rgba) =
         apply_exif_orientation_rgba(width, height, &rgba, orientation);
+    budget.check_image_dimensions(final_w, final_h)?;
     let has_alpha = samples_per_pixel == 2 || samples_per_pixel >= 4 || extra_samples > 0;
     let color_model = match photometric {
         0 | 1 => {

@@ -228,7 +228,9 @@ fn percentile_exc_sorted(sorted: &[f64], k: f64) -> Result<f64, CalcError> {
     Ok(sorted[lo] + frac * (sorted[hi] - sorted[lo]))
 }
 
-fn eval_multi_criteria_indices(pairs: &[(CalcValue, CalcValue)]) -> Result<Vec<usize>, CalcError> {
+fn eval_multi_criteria_indices(
+    pairs: &[(CalcValue, CalcValue)],
+) -> Result<(usize, Vec<usize>), CalcError> {
     if pairs.is_empty() {
         return Err(CalcError::Value);
     }
@@ -260,7 +262,7 @@ fn eval_multi_criteria_indices(pairs: &[(CalcValue, CalcValue)]) -> Result<Vec<u
             matched.push(i);
         }
     }
-    Ok(matched)
+    Ok((len, matched))
 }
 
 pub fn eval_stats_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> {
@@ -860,7 +862,7 @@ pub fn eval_stats_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> 
             if args.len() < 2 {
                 return Err(CalcError::Value);
             }
-            let matched = eval_multi_criteria_indices(&[(args[0].clone(), args[1].clone())])?;
+            let (_, matched) = eval_multi_criteria_indices(&[(args[0].clone(), args[1].clone())])?;
             Ok(CalcValue::Number(matched.len() as f64))
         }
         "COUNTIFS" => {
@@ -871,19 +873,21 @@ pub fn eval_stats_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> 
             for chunk in args.as_chunks::<2>().0 {
                 pairs.push((chunk[0].clone(), chunk[1].clone()));
             }
-            let matched = eval_multi_criteria_indices(&pairs)?;
+            let (_, matched) = eval_multi_criteria_indices(&pairs)?;
             Ok(CalcValue::Number(matched.len() as f64))
         }
         "SUMIF" => {
             if args.len() < 2 {
                 return Err(CalcError::Value);
             }
-            let matched = eval_multi_criteria_indices(&[(args[0].clone(), args[1].clone())])?;
+            let (_, matched) = eval_multi_criteria_indices(&[(args[0].clone(), args[1].clone())])?;
             let sum_cells = flatten_value_cells(args.get(2).unwrap_or(&args[0]))?;
             let mut acc = 0.0f64;
             for idx in matched {
-                if let Some(CalcValue::Number(n) | CalcValue::DateSerial(n)) = sum_cells.get(idx) {
-                    acc += *n;
+                match sum_cells.get(idx) {
+                    Some(CalcValue::Number(n) | CalcValue::DateSerial(n)) => acc += *n,
+                    Some(CalcValue::Error(e)) => return Err(*e),
+                    _ => {}
                 }
             }
             Ok(CalcValue::number(acc))
@@ -897,11 +901,16 @@ pub fn eval_stats_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> 
             for chunk in args[1..].as_chunks::<2>().0 {
                 pairs.push((chunk[0].clone(), chunk[1].clone()));
             }
-            let matched = eval_multi_criteria_indices(&pairs)?;
+            let (crit_len, matched) = eval_multi_criteria_indices(&pairs)?;
+            if sum_cells.len() != crit_len {
+                return Err(CalcError::Value);
+            }
             let mut acc = 0.0f64;
             for idx in matched {
-                if let Some(CalcValue::Number(n) | CalcValue::DateSerial(n)) = sum_cells.get(idx) {
-                    acc += *n;
+                match sum_cells.get(idx) {
+                    Some(CalcValue::Number(n) | CalcValue::DateSerial(n)) => acc += *n,
+                    Some(CalcValue::Error(e)) => return Err(*e),
+                    _ => {}
                 }
             }
             Ok(CalcValue::number(acc))
@@ -910,14 +919,18 @@ pub fn eval_stats_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> 
             if args.len() < 2 {
                 return Err(CalcError::Value);
             }
-            let matched = eval_multi_criteria_indices(&[(args[0].clone(), args[1].clone())])?;
+            let (_, matched) = eval_multi_criteria_indices(&[(args[0].clone(), args[1].clone())])?;
             let avg_cells = flatten_value_cells(args.get(2).unwrap_or(&args[0]))?;
             let mut acc = 0.0f64;
             let mut cnt = 0usize;
             for idx in matched {
-                if let Some(CalcValue::Number(n) | CalcValue::DateSerial(n)) = avg_cells.get(idx) {
-                    acc += *n;
-                    cnt += 1;
+                match avg_cells.get(idx) {
+                    Some(CalcValue::Number(n) | CalcValue::DateSerial(n)) => {
+                        acc += *n;
+                        cnt += 1;
+                    }
+                    Some(CalcValue::Error(e)) => return Err(*e),
+                    _ => {}
                 }
             }
             if cnt == 0 {
@@ -934,13 +947,20 @@ pub fn eval_stats_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> 
             for chunk in args[1..].as_chunks::<2>().0 {
                 pairs.push((chunk[0].clone(), chunk[1].clone()));
             }
-            let matched = eval_multi_criteria_indices(&pairs)?;
+            let (crit_len, matched) = eval_multi_criteria_indices(&pairs)?;
+            if avg_cells.len() != crit_len {
+                return Err(CalcError::Value);
+            }
             let mut acc = 0.0f64;
             let mut cnt = 0usize;
             for idx in matched {
-                if let Some(CalcValue::Number(n) | CalcValue::DateSerial(n)) = avg_cells.get(idx) {
-                    acc += *n;
-                    cnt += 1;
+                match avg_cells.get(idx) {
+                    Some(CalcValue::Number(n) | CalcValue::DateSerial(n)) => {
+                        acc += *n;
+                        cnt += 1;
+                    }
+                    Some(CalcValue::Error(e)) => return Err(*e),
+                    _ => {}
                 }
             }
             if cnt == 0 {
@@ -957,22 +977,28 @@ pub fn eval_stats_function(name: &str, args: &[CalcValue]) -> Option<CalcValue> 
             for chunk in args[1..].as_chunks::<2>().0 {
                 pairs.push((chunk[0].clone(), chunk[1].clone()));
             }
-            let matched = eval_multi_criteria_indices(&pairs)?;
+            let (crit_len, matched) = eval_multi_criteria_indices(&pairs)?;
+            if target_cells.len() != crit_len {
+                return Err(CalcError::Value);
+            }
             let is_max = name == "MAXIFS";
             let mut best: Option<f64> = None;
             for idx in matched {
-                if let Some(CalcValue::Number(n) | CalcValue::DateSerial(n)) = target_cells.get(idx)
-                {
-                    best = Some(match best {
-                        Some(cur) => {
-                            if is_max {
-                                cur.max(*n)
-                            } else {
-                                cur.min(*n)
+                match target_cells.get(idx) {
+                    Some(CalcValue::Number(n) | CalcValue::DateSerial(n)) => {
+                        best = Some(match best {
+                            Some(cur) => {
+                                if is_max {
+                                    cur.max(*n)
+                                } else {
+                                    cur.min(*n)
+                                }
                             }
-                        }
-                        None => *n,
-                    });
+                            None => *n,
+                        });
+                    }
+                    Some(CalcValue::Error(e)) => return Err(*e),
+                    _ => {}
                 }
             }
             Ok(CalcValue::number(best.unwrap_or(0.0)))

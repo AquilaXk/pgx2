@@ -35,7 +35,9 @@ pub use bytecode::{
     dispatch_builtin_function, BytecodeOp, CellResolver, CompiledFormula, DependencyFootprint,
 };
 #[doc(hidden)]
-pub use dag_engine::{CalcCellSlot, CalcTableSheet, DirtyCellBitset, WorkbookNodeId};
+pub use dag_engine::{
+    CalcCellSlot, CalcTableSheet, DirtyCellBitset, FormulaEvalContext, WorkbookNodeId,
+};
 pub use dag_engine::{CalcWorkbook, RecalcStats};
 #[doc(hidden)]
 pub use fn_finance_eng::{eval_finance_eng_function, FINANCE_ENG_FUNCTION_NAMES};

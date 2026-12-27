@@ -1054,9 +1054,13 @@ pub fn decode_jpeg(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
 
                 max_h = 1;
                 max_v = 1;
-                let mut raw_specs = Vec::with_capacity(ncomp);
+                let mut raw_specs: Vec<(u8, usize, usize, usize)> = Vec::with_capacity(ncomp);
+                let mut mcu_blocks_sum = 0usize;
                 for c in 0..ncomp {
                     let cid = payload[6 + c * 3];
+                    if raw_specs.iter().any(|(prev_id, _, _, _)| *prev_id == cid) {
+                        return Err(ImageError::CorruptHeader("JPEG duplicate component id"));
+                    }
                     let samp = payload[7 + c * 3];
                     let qid = payload[8 + c * 3] as usize;
                     let hs = (samp >> 4) as usize;
@@ -1064,6 +1068,12 @@ pub fn decode_jpeg(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
                     if hs == 0 || hs > 4 || vs == 0 || vs > 4 || qid >= 4 {
                         return Err(ImageError::CorruptHeader(
                             "JPEG invalid sampling/quant factor",
+                        ));
+                    }
+                    mcu_blocks_sum = mcu_blocks_sum.saturating_add(hs.saturating_mul(vs));
+                    if mcu_blocks_sum > 16 {
+                        return Err(ImageError::CorruptHeader(
+                            "JPEG MCU block count exceeds limit",
                         ));
                     }
                     max_h = max_h.max(hs);
@@ -1075,8 +1085,15 @@ pub fn decode_jpeg(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
                 mcu_rows = img_h.div_ceil(max_v * 8);
                 comps.clear();
                 for (cid, hs, vs, qid) in raw_specs {
-                    let bx = mcu_cols * hs;
-                    let by = mcu_rows * vs;
+                    let bx = mcu_cols
+                        .checked_mul(hs)
+                        .ok_or(ImageError::CorruptHeader("JPEG block width overflow"))?;
+                    let by = mcu_rows
+                        .checked_mul(vs)
+                        .ok_or(ImageError::CorruptHeader("JPEG block height overflow"))?;
+                    let total_blocks = bx
+                        .checked_mul(by)
+                        .ok_or(ImageError::CorruptHeader("JPEG block count overflow"))?;
                     comps.push(ComponentSpec {
                         id: cid,
                         h_samp: hs,
@@ -1086,7 +1103,7 @@ pub fn decode_jpeg(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
                         blocks_y: by,
                         stride_px: bx * 8,
                         height_px: by * 8,
-                        coeffs: vec![[0i32; 64]; bx * by],
+                        coeffs: vec![[0i32; 64]; total_blocks],
                         plane: Vec::new(),
                     });
                 }
@@ -1131,6 +1148,9 @@ pub fn decode_jpeg(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
                         return Err(ImageError::CorruptHeader(
                             "JPEG SOS invalid Huffman table id",
                         ));
+                    }
+                    if scan_comp_indices.contains(&c_idx) {
+                        return Err(ImageError::CorruptHeader("JPEG SOS duplicate component id"));
                     }
                     scan_comp_indices.push(c_idx);
                     comp_dc_tid.push(td);
@@ -1393,6 +1413,7 @@ pub fn decode_jpeg(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
 
     let (final_w, final_h, final_rgba) =
         apply_exif_orientation_rgba(img_w as u32, img_h as u32, &rgba, orientation);
+    budget.check_image_dimensions(final_w, final_h)?;
 
     Ok(RasterImage {
         format: ImageFormat::Jpeg,
