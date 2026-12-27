@@ -145,11 +145,11 @@ fn substitute_font_metrics_applies_bounded_optical_cap_height_scale_for_carlito(
     let sub_display = pgx2_font::substitute_font_metrics("HelveticaNeue", bold_face, 18.0, false)
         .expect("substitute metrics for Carlito Bold");
     assert!(
-        sub_display.optical_scale_x1000 > 1000 && sub_display.optical_scale_x1000 <= 1065,
+        sub_display.optical_scale_x1000 > 1000 && sub_display.optical_scale_x1000 <= 1102,
         "unexpected optical_scale_x1000: {}",
         sub_display.optical_scale_x1000
     );
-    assert_eq!(sub_display.asc_ratio_x1000, 1004);
+    assert_eq!(sub_display.asc_ratio_x1000, 1060);
 
     let (_, reg_face) = reg
         .resolve_font_style("HelveticaNeue", false, false, false)

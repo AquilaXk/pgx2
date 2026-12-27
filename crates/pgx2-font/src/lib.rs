@@ -6,6 +6,8 @@ mod aat;
 mod cff;
 mod cmap;
 mod colr_cpal;
+mod fallback_metrics;
+mod gpos_kern;
 mod gvar_subset;
 mod metrics;
 mod outline;
@@ -29,6 +31,12 @@ pub use colr_cpal::{
     SbixStrikeInfo, SbixTable,
 };
 #[doc(hidden)]
+pub use fallback_metrics::{
+    fallback_glyph_metrics, synthesize_fallback_design_outline, FallbackGlyphMetrics,
+};
+#[doc(hidden)]
+pub use gpos_kern::GposKernTable;
+#[doc(hidden)]
 pub use gvar_subset::{assemble_sfnt_binary, GvarTable};
 #[doc(hidden)]
 pub use metrics::{
@@ -40,7 +48,8 @@ pub use outline::GlyphOutline;
 pub use outline::{DesignGlyphOutline, DesignOutlineCmd, DesignPoint, OutlineCommand};
 #[doc(hidden)]
 pub use registry::{
-    canonical_font_key, substitute_font_metrics, FallbackScriptGroup, SubstituteFontMetrics,
+    canonical_font_key, substitute_font_metrics, ColorGlyphMetricsQ26, CoreTextVerticalMetrics,
+    FallbackScriptGroup, SubstituteFontMetrics,
 };
 pub use registry::{FontFace, FontRegistry};
 #[doc(hidden)]

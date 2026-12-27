@@ -443,3 +443,235 @@ fn uax14_lb29_forbids_break_between_infix_numeric_separator_and_alphabetic() {
         }
     }
 }
+
+fn build_shaper_test_font(
+    gpos_opt: Option<Vec<u8>>,
+    kern_pairs: &[(u16, u16, i16)],
+) -> pgx2_font::FontFace {
+    let mut head = vec![0u8; 54];
+    head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+    head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+    head[50..52].copy_from_slice(&1i16.to_be_bytes());
+
+    let mut hhea = vec![0u8; 36];
+    hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
+    hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
+    hhea[10..12].copy_from_slice(&1000u16.to_be_bytes());
+    hhea[34..36].copy_from_slice(&6u16.to_be_bytes());
+
+    let mut maxp = vec![0u8; 32];
+    maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    maxp[4..6].copy_from_slice(&6u16.to_be_bytes());
+
+    let mut hmtx = Vec::new();
+    for &(adv, lsb) in &[
+        (500u16, 0i16),
+        (600u16, 20i16),
+        (600u16, 20i16),
+        (280u16, 0i16),
+        (280u16, 0i16),
+        (0u16, 0i16),
+    ] {
+        hmtx.extend_from_slice(&adv.to_be_bytes());
+        hmtx.extend_from_slice(&lsb.to_be_bytes());
+    }
+
+    let mut cmap = Vec::new();
+    cmap.extend_from_slice(&0u16.to_be_bytes());
+    cmap.extend_from_slice(&1u16.to_be_bytes());
+    cmap.extend_from_slice(&3u16.to_be_bytes());
+    cmap.extend_from_slice(&10u16.to_be_bytes());
+    cmap.extend_from_slice(&12u32.to_be_bytes());
+    cmap.extend_from_slice(&12u16.to_be_bytes());
+    cmap.extend_from_slice(&0u16.to_be_bytes());
+    cmap.extend_from_slice(&76u32.to_be_bytes());
+    cmap.extend_from_slice(&0u32.to_be_bytes());
+    cmap.extend_from_slice(&5u32.to_be_bytes());
+    for &(cp, gid) in &[
+        (32u32, 3u32),
+        (46u32, 4u32),
+        (65u32, 1u32),
+        (86u32, 2u32),
+        (0x0301u32, 5u32),
+    ] {
+        cmap.extend_from_slice(&cp.to_be_bytes());
+        cmap.extend_from_slice(&cp.to_be_bytes());
+        cmap.extend_from_slice(&gid.to_be_bytes());
+    }
+
+    let mut tables = vec![
+        (SfntTag::CMAP, cmap),
+        (SfntTag::HEAD, head),
+        (SfntTag::HHEA, hhea),
+        (SfntTag::HMTX, hmtx),
+        (SfntTag::MAXP, maxp),
+    ];
+
+    if !kern_pairs.is_empty() {
+        let mut sorted = kern_pairs.to_vec();
+        sorted.sort_by_key(|&(l, r, _)| ((l as u32) << 16) | (r as u32));
+        let sub_len = (14 + sorted.len() * 6) as u16;
+        let mut kern = Vec::new();
+        kern.extend_from_slice(&0u16.to_be_bytes());
+        kern.extend_from_slice(&1u16.to_be_bytes());
+        kern.extend_from_slice(&0u16.to_be_bytes());
+        kern.extend_from_slice(&sub_len.to_be_bytes());
+        kern.extend_from_slice(&1u16.to_be_bytes());
+        kern.extend_from_slice(&(sorted.len() as u16).to_be_bytes());
+        kern.extend_from_slice(&6u16.to_be_bytes());
+        kern.extend_from_slice(&0u16.to_be_bytes());
+        kern.extend_from_slice(&0u16.to_be_bytes());
+        for (l, r, v) in sorted {
+            kern.extend_from_slice(&l.to_be_bytes());
+            kern.extend_from_slice(&r.to_be_bytes());
+            kern.extend_from_slice(&v.to_be_bytes());
+        }
+        tables.push((SfntTag::KERN, kern));
+    }
+
+    if let Some(gpos) = gpos_opt {
+        tables.push((SfntTag::GPOS, gpos));
+    }
+
+    let budget = SecurityBudget::strict_default();
+    pgx2_font::FontFace::from_vec(pgx2_font::assemble_sfnt_binary(tables, false), 0, &budget)
+        .expect("build synthetic shaper test font")
+}
+
+#[test]
+fn shaper_preserves_cross_space_kerning_and_word_cache_hits() {
+    let face = build_shaper_test_font(None, &[(1, 3, -60), (3, 2, -55), (4, 3, -40)]);
+    let fsz = Q26Pt::from_int_pt(20);
+    let feats_on = OpenTypeFeatureSet::standard_horizontal();
+    let mut feats_off = OpenTypeFeatureSet::standard_horizontal();
+    feats_off.set_bit(OpenTypeFeatureSet::BIT_KERN, false);
+
+    let mut cache_on = ShapingWordCache::new();
+    let mut cache_off = ShapingWordCache::new();
+    let line_on = TextShaper::shape_line_single_face(
+        "A V A V",
+        0,
+        &face,
+        fsz,
+        &feats_on,
+        ParagraphDirection::LeftToRight,
+        &mut cache_on,
+    );
+    let line_off = TextShaper::shape_line_single_face(
+        "A V A V",
+        0,
+        &face,
+        fsz,
+        &feats_off,
+        ParagraphDirection::LeftToRight,
+        &mut cache_off,
+    );
+    assert!(
+        line_on.total_advance.0 < line_off.total_advance.0,
+        "expected cross-space kerning to reduce advance: on={} vs off={}",
+        line_on.total_advance.0,
+        line_off.total_advance.0
+    );
+    assert!(
+        line_on.word_cache_hits >= 2,
+        "expected word cache hits to remain active across spaces, got {}",
+        line_on.word_cache_hits
+    );
+
+    let mut cache_dot_on = ShapingWordCache::new();
+    let mut cache_dot_off = ShapingWordCache::new();
+    let dot_on = TextShaper::shape_line_single_face(
+        "A. V",
+        0,
+        &face,
+        fsz,
+        &feats_on,
+        ParagraphDirection::LeftToRight,
+        &mut cache_dot_on,
+    );
+    let dot_off = TextShaper::shape_line_single_face(
+        "A. V",
+        0,
+        &face,
+        fsz,
+        &feats_off,
+        ParagraphDirection::LeftToRight,
+        &mut cache_dot_off,
+    );
+    assert!(dot_on.total_advance.0 < dot_off.total_advance.0);
+}
+
+#[test]
+fn non_kern_gpos_mark_lookup_does_not_suppress_legacy_kern_fallback() {
+    let mut gpos = Vec::new();
+    let script_list_off = 10u16;
+    let script_list: [u8; 20] = [
+        0, 1, b'D', b'F', b'L', b'T', 0, 8, 0, 4, 0, 0, 0, 0, 0xFF, 0xFF, 0, 1, 0, 0,
+    ];
+    let feature_list_off = script_list_off + script_list.len() as u16;
+    let feature_list: [u8; 14] = [0, 1, b'm', b'a', b'r', b'k', 0, 8, 0, 0, 0, 1, 0, 0];
+    let lookup_list_off = feature_list_off + feature_list.len() as u16;
+
+    let mut single_pos = Vec::new();
+    single_pos.extend_from_slice(&1u16.to_be_bytes());
+    single_pos.extend_from_slice(&8u16.to_be_bytes());
+    single_pos.extend_from_slice(&0x0002u16.to_be_bytes());
+    single_pos.extend_from_slice(&120i16.to_be_bytes());
+    single_pos.extend_from_slice(&1u16.to_be_bytes());
+    single_pos.extend_from_slice(&1u16.to_be_bytes());
+    single_pos.extend_from_slice(&5u16.to_be_bytes());
+
+    gpos.extend_from_slice(&1u16.to_be_bytes());
+    gpos.extend_from_slice(&0u16.to_be_bytes());
+    gpos.extend_from_slice(&script_list_off.to_be_bytes());
+    gpos.extend_from_slice(&feature_list_off.to_be_bytes());
+    gpos.extend_from_slice(&lookup_list_off.to_be_bytes());
+    gpos.extend_from_slice(&script_list);
+    gpos.extend_from_slice(&feature_list);
+    gpos.extend_from_slice(&1u16.to_be_bytes());
+    gpos.extend_from_slice(&4u16.to_be_bytes());
+    gpos.extend_from_slice(&1u16.to_be_bytes());
+    gpos.extend_from_slice(&0u16.to_be_bytes());
+    gpos.extend_from_slice(&1u16.to_be_bytes());
+    gpos.extend_from_slice(&8u16.to_be_bytes());
+    gpos.extend_from_slice(&single_pos);
+
+    let face = build_shaper_test_font(Some(gpos), &[(1, 2, -100)]);
+    let fsz = Q26Pt::from_int_pt(20);
+    let feats_on = OpenTypeFeatureSet::standard_horizontal();
+    let mut feats_no_kern = OpenTypeFeatureSet::standard_horizontal();
+    feats_no_kern.set_bit(OpenTypeFeatureSet::BIT_KERN, false);
+
+    let mut c1 = ShapingWordCache::new();
+    let mut c2 = ShapingWordCache::new();
+    let shaped_with_kern = TextShaper::shape_line_single_face(
+        "AV\u{0301}",
+        0,
+        &face,
+        fsz,
+        &feats_on,
+        ParagraphDirection::LeftToRight,
+        &mut c1,
+    );
+    let shaped_without_kern = TextShaper::shape_line_single_face(
+        "AV\u{0301}",
+        0,
+        &face,
+        fsz,
+        &feats_no_kern,
+        ParagraphDirection::LeftToRight,
+        &mut c2,
+    );
+    assert!(
+        shaped_with_kern.glyphs.iter().any(|g| g.y_offset.0 != 0),
+        "expected GPOS mark lookup to apply vertical placement"
+    );
+    assert!(
+        shaped_with_kern.total_advance.0 < shaped_without_kern.total_advance.0,
+        "expected legacy kern fallback to remain active alongside GPOS mark: with={} without={}",
+        shaped_with_kern.total_advance.0,
+        shaped_without_kern.total_advance.0
+    );
+}

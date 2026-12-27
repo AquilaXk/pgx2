@@ -69,6 +69,14 @@ fn read_anchor_xy(raw: &[u8], off: usize) -> Option<(i32, i32)> {
     Some((x, y))
 }
 
+/// Summary of which OpenType `GPOS` feature groups actually modified glyph positioning.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct GposApplyOutcome {
+    pub any_applied: bool,
+    pub kern_applied: bool,
+    pub halt_applied: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn apply_gpos_table(
     gpos_raw: &[u8],
@@ -80,16 +88,42 @@ pub fn apply_gpos_table(
     base_advances: &[i32],
     adjusts: &mut [GlyphPosAdjust],
 ) {
+    let _ = apply_gpos_table_detailed(
+        gpos_raw,
+        gdef,
+        script_tag,
+        lang_tag,
+        active_features,
+        slots,
+        base_advances,
+        adjusts,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_gpos_table_detailed(
+    gpos_raw: &[u8],
+    gdef: Option<&GdefTable>,
+    script_tag: SfntTag,
+    lang_tag: Option<SfntTag>,
+    active_features: &[SfntTag],
+    slots: &[ShapingSlot],
+    base_advances: &[i32],
+    adjusts: &mut [GlyphPosAdjust],
+) -> GposApplyOutcome {
+    let mut outcome = GposApplyOutcome::default();
     if slots.is_empty() || active_features.is_empty() || adjusts.len() != slots.len() {
-        return;
+        return outcome;
     }
     let Some(header) = OtlHeader::parse(gpos_raw) else {
-        return;
+        return outcome;
     };
     let active_lookups =
         header.collect_active_lookups(gpos_raw, script_tag, lang_tag, active_features);
+    let kern_tag = SfntTag::KERN;
+    let halt_tag = SfntTag::from_bytes(*b"halt");
 
-    for (lookup_idx, _) in active_lookups {
+    for (lookup_idx, feat_tag) in active_lookups {
         let Some(meta) = header.parse_lookup(gpos_raw, lookup_idx) else {
             continue;
         };
@@ -99,6 +133,9 @@ pub fn apply_gpos_table(
                 pos += 1;
                 continue;
             }
+            let before_cur = adjusts[pos];
+            let next_pos = next_unskipped(slots, pos, meta.flags, gdef);
+            let before_next = next_pos.map(|n| adjusts[n]);
             if let Some(step) = apply_gpos_lookup_at(
                 gpos_raw,
                 &header,
@@ -112,12 +149,24 @@ pub fn apply_gpos_table(
                 pos,
                 0,
             ) {
+                let cur_changed = adjusts[pos] != before_cur;
+                let next_changed =
+                    next_pos.is_some_and(|n| before_next.is_some_and(|b| adjusts[n] != b));
+                if cur_changed || next_changed {
+                    outcome.any_applied = true;
+                    if feat_tag == kern_tag {
+                        outcome.kern_applied = true;
+                    } else if feat_tag == halt_tag {
+                        outcome.halt_applied = true;
+                    }
+                }
                 pos = pos.saturating_add(step.max(1));
             } else {
                 pos += 1;
             }
         }
     }
+    outcome
 }
 
 #[allow(clippy::too_many_arguments)]

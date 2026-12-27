@@ -4,6 +4,7 @@ use crate::aat::{KernTable, MorxTable};
 use crate::cff::CffFontMeta;
 use crate::cmap::{GlyphMap, UvsLookup};
 use crate::colr_cpal::{ColoredOutlineLayer, ColrTable, CpalTable, SbixGlyphBitmap, SbixTable};
+use crate::gpos_kern::GposKernTable;
 use crate::gvar_subset::GvarTable;
 use crate::metrics::{
     HeadTable, HheaTable, HmtxTable, MaxpTable, NameTable, Os2Table, PostTable, TrakTable,
@@ -53,7 +54,92 @@ pub struct FontFace {
     pub sbix: Option<SbixTable>,
     pub kern: Option<KernTable>,
     pub morx: Option<MorxTable>,
+    gpos_kern: Option<GposKernTable>,
     active_norm_coords_q14: Vec<i16>,
+}
+
+/// Exact CoreText-compatible vertical line metrics extracted from `hhea` and `OS/2`.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CoreTextVerticalMetrics {
+    pub units_per_em: u16,
+    pub hhea_ascender: i16,
+    pub hhea_descender: i16,
+    pub hhea_line_gap: i16,
+    pub typo_ascender: Option<i16>,
+    pub typo_descender: Option<i16>,
+    pub typo_line_gap: Option<i16>,
+    pub use_typo_metrics: bool,
+    pub effective_ascender: i16,
+    pub effective_descender: i16,
+    pub effective_line_gap: i16,
+}
+
+impl CoreTextVerticalMetrics {
+    /// Total vertical line span in design units using the effective (`OS/2` typo or `hhea`) metrics.
+    #[inline]
+    pub const fn natural_line_span_units(self) -> i32 {
+        (self.effective_ascender as i32) - (self.effective_descender as i32)
+            + (self.effective_line_gap as i32)
+    }
+
+    /// Total vertical line span in design units strictly from `hhea`.
+    #[inline]
+    pub const fn hhea_line_span_units(self) -> i32 {
+        (self.hhea_ascender as i32) - (self.hhea_descender as i32) + (self.hhea_line_gap as i32)
+    }
+
+    /// Converts design units into `Q26Pt` at `font_size`.
+    #[inline]
+    pub const fn units_to_q26(self, units: i32, font_size: Q26Pt) -> Q26Pt {
+        let upem = if self.units_per_em == 0 {
+            1i64
+        } else {
+            self.units_per_em as i64
+        };
+        let num = (units as i64) * (font_size.0 as i64);
+        let q = if num >= 0 {
+            (num + upem / 2) / upem
+        } else {
+            (num - upem / 2) / upem
+        };
+        Q26Pt(q as i32)
+    }
+
+    /// Natural single-spaced line height in `Q26Pt` for `font_size`.
+    #[inline]
+    pub const fn line_height_q26(self, font_size: Q26Pt) -> Q26Pt {
+        let span = self.natural_line_span_units();
+        let h = self
+            .units_to_q26(if span < 1 { 1 } else { span }, font_size)
+            .0;
+        Q26Pt(if h < font_size.0 { font_size.0 } else { h })
+    }
+
+    /// Baseline offset from line top in `Q26Pt` for `font_size`.
+    #[inline]
+    pub const fn baseline_offset_q26(self, font_size: Q26Pt) -> Q26Pt {
+        let asc = if self.effective_ascender < 1 {
+            1
+        } else {
+            self.effective_ascender as i32
+        };
+        self.units_to_q26(asc, font_size)
+    }
+}
+
+/// True `hmtx`-derived horizontal advance and vertical box metrics for color/`sbix` glyphs.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColorGlyphMetricsQ26 {
+    pub x_advance: Q26Pt,
+    pub lsb: Q26Pt,
+    pub ascent: Q26Pt,
+    pub descent: Q26Pt,
+    pub line_height: Q26Pt,
+    pub is_sbix: bool,
 }
 
 impl FontFace {
@@ -114,9 +200,16 @@ impl FontFace {
                             let full = canonical_font_key(&nt.full_name);
                             let fam = canonical_font_key(nt.effective_family());
                             let sub = canonical_font_key(nt.effective_subfamily());
+                            let query_has_weight = extract_explicit_weight(&query_norm).is_some()
+                                || query_norm.contains("bold")
+                                || query_norm.contains("italic")
+                                || query_norm.contains("oblique")
+                                || query_norm.contains("condensed");
                             let mut score = 0i32;
                             if !query_norm.is_empty() {
-                                if ps == query_norm || full == query_norm {
+                                if ps == query_norm {
+                                    score += 1200;
+                                } else if full == query_norm {
                                     score += 1000;
                                 } else if ps.contains(&query_norm) || full.contains(&query_norm) {
                                     score += 500;
@@ -124,7 +217,9 @@ impl FontFace {
                                     score += 300;
                                 }
                             }
-                            if sub == "regular" || sub == "roman" || sub == "book" {
+                            if !query_has_weight
+                                && (sub == "regular" || sub == "roman" || sub == "book")
+                            {
                                 score += 40;
                             }
                             if full.contains("mono") && !query_norm.contains("mono") {
@@ -254,6 +349,10 @@ impl FontFace {
         let morx = directory
             .table_slice(&backing, SfntTag::MORX)
             .and_then(|s| MorxTable::parse(s, maxp.num_glyphs).ok());
+        let gpos_kern = directory
+            .table_slice(&backing, SfntTag::GPOS)
+            .and_then(|s| GposKernTable::parse(s, budget).ok())
+            .filter(GposKernTable::has_subtables);
 
         let head_slice = directory.require_table(&backing, SfntTag::HEAD)?;
         let mut fp = fnv1a64_fingerprint(head_slice);
@@ -290,6 +389,7 @@ impl FontFace {
             sbix,
             kern,
             morx,
+            gpos_kern,
             active_norm_coords_q14: vec![0i16; axis_cnt],
         })
     }
@@ -484,10 +584,91 @@ impl FontFace {
 
     #[inline]
     pub fn pair_kerning_units(&self, left_gid: u16, right_gid: u16) -> i16 {
+        if let (Some(gpos_kern), Some(gpos_raw)) = (&self.gpos_kern, self.raw_table(SfntTag::GPOS))
+        {
+            return gpos_kern.horizontal_kerning(gpos_raw, left_gid, right_gid);
+        }
+        self.legacy_pair_kerning_units(left_gid, right_gid)
+    }
+
+    /// Queries horizontal kerning exclusively from the legacy `kern` table.
+    #[doc(hidden)]
+    #[inline]
+    pub fn legacy_pair_kerning_units(&self, left_gid: u16, right_gid: u16) -> i16 {
         self.kern
             .as_ref()
             .map(|k| k.horizontal_kerning(left_gid, right_gid))
             .unwrap_or(0)
+    }
+
+    /// Returns `true` when this face provides cached OpenType `GPOS` `kern` PairPos lookups.
+    #[doc(hidden)]
+    #[inline]
+    pub fn has_gpos_kerning(&self) -> bool {
+        self.gpos_kern.is_some()
+    }
+
+    /// Returns CoreText-compatible vertical line metrics from `hhea` and `OS/2`.
+    #[doc(hidden)]
+    #[inline]
+    pub fn coretext_vertical_metrics(&self) -> CoreTextVerticalMetrics {
+        let (typo_ascender, typo_descender, typo_line_gap, use_typo_metrics) = match &self.os2 {
+            Some(o) => (
+                Some(o.typo_ascender),
+                Some(o.typo_descender),
+                Some(o.typo_line_gap),
+                o.use_typo_metrics(),
+            ),
+            None => (None, None, None, false),
+        };
+        CoreTextVerticalMetrics {
+            units_per_em: self.head.units_per_em,
+            hhea_ascender: self.hhea.ascender,
+            hhea_descender: self.hhea.descender,
+            hhea_line_gap: self.hhea.line_gap,
+            typo_ascender,
+            typo_descender,
+            typo_line_gap,
+            use_typo_metrics,
+            effective_ascender: self.typographic_ascender(),
+            effective_descender: self.typographic_descender(),
+            effective_line_gap: self.typographic_line_gap(),
+        }
+    }
+
+    /// Computes exact `hmtx`-based advance and vertical metrics for an `sbix` or color glyph.
+    #[doc(hidden)]
+    #[inline]
+    pub fn color_glyph_metrics_q26(&self, gid: u16, font_size: Q26Pt) -> ColorGlyphMetricsQ26 {
+        let raw_adv = self.glyph_advance_units(gid);
+        let eff_adv_units = if raw_adv > 0 {
+            raw_adv
+        } else if self.sbix.is_some() && gid != 0 {
+            self.head.units_per_em as i32
+        } else {
+            0
+        };
+        let lsb_units = self.hmtx.left_side_bearing(gid) as i32;
+        let asc_units = self.hhea.ascender.max(1) as i32;
+        let desc_units = (-self.hhea.descender).max(0) as i32;
+        let span_units = ((self.hhea.ascender as i32) - (self.hhea.descender as i32)
+            + (self.hhea.line_gap as i32))
+            .max(1);
+        ColorGlyphMetricsQ26 {
+            x_advance: self.design_units_to_q26(eff_adv_units, font_size),
+            lsb: self.design_units_to_q26(lsb_units, font_size),
+            ascent: self.design_units_to_q26(asc_units, font_size),
+            descent: self.design_units_to_q26(desc_units, font_size),
+            line_height: self.design_units_to_q26(span_units, font_size),
+            is_sbix: self.sbix.is_some(),
+        }
+    }
+
+    /// Computes the true `hmtx` horizontal advance for an `sbix` or color glyph in `Q26Pt`.
+    #[doc(hidden)]
+    #[inline]
+    pub fn color_glyph_advance_q26(&self, gid: u16, font_size: Q26Pt) -> Q26Pt {
+        self.color_glyph_metrics_q26(gid, font_size).x_advance
     }
 
     pub fn extract_design_outline(&self, glyph_id: u16) -> Result<DesignGlyphOutline, FontError> {
@@ -757,6 +938,12 @@ impl FontRegistry {
                     "HelveticaNeue-Bold",
                     "HelveticaNeue-Italic",
                     "HelveticaNeue-BoldItalic",
+                    "HelveticaNeue-Medium",
+                    "HelveticaNeue-MediumItalic",
+                    "HelveticaNeue-Light",
+                    "HelveticaNeue-LightItalic",
+                    "HelveticaNeue-Thin",
+                    "HelveticaNeue-ThinItalic",
                 ],
             ),
             (
@@ -774,7 +961,13 @@ impl FontRegistry {
             ),
             (
                 "/System/Library/Fonts/AppleSDGothicNeo.ttc",
-                &["AppleSDGothicNeo-Regular", "AppleSDGothicNeo-Bold"],
+                &[
+                    "AppleSDGothicNeo-Regular",
+                    "AppleSDGothicNeo-Bold",
+                    "AppleSDGothicNeo-Medium",
+                    "AppleSDGothicNeo-Light",
+                    "AppleSDGothicNeo-SemiBold",
+                ],
             ),
             (
                 "/System/Library/Fonts/Hiragino Sans GB.ttc",
@@ -797,8 +990,22 @@ impl FontRegistry {
                 &["TimesNewRomanPS-BoldItalicMT"],
             ),
             (
+                "/System/Library/Fonts/Times.ttc",
+                &[
+                    "Times-Roman",
+                    "Times-Bold",
+                    "Times-Italic",
+                    "Times-BoldItalic",
+                ],
+            ),
+            (
                 "/System/Library/Fonts/Menlo.ttc",
-                &["Menlo-Regular", "Menlo-Bold"],
+                &[
+                    "Menlo-Regular",
+                    "Menlo-Bold",
+                    "Menlo-Italic",
+                    "Menlo-BoldItalic",
+                ],
             ),
             (
                 "/System/Library/Fonts/Courier.ttc",
@@ -829,6 +1036,113 @@ impl FontRegistry {
             (
                 "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
                 &["Arial-BoldMT"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Arial Italic.ttf",
+                &["Arial-ItalicMT"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf",
+                &["Arial-BoldItalicMT"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Georgia.ttf",
+                &["Georgia"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
+                &["Georgia-Bold"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Georgia Italic.ttf",
+                &["Georgia-Italic"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Georgia Bold Italic.ttf",
+                &["Georgia-BoldItalic"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/GillSans.ttc",
+                &[
+                    "GillSans",
+                    "GillSans-Bold",
+                    "GillSans-Italic",
+                    "GillSans-BoldItalic",
+                    "GillSans-SemiBold",
+                    "GillSans-Light",
+                ],
+            ),
+            (
+                "/System/Library/Fonts/Palatino.ttc",
+                &[
+                    "Palatino-Roman",
+                    "Palatino-Bold",
+                    "Palatino-Italic",
+                    "Palatino-BoldItalic",
+                ],
+            ),
+            (
+                "/System/Library/Fonts/Avenir.ttc",
+                &[
+                    "Avenir-Book",
+                    "Avenir-Roman",
+                    "Avenir-Medium",
+                    "Avenir-Heavy",
+                    "Avenir-Light",
+                    "Avenir-Oblique",
+                    "Avenir-MediumOblique",
+                    "Avenir-HeavyOblique",
+                ],
+            ),
+            (
+                "/System/Library/Fonts/Avenir Next.ttc",
+                &[
+                    "AvenirNext-Regular",
+                    "AvenirNext-Bold",
+                    "AvenirNext-Italic",
+                    "AvenirNext-BoldItalic",
+                    "AvenirNext-Medium",
+                    "AvenirNext-DemiBold",
+                ],
+            ),
+            (
+                "/System/Library/Fonts/Optima.ttc",
+                &[
+                    "Optima-Regular",
+                    "Optima-Bold",
+                    "Optima-Italic",
+                    "Optima-BoldItalic",
+                ],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Baskerville.ttc",
+                &[
+                    "Baskerville",
+                    "Baskerville-Bold",
+                    "Baskerville-Italic",
+                    "Baskerville-BoldItalic",
+                    "Baskerville-SemiBold",
+                ],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Futura.ttc",
+                &["Futura-Medium", "Futura-Bold", "Futura-MediumItalic"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Verdana.ttf",
+                &["Verdana"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Verdana Bold.ttf",
+                &["Verdana-Bold"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Verdana Italic.ttf",
+                &["Verdana-Italic"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Verdana Bold Italic.ttf",
+                &["Verdana-BoldItalic"],
             ),
             ("/System/Library/Fonts/Apple Symbols.ttf", &["AppleSymbols"]),
             ("/System/Library/Fonts/SFNS.ttf", &["SFNS"]),
@@ -1094,17 +1408,61 @@ impl FontRegistry {
         let ps = canonical_font_key(&face.names.postscript_name);
         let fam = canonical_font_key(face.names.effective_family());
         let full = canonical_font_key(&face.names.full_name);
+        let ps_weight = extract_explicit_weight(&ps);
+        let is_true_bold = face.weight_class() >= 650
+            || face
+                .os2
+                .as_ref()
+                .is_some_and(|o| (o.fs_selection & 0x0020) != 0)
+            || face.head.is_mac_bold();
 
-        for key in [ps, fam.clone(), full] {
+        let is_regular_face = !is_true_bold && !face.is_italic() && ps_weight.is_none();
+
+        for key in [ps.clone(), full] {
             if !key.is_empty() {
                 self.alias_to_face.entry(key).or_insert(id);
             }
         }
-        if face.is_bold() && face.is_italic() && !fam.is_empty() {
+        if !fam.is_empty() {
+            match self.alias_to_face.get(&fam).copied() {
+                None => {
+                    self.alias_to_face.insert(fam.clone(), id);
+                }
+                Some(existing_id) if is_regular_face => {
+                    if let Some(existing) = self.faces.get(existing_id) {
+                        let existing_ps = canonical_font_key(&existing.names.postscript_name);
+                        let existing_regular = !existing.is_bold()
+                            && !existing.is_italic()
+                            && extract_explicit_weight(&existing_ps).is_none();
+                        if !existing_regular {
+                            self.alias_to_face.insert(fam.clone(), id);
+                        }
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        if ps.starts_with("applesdgothicneo") && ps_weight.is_none() && !is_true_bold {
+            self.alias_to_face
+                .entry("applesdgothicneo".to_string())
+                .or_insert(id);
+        }
+        if let Some(wt) = ps_weight {
+            if !fam.is_empty() {
+                let suf = if face.is_italic() {
+                    format!("{}italic", wt.canonical_suffix())
+                } else {
+                    wt.canonical_suffix().to_string()
+                };
+                self.alias_to_face
+                    .entry(format!("{}{}", fam, suf))
+                    .or_insert(id);
+            }
+        } else if is_true_bold && face.is_italic() && !fam.is_empty() {
             self.alias_to_face
                 .entry(format!("{}bolditalic", fam))
                 .or_insert(id);
-        } else if face.is_bold() && !fam.is_empty() {
+        } else if is_true_bold && !fam.is_empty() {
             self.alias_to_face
                 .entry(format!("{}bold", fam))
                 .or_insert(id);
@@ -1153,6 +1511,25 @@ impl FontRegistry {
             pages_font_name
         };
         let key = canonical_font_key(eff_name);
+        let explicit_weight = extract_explicit_weight(&key);
+        let base_family = strip_style_suffix(&key);
+
+        if let Some(wt) = explicit_weight {
+            let preserve_explicit = wt.preserves_under_bold_flag() || !bold;
+            if preserve_explicit {
+                for cand in explicit_weight_alias_candidates(base_family, wt, italic) {
+                    if let Some(&id) = self.alias_to_face.get(cand.as_str()) {
+                        return Some((id, &self.faces[id]));
+                    }
+                }
+                if !italic {
+                    if let Some(&id) = self.alias_to_face.get(key.as_str()) {
+                        return Some((id, &self.faces[id]));
+                    }
+                }
+            }
+        }
+
         let mapped = map_pages_postscript_alias_styled(&key, bold, italic, monospace);
         for candidate in [mapped.as_str(), key.as_str()] {
             if candidate.is_empty() {
@@ -1162,7 +1539,18 @@ impl FontRegistry {
                 return Some((id, &self.faces[id]));
             }
         }
-        let base_family = strip_style_suffix(&key);
+        if matches!(base_family, "times" | "timesroman") {
+            let tnr = map_pages_postscript_alias_styled("timesnewroman", bold, italic, false);
+            if let Some(&id) = self.alias_to_face.get(tnr.as_str()) {
+                return Some((id, &self.faces[id]));
+            }
+        }
+
+        let target_weight = match explicit_weight {
+            Some(wt) if wt.preserves_under_bold_flag() || !bold => wt.os2_weight(),
+            _ if bold => 700,
+            _ => 400,
+        };
         let mut best: Option<(i32, usize)> = None;
         for (id, face) in self.faces.iter().enumerate() {
             let ps = canonical_font_key(&face.names.postscript_name);
@@ -1185,8 +1573,13 @@ impl FontRegistry {
             {
                 score += 60;
             }
-            if face.is_bold() == bold {
-                score += 50;
+            let wt_diff = (face.weight_class() as i32 - target_weight).abs();
+            if wt_diff <= 30 {
+                score += 70;
+            } else if wt_diff <= 120 {
+                score += 35;
+            } else if face.is_bold() == bold {
+                score += 20;
             }
             if face.is_italic() == italic {
                 score += 35;
@@ -1205,6 +1598,20 @@ impl FontRegistry {
         bold: bool,
     ) -> Option<(usize, &FontFace)> {
         let key = canonical_font_key(pages_font_name);
+        let explicit_weight = extract_explicit_weight(&key);
+        if let Some(wt) = explicit_weight {
+            if wt.preserves_under_bold_flag() || !bold {
+                let base_family = strip_style_suffix(&key);
+                for cand in explicit_weight_alias_candidates(base_family, wt, false) {
+                    if let Some(&id) = self.alias_to_face.get(cand.as_str()) {
+                        return Some((id, &self.faces[id]));
+                    }
+                }
+                if let Some(&id) = self.alias_to_face.get(key.as_str()) {
+                    return Some((id, &self.faces[id]));
+                }
+            }
+        }
         let mapped = map_pages_postscript_alias(&key, bold);
         for candidate in [mapped.as_str(), key.as_str()] {
             if candidate.is_empty() {
@@ -1421,28 +1828,157 @@ pub fn canonical_font_key(name: &str) -> String {
     s
 }
 
-fn strip_style_suffix(canon: &str) -> &str {
-    for suf in [
-        "bolditalic",
-        "boldoblique",
-        "italic",
-        "oblique",
-        "bold",
-        "regular",
-        "roman",
-        "light",
-        "medium",
-        "semibold",
-        "psmt",
-        "mt",
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExplicitWeight {
+    Thin,
+    UltraLight,
+    Light,
+    Medium,
+    SemiBold,
+    DemiBold,
+    ExtraBold,
+    Heavy,
+    Black,
+}
+
+impl ExplicitWeight {
+    const fn canonical_suffix(self) -> &'static str {
+        match self {
+            Self::Thin => "thin",
+            Self::UltraLight => "ultralight",
+            Self::Light => "light",
+            Self::Medium => "medium",
+            Self::SemiBold => "semibold",
+            Self::DemiBold => "demibold",
+            Self::ExtraBold => "extrabold",
+            Self::Heavy => "heavy",
+            Self::Black => "black",
+        }
+    }
+
+    const fn os2_weight(self) -> i32 {
+        match self {
+            Self::Thin => 200,
+            Self::UltraLight => 100,
+            Self::Light => 300,
+            Self::Medium => 500,
+            Self::SemiBold | Self::DemiBold => 600,
+            Self::ExtraBold => 800,
+            Self::Heavy | Self::Black => 900,
+        }
+    }
+
+    const fn preserves_under_bold_flag(self) -> bool {
+        matches!(
+            self,
+            Self::SemiBold | Self::DemiBold | Self::ExtraBold | Self::Heavy | Self::Black
+        )
+    }
+}
+
+fn extract_explicit_weight(canon: &str) -> Option<ExplicitWeight> {
+    let trimmed = canon
+        .strip_suffix("italic")
+        .or_else(|| canon.strip_suffix("oblique"))
+        .unwrap_or(canon);
+    for (suf, wt) in [
+        ("ultralight", ExplicitWeight::UltraLight),
+        ("extrabold", ExplicitWeight::ExtraBold),
+        ("semibold", ExplicitWeight::SemiBold),
+        ("demibold", ExplicitWeight::DemiBold),
+        ("medium", ExplicitWeight::Medium),
+        ("light", ExplicitWeight::Light),
+        ("thin", ExplicitWeight::Thin),
+        ("heavy", ExplicitWeight::Heavy),
+        ("black", ExplicitWeight::Black),
     ] {
-        if let Some(prefix) = canon.strip_suffix(suf) {
+        if let Some(prefix) = trimmed.strip_suffix(suf) {
             if !prefix.is_empty() {
-                return prefix;
+                return Some(wt);
             }
         }
     }
-    canon
+    None
+}
+
+fn explicit_weight_alias_candidates(
+    base_family: &str,
+    wt: ExplicitWeight,
+    italic: bool,
+) -> Vec<String> {
+    let norm_base = match base_family {
+        "applegothic" | "nanumgothic" | "notosanscjkkr" | "malgungothic" => "applesdgothicneo",
+        other => other,
+    };
+    let suf = wt.canonical_suffix();
+    let mut out = Vec::with_capacity(4);
+    if italic {
+        out.push(format!("{}{}italic", norm_base, suf));
+        out.push(format!("{}{}oblique", norm_base, suf));
+    }
+    out.push(format!("{}{}", norm_base, suf));
+    if wt == ExplicitWeight::SemiBold {
+        if italic {
+            out.push(format!("{}demibolditalic", norm_base));
+        }
+        out.push(format!("{}demibold", norm_base));
+    } else if wt == ExplicitWeight::DemiBold {
+        if italic {
+            out.push(format!("{}semibolditalic", norm_base));
+        }
+        out.push(format!("{}semibold", norm_base));
+    }
+    out
+}
+
+fn strip_style_suffix(canon: &str) -> &str {
+    let mut cur = canon;
+    for _ in 0..3 {
+        let mut stripped = false;
+        for suf in [
+            "bolditalic",
+            "boldoblique",
+            "ultralightitalic",
+            "ultralightoblique",
+            "semibolditalic",
+            "demibolditalic",
+            "mediumitalic",
+            "mediumoblique",
+            "lightitalic",
+            "lightoblique",
+            "thinitalic",
+            "heavyoblique",
+            "italic",
+            "oblique",
+            "ultralight",
+            "extrabold",
+            "semibold",
+            "demibold",
+            "bold",
+            "regular",
+            "roman",
+            "book",
+            "light",
+            "medium",
+            "thin",
+            "heavy",
+            "black",
+            "psmt",
+            "mt",
+        ] {
+            if let Some(prefix) = cur.strip_suffix(suf) {
+                if !prefix.is_empty() {
+                    cur = prefix;
+                    stripped = true;
+                    break;
+                }
+            }
+        }
+        if !stripped {
+            break;
+        }
+    }
+    cur
 }
 
 fn map_pages_postscript_alias_styled(
@@ -1469,10 +2005,11 @@ fn map_pages_postscript_alias_styled(
         };
     }
     if monospace || matches!(base, "menlo" | "monaco" | "consolas") {
-        return if bold {
-            "menlobold".to_string()
-        } else {
-            "menloregular".to_string()
+        return match (bold, italic) {
+            (true, true) => "menlobolditalic".to_string(),
+            (true, false) => "menlobold".to_string(),
+            (false, true) => "menloitalic".to_string(),
+            (false, false) => "menloregular".to_string(),
         };
     }
     match base {
@@ -1488,15 +2025,76 @@ fn map_pages_postscript_alias_styled(
             (false, true) => "helveticaoblique".to_string(),
             (false, false) => "helvetica".to_string(),
         },
-        "times" | "timesnewroman" | "timesroman" => match (bold, italic) {
+        "times" | "timesroman" => match (bold, italic) {
+            (true, true) => "timesbolditalic".to_string(),
+            (true, false) => "timesbold".to_string(),
+            (false, true) => "timesitalic".to_string(),
+            (false, false) => "timesroman".to_string(),
+        },
+        "timesnewroman" | "timesnewromanps" => match (bold, italic) {
             (true, true) => "timesnewromanpsbolditalicmt".to_string(),
             (true, false) => "timesnewromanpsboldmt".to_string(),
             (false, true) => "timesnewromanpsitalicmt".to_string(),
             (false, false) => "timesnewromanpsmt".to_string(),
         },
         "arial" => match (bold, italic) {
-            (true, _) => "arialboldmt".to_string(),
-            (false, _) => "arialmt".to_string(),
+            (true, true) => "arialbolditalicmt".to_string(),
+            (true, false) => "arialboldmt".to_string(),
+            (false, true) => "arialitalicmt".to_string(),
+            (false, false) => "arialmt".to_string(),
+        },
+        "georgia" => match (bold, italic) {
+            (true, true) => "georgiabolditalic".to_string(),
+            (true, false) => "georgiabold".to_string(),
+            (false, true) => "georgiaitalic".to_string(),
+            (false, false) => "georgia".to_string(),
+        },
+        "gillsans" => match (bold, italic) {
+            (true, true) => "gillsansbolditalic".to_string(),
+            (true, false) => "gillsansbold".to_string(),
+            (false, true) => "gillsansitalic".to_string(),
+            (false, false) => "gillsans".to_string(),
+        },
+        "palatino" => match (bold, italic) {
+            (true, true) => "palatinobolditalic".to_string(),
+            (true, false) => "palatinobold".to_string(),
+            (false, true) => "palatinoitalic".to_string(),
+            (false, false) => "palatinoroman".to_string(),
+        },
+        "avenir" => match (bold, italic) {
+            (true, true) => "avenirheavyoblique".to_string(),
+            (true, false) => "avenirheavy".to_string(),
+            (false, true) => "aveniroblique".to_string(),
+            (false, false) => "avenirbook".to_string(),
+        },
+        "avenirnext" => match (bold, italic) {
+            (true, true) => "avenirnextbolditalic".to_string(),
+            (true, false) => "avenirnextbold".to_string(),
+            (false, true) => "avenirnextitalic".to_string(),
+            (false, false) => "avenirnextregular".to_string(),
+        },
+        "optima" => match (bold, italic) {
+            (true, true) => "optimabolditalic".to_string(),
+            (true, false) => "optimabold".to_string(),
+            (false, true) => "optimaitalic".to_string(),
+            (false, false) => "optimaregular".to_string(),
+        },
+        "baskerville" => match (bold, italic) {
+            (true, true) => "baskervillebolditalic".to_string(),
+            (true, false) => "baskervillebold".to_string(),
+            (false, true) => "baskervilleitalic".to_string(),
+            (false, false) => "baskerville".to_string(),
+        },
+        "futura" => match (bold, italic) {
+            (true, _) => "futurabold".to_string(),
+            (false, true) => "futuramediumitalic".to_string(),
+            (false, false) => "futuramedium".to_string(),
+        },
+        "verdana" => match (bold, italic) {
+            (true, true) => "verdanabolditalic".to_string(),
+            (true, false) => "verdanabold".to_string(),
+            (false, true) => "verdanaitalic".to_string(),
+            (false, false) => "verdana".to_string(),
         },
         "applesdgothicneo" | "applegothic" | "nanumgothic" | "notosanscjkkr" | "malgungothic" => {
             if bold {
@@ -1559,6 +2157,35 @@ fn map_pages_postscript_alias(canon: &str, bold: bool) -> String {
     }
 }
 
+const HELVETICA_NEUE_MEDIUM_ASCII_W1000: [u16; 95] = [
+    278, 278, 444, 556, 556, 1000, 648, 278, 278, 278, 370, 600, 278, 389, 278, 352, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 278, 278, 600, 600, 600, 556, 800, 667, 704, 722, 722, 630,
+    593, 759, 722, 278, 537, 685, 574, 889, 722, 760, 667, 760, 704, 648, 593, 722, 611, 944, 648,
+    648, 630, 296, 352, 296, 600, 500, 241, 556, 611, 556, 611, 556, 315, 593, 574, 241, 241, 537,
+    241, 870, 574, 593, 611, 611, 352, 519, 333, 574, 519, 778, 537, 519, 500, 296, 222, 296, 600,
+];
+const HELVETICA_NEUE_LIGHT_ASCII_W1000: [u16; 95] = [
+    278, 241, 370, 556, 556, 889, 611, 278, 241, 241, 352, 600, 278, 370, 278, 333, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 278, 278, 600, 600, 600, 537, 800, 630, 667, 704, 685, 593,
+    537, 741, 704, 222, 500, 648, 537, 821, 704, 741, 630, 741, 667, 630, 556, 685, 593, 907, 574,
+    611, 574, 241, 333, 241, 600, 500, 185, 519, 574, 519, 574, 519, 259, 556, 537, 185, 185, 500,
+    185, 833, 537, 556, 574, 574, 315, 481, 296, 537, 463, 741, 481, 463, 463, 333, 222, 333, 600,
+];
+const GEORGIA_REG_ASCII_W1000: [u16; 95] = [
+    241, 331, 412, 643, 610, 817, 710, 215, 375, 375, 472, 643, 270, 374, 270, 469, 614, 430, 559,
+    552, 565, 528, 566, 502, 596, 566, 312, 312, 643, 643, 643, 479, 929, 671, 654, 642, 749, 653,
+    599, 725, 815, 390, 518, 694, 604, 927, 767, 744, 610, 744, 702, 561, 619, 756, 667, 976, 710,
+    615, 602, 375, 469, 375, 643, 643, 500, 504, 560, 454, 574, 483, 325, 509, 582, 293, 292, 536,
+    286, 881, 591, 539, 571, 560, 410, 432, 345, 575, 497, 737, 505, 492, 444, 430, 375, 430, 643,
+];
+const GEORGIA_BOLD_ASCII_W1000: [u16; 95] = [
+    254, 376, 510, 703, 641, 879, 799, 269, 447, 447, 482, 703, 328, 379, 328, 472, 701, 490, 626,
+    625, 649, 599, 648, 554, 676, 648, 367, 367, 703, 703, 703, 548, 967, 758, 757, 715, 834, 721,
+    671, 807, 913, 446, 595, 817, 686, 1023, 839, 820, 701, 820, 797, 649, 684, 833, 762, 1126,
+    809, 732, 689, 447, 472, 447, 703, 703, 500, 596, 646, 531, 663, 572, 393, 577, 680, 354, 346,
+    632, 344, 1016, 690, 636, 658, 648, 520, 513, 397, 677, 567, 863, 588, 562, 525, 500, 388, 500,
+    703,
+];
 const HELVETICA_NEUE_REG_ASCII_W1000: [u16; 95] = [
     278, 259, 426, 556, 556, 1000, 630, 278, 259, 259, 352, 600, 278, 389, 278, 333, 556, 556, 556,
     556, 556, 556, 556, 556, 556, 556, 278, 278, 600, 600, 600, 556, 800, 648, 685, 722, 704, 611,
@@ -1797,6 +2424,7 @@ pub fn substitute_font_metrics(
         requested_family
     };
     let canon = canonical_font_key(eff_req);
+    let explicit_wt = extract_explicit_weight(&canon);
     let base = strip_style_suffix(&canon);
     if face_matches_requested_family(base, resolved_face) {
         return None;
@@ -1814,10 +2442,16 @@ pub fn substitute_font_metrics(
         .filter(|&c| c > 0)
         .map(|c| ((c as i64) * 1000 / (resolved_face.units_per_em().max(1) as i64)) as i32)
         .unwrap_or(700);
+    let bold = resolved_face.is_bold();
+    let optical_cap = if bold && font_size_pt > 12.5 && base == "helveticaneue" {
+        1102
+    } else {
+        1065
+    };
     let compute_optical = |target_cap: i32| -> i32 {
         if face_cap_x1000 > 350 && face_cap_x1000 < target_cap {
             (((target_cap as i64) * 1000 + (face_cap_x1000 as i64) / 2) / (face_cap_x1000 as i64))
-                .clamp(1000, 1065) as i32
+                .clamp(1000, optical_cap) as i32
         } else {
             1000
         }
@@ -1833,7 +2467,17 @@ pub fn substitute_font_metrics(
             ascii_widths: None,
         });
     }
-    if matches!(base, "courier" | "couriernew" | "couriernewps") {
+    if matches!(base, "couriernew" | "couriernewps") {
+        return Some(SubstituteFontMetrics {
+            asc_ratio_x1000: 832,
+            line_height_x1000: 1132,
+            advance_scale_x1000: 1000,
+            optical_scale_x1000: 1000,
+            fixed_mono_em_x1000: Some(600),
+            ascii_widths: None,
+        });
+    }
+    if base == "courier" {
         return Some(SubstituteFontMetrics {
             asc_ratio_x1000: 754,
             line_height_x1000: 1016,
@@ -1844,7 +2488,6 @@ pub fn substitute_font_metrics(
         });
     }
 
-    let bold = resolved_face.is_bold();
     let (asc, lh, target_em, target_cap, ascii_tbl): (
         i32,
         i32,
@@ -1852,38 +2495,69 @@ pub fn substitute_font_metrics(
         i32,
         Option<&'static [u16; 95]>,
     ) = match base {
-        "helveticaneue" => (
-            if bold && font_size_pt > 12.5 {
-                1004
-            } else if bold {
-                975
-            } else {
-                952
-            },
-            if font_size_pt <= 12.5 {
-                if bold {
-                    1126
+        "helveticaneue" => match explicit_wt {
+            Some(ExplicitWeight::Medium) if !bold => (
+                975,
+                if font_size_pt <= 12.5 { 1126 } else { 1221 },
+                502,
+                714,
+                Some(&HELVETICA_NEUE_MEDIUM_ASCII_W1000),
+            ),
+            Some(ExplicitWeight::Light | ExplicitWeight::Thin | ExplicitWeight::UltraLight)
+                if !bold =>
+            {
+                (
+                    967,
+                    if font_size_pt <= 12.5 { 1100 } else { 1209 },
+                    465,
+                    714,
+                    Some(&HELVETICA_NEUE_LIGHT_ASCII_W1000),
+                )
+            }
+            _ => (
+                if bold && font_size_pt > 12.5 {
+                    1060
+                } else if bold {
+                    975
                 } else {
-                    1100
-                }
-            } else if bold {
-                1221
-            } else {
-                1193
-            },
-            if bold { 519 } else { 485 },
-            714,
-            Some(if bold {
-                &HELVETICA_NEUE_BOLD_ASCII_W1000
-            } else {
-                &HELVETICA_NEUE_REG_ASCII_W1000
-            }),
-        ),
-        "helvetica" | "arial" => (
+                    952
+                },
+                if font_size_pt <= 12.5 {
+                    if bold {
+                        1126
+                    } else {
+                        1100
+                    }
+                } else if bold {
+                    1221
+                } else {
+                    1193
+                },
+                if bold { 519 } else { 485 },
+                714,
+                Some(if bold {
+                    &HELVETICA_NEUE_BOLD_ASCII_W1000
+                } else {
+                    &HELVETICA_NEUE_REG_ASCII_W1000
+                }),
+            ),
+        },
+        "helvetica" => (
             770,
             1172,
             if bold { 520 } else { 475 },
             718,
+            Some(if bold {
+                &HELVETICA_BOLD_ASCII_W1000
+            } else {
+                &HELVETICA_REG_ASCII_W1000
+            }),
+        ),
+        "arial" => (
+            905,
+            1149,
+            if bold { 520 } else { 475 },
+            716,
             Some(if bold {
                 &HELVETICA_BOLD_ASCII_W1000
             } else {
@@ -1912,7 +2586,17 @@ pub fn substitute_font_metrics(
                 &TIMES_REG_ASCII_W1000
             }),
         ),
-        "georgia" => (917, 1136, if bold { 515 } else { 485 }, 693, None),
+        "georgia" => (
+            916,
+            1136,
+            if bold { 568 } else { 485 },
+            692,
+            Some(if bold {
+                &GEORGIA_BOLD_ASCII_W1000
+            } else {
+                &GEORGIA_REG_ASCII_W1000
+            }),
+        ),
         "applesdgothicneo" | "applegothic" | "nanumgothic" | "notosanscjkkr" | "malgungothic" => {
             (900, 1200, if bold { 500 } else { 470 }, 714, None)
         }

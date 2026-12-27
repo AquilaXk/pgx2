@@ -5,7 +5,7 @@ use crate::complex_scripts::{
     compose_nfd_with_filter_preserving_utf16, compute_cjk_optical_spacings_q26,
     CjkOpticalSpacingConfig,
 };
-use crate::gpos::{apply_gpos_table, GlyphPosAdjust};
+use crate::gpos::{apply_gpos_table_detailed, GlyphPosAdjust, GposApplyOutcome};
 use crate::gsub::{apply_gsub_table, ShapingSlot};
 use crate::otl_common::{GdefTable, GlyphClass};
 use crate::unicode_props::{
@@ -572,7 +572,8 @@ impl TextShaper {
         }
         let is_rtl = (bidi_level & 1) == 1;
         if !is_rtl && run_chars.len() > 2 && run_chars.contains(&' ') {
-            let mut combined = Vec::with_capacity(run_chars.len());
+            let kern_enabled = features.has_bit(OpenTypeFeatureSet::BIT_KERN);
+            let mut combined: Vec<ShapedGlyph> = Vec::with_capacity(run_chars.len());
             let mut seg_start = 0usize;
             while seg_start < run_chars.len() {
                 let is_sp = run_chars[seg_start] == ' ';
@@ -592,6 +593,21 @@ impl TextShaper {
                     cache,
                     pruned_checks,
                 );
+                if kern_enabled && !combined.is_empty() && !piece.is_empty() {
+                    if let (Some(prev_idx), Some(next_glyph)) = (
+                        combined.iter().rposition(|g| !g.is_mark),
+                        piece.iter().find(|g| !g.is_mark),
+                    ) {
+                        let kern_units = face
+                            .pair_kerning_units(combined[prev_idx].glyph_id, next_glyph.glyph_id);
+                        if kern_units != 0 {
+                            let delta_q26 =
+                                face.design_units_to_q26(kern_units as i32, font_size).0;
+                            combined[prev_idx].x_advance =
+                                Q26Pt((combined[prev_idx].x_advance.0 + delta_q26).max(0));
+                        }
+                    }
+                }
                 combined.extend(piece);
                 seg_start = seg_end;
             }
@@ -739,11 +755,11 @@ impl TextShaper {
         }
 
         let mut pos_adjusts = vec![GlyphPosAdjust::default(); slots.len()];
-        let mut gpos_applied = false;
+        let mut gpos_outcome = GposApplyOutcome::default();
         if mask.has(SfntTag::GPOS) {
             if let Some(gpos_raw) = face.raw_table(SfntTag::GPOS) {
                 let gpos_feats = features.gpos_tags();
-                apply_gpos_table(
+                gpos_outcome = apply_gpos_table_detailed(
                     gpos_raw,
                     gdef_clone.as_ref(),
                     script_tag,
@@ -753,15 +769,12 @@ impl TextShaper {
                     &base_adv_units,
                     &mut pos_adjusts,
                 );
-                gpos_applied = pos_adjusts
-                    .iter()
-                    .any(|a| a.x_advance != 0 || a.x_placement != 0 || a.y_placement != 0);
             }
         } else {
             *pruned_checks += 1;
         }
 
-        if !gpos_applied
+        if !gpos_outcome.kern_applied
             && mask.has(SfntTag::KERN)
             && features.has_bit(OpenTypeFeatureSet::BIT_KERN)
         {
@@ -770,13 +783,14 @@ impl TextShaper {
                     continue;
                 }
                 if let Some(nxt) = ((i + 1)..slots.len()).find(|&k| !is_mark_flags[k]) {
-                    let k_units = face.pair_kerning_units(slots[i].gid, slots[nxt].gid) as i32;
+                    let k_units =
+                        face.legacy_pair_kerning_units(slots[i].gid, slots[nxt].gid) as i32;
                     pos_adjusts[i].x_advance += k_units;
                 }
             }
         }
 
-        let yakumono_q26 = if !gpos_applied
+        let yakumono_q26 = if !gpos_outcome.halt_applied
             && features.has_bit(OpenTypeFeatureSet::BIT_HALT)
             && slots.len() == pre_gsub_len
             && slots.len() > 1
