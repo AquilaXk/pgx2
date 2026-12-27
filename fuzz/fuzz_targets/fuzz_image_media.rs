@@ -12,5 +12,6 @@ fuzz_target!(|data: &[u8]| {
         .with_max_image_dimension_px(1024)
         .with_max_entry_bytes(512 * 1024);
     let _ = pgx2_image::probe_image_header(data, &budget);
+    let _ = pgx2_image::inspect_heif_container(data, &budget);
     let _ = pgx2_image::decode_image_with_diagnostics(data, &budget);
 });

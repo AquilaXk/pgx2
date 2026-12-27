@@ -6,7 +6,7 @@ use crate::paint_blend::{BlendMode, PaintShader, RasterCanvas, StrokeStylePx};
 use crate::subpixel_edge::{IntRectPx, RasterError, RasterPath2D};
 use pgx2_contracts::{PointQ26, Q26Pt, SecurityBudget};
 use pgx2_drawable::{ColorRgba8, FillRule, ImageFillTechnique, LineCap, LineJoin, RectF32};
-use pgx2_font::{FontFace, FontRegistry};
+use pgx2_font::{substitute_font_metrics, FontFace, FontRegistry};
 use pgx2_layout::{InlineSegment, PageScene, PositionedLine};
 use pgx2_model::TextAlignment;
 
@@ -396,8 +396,16 @@ fn render_shaped_line_from_font(
             }
         }
         if !drew_color {
+            let line_mono = line.font_family.contains("Menlo")
+                || line.font_family.contains("Mono")
+                || line.font_family.contains("Courier");
+            let font_size_pt = (q_size.0 as f32) / 64.0;
+            let eff_q_size =
+                substitute_font_metrics(&line.font_family, active_face, font_size_pt, line_mono)
+                    .map(|sub| sub.optical_font_size_q26(q_size))
+                    .unwrap_or(q_size);
             if let Ok(outline) =
-                active_face.extract_scaled_outline(g.glyph_id, q_size, origin, italic)
+                active_face.extract_scaled_outline(g.glyph_id, eff_q_size, origin, italic)
             {
                 if !outline.commands.is_empty() {
                     let gp = RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, 0.0);
@@ -512,6 +520,7 @@ pub(super) fn measure_text_run_styled_px(
     force_procedural: bool,
 ) -> f32 {
     let q_size = Q26Pt(((font_size_px / q26_px).round() as i32).max(64));
+    let font_size_pt = (q_size.0 as f32) / 64.0;
     let mut w = 0.0f32;
     for ch in text.chars() {
         if ch == '\u{2007}' {
@@ -526,7 +535,12 @@ pub(super) fn measure_text_run_styled_px(
                 if let Some((face, gid)) =
                     resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ' ')
                 {
-                    w += (face.glyph_advance_q26(gid, q_size).0 as f32) * q26_px + extra_space_px;
+                    let raw_adv = face.glyph_advance_q26(gid, q_size);
+                    let eff_adv =
+                        substitute_font_metrics(font_family, face, font_size_pt, monospace)
+                            .map(|sub| sub.scale_char_advance_q26(' ', raw_adv, q_size))
+                            .unwrap_or(raw_adv);
+                    w += (eff_adv.0 as f32) * q26_px + extra_space_px;
                     continue;
                 }
             }
@@ -543,7 +557,15 @@ pub(super) fn measure_text_run_styled_px(
                 {
                     font_size_px * 1.15
                 } else {
-                    (face.glyph_advance_q26(gid, q_size).0 as f32) * q26_px
+                    let raw_adv = face.glyph_advance_q26(gid, q_size);
+                    let eff_adv = if (ch as u32) < 0x0250 {
+                        substitute_font_metrics(font_family, face, font_size_pt, monospace)
+                            .map(|sub| sub.scale_char_advance_q26(ch, raw_adv, q_size))
+                            .unwrap_or(raw_adv)
+                    } else {
+                        raw_adv
+                    };
+                    (eff_adv.0 as f32) * q26_px
                 };
                 w += adv;
                 continue;
@@ -574,6 +596,7 @@ pub(super) fn render_text_run_styled(
     let mut pen_x = start_x_px;
     let q26_px = canvas.q26_to_px();
     let q_size = Q26Pt(((font_size_px / q26_px).round() as i32).max(64));
+    let font_size_pt = (q_size.0 as f32) / 64.0;
     let shader = PaintShader::Solid(color);
     let target_ppem = (font_size_px.ceil() as u16).clamp(16, 160);
     let mut prev_face_fp: u64 = 0;
@@ -593,8 +616,12 @@ pub(super) fn render_text_run_styled(
                 if let Some((face, gid)) =
                     resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ' ')
                 {
-                    pen_x +=
-                        (face.glyph_advance_q26(gid, q_size).0 as f32) * q26_px + extra_space_px;
+                    let raw_adv = face.glyph_advance_q26(gid, q_size);
+                    let eff_adv =
+                        substitute_font_metrics(font_family, face, font_size_pt, monospace)
+                            .map(|sub| sub.scale_char_advance_q26(' ', raw_adv, q_size))
+                            .unwrap_or(raw_adv);
+                    pen_x += (eff_adv.0 as f32) * q26_px + extra_space_px;
                     prev_gid = 0;
                     continue;
                 }
@@ -609,6 +636,21 @@ pub(super) fn render_text_run_styled(
             if let Some((face, gid)) =
                 resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ch)
             {
+                let raw_adv = face.glyph_advance_q26(gid, q_size);
+                let sub_opt = if (ch as u32) < 0x0250 {
+                    substitute_font_metrics(font_family, face, font_size_pt, monospace)
+                } else {
+                    None
+                };
+                let eff_adv = sub_opt
+                    .map(|sub| sub.scale_char_advance_q26(ch, raw_adv, q_size))
+                    .unwrap_or(raw_adv);
+                let eff_q_size = sub_opt
+                    .map(|sub| sub.optical_font_size_q26(q_size))
+                    .unwrap_or(q_size);
+                let x_center_delta_q26 = sub_opt
+                    .map(|sub| sub.outline_x_offset_q26(raw_adv, eff_adv))
+                    .unwrap_or(0);
                 if prev_gid != 0 && prev_face_fp == face.fingerprint {
                     let kern_units = face.pair_kerning_units(prev_gid, gid);
                     if kern_units != 0 {
@@ -617,7 +659,7 @@ pub(super) fn render_text_run_styled(
                     }
                 }
                 let origin = PointQ26::new(
-                    Q26Pt((pen_x / q26_px).round() as i32),
+                    Q26Pt((pen_x / q26_px).round() as i32 + x_center_delta_q26),
                     Q26Pt((baseline_y_px / q26_px).round() as i32),
                 );
                 if let Ok(Some(layers)) = face.extract_colored_outline_layers(
@@ -676,7 +718,9 @@ pub(super) fn render_text_run_styled(
                     }
                 }
                 if !drawn_by_font {
-                    if let Ok(outline) = face.extract_scaled_outline(gid, q_size, origin, italic) {
+                    if let Ok(outline) =
+                        face.extract_scaled_outline(gid, eff_q_size, origin, italic)
+                    {
                         if !outline.commands.is_empty() {
                             let gp =
                                 RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, 0.0);
@@ -691,7 +735,7 @@ pub(super) fn render_text_run_styled(
                         }
                     }
                 }
-                pen_x += (face.glyph_advance_q26(gid, q_size).0 as f32) * q26_px;
+                pen_x += (eff_adv.0 as f32) * q26_px;
                 prev_face_fp = face.fingerprint;
                 prev_gid = gid;
                 if drawn_by_font || ch.is_whitespace() {

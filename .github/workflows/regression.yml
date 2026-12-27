@@ -112,11 +112,11 @@ jobs:
             --platform macos \
             --max-page-size-delta-pt 2.0 \
             --baseline docs/visual-baseline.json \
-            --min-ssim 0.860 \
-            --min-fg-ssim 0.455 \
-            --min-ink-iou 0.555 \
-            --min-w16 91.5 \
-            --min-fg-w16 21.0 \
+            --min-ssim 0.890 \
+            --min-fg-ssim 0.545 \
+            --min-ink-iou 0.610 \
+            --min-w16 92.2 \
+            --min-fg-w16 23.5 \
             --min-doc-ssim 0.620 \
             --min-doc-fg-ssim 0.070 \
             --min-doc-ink-iou 0.250 \
@@ -196,15 +196,15 @@ jobs:
             --allow-missing-oracle \
             --max-page-size-delta-pt 2.0 \
             --baseline docs/visual-baseline.json \
-            --min-ssim 0.765 \
-            --min-fg-ssim 0.120 \
-            --min-ink-iou 0.250 \
-            --min-w16 89.5 \
-            --min-fg-w16 9.5 \
-            --min-doc-ssim 0.495 \
-            --min-doc-fg-ssim 0.015 \
-            --min-doc-ink-iou 0.075 \
-            --min-page-ssim 0.495 \
+            --min-ssim 0.860 \
+            --min-fg-ssim 0.380 \
+            --min-ink-iou 0.475 \
+            --min-w16 91.5 \
+            --min-fg-w16 14.5 \
+            --min-doc-ssim 0.620 \
+            --min-doc-fg-ssim 0.065 \
+            --min-doc-ink-iou 0.235 \
+            --min-page-ssim 0.620 \
             --max-aspect-delta-pct 2.5 \
             --require-distinct-tika-variants
 

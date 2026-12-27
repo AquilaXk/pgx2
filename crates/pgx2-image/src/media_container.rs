@@ -3,8 +3,8 @@
 //! Pure-Rust ISOBMFF/HEIF container inspection + preview extraction and
 //! PDF embedded raster (`/XObject /Image`) + basic vector content-stream rendering.
 
-use crate::exif::apply_exif_orientation_rgba;
-use crate::header::{probe_image_header, ImageError, ImageFormat};
+use crate::exif::{apply_exif_orientation_rgba, parse_exif_tiff_block, ExifMetadata};
+use crate::header::{probe_image_header, ExifOrientation, ImageError, ImageFormat};
 use crate::jpeg::decode_jpeg;
 use crate::png::decode_png;
 use crate::zlib::zlib_decompress;
@@ -65,18 +65,317 @@ pub struct HeifContainerInfo {
     pub box_count: usize,
 }
 
-/// Parses ISOBMFF boxes (`ftyp`, `meta`, `iinf`, `iloc`, `iref`, `iprp`/`ipco`) within `SecurityBudget`.
-pub fn inspect_heif_container(
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HeifColorInfo {
+    Nclx {
+        colour_primaries: u16,
+        transfer_characteristics: u16,
+        matrix_coefficients: u16,
+        full_range: bool,
+    },
+    IccProfile {
+        colour_type: String,
+        byte_len: usize,
+    },
+    Other(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HeifItemProperty {
+    Ispe { width: u32, height: u32 },
+    Irot { angle_quarter_ccw: u8 },
+    Imir { axis: u8 },
+    Colr(HeifColorInfo),
+    Pixi { channel_bits: Vec<u8> },
+    AuxC { urn: String },
+    HvcC,
+    Av1C,
+    Unknown(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HeifItemExtent {
+    pub item_id: u32,
+    pub construction_method: u8,
+    pub offset: usize,
+    pub length: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedHeifContainer {
+    pub info: HeifContainerInfo,
+    pub primary_item_id: Option<u32>,
+    pub properties: Vec<HeifItemProperty>,
+    pub item_property_map: Vec<(u32, Vec<u16>)>,
+    pub exif_item_ids: Vec<u32>,
+    pub aux_alpha_item_ids: Vec<u32>,
+    pub idat_range: Option<(usize, usize)>,
+    pub mdat_ranges: Vec<(usize, usize)>,
+    pub raw_extents: Vec<HeifItemExtent>,
+    pub budget_exceeded: bool,
+}
+
+pub(crate) fn combine_irot_imir_orientation(
+    irot_quarter_ccw: Option<u8>,
+    imir_axis: Option<u8>,
+) -> ExifOrientation {
+    let rot = irot_quarter_ccw.unwrap_or(0) & 0x03;
+    match (rot, imir_axis.map(|a| a & 0x01)) {
+        (0, None) => ExifOrientation::Normal,
+        (0, Some(0)) => ExifOrientation::FlipVertical,
+        (0, Some(_)) => ExifOrientation::FlipHorizontal,
+        (1, None) => ExifOrientation::Rotate270Cw,
+        (1, Some(0)) => ExifOrientation::Transpose,
+        (1, Some(_)) => ExifOrientation::Transverse,
+        (2, None) => ExifOrientation::Rotate180,
+        (2, Some(0)) => ExifOrientation::FlipHorizontal,
+        (2, Some(_)) => ExifOrientation::FlipVertical,
+        (3, None) => ExifOrientation::Rotate90Cw,
+        (3, Some(0)) => ExifOrientation::Transverse,
+        (3, Some(_)) => ExifOrientation::Transpose,
+        _ => ExifOrientation::Normal,
+    }
+}
+
+impl ParsedHeifContainer {
+    pub(crate) fn item_properties_for(&self, item_id: u32) -> Vec<&HeifItemProperty> {
+        let mut out = Vec::new();
+        for (id, indices) in &self.item_property_map {
+            if *id == item_id {
+                for &one_based in indices {
+                    if let Some(idx) = one_based.checked_sub(1) {
+                        if let Some(prop) = self.properties.get(idx as usize) {
+                            out.push(prop);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn primary_dimensions(&self) -> Option<(u32, u32)> {
+        if let Some(pid) = self.primary_item_id {
+            for prop in self.item_properties_for(pid) {
+                if let HeifItemProperty::Ispe { width, height } = *prop {
+                    if width > 0 && height > 0 {
+                        return Some((width, height));
+                    }
+                }
+            }
+        }
+        let mut best: Option<(u32, u32)> = None;
+        for prop in &self.properties {
+            if let HeifItemProperty::Ispe { width, height } = *prop {
+                if width > 0 && height > 0 {
+                    let area = (width as u64) * (height as u64);
+                    let prev = best.map(|(pw, ph)| (pw as u64) * (ph as u64)).unwrap_or(0);
+                    if area >= prev {
+                        best = Some((width, height));
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    pub(crate) fn primary_irot_imir(&self) -> (Option<u8>, Option<u8>) {
+        let mut irot = None;
+        let mut imir = None;
+        if let Some(pid) = self.primary_item_id {
+            for prop in self.item_properties_for(pid) {
+                match *prop {
+                    HeifItemProperty::Irot { angle_quarter_ccw } => {
+                        irot = Some(angle_quarter_ccw);
+                    }
+                    HeifItemProperty::Imir { axis } => {
+                        imir = Some(axis);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if irot.is_none() && imir.is_none() {
+            for prop in &self.properties {
+                match *prop {
+                    HeifItemProperty::Irot { angle_quarter_ccw } => {
+                        irot = Some(angle_quarter_ccw);
+                    }
+                    HeifItemProperty::Imir { axis } => {
+                        imir = Some(axis);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (irot, imir)
+    }
+
+    pub(crate) fn primary_color_info(&self) -> Option<&HeifColorInfo> {
+        if let Some(pid) = self.primary_item_id {
+            for prop in self.item_properties_for(pid) {
+                if let HeifItemProperty::Colr(ref c) = *prop {
+                    return Some(c);
+                }
+            }
+        }
+        for prop in &self.properties {
+            if let HeifItemProperty::Colr(ref c) = *prop {
+                return Some(c);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn primary_pixi_depths(&self) -> Option<&[u8]> {
+        if let Some(pid) = self.primary_item_id {
+            for prop in self.item_properties_for(pid) {
+                if let HeifItemProperty::Pixi { ref channel_bits } = *prop {
+                    if !channel_bits.is_empty() {
+                        return Some(channel_bits.as_slice());
+                    }
+                }
+            }
+        }
+        for prop in &self.properties {
+            if let HeifItemProperty::Pixi { ref channel_bits } = *prop {
+                if !channel_bits.is_empty() {
+                    return Some(channel_bits.as_slice());
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn has_alpha_plane(&self) -> bool {
+        if !self.aux_alpha_item_ids.is_empty() {
+            return true;
+        }
+        for prop in &self.properties {
+            match prop {
+                HeifItemProperty::AuxC { urn } if urn.to_ascii_lowercase().contains("alpha") => {
+                    return true;
+                }
+                HeifItemProperty::Pixi { channel_bits } if channel_bits.len() >= 4 => {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    pub(crate) fn has_icc_profile(&self) -> bool {
+        matches!(
+            self.primary_color_info(),
+            Some(HeifColorInfo::IccProfile { .. })
+        ) || self
+            .properties
+            .iter()
+            .any(|p| matches!(p, HeifItemProperty::Colr(HeifColorInfo::IccProfile { .. })))
+    }
+
+    pub(crate) fn read_item_bytes(
+        &self,
+        full_file: &[u8],
+        item_id: u32,
+        budget: &SecurityBudget,
+    ) -> Result<Option<Vec<u8>>, ImageError> {
+        let mut total = 0usize;
+        let mut out = Vec::new();
+        let mut found = false;
+        for ext in &self.raw_extents {
+            if ext.item_id != item_id || ext.length == 0 {
+                continue;
+            }
+            let slice = match ext.construction_method {
+                0 => {
+                    let Some(end) = ext.offset.checked_add(ext.length) else {
+                        return Err(ImageError::CorruptHeader("HEIF iloc extent overflow"));
+                    };
+                    if end > full_file.len() {
+                        return Err(ImageError::UnexpectedEof("HEIF mdat extent out of bounds"));
+                    }
+                    &full_file[ext.offset..end]
+                }
+                1 => {
+                    let Some((idat_start, idat_len)) = self.idat_range else {
+                        return Err(ImageError::CorruptHeader(
+                            "HEIF iloc references idat without idat box",
+                        ));
+                    };
+                    let Some(rel_end) = ext.offset.checked_add(ext.length) else {
+                        return Err(ImageError::CorruptHeader("HEIF idat extent overflow"));
+                    };
+                    if rel_end > idat_len {
+                        return Err(ImageError::UnexpectedEof("HEIF idat extent out of bounds"));
+                    }
+                    let abs_start = idat_start + ext.offset;
+                    &full_file[abs_start..abs_start + ext.length]
+                }
+                _ => continue,
+            };
+            total = total.saturating_add(slice.len());
+            budget.check_entry_bytes(total)?;
+            out.extend_from_slice(slice);
+            found = true;
+        }
+        if found {
+            Ok(Some(out))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(crate) fn extract_exif_metadata(
+        &self,
+        full_file: &[u8],
+        budget: &SecurityBudget,
+    ) -> Option<(u32, ExifMetadata)> {
+        let mut exif_ids = self.exif_item_ids.clone();
+        for (id, ty) in &self.info.item_types {
+            if ty.eq_ignore_ascii_case("Exif") && !exif_ids.contains(id) {
+                exif_ids.push(*id);
+            }
+        }
+        for id in exif_ids {
+            if let Ok(Some(payload)) = self.read_item_bytes(full_file, id, budget) {
+                if payload.len() >= 12 {
+                    let tiff_off =
+                        u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]])
+                            as usize;
+                    if let Some(after_prefix) = payload.get(4..) {
+                        let candidate = after_prefix.get(tiff_off..).unwrap_or(after_prefix);
+                        let tiff_slice = if candidate.len() >= 6 && &candidate[..6] == b"Exif\0\0" {
+                            &candidate[6..]
+                        } else {
+                            candidate
+                        };
+                        if let Some(meta) = parse_exif_tiff_block(tiff_slice) {
+                            return Some((id, meta));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+pub(crate) fn parse_heif_container_full(
     bytes: &[u8],
     budget: &SecurityBudget,
-) -> Result<HeifContainerInfo, ImageError> {
+) -> Result<ParsedHeifContainer, ImageError> {
     budget.validate()?;
     budget.check_entry_bytes(bytes.len())?;
     if bytes.len() < 16 || &bytes[4..8] != b"ftyp" {
         return Err(ImageError::CorruptHeader("HEIF missing ftyp box"));
     }
     let ftyp_len = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
-    let ftyp_end = ftyp_len.clamp(12, bytes.len().min(256));
+    if ftyp_len < 16 || ftyp_len > bytes.len() {
+        return Err(ImageError::CorruptHeader("HEIF invalid ftyp box length"));
+    }
+    let ftyp_end = ftyp_len.min(256);
     let major_brand = fourcc_to_string(&bytes[8..12]);
     let mut compatible_brands = Vec::new();
     let mut off = 16usize;
@@ -85,18 +384,42 @@ pub fn inspect_heif_container(
         off += 4;
     }
 
-    let mut info = HeifContainerInfo {
-        major_brand,
-        compatible_brands,
-        codec_fourcc: None,
-        item_types: Vec::new(),
-        thumbnail_item_ids: Vec::new(),
-        grid_dimensions: None,
-        item_extents: Vec::new(),
-        box_count: 0,
+    let mut parsed = ParsedHeifContainer {
+        info: HeifContainerInfo {
+            major_brand,
+            compatible_brands,
+            codec_fourcc: None,
+            item_types: Vec::new(),
+            thumbnail_item_ids: Vec::new(),
+            grid_dimensions: None,
+            item_extents: Vec::new(),
+            box_count: 0,
+        },
+        primary_item_id: None,
+        properties: Vec::new(),
+        item_property_map: Vec::new(),
+        exif_item_ids: Vec::new(),
+        aux_alpha_item_ids: Vec::new(),
+        idat_range: None,
+        mdat_ranges: Vec::new(),
+        raw_extents: Vec::new(),
+        budget_exceeded: false,
     };
-    scan_heif_boxes(bytes, bytes, 0, &mut info);
-    Ok(info)
+    scan_heif_boxes(bytes, 0, bytes.len(), 0, &mut parsed);
+    if parsed.budget_exceeded {
+        return Err(ImageError::CorruptHeader(
+            "HEIF ISOBMFF box count or nesting depth exceeded limit",
+        ));
+    }
+    Ok(parsed)
+}
+
+/// Parses ISOBMFF boxes (`ftyp`, `meta`, `pitm`, `iinf`, `iloc`, `idat`, `iref`, `iprp`/`ipco`/`ipma`, `mdat`) within `SecurityBudget`.
+pub fn inspect_heif_container(
+    bytes: &[u8],
+    budget: &SecurityBudget,
+) -> Result<HeifContainerInfo, ImageError> {
+    Ok(parse_heif_container_full(bytes, budget)?.info)
 }
 
 fn fourcc_to_string(tag: &[u8]) -> String {
@@ -111,13 +434,25 @@ fn fourcc_to_string(tag: &[u8]) -> String {
         .collect()
 }
 
-fn scan_heif_boxes(full_file: &[u8], slice: &[u8], depth: usize, info: &mut HeifContainerInfo) {
-    if depth > 8 || info.box_count >= 1024 {
+fn scan_heif_boxes(
+    full_file: &[u8],
+    range_start: usize,
+    range_end: usize,
+    depth: usize,
+    parsed: &mut ParsedHeifContainer,
+) {
+    if depth > 8 {
+        parsed.budget_exceeded = true;
         return;
     }
+    let slice = &full_file[range_start..range_end];
     let mut pos = 0usize;
-    while pos + 8 <= slice.len() && info.box_count < 1024 {
-        info.box_count += 1;
+    while pos + 8 <= slice.len() {
+        if parsed.info.box_count >= 1024 {
+            parsed.budget_exceeded = true;
+            return;
+        }
+        parsed.info.box_count += 1;
         let raw_size =
             u32::from_be_bytes([slice[pos], slice[pos + 1], slice[pos + 2], slice[pos + 3]])
                 as usize;
@@ -160,34 +495,227 @@ fn scan_heif_boxes(full_file: &[u8], slice: &[u8], depth: usize, info: &mut Heif
             pos = box_end.max(pos + 8);
             continue;
         }
-        let body = &slice[pos + hdr_len..box_end];
+        let body_abs_start = range_start + pos + hdr_len;
+        let body_abs_end = range_start + box_end;
+        let body = &full_file[body_abs_start..body_abs_end];
         match btype {
             b"meta" => {
                 if body.len() > 4 {
-                    scan_heif_boxes(full_file, &body[4..], depth + 1, info);
+                    scan_heif_boxes(
+                        full_file,
+                        body_abs_start + 4,
+                        body_abs_end,
+                        depth + 1,
+                        parsed,
+                    );
                 }
             }
-            b"iprp" | b"ipco" => {
-                scan_heif_boxes(full_file, body, depth + 1, info);
+            b"iprp" => {
+                scan_heif_boxes(full_file, body_abs_start, body_abs_end, depth + 1, parsed);
+            }
+            b"ipco" => {
+                parse_ipco_box(body, parsed);
+            }
+            b"ipma" => {
+                parse_ipma_box(body, parsed);
+            }
+            b"pitm" => {
+                parse_pitm_box(body, parsed);
             }
             b"hvcC" => {
-                info.codec_fourcc = Some("hvc1".to_string());
+                parsed.info.codec_fourcc = Some("hvc1".to_string());
             }
             b"av1C" => {
-                info.codec_fourcc = Some("av01".to_string());
+                parsed.info.codec_fourcc = Some("av01".to_string());
+            }
+            b"ispe" | b"irot" | b"imir" | b"colr" | b"pixi" | b"auxC" => {
+                let prop = parse_ipco_property_entry(btype, body, parsed);
+                parsed.properties.push(prop);
             }
             b"iinf" => {
-                parse_iinf_box(body, info);
+                parse_iinf_box(body, &mut parsed.info);
             }
             b"iloc" => {
-                parse_iloc_box(full_file.len(), body, info);
+                parse_iloc_box(full_file.len(), body, parsed);
+            }
+            b"idat" => {
+                parsed.idat_range = Some((body_abs_start, body.len()));
+            }
+            b"mdat" => {
+                parsed.mdat_ranges.push((body_abs_start, body.len()));
             }
             b"iref" => {
-                parse_iref_box(body, info);
+                parse_iref_box(body, parsed);
             }
             _ => {}
         }
         pos = box_end;
+    }
+}
+
+fn parse_pitm_box(body: &[u8], parsed: &mut ParsedHeifContainer) {
+    if body.len() < 6 {
+        return;
+    }
+    let version = body[0];
+    if version == 0 {
+        parsed.primary_item_id = Some(u16::from_be_bytes([body[4], body[5]]) as u32);
+    } else if body.len() >= 8 {
+        parsed.primary_item_id = Some(u32::from_be_bytes([body[4], body[5], body[6], body[7]]));
+    }
+}
+
+fn parse_ipco_box(body: &[u8], parsed: &mut ParsedHeifContainer) {
+    let mut pos = 0usize;
+    let mut count = 0usize;
+    while pos + 8 <= body.len() && count < 256 {
+        count += 1;
+        parsed.info.box_count = parsed.info.box_count.saturating_add(1);
+        let raw_size =
+            u32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]) as usize;
+        let btype = &body[pos + 4..pos + 8];
+        let (hdr_len, box_end) = if raw_size == 1 {
+            if pos + 16 > body.len() {
+                break;
+            }
+            let ext = u64::from_be_bytes([
+                body[pos + 8],
+                body[pos + 9],
+                body[pos + 10],
+                body[pos + 11],
+                body[pos + 12],
+                body[pos + 13],
+                body[pos + 14],
+                body[pos + 15],
+            ]);
+            let Ok(ext_usz) = usize::try_from(ext) else {
+                break;
+            };
+            if ext_usz < 16 {
+                break;
+            }
+            let Some(end) = pos.checked_add(ext_usz) else {
+                break;
+            };
+            (16usize, end.min(body.len()))
+        } else if raw_size == 0 {
+            (8usize, body.len())
+        } else if raw_size < 8 {
+            break;
+        } else {
+            let Some(end) = pos.checked_add(raw_size) else {
+                break;
+            };
+            (8usize, end.min(body.len()))
+        };
+        if box_end < pos + hdr_len {
+            break;
+        }
+        let pbody = &body[pos + hdr_len..box_end];
+        let prop = parse_ipco_property_entry(btype, pbody, parsed);
+        parsed.properties.push(prop);
+        pos = box_end;
+    }
+}
+
+fn parse_ipco_property_entry(
+    btype: &[u8],
+    pbody: &[u8],
+    parsed: &mut ParsedHeifContainer,
+) -> HeifItemProperty {
+    match btype {
+        b"ispe" if pbody.len() >= 12 => {
+            let width = u32::from_be_bytes([pbody[4], pbody[5], pbody[6], pbody[7]]);
+            let height = u32::from_be_bytes([pbody[8], pbody[9], pbody[10], pbody[11]]);
+            HeifItemProperty::Ispe { width, height }
+        }
+        b"irot" if !pbody.is_empty() => HeifItemProperty::Irot {
+            angle_quarter_ccw: pbody[0] & 0x03,
+        },
+        b"imir" if !pbody.is_empty() => HeifItemProperty::Imir {
+            axis: pbody[0] & 0x01,
+        },
+        b"colr" if pbody.len() >= 4 => {
+            let ctype = &pbody[0..4];
+            if ctype == b"nclx" && pbody.len() >= 11 {
+                HeifItemProperty::Colr(HeifColorInfo::Nclx {
+                    colour_primaries: u16::from_be_bytes([pbody[4], pbody[5]]),
+                    transfer_characteristics: u16::from_be_bytes([pbody[6], pbody[7]]),
+                    matrix_coefficients: u16::from_be_bytes([pbody[8], pbody[9]]),
+                    full_range: (pbody[10] & 0x80) != 0,
+                })
+            } else if ctype == b"rICC" || ctype == b"prof" {
+                HeifItemProperty::Colr(HeifColorInfo::IccProfile {
+                    colour_type: fourcc_to_string(ctype),
+                    byte_len: pbody.len().saturating_sub(4),
+                })
+            } else {
+                HeifItemProperty::Colr(HeifColorInfo::Other(fourcc_to_string(ctype)))
+            }
+        }
+        b"pixi" if pbody.len() >= 5 => {
+            let nch = pbody[4] as usize;
+            let avail = pbody.len().saturating_sub(5).min(nch).min(8);
+            HeifItemProperty::Pixi {
+                channel_bits: pbody[5..5 + avail].to_vec(),
+            }
+        }
+        b"auxC" if pbody.len() > 4 => {
+            let raw_urn = pbody[4..].split(|&b| b == 0).next().unwrap_or(&[]);
+            let urn = String::from_utf8_lossy(raw_urn).into_owned();
+            HeifItemProperty::AuxC { urn }
+        }
+        b"hvcC" => {
+            parsed.info.codec_fourcc = Some("hvc1".to_string());
+            HeifItemProperty::HvcC
+        }
+        b"av1C" => {
+            parsed.info.codec_fourcc = Some("av01".to_string());
+            HeifItemProperty::Av1C
+        }
+        _ => HeifItemProperty::Unknown(fourcc_to_string(btype)),
+    }
+}
+
+fn parse_ipma_box(body: &[u8], parsed: &mut ParsedHeifContainer) {
+    if body.len() < 8 {
+        return;
+    }
+    let version = body[0];
+    let flags_lo = body[3];
+    let wide_prop_idx = (flags_lo & 0x01) != 0;
+    let entry_count = u32::from_be_bytes([body[4], body[5], body[6], body[7]]) as usize;
+    let mut pos = 8usize;
+    for _ in 0..entry_count.min(256) {
+        let item_id = if version < 1 {
+            match read_be_uint(body, &mut pos, 2) {
+                Some(v) => v as u32,
+                None => break,
+            }
+        } else {
+            match read_be_uint(body, &mut pos, 4) {
+                Some(v) => v as u32,
+                None => break,
+            }
+        };
+        let Some(assoc_cnt) = read_be_uint(body, &mut pos, 1) else {
+            break;
+        };
+        let mut indices = Vec::with_capacity((assoc_cnt as usize).min(64));
+        for _ in 0..(assoc_cnt as usize).min(64) {
+            if wide_prop_idx {
+                let Some(v) = read_be_uint(body, &mut pos, 2) else {
+                    return;
+                };
+                indices.push((v & 0x7FFF) as u16);
+            } else {
+                let Some(v) = read_be_uint(body, &mut pos, 1) else {
+                    return;
+                };
+                indices.push((v & 0x7F) as u16);
+            }
+        }
+        parsed.item_property_map.push((item_id, indices));
     }
 }
 
@@ -252,7 +780,7 @@ fn read_be_uint(slice: &[u8], pos: &mut usize, nbytes: usize) -> Option<u64> {
     Some(v)
 }
 
-fn parse_iloc_box(file_len: usize, body: &[u8], info: &mut HeifContainerInfo) {
+fn parse_iloc_box(file_len: usize, body: &[u8], parsed: &mut ParsedHeifContainer) {
     if body.len() < 8 {
         return;
     }
@@ -317,21 +845,31 @@ fn parse_iloc_box(file_len: usize, body: &[u8], info: &mut HeifContainerInfo) {
             let Some(ext_len) = read_be_uint(body, &mut pos, length_size) else {
                 return;
             };
-            if construction_method == 0 && ext_len > 0 {
-                if let (Ok(start), Ok(len)) = (
-                    usize::try_from(base_offset.saturating_add(ext_off)),
-                    usize::try_from(ext_len),
-                ) {
-                    if start.checked_add(len).is_some_and(|e| e <= file_len) {
-                        info.item_extents.push((item_id, start, len));
-                    }
+            if ext_len == 0 {
+                continue;
+            }
+            if let (Ok(start), Ok(len)) = (
+                usize::try_from(base_offset.saturating_add(ext_off)),
+                usize::try_from(ext_len),
+            ) {
+                if construction_method == 0 || construction_method == 1 {
+                    parsed.raw_extents.push(HeifItemExtent {
+                        item_id,
+                        construction_method,
+                        offset: start,
+                        length: len,
+                    });
+                }
+                if construction_method == 0 && start.checked_add(len).is_some_and(|e| e <= file_len)
+                {
+                    parsed.info.item_extents.push((item_id, start, len));
                 }
             }
         }
     }
 }
 
-fn parse_iref_box(body: &[u8], info: &mut HeifContainerInfo) {
+fn parse_iref_box(body: &[u8], parsed: &mut ParsedHeifContainer) {
     if body.len() < 4 {
         return;
     }
@@ -350,19 +888,85 @@ fn parse_iref_box(body: &[u8], info: &mut HeifContainerInfo) {
         let rb = &body[pos + 8..pos + sz];
         let mut rpos = 0usize;
         if let Some(from_id) = read_be_uint(rb, &mut rpos, id_bytes) {
-            if rtype == b"thmb" && !info.thumbnail_item_ids.contains(&(from_id as u32)) {
-                info.thumbnail_item_ids.push(from_id as u32);
+            let from_u32 = from_id as u32;
+            if rtype == b"thmb" && !parsed.info.thumbnail_item_ids.contains(&from_u32) {
+                parsed.info.thumbnail_item_ids.push(from_u32);
+            } else if rtype == b"cdsc" && !parsed.exif_item_ids.contains(&from_u32) {
+                parsed.exif_item_ids.push(from_u32);
+            } else if rtype == b"auxl" && !parsed.aux_alpha_item_ids.contains(&from_u32) {
+                parsed.aux_alpha_item_ids.push(from_u32);
             } else if rtype == b"dimg" {
                 if let Some(ref_cnt) = read_be_uint(rb, &mut rpos, 2) {
-                    if ref_cnt > 1 && info.grid_dimensions.is_none() {
+                    if ref_cnt > 1 && parsed.info.grid_dimensions.is_none() {
                         let c = (ref_cnt as u8).min(64);
-                        info.grid_dimensions = Some((c, 1));
+                        parsed.info.grid_dimensions = Some((c, 1));
                     }
                 }
             }
         }
         pos += sz;
     }
+}
+
+fn populate_heif_text_metadata(
+    img: &mut RasterImage,
+    parsed: &ParsedHeifContainer,
+    exif_id: Option<u32>,
+) {
+    if let Some(pid) = parsed.primary_item_id {
+        img.text_metadata
+            .insert("heif_primary_item_id".to_string(), pid.to_string());
+    }
+    let (irot, imir) = parsed.primary_irot_imir();
+    if let Some(rot) = irot {
+        img.text_metadata.insert(
+            "heif_irot_degrees_ccw".to_string(),
+            ((rot as u16) * 90).to_string(),
+        );
+    }
+    if let Some(axis) = imir {
+        img.text_metadata.insert(
+            "heif_imir_axis".to_string(),
+            if axis == 0 {
+                "vertical".to_string()
+            } else {
+                "horizontal".to_string()
+            },
+        );
+    }
+    if let Some(colr) = parsed.primary_color_info() {
+        let label = match colr {
+            HeifColorInfo::Nclx {
+                colour_primaries,
+                transfer_characteristics,
+                matrix_coefficients,
+                full_range,
+            } => format!(
+                "nclx(cp={},tc={},mc={},full={})",
+                colour_primaries, transfer_characteristics, matrix_coefficients, full_range
+            ),
+            HeifColorInfo::IccProfile {
+                colour_type,
+                byte_len,
+            } => format!("{}({}B)", colour_type, byte_len),
+            HeifColorInfo::Other(tag) => tag.clone(),
+        };
+        img.text_metadata
+            .insert("heif_color_info".to_string(), label);
+    }
+    if let Some(depths) = parsed.primary_pixi_depths() {
+        let s: Vec<String> = depths.iter().map(|d| d.to_string()).collect();
+        img.text_metadata
+            .insert("heif_pixi_bits".to_string(), s.join(","));
+    }
+    if let Some(eid) = exif_id {
+        img.text_metadata
+            .insert("heif_exif_item_id".to_string(), eid.to_string());
+    }
+    img.text_metadata.insert(
+        "heif_codec_tradeoff".to_string(),
+        "patent-encumbered HEVC/H.265 bitstream decoding omitted in zero-3P pure Rust; ISOBMFF container metadata and embedded raster previews are parsed natively".to_string(),
+    );
 }
 
 /// Decodes an HEIC/ISOBMFF asset by extracting an embedded JPEG/PNG preview item when present,
@@ -372,55 +976,79 @@ pub(crate) fn decode_heic_with_diagnostics(
     budget: &SecurityBudget,
 ) -> Result<(RasterImage, MediaContainerDiagnostic), ImageError> {
     let hdr = probe_image_header(bytes, budget)?;
-    let info = inspect_heif_container(bytes, budget).ok();
+    let parsed = parse_heif_container_full(bytes, budget).ok();
+    let exif_pair = parsed
+        .as_ref()
+        .and_then(|p| p.extract_exif_metadata(bytes, budget));
 
-    if let Some(ref hinfo) = info {
-        let mut candidate_slices: Vec<(u32, &[u8])> = Vec::new();
-        for &(item_id, start, len) in &hinfo.item_extents {
-            let is_thumb = hinfo.thumbnail_item_ids.contains(&item_id);
-            let is_raster_type = hinfo
-                .item_types
-                .iter()
-                .any(|(id, t)| *id == item_id && (t == "jpeg" || t == "png "));
-            if is_thumb || is_raster_type {
-                candidate_slices.push((item_id, &bytes[start..start + len]));
+    if let Some(ref parsed_heif) = parsed {
+        let hinfo = &parsed_heif.info;
+        let mut candidate_ids: Vec<u32> = Vec::new();
+        for &tid in &hinfo.thumbnail_item_ids {
+            if !candidate_ids.contains(&tid) {
+                candidate_ids.push(tid);
             }
         }
-        for &(item_id, start, len) in &hinfo.item_extents {
-            let sl = &bytes[start..start + len];
-            let already = candidate_slices.iter().any(|(id, _)| *id == item_id);
-            if !already
-                && ((sl.len() >= 3 && sl[0] == 0xFF && sl[1] == 0xD8 && sl[2] == 0xFF)
-                    || (sl.len() >= 8 && sl[..8] == crate::header::PNG_SIGNATURE))
+        for &(id, ref ty) in &hinfo.item_types {
+            if (ty == "jpeg" || ty == "png ") && !candidate_ids.contains(&id) {
+                candidate_ids.push(id);
+            }
+        }
+        for ext in &parsed_heif.raw_extents {
+            if !candidate_ids.contains(&ext.item_id)
+                && !parsed_heif.exif_item_ids.contains(&ext.item_id)
             {
-                candidate_slices.push((item_id, sl));
+                candidate_ids.push(ext.item_id);
             }
         }
-        for (_, sl) in candidate_slices {
-            let decoded = if sl.len() >= 3 && sl[0] == 0xFF && sl[1] == 0xD8 && sl[2] == 0xFF {
-                decode_jpeg(sl, budget).ok()
-            } else if sl.len() >= 8 && sl[..8] == crate::header::PNG_SIGNATURE {
-                decode_png(sl, budget).ok()
+
+        for item_id in candidate_ids {
+            let Ok(Some(item_bytes)) = parsed_heif.read_item_bytes(bytes, item_id, budget) else {
+                continue;
+            };
+            let decoded = if item_bytes.len() >= 3
+                && item_bytes[0] == 0xFF
+                && item_bytes[1] == 0xD8
+                && item_bytes[2] == 0xFF
+            {
+                decode_jpeg(&item_bytes, budget).ok()
+            } else if item_bytes.len() >= 8 && item_bytes[..8] == crate::header::PNG_SIGNATURE {
+                decode_png(&item_bytes, budget).ok()
             } else {
                 None
             };
             if let Some(mut img) = decoded {
-                if hdr.orientation != crate::ExifOrientation::Normal
-                    && img.exif_orientation_applied == crate::ExifOrientation::Normal
+                let mut item_irot = None;
+                let mut item_imir = None;
+                for prop in parsed_heif.item_properties_for(item_id) {
+                    match *prop {
+                        HeifItemProperty::Irot { angle_quarter_ccw } => {
+                            item_irot = Some(angle_quarter_ccw);
+                        }
+                        HeifItemProperty::Imir { axis } => {
+                            item_imir = Some(axis);
+                        }
+                        _ => {}
+                    }
+                }
+                let eff_orient = if item_irot.is_some() || item_imir.is_some() {
+                    combine_irot_imir_orientation(item_irot, item_imir)
+                } else {
+                    hdr.orientation
+                };
+                if eff_orient != ExifOrientation::Normal
+                    && img.exif_orientation_applied == ExifOrientation::Normal
                 {
-                    let (rw, rh, rot) = apply_exif_orientation_rgba(
-                        img.width,
-                        img.height,
-                        &img.rgba,
-                        hdr.orientation,
-                    );
+                    let (rw, rh, rot) =
+                        apply_exif_orientation_rgba(img.width, img.height, &img.rgba, eff_orient);
                     if let Ok(mut rotated) = RasterImage::new_rgba(rw, rh, rot) {
                         rotated.dpi = hdr.dpi;
-                        rotated.exif_orientation_applied = hdr.orientation;
+                        rotated.exif_orientation_applied = eff_orient;
                         img = rotated;
                     }
                 }
                 img.format = ImageFormat::Heic;
+                img.dpi = hdr.dpi;
                 img.text_metadata.insert(
                     "heif_source_dimensions".to_string(),
                     format!("{}x{}", hdr.oriented_width, hdr.oriented_height),
@@ -429,6 +1057,7 @@ pub(crate) fn decode_heic_with_diagnostics(
                     "heif_preview_extracted".to_string(),
                     format!("{}x{}", img.width, img.height),
                 );
+                populate_heif_text_metadata(&mut img, parsed_heif, exif_pair.as_ref().map(|e| e.0));
                 let diag = MediaContainerDiagnostic {
                     format: ImageFormat::Heic,
                     status: MediaDecodeStatus::EmbeddedPreviewExtracted,
@@ -439,12 +1068,13 @@ pub(crate) fn decode_heic_with_diagnostics(
                     grid_dimensions: hinfo.grid_dimensions,
                     page_count: 1,
                     detail: format!(
-                        "Extracted {}x{} embedded raster preview from HEIF ({}, full {}x{})",
+                        "Extracted {}x{} embedded raster preview from HEIF ({}, full {}x{}, items={})",
                         img.width,
                         img.height,
                         hinfo.major_brand,
                         hdr.oriented_width,
-                        hdr.oriented_height
+                        hdr.oriented_height,
+                        hinfo.item_types.len()
                     ),
                 };
                 return Ok((img, diag));
@@ -458,14 +1088,21 @@ pub(crate) fn decode_heic_with_diagnostics(
     let mut img = RasterImage::new_rgba(w, h, rgba)?;
     img.format = ImageFormat::Heic;
     img.dpi = hdr.dpi;
+    img.exif_orientation_applied = hdr.orientation;
     img.text_metadata.insert(
         "passthrough_dimensions".to_string(),
         format!("{}x{}", hdr.oriented_width, hdr.oriented_height),
     );
-    let brand = info.as_ref().map(|i| i.major_brand.clone());
-    let codec = info.as_ref().and_then(|i| i.codec_fourcc.clone());
-    let item_count = info.as_ref().map(|i| i.item_types.len()).unwrap_or(0);
-    let grid = info.as_ref().and_then(|i| i.grid_dimensions);
+    if let Some(ref parsed_heif) = parsed {
+        populate_heif_text_metadata(&mut img, parsed_heif, exif_pair.as_ref().map(|e| e.0));
+    }
+    let brand = parsed.as_ref().map(|p| p.info.major_brand.clone());
+    let codec = parsed.as_ref().and_then(|p| p.info.codec_fourcc.clone());
+    let item_count = parsed
+        .as_ref()
+        .map(|p| p.info.item_types.len())
+        .unwrap_or(0);
+    let grid = parsed.as_ref().and_then(|p| p.info.grid_dimensions);
     let diag = MediaContainerDiagnostic {
         format: ImageFormat::Heic,
         status: MediaDecodeStatus::StructuredFallbackPlaceholder,
@@ -476,11 +1113,12 @@ pub(crate) fn decode_heic_with_diagnostics(
         grid_dimensions: grid,
         page_count: 1,
         detail: format!(
-            "HEIC/HEIF ({}, codec={}, {}x{}, items={}) has no embedded raster preview; pure-Rust HEVC decoding requires native codec passthrough",
+            "HEIC/HEIF ({}, codec={}, {}x{}, orient={:?}, items={}) has no embedded raster preview; patent-encumbered HEVC bitstream decoding is omitted in clean-room pure Rust",
             brand.as_deref().unwrap_or("heic"),
             codec.as_deref().unwrap_or("hevc"),
             hdr.oriented_width,
             hdr.oriented_height,
+            hdr.orientation,
             item_count
         ),
     };
@@ -1299,5 +1937,186 @@ mod media_container_coverage_tests {
         );
         assert!(udiag.detail.contains("JPXDecode"));
         assert!(udiag.detail.contains("JBIG2Decode"));
+    }
+
+    #[test]
+    fn heif_full_isobmff_pitm_ipma_irot_imir_colr_pixi_auxc_iref_exif_and_idat() {
+        let budget = SecurityBudget::strict_default();
+        let make_box = |btype: &[u8; 4], body: &[u8]| -> Vec<u8> {
+            let mut out = Vec::with_capacity(8 + body.len());
+            out.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
+            out.extend_from_slice(btype);
+            out.extend_from_slice(body);
+            out
+        };
+
+        let ftyp = make_box(b"ftyp", b"heic\x00\x00\x00\x00mif1heic");
+        let pitm = make_box(b"pitm", &[0, 0, 0, 0, 0, 2]);
+
+        let mut ispe_thumb = vec![0u8; 12];
+        ispe_thumb[4..8].copy_from_slice(&160u32.to_be_bytes());
+        ispe_thumb[8..12].copy_from_slice(&120u32.to_be_bytes());
+        let mut ispe_primary = vec![0u8; 12];
+        ispe_primary[4..8].copy_from_slice(&1200u32.to_be_bytes());
+        ispe_primary[8..12].copy_from_slice(&800u32.to_be_bytes());
+        let irot = make_box(b"irot", &[3]);
+        let imir = make_box(b"imir", &[1]);
+        let colr_ricc = make_box(b"colr", b"rICC\x00\x01\x02\x03\x04\x05");
+        let pixi = make_box(b"pixi", &[0, 0, 0, 0, 3, 10, 10, 10]);
+        let auxc = make_box(
+            b"auxC",
+            b"\x00\x00\x00\x00urn:mpeg:mpegB:cicp:systems:auxiliary:alpha\x00",
+        );
+        let hvcc = make_box(b"hvcC", &[1, 0, 0, 0]);
+        let ipco = make_box(
+            b"ipco",
+            &[
+                make_box(b"ispe", &ispe_thumb),
+                make_box(b"ispe", &ispe_primary),
+                irot,
+                imir,
+                colr_ricc,
+                pixi,
+                auxc,
+                hvcc,
+            ]
+            .concat(),
+        );
+        let mut ipma_body = vec![0, 0, 0, 0];
+        ipma_body.extend_from_slice(&1u32.to_be_bytes());
+        ipma_body.extend_from_slice(&2u16.to_be_bytes());
+        ipma_body.push(6);
+        ipma_body.extend_from_slice(&[0x82, 0x83, 0x84, 0x05, 0x06, 0x08]);
+        let ipma = make_box(b"ipma", &ipma_body);
+        let iprp = make_box(b"iprp", &[ipco, ipma].concat());
+
+        let infe_primary = make_box(b"infe", &[2, 0, 0, 0, 0, 2, 0, 0, b'h', b'v', b'c', b'1']);
+        let infe_thumb = make_box(b"infe", &[2, 0, 0, 0, 0, 1, 0, 0, b'p', b'n', b'g', b' ']);
+        let infe_exif = make_box(b"infe", &[2, 0, 0, 0, 0, 3, 0, 0, b'E', b'x', b'i', b'f']);
+        let iinf = make_box(
+            b"iinf",
+            &[vec![0, 0, 0, 0, 0, 3], infe_primary, infe_thumb, infe_exif].concat(),
+        );
+
+        let thmb = make_box(b"thmb", &[0, 1, 0, 1, 0, 2]);
+        let cdsc = make_box(b"cdsc", &[0, 3, 0, 1, 0, 2]);
+        let iref = make_box(b"iref", &[vec![0, 0, 0, 0], thmb, cdsc].concat());
+
+        let thumb_png = crate::png::encode_png_rgba(
+            4,
+            2,
+            &[
+                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255, 10, 20, 30, 255,
+                40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255,
+            ],
+            None,
+        )
+        .unwrap();
+        let exif_tiff = crate::exif::build_minimal_exif_tiff_orientation(
+            ExifOrientation::Normal,
+            crate::header::PhysicalDpi::sanitized(300.0, 300.0),
+        );
+        let mut exif_item = vec![0u8, 0, 0, 6];
+        exif_item.extend_from_slice(b"Exif\0\0");
+        exif_item.extend_from_slice(&exif_tiff);
+
+        let mut idat_payload = Vec::new();
+        idat_payload.extend_from_slice(&thumb_png);
+        let exif_idat_off = idat_payload.len() as u32;
+        idat_payload.extend_from_slice(&exif_item);
+        let idat = make_box(b"idat", &idat_payload);
+
+        let mut iloc_body = vec![1, 0, 0, 0, 0x44, 0x00, 0, 2];
+        iloc_body.extend_from_slice(&1u16.to_be_bytes());
+        iloc_body.extend_from_slice(&1u16.to_be_bytes());
+        iloc_body.extend_from_slice(&0u16.to_be_bytes());
+        iloc_body.extend_from_slice(&1u16.to_be_bytes());
+        iloc_body.extend_from_slice(&0u32.to_be_bytes());
+        iloc_body.extend_from_slice(&(thumb_png.len() as u32).to_be_bytes());
+
+        iloc_body.extend_from_slice(&3u16.to_be_bytes());
+        iloc_body.extend_from_slice(&1u16.to_be_bytes());
+        iloc_body.extend_from_slice(&0u16.to_be_bytes());
+        iloc_body.extend_from_slice(&1u16.to_be_bytes());
+        iloc_body.extend_from_slice(&exif_idat_off.to_be_bytes());
+        iloc_body.extend_from_slice(&(exif_item.len() as u32).to_be_bytes());
+        let iloc = make_box(b"iloc", &iloc_body);
+
+        let meta = make_box(
+            b"meta",
+            &[vec![0, 0, 0, 0], pitm, iinf, iprp, iref, iloc, idat].concat(),
+        );
+        let heic = [ftyp, meta].concat();
+
+        let hdr = probe_image_header(&heic, &budget).unwrap();
+        assert_eq!((hdr.width, hdr.height), (1200, 800));
+        assert_eq!(hdr.orientation, ExifOrientation::Transpose);
+        assert_eq!((hdr.oriented_width, hdr.oriented_height), (800, 1200));
+        assert_eq!(hdr.bit_depth, 10);
+        assert!(hdr.has_alpha);
+        assert!(hdr.has_icc_profile);
+        assert!((hdr.dpi.x_dpi - 300.0).abs() < 0.1);
+
+        let (img, diag) = decode_heic_with_diagnostics(&heic, &budget).unwrap();
+        assert_eq!(diag.status, MediaDecodeStatus::EmbeddedPreviewExtracted);
+        assert_eq!(diag.warning_code, Some("PGX2-W704-HEIC-PREVIEW"));
+        assert_eq!((img.width, img.height), (2, 4));
+        assert_eq!(img.exif_orientation_applied, ExifOrientation::Transpose);
+        assert_eq!(
+            img.text_metadata
+                .get("heif_primary_item_id")
+                .map(String::as_str),
+            Some("2")
+        );
+        assert_eq!(
+            img.text_metadata
+                .get("heif_irot_degrees_ccw")
+                .map(String::as_str),
+            Some("270")
+        );
+        assert_eq!(
+            img.text_metadata.get("heif_imir_axis").map(String::as_str),
+            Some("horizontal")
+        );
+        assert_eq!(
+            img.text_metadata.get("heif_pixi_bits").map(String::as_str),
+            Some("10,10,10")
+        );
+        assert_eq!(
+            img.text_metadata
+                .get("heif_exif_item_id")
+                .map(String::as_str),
+            Some("3")
+        );
+        assert!(img.text_metadata.contains_key("heif_codec_tradeoff"));
+    }
+
+    #[test]
+    fn heif_enforces_security_budget_and_depth_limits_fail_closed() {
+        let make_box = |btype: &[u8; 4], body: &[u8]| -> Vec<u8> {
+            let mut out = Vec::with_capacity(8 + body.len());
+            out.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
+            out.extend_from_slice(btype);
+            out.extend_from_slice(body);
+            out
+        };
+
+        let ftyp = make_box(b"ftyp", b"heic\x00\x00\x00\x00mif1heic");
+        let mut nested = make_box(b"ispe", &[0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0, 16]);
+        for _ in 0..10 {
+            let mut m = vec![0u8; 4];
+            m.extend_from_slice(&nested);
+            nested = make_box(b"meta", &m);
+        }
+        let deep_heic = [ftyp.clone(), nested].concat();
+        let budget = SecurityBudget::strict_default();
+        assert!(inspect_heif_container(&deep_heic, &budget).is_err());
+
+        let tiny_budget = SecurityBudget::strict_default().with_max_entry_bytes(32);
+        let over_budget = [ftyp, vec![0u8; 64]].concat();
+        assert!(matches!(
+            inspect_heif_container(&over_budget, &tiny_budget),
+            Err(ImageError::Budget(_))
+        ));
     }
 }

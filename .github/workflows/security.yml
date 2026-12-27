@@ -120,6 +120,6 @@ jobs:
               echo "ERROR: Missing or empty seed corpus directory: ${CORPUS_DIR}" >&2
               exit 1
             fi
-            echo "=== Fuzz run: ${target} (seeds=$(ls -1 "${CORPUS_DIR}" | wc -l | tr -d ' '), time=${FUZZ_SECONDS}s) ==="
-            cargo +nightly fuzz run --target "${HOST_TRIPLE}" "${target}" "${CORPUS_DIR}" -- -max_total_time="${FUZZ_SECONDS}" -max_len=65536
+            echo "=== Fuzz run: ${target} (seeds=$(ls -1 "${CORPUS_DIR}" | wc -l | tr -d ' '), time=${FUZZ_SECONDS}s, rss_limit=2048MB) ==="
+            cargo +nightly fuzz run --target "${HOST_TRIPLE}" "${target}" "${CORPUS_DIR}" -- -max_total_time="${FUZZ_SECONDS}" -max_len=65536 -rss_limit_mb=2048
           done

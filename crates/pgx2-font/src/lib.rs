@@ -39,7 +39,9 @@ pub use outline::GlyphOutline;
 #[doc(hidden)]
 pub use outline::{DesignGlyphOutline, DesignOutlineCmd, DesignPoint, OutlineCommand};
 #[doc(hidden)]
-pub use registry::{canonical_font_key, FallbackScriptGroup};
+pub use registry::{
+    canonical_font_key, substitute_font_metrics, FallbackScriptGroup, SubstituteFontMetrics,
+};
 pub use registry::{FontFace, FontRegistry};
 #[doc(hidden)]
 pub use sfnt::{

@@ -978,147 +978,34 @@ fn probe_bmp_header(bytes: &[u8], budget: &SecurityBudget) -> Result<ImageHeader
     })
 }
 
-fn scan_isobmff_properties(
-    slice: &[u8],
-    depth: usize,
-    best_wh: &mut Option<(u32, u32)>,
-    irot_angle: &mut u8,
-    bit_depth: &mut u8,
-    has_alpha: &mut bool,
-) {
-    if depth > 8 {
-        return;
-    }
-    let mut pos = 0usize;
-    let mut boxes = 0usize;
-    while pos + 8 <= slice.len() && boxes < 512 {
-        boxes += 1;
-        let raw_size =
-            u32::from_be_bytes([slice[pos], slice[pos + 1], slice[pos + 2], slice[pos + 3]])
-                as usize;
-        let btype = &slice[pos + 4..pos + 8];
-        let (hdr_len, box_end) = if raw_size == 1 {
-            if pos + 16 > slice.len() {
-                break;
-            }
-            let ext = u64::from_be_bytes([
-                slice[pos + 8],
-                slice[pos + 9],
-                slice[pos + 10],
-                slice[pos + 11],
-                slice[pos + 12],
-                slice[pos + 13],
-                slice[pos + 14],
-                slice[pos + 15],
-            ]);
-            let Ok(ext_usz) = usize::try_from(ext) else {
-                break;
-            };
-            if ext_usz < 16 {
-                break;
-            }
-            let Some(end) = pos.checked_add(ext_usz) else {
-                break;
-            };
-            (16usize, end.min(slice.len()))
-        } else if raw_size == 0 {
-            (8usize, slice.len())
-        } else if raw_size < 8 {
-            break;
-        } else {
-            let Some(end) = pos.checked_add(raw_size) else {
-                break;
-            };
-            (8usize, end.min(slice.len()))
-        };
-        if box_end <= pos + hdr_len {
-            pos = box_end.max(pos + 8);
-            continue;
-        }
-        let body = &slice[pos + hdr_len..box_end];
-        match btype {
-            b"meta" => {
-                if body.len() > 4 {
-                    scan_isobmff_properties(
-                        &body[4..],
-                        depth + 1,
-                        best_wh,
-                        irot_angle,
-                        bit_depth,
-                        has_alpha,
-                    );
-                }
-            }
-            b"iprp" | b"ipco" | b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" => {
-                scan_isobmff_properties(body, depth + 1, best_wh, irot_angle, bit_depth, has_alpha);
-            }
-            b"ispe" => {
-                if body.len() >= 12 {
-                    let w = u32::from_be_bytes([body[4], body[5], body[6], body[7]]);
-                    let h = u32::from_be_bytes([body[8], body[9], body[10], body[11]]);
-                    if w > 0 && h > 0 {
-                        let area = (w as u64) * (h as u64);
-                        let prev = best_wh
-                            .map(|(pw, ph)| (pw as u64) * (ph as u64))
-                            .unwrap_or(0);
-                        if area >= prev {
-                            *best_wh = Some((w, h));
-                        }
-                    }
-                }
-            }
-            b"irot" => {
-                if !body.is_empty() {
-                    *irot_angle = body[0] & 0x03;
-                }
-            }
-            b"pixi" => {
-                if body.len() >= 6 && body[4] > 0 {
-                    *bit_depth = body[5].clamp(8, 16);
-                    if body[4] >= 4 {
-                        *has_alpha = true;
-                    }
-                }
-            }
-            b"auxC"
-                if body.len() > 4
-                    && body[4..]
-                        .windows(5)
-                        .any(|w| w.eq_ignore_ascii_case(b"alpha")) =>
-            {
-                *has_alpha = true;
-            }
-            _ => {}
-        }
-        pos = box_end;
-    }
-}
-
 fn probe_heic_header(bytes: &[u8], budget: &SecurityBudget) -> Result<ImageHeader, ImageError> {
     if bytes.len() < 24 || &bytes[4..8] != b"ftyp" {
         return Err(ImageError::CorruptHeader("HEIC missing ftyp box"));
     }
-    let mut best_wh: Option<(u32, u32)> = None;
-    let mut irot_angle = 0u8;
-    let mut bit_depth = 8u8;
-    let mut has_alpha = false;
-    scan_isobmff_properties(
-        bytes,
-        0,
-        &mut best_wh,
-        &mut irot_angle,
-        &mut bit_depth,
-        &mut has_alpha,
-    );
-    let (width, height) =
-        best_wh.ok_or(ImageError::CorruptHeader("HEIC missing ispe dimensions"))?;
+    let parsed = crate::media_container::parse_heif_container_full(bytes, budget)?;
+    let (width, height) = parsed
+        .primary_dimensions()
+        .ok_or(ImageError::CorruptHeader("HEIC missing ispe dimensions"))?;
     budget.check_image_dimensions(width, height)?;
-    let orientation = match irot_angle {
-        1 => ExifOrientation::Rotate270Cw,
-        2 => ExifOrientation::Rotate180,
-        3 => ExifOrientation::Rotate90Cw,
-        _ => ExifOrientation::Normal,
+    let (irot, imir) = parsed.primary_irot_imir();
+    let exif_meta = parsed.extract_exif_metadata(bytes, budget).map(|(_, m)| m);
+    let orientation = if irot.is_some() || imir.is_some() {
+        crate::media_container::combine_irot_imir_orientation(irot, imir)
+    } else if let Some(ref ex) = exif_meta {
+        ex.orientation
+    } else {
+        ExifOrientation::Normal
     };
+    let bit_depth = parsed
+        .primary_pixi_depths()
+        .and_then(|d| d.first().copied())
+        .map(|b| b.clamp(8, 16))
+        .unwrap_or(8);
+    let has_alpha = parsed.has_alpha_plane();
+    let has_icc_profile = parsed.has_icc_profile();
+    let dpi = exif_meta
+        .and_then(|ex| ex.dpi)
+        .unwrap_or_else(PhysicalDpi::default);
     let (oriented_width, oriented_height) = orientation.oriented_dimensions(width, height);
     Ok(ImageHeader {
         format: ImageFormat::Heic,
@@ -1136,10 +1023,10 @@ fn probe_heic_header(bytes: &[u8], budget: &SecurityBudget) -> Result<ImageHeade
         is_progressive_or_interlaced: false,
         frame_count: 1,
         orientation,
-        dpi: PhysicalDpi::default(),
+        dpi,
         subsampling: Some(ChromaSubsampling::Both420),
         restart_interval: None,
-        has_icc_profile: false,
+        has_icc_profile,
     })
 }
 

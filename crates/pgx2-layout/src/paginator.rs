@@ -63,7 +63,7 @@ pub fn paginate_snapshot_cached(
         && setup.top_margin_pt <= setup.header_margin_pt + 12.0
     {
         header_y = FpPt(header_y.0 + FpPt::from_f32(9.5).0);
-        top_m = FpPt(top_m.0.max(FpPt::from_f32(setup.header_margin_pt + 10.5).0));
+        top_m = FpPt(top_m.0.max(FpPt::from_f32(setup.header_margin_pt + 11.5).0));
     }
 
     let base_avail_w_init = (page_w.0 - left_m.0 - right_m.0).max(FpPt::SCALE * 40);

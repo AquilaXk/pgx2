@@ -2,7 +2,7 @@
 
 use crate::{Dpi, FpPt, KoreanWrapMode};
 use pgx2_contracts::{PointQ26, Q26Pt};
-use pgx2_font::{FontFace, FontRegistry};
+use pgx2_font::{FontFace, FontRegistry, SubstituteFontMetrics};
 use pgx2_shaping::{
     analyze_line_break_opportunities, layout_vertical_paragraph, render_vertical_layout_svg,
     solve_knuth_plass_breaks, BreakKind, CjkLineWrapPolicy, OpenTypeFeatureSet, ParagraphDirection,
@@ -14,6 +14,38 @@ pub enum GlyphRenderMode {
     #[default]
     NativeSvgText,
     VectorOutlinePaths,
+}
+
+fn apply_substitute_advances_to_shaped_line(
+    text: &str,
+    base_u16: u32,
+    shaped: &mut ShapedLine,
+    sub: SubstituteFontMetrics,
+    q_size: Q26Pt,
+) {
+    let mut u16_to_char: Vec<(u32, char)> = Vec::with_capacity(text.len());
+    let mut cur = base_u16;
+    for ch in text.chars() {
+        u16_to_char.push((cur, ch));
+        cur += ch.len_utf16() as u32;
+    }
+    let mut total = 0i32;
+    for g in &mut shaped.glyphs {
+        let old_adv = g.x_advance;
+        let ch_opt = u16_to_char
+            .binary_search_by_key(&g.cluster_utf16, |&(u, _)| u)
+            .ok()
+            .map(|idx| u16_to_char[idx].1);
+        let new_adv = match ch_opt {
+            Some(ch) if g.cluster_utf16_len <= 1 => sub.scale_char_advance_q26(ch, old_adv, q_size),
+            _ => sub.scale_advance_q26(old_adv, q_size),
+        };
+        let delta = sub.outline_x_offset_q26(old_adv, new_adv);
+        g.x_offset = Q26Pt(g.x_offset.0 + delta);
+        g.x_advance = new_adv;
+        total += new_adv.0;
+    }
+    shaped.total_advance = Q26Pt(total);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -30,6 +62,39 @@ pub fn shape_and_wrap_paragraph_opentype(
     primary_face_id: usize,
     features: &OpenTypeFeatureSet,
     word_cache: &mut ShapingWordCache,
+) -> Vec<(String, u32, u32, i32, Option<ShapedLine>)> {
+    shape_and_wrap_paragraph_opentype_calibrated(
+        display_text,
+        para_u16_base,
+        avail_width_q26,
+        font_size,
+        bold,
+        wrap_mode,
+        use_knuth_plass,
+        face,
+        registry_opt,
+        primary_face_id,
+        features,
+        word_cache,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
+    display_text: &str,
+    para_u16_base: u32,
+    avail_width_q26: i32,
+    font_size: FpPt,
+    bold: bool,
+    wrap_mode: KoreanWrapMode,
+    use_knuth_plass: bool,
+    face: &FontFace,
+    registry_opt: Option<&FontRegistry>,
+    primary_face_id: usize,
+    features: &OpenTypeFeatureSet,
+    word_cache: &mut ShapingWordCache,
+    substitute: Option<SubstituteFontMetrics>,
 ) -> Vec<(String, u32, u32, i32, Option<ShapedLine>)> {
     let q_size = Q26Pt(font_size.0);
     if display_text.is_empty() {
@@ -55,7 +120,7 @@ pub fn shape_and_wrap_paragraph_opentype(
     char_byte_starts.push(display_text.len());
     char_u16_starts.push(cur_u16);
 
-    let full_shaped = if let Some(reg) = registry_opt {
+    let mut full_shaped = if let Some(reg) = registry_opt {
         TextShaper::shape_line_with_registry(
             display_text,
             para_u16_base,
@@ -88,6 +153,15 @@ pub fn shape_and_wrap_paragraph_opentype(
             word_cache,
         )
     };
+    if let Some(sub) = substitute {
+        apply_substitute_advances_to_shaped_line(
+            display_text,
+            para_u16_base,
+            &mut full_shaped,
+            sub,
+            q_size,
+        );
+    }
 
     if full_shaped.total_advance.0 <= avail_width_q26 {
         return vec![(
@@ -140,7 +214,7 @@ pub fn shape_and_wrap_paragraph_opentype(
         let u0 = char_u16_starts[c_start];
         let u1 = char_u16_starts[c_end];
 
-        let shaped_line = if let Some(reg) = registry_opt {
+        let mut shaped_line = if let Some(reg) = registry_opt {
             TextShaper::shape_line_with_registry(
                 sub_str,
                 u0,
@@ -173,6 +247,9 @@ pub fn shape_and_wrap_paragraph_opentype(
                 word_cache,
             )
         };
+        if let Some(sub) = substitute {
+            apply_substitute_advances_to_shaped_line(sub_str, u0, &mut shaped_line, sub, q_size);
+        }
         let w = shaped_line.total_advance.0;
         lines.push((sub_str.to_string(), u0, u1, w, Some(shaped_line)));
     }

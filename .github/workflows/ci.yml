@@ -19,6 +19,18 @@ env:
   RUSTFLAGS: "-D warnings"
 
 jobs:
+  release-workflow-guard:
+    name: Release Workflow Guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Verify Release & Desktop Reopen Workflow Invariants
+        run: python3 scripts/check_release_workflow.py
+
   audit-and-lint:
     name: Hygiene Audit, Fmt, Clippy & Rustdoc
     runs-on: ubuntu-latest

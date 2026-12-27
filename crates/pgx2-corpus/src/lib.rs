@@ -269,10 +269,35 @@ pub struct TableAstSummary {
     pub cell_texts: Vec<String>,
 }
 
+/// Run-level structural AST entry capturing resolved text and inline styling for a single run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StyledRunAst {
+    pub text: String,
+    pub font_family: String,
+    pub font_size_tenths: u16,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+    pub color_rgba: Option<[u8; 4]>,
+    pub superscript: bool,
+    pub subscript: bool,
+    pub hyperlink_url: Option<String>,
+    pub footnote_marker: Option<u32>,
+}
+
+/// Ordered paragraph entry containing its resolved run-level AST sequence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParagraphRunAst {
+    pub paragraph_index: usize,
+    pub runs: Vec<StyledRunAst>,
+}
+
 /// Ordered structural AST snapshot of a `.pages` document for strict differential auditing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StructuralAstSnapshot {
     pub paragraphs: Vec<String>,
+    pub paragraph_runs: Vec<ParagraphRunAst>,
     pub heading_levels: Vec<u8>,
     pub formatting: InlineFormattingSummary,
     pub tables: Vec<TableAstSummary>,
@@ -290,6 +315,10 @@ pub struct StructuralAstDiffReport {
     pub paragraph_count_before: usize,
     pub paragraph_count_after: usize,
     pub paragraph_sequence_exact: bool,
+    pub run_count_before: usize,
+    pub run_count_after: usize,
+    pub runs_exact: bool,
+    pub first_run_mismatch: Option<String>,
     pub ordered_paragraph_match_pct: u32,
     pub heading_levels_exact: bool,
     pub heading_count_before: usize,
@@ -314,10 +343,11 @@ pub struct StructuralAstDiffReport {
 }
 
 impl StructuralAstDiffReport {
-    /// Returns `true` when every ordered structural AST dimension matches identically.
+    /// Returns `true` when every ordered structural AST dimension (including run-level styling) matches identically.
     pub fn is_exact_match(&self) -> bool {
         self.paragraph_count_before == self.paragraph_count_after
             && self.paragraph_sequence_exact
+            && self.runs_exact
             && self.heading_levels_exact
             && self.formatting_exact
             && self.tables_exact
@@ -428,6 +458,164 @@ fn classify_heading_level(style: &pgx2::pgx2_model::ParagraphStyleSummary) -> Op
     None
 }
 
+fn normalize_run_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_ws = false;
+    for ch in raw.chars() {
+        if ch == '\u{FFFC}' || (ch.is_control() && !ch.is_whitespace()) {
+            continue;
+        }
+        if ch.is_whitespace() || ch == '\u{00A0}' {
+            if !prev_ws {
+                out.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            out.push(ch);
+            prev_ws = false;
+        }
+    }
+    out
+}
+
+fn slice_utf16_subrange(
+    raw_para: &str,
+    para_u16_start: u32,
+    seg_start: u32,
+    seg_end: u32,
+) -> String {
+    let mut out = String::new();
+    let mut u16_pos = para_u16_start;
+    for ch in raw_para.chars() {
+        let step = ch.len_utf16() as u32;
+        if u16_pos >= seg_start && u16_pos < seg_end {
+            out.push(ch);
+        }
+        u16_pos += step;
+        if u16_pos >= seg_end {
+            break;
+        }
+    }
+    out
+}
+
+fn same_run_style(a: &StyledRunAst, b: &StyledRunAst) -> bool {
+    a.font_family == b.font_family
+        && a.font_size_tenths == b.font_size_tenths
+        && a.bold == b.bold
+        && a.italic == b.italic
+        && a.underline == b.underline
+        && a.strikethrough == b.strikethrough
+        && a.color_rgba == b.color_rgba
+        && a.superscript == b.superscript
+        && a.subscript == b.subscript
+        && a.hyperlink_url == b.hyperlink_url
+        && a.footnote_marker.is_none()
+        && b.footnote_marker.is_none()
+}
+
+fn describe_run_mismatch(a: &StyledRunAst, b: &StyledRunAst) -> String {
+    let mut diffs = Vec::new();
+    if a.text != b.text {
+        diffs.push(format!("text({:?} != {:?})", a.text, b.text));
+    }
+    if a.font_family != b.font_family {
+        diffs.push(format!(
+            "font_family({:?} != {:?})",
+            a.font_family, b.font_family
+        ));
+    }
+    if a.font_size_tenths != b.font_size_tenths {
+        diffs.push(format!(
+            "font_size_tenths({} != {})",
+            a.font_size_tenths, b.font_size_tenths
+        ));
+    }
+    if a.bold != b.bold {
+        diffs.push(format!("bold({} != {})", a.bold, b.bold));
+    }
+    if a.italic != b.italic {
+        diffs.push(format!("italic({} != {})", a.italic, b.italic));
+    }
+    if a.underline != b.underline {
+        diffs.push(format!("underline({} != {})", a.underline, b.underline));
+    }
+    if a.strikethrough != b.strikethrough {
+        diffs.push(format!(
+            "strikethrough({} != {})",
+            a.strikethrough, b.strikethrough
+        ));
+    }
+    if a.color_rgba != b.color_rgba {
+        diffs.push(format!(
+            "color_rgba({:?} != {:?})",
+            a.color_rgba, b.color_rgba
+        ));
+    }
+    if a.superscript != b.superscript {
+        diffs.push(format!(
+            "superscript({} != {})",
+            a.superscript, b.superscript
+        ));
+    }
+    if a.subscript != b.subscript {
+        diffs.push(format!("subscript({} != {})", a.subscript, b.subscript));
+    }
+    if a.hyperlink_url != b.hyperlink_url {
+        diffs.push(format!(
+            "hyperlink_url({:?} != {:?})",
+            a.hyperlink_url, b.hyperlink_url
+        ));
+    }
+    if a.footnote_marker != b.footnote_marker {
+        diffs.push(format!(
+            "footnote_marker({:?} != {:?})",
+            a.footnote_marker, b.footnote_marker
+        ));
+    }
+    diffs.join(", ")
+}
+
+fn find_first_run_mismatch(
+    before: &[ParagraphRunAst],
+    after: &[ParagraphRunAst],
+) -> Option<String> {
+    if before.len() != after.len() {
+        return Some(format!(
+            "paragraph run list length mismatch ({} != {})",
+            before.len(),
+            after.len()
+        ));
+    }
+    for (p_idx, (bp, ap)) in before.iter().zip(after.iter()).enumerate() {
+        if bp.paragraph_index != ap.paragraph_index {
+            return Some(format!(
+                "paragraph_index mismatch at slot {} ({} != {})",
+                p_idx, bp.paragraph_index, ap.paragraph_index
+            ));
+        }
+        if bp.runs.len() != ap.runs.len() {
+            return Some(format!(
+                "paragraph {} run count mismatch ({} != {})",
+                p_idx,
+                bp.runs.len(),
+                ap.runs.len()
+            ));
+        }
+        for (r_idx, (br, ar)) in bp.runs.iter().zip(ap.runs.iter()).enumerate() {
+            if br != ar {
+                return Some(format!(
+                    "paragraph {} run {} mismatch: {}",
+                    p_idx,
+                    r_idx,
+                    describe_run_mismatch(br, ar)
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// Extracts an ordered `StructuralAstSnapshot` directly from an open `Editor`.
 pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot {
     let snap = ed.session.snapshot().clone();
@@ -438,14 +626,19 @@ pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot
     > = para_styles_vec.into_iter().map(|s| (s.id, s)).collect();
     let char_styles = ed.session.doc.character_styles().unwrap_or_default();
     let list_styles = ed.session.doc.list_styles().unwrap_or_default();
+    let footnote_entries = ed.session.doc.footnotes().unwrap_or_default();
+    let hyperlink_spans = ed.session.doc.hyperlinks().unwrap_or_default();
 
     let mut paragraphs = Vec::new();
+    let mut paragraph_runs = Vec::new();
     let mut heading_levels = Vec::new();
     let mut list_items = Vec::new();
     let mut font_sizes: Vec<u16> = Vec::new();
 
     let mut u16_cursor = 0u32;
     for raw_para in snap.text.split('\n') {
+        let para_u16_len = raw_para.encode_utf16().count() as u32;
+        let para_u16_end = u16_cursor + para_u16_len;
         let norm = normalize_ast_text(raw_para);
         let p_style = snap
             .para_runs
@@ -465,6 +658,7 @@ pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot
             .unwrap_or(pgx2::pgx2_model::ListKind::None);
 
         if !norm.is_empty() {
+            let paragraph_index = paragraphs.len();
             paragraphs.push(norm.clone());
             if let Some(ps) = p_style {
                 if let Some(lvl) = classify_heading_level(ps) {
@@ -477,8 +671,134 @@ pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot
             if l_kind != pgx2::pgx2_model::ListKind::None {
                 list_items.push(norm);
             }
+
+            let mut cuts = vec![u16_cursor, para_u16_end];
+            for cr in &snap.char_runs {
+                if cr.utf16_index > u16_cursor && cr.utf16_index < para_u16_end {
+                    cuts.push(cr.utf16_index);
+                }
+            }
+            for hl in &hyperlink_spans {
+                if hl.utf16_start > u16_cursor && hl.utf16_start < para_u16_end {
+                    cuts.push(hl.utf16_start);
+                }
+                if hl.utf16_end > u16_cursor && hl.utf16_end < para_u16_end {
+                    cuts.push(hl.utf16_end);
+                }
+            }
+            for fe in &footnote_entries {
+                if fe.anchor_utf16 >= u16_cursor && fe.anchor_utf16 < para_u16_end {
+                    cuts.push(fe.anchor_utf16);
+                    let next_u16 = (fe.anchor_utf16 + 1).min(para_u16_end);
+                    cuts.push(next_u16);
+                }
+            }
+            cuts.sort_unstable();
+            cuts.dedup();
+
+            let mut resolved_runs: Vec<StyledRunAst> = Vec::new();
+            for pair in cuts.windows(2) {
+                let seg_start = pair[0];
+                let seg_end = pair[1];
+                if seg_end <= seg_start {
+                    continue;
+                }
+                let raw_seg = slice_utf16_subrange(raw_para, u16_cursor, seg_start, seg_end);
+                let run_text = normalize_run_text(&raw_seg);
+                let fn_marker = footnote_entries
+                    .iter()
+                    .find(|fe| fe.anchor_utf16 >= seg_start && fe.anchor_utf16 < seg_end)
+                    .map(|fe| fe.number);
+                if run_text.is_empty() && fn_marker.is_none() {
+                    continue;
+                }
+                let cs = snap
+                    .char_runs
+                    .iter()
+                    .rev()
+                    .find(|r| r.utf16_index <= seg_start)
+                    .and_then(|r| r.style_id)
+                    .and_then(|id| char_styles.get(&id));
+                let font_family = cs
+                    .and_then(|c| c.font_family.as_deref())
+                    .map(str::trim)
+                    .filter(|f| !f.is_empty())
+                    .or_else(|| {
+                        p_style
+                            .map(|ps| ps.font_family.trim())
+                            .filter(|f| !f.is_empty())
+                    })
+                    .unwrap_or("")
+                    .to_string();
+                let font_size_pt = cs
+                    .and_then(|c| c.font_size_pt)
+                    .filter(|&sz| sz > 1.0)
+                    .or_else(|| p_style.map(|ps| ps.font_size_pt).filter(|&sz| sz > 1.0))
+                    .unwrap_or(11.0);
+                let font_size_tenths = (font_size_pt * 10.0).round() as u16;
+                let base_bold = p_style.is_some_and(|ps| ps.bold_heading);
+                let base_italic = p_style.is_some_and(|ps| ps.italic);
+                let bold = match cs.and_then(|c| c.bold_explicit) {
+                    Some(b) => b,
+                    None => base_bold || cs.is_some_and(|c| c.bold),
+                };
+                let italic = match cs.and_then(|c| c.italic_explicit) {
+                    Some(it) => it,
+                    None => base_italic || cs.is_some_and(|c| c.italic),
+                };
+                let underline = cs.is_some_and(|c| c.underline);
+                let strikethrough = cs.is_some_and(|c| c.strikethru);
+                let superscript = cs.is_some_and(|c| c.superscript);
+                let subscript = cs.is_some_and(|c| c.subscript);
+                let color_rgba = cs
+                    .and_then(|c| c.color)
+                    .or_else(|| p_style.and_then(|ps| ps.text_color))
+                    .map(|c| [c.r, c.g, c.b, c.a]);
+                let hyperlink_url = hyperlink_spans
+                    .iter()
+                    .find(|hl| seg_start >= hl.utf16_start && seg_start < hl.utf16_end)
+                    .map(|hl| hl.url.trim().to_string())
+                    .filter(|u| !u.is_empty());
+
+                let candidate = StyledRunAst {
+                    text: run_text,
+                    font_family,
+                    font_size_tenths,
+                    bold,
+                    italic,
+                    underline,
+                    strikethrough,
+                    color_rgba,
+                    superscript,
+                    subscript,
+                    hyperlink_url,
+                    footnote_marker: fn_marker,
+                };
+                if let Some(prev) = resolved_runs.last_mut() {
+                    if same_run_style(prev, &candidate) {
+                        prev.text.push_str(&candidate.text);
+                        continue;
+                    }
+                }
+                resolved_runs.push(candidate);
+            }
+            if let Some(first) = resolved_runs.first_mut() {
+                if first.footnote_marker.is_none() {
+                    first.text = first.text.trim_start().to_string();
+                }
+            }
+            if let Some(last) = resolved_runs.last_mut() {
+                if last.footnote_marker.is_none() {
+                    last.text = last.text.trim_end().to_string();
+                }
+            }
+            resolved_runs.retain(|r| !r.text.is_empty() || r.footnote_marker.is_some());
+            paragraph_runs.push(ParagraphRunAst {
+                paragraph_index,
+                runs: resolved_runs,
+            });
         }
-        u16_cursor += (raw_para.encode_utf16().count() as u32) + 1;
+        u16_cursor = para_u16_end + 1;
     }
 
     let mut bold_runs = 0usize;
@@ -561,11 +881,7 @@ pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot
         }
     }
 
-    let footnotes: Vec<String> = ed
-        .session
-        .doc
-        .footnotes()
-        .unwrap_or_default()
+    let footnotes: Vec<String> = footnote_entries
         .into_iter()
         .map(|f| normalize_ast_text(&f.text))
         .filter(|s| !s.is_empty())
@@ -579,11 +895,7 @@ pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot
         .unwrap_or(0)
         .max(snap.comment_runs.len());
 
-    let hyperlinks: Vec<String> = ed
-        .session
-        .doc
-        .hyperlinks()
-        .unwrap_or_default()
+    let hyperlinks: Vec<String> = hyperlink_spans
         .into_iter()
         .map(|h| h.url.trim().to_string())
         .filter(|u| !u.is_empty())
@@ -591,6 +903,7 @@ pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot
 
     StructuralAstSnapshot {
         paragraphs,
+        paragraph_runs,
         heading_levels,
         formatting: InlineFormattingSummary {
             bold_runs,
@@ -617,6 +930,10 @@ pub fn compare_structural_ast(
     actual_blocks.extend(after.floating_shapes.iter().cloned());
     let ordered_paragraph_match_pct =
         ordered_paragraph_subsequence_pct(&before.paragraphs, &actual_blocks);
+    let run_count_before: usize = before.paragraph_runs.iter().map(|p| p.runs.len()).sum();
+    let run_count_after: usize = after.paragraph_runs.iter().map(|p| p.runs.len()).sum();
+    let first_run_mismatch = find_first_run_mismatch(&before.paragraph_runs, &after.paragraph_runs);
+    let runs_exact = first_run_mismatch.is_none();
     let bold_preserved = before.formatting.bold_runs == 0 || after.formatting.bold_runs > 0;
     let italic_preserved = before.formatting.italic_runs == 0 || after.formatting.italic_runs > 0;
     let underline_preserved =
@@ -654,6 +971,10 @@ pub fn compare_structural_ast(
         paragraph_count_before: before.paragraphs.len(),
         paragraph_count_after: after.paragraphs.len(),
         paragraph_sequence_exact: before.paragraphs == after.paragraphs,
+        run_count_before,
+        run_count_after,
+        runs_exact,
+        first_run_mismatch,
         ordered_paragraph_match_pct,
         heading_levels_exact: before.heading_levels == after.heading_levels,
         heading_count_before: before.heading_levels.len(),

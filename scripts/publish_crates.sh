@@ -7,6 +7,8 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 MODE="dry-run"
 POLL_TIMEOUT_SECS="${PGX2_PUBLISH_POLL_TIMEOUT_SECS:-180}"
 POLL_INTERVAL_SECS="${PGX2_PUBLISH_POLL_INTERVAL_SECS:-5}"
+MAX_RETRY_WAIT_SECS="${CRATES_IO_MAX_RETRY_WAIT_SECS:-900}"
+MAX_RETRIES="${CRATES_IO_MAX_RETRIES:-6}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -35,7 +37,10 @@ Modes:
   --dry-run   Default. Verify workspace publish dry-run and cargo package file lists.
   --execute   Publish crates to crates.io in topological order (CI release only;
               requires CARGO_REGISTRY_TOKEN; idempotently skips already-published
-              versions and waits up to 180s for crates.io index visibility).
+              versions via sparse index + cargo info, retries HTTP 429 responses
+              by parsing `Please try again after <RFC 2822>` capped at
+              CRATES_IO_MAX_RETRY_WAIT_SECS [default 900s], and waits up to 180s
+              for crates.io index visibility).
 USAGE
       exit 0
       ;;
@@ -167,9 +172,50 @@ if [[ -z "${CARGO_REGISTRY_TOKEN:-}" ]]; then
   exit 1
 fi
 
+crate_version_visible_in_sparse_index() {
+  local crate="$1"
+  local ver="$2"
+  python3 - "${crate}" "${ver}" <<'PY'
+import json, sys, urllib.error, urllib.request
+
+name = sys.argv[1].lower()
+ver = sys.argv[2]
+n = len(name)
+if n == 1:
+    rel = f"1/{name}"
+elif n == 2:
+    rel = f"2/{name}"
+elif n == 3:
+    rel = f"3/{name[0]}/{name}"
+else:
+    rel = f"{name[:2]}/{name[2:4]}/{name}"
+
+url = f"https://index.crates.io/{rel}"
+req = urllib.request.Request(url, headers={"User-Agent": "pgx2-publish-script"})
+try:
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        for raw_line in resp.read().decode("utf-8", errors="replace").splitlines():
+            raw_line = raw_line.strip()
+            if not raw_line:
+                continue
+            try:
+                entry = json.loads(raw_line)
+            except json.JSONDecodeError:
+                continue
+            if entry.get("vers") == ver:
+                sys.exit(0)
+except (urllib.error.URLError, TimeoutError, OSError):
+    pass
+sys.exit(1)
+PY
+}
+
 crate_version_visible_on_crates_io() {
   local crate="$1"
   local ver="$2"
+  if crate_version_visible_in_sparse_index "${crate}" "${ver}"; then
+    return 0
+  fi
   cargo info --registry crates-io "${crate}@${ver}" >/dev/null 2>&1
 }
 
@@ -189,8 +235,97 @@ wait_for_crates_io_index() {
   return 1
 }
 
+parse_retry_wait_secs() {
+  local log_file="$1"
+  local attempt="$2"
+  python3 - "${log_file}" "${attempt}" <<'PY'
+import datetime, email.utils, math, pathlib, re, sys
+
+text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+attempt = int(sys.argv[2])
+
+if re.search(r"already exists on crates\.io index|crate version .* is already uploaded", text, flags=re.I):
+    print("ALREADY_PUBLISHED")
+    sys.exit(0)
+
+is_429 = bool(
+    re.search(r"\b429\b|Too Many Requests|Please try again after", text, flags=re.I)
+)
+if not is_429:
+    print("FATAL")
+    sys.exit(0)
+
+m = re.search(
+    r"Please try again after\s+([A-Za-z]{3},\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+(?:GMT|UTC|[+-]\d{4}))",
+    text,
+    flags=re.I,
+)
+if m:
+    try:
+        target = email.utils.parsedate_to_datetime(m.group(1))
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        delta = math.ceil((target - now).total_seconds()) + 5
+        wait_secs = max(5, delta)
+        print(f"RETRY:{wait_secs}")
+        sys.exit(0)
+    except (TypeError, ValueError):
+        pass
+
+fallback_secs = min(300, 30 * (2 ** max(0, attempt - 1)))
+print(f"RETRY:{fallback_secs}")
+PY
+}
+
+publish_crate_with_retry() {
+  local crate="$1"
+  local ver="$2"
+  local tmp_log
+  tmp_log="$(mktemp)"
+  trap 'rm -f "${tmp_log}"' RETURN
+
+  local attempt=1
+  while (( attempt <= MAX_RETRIES )); do
+    set +e
+    cargo publish -p "${crate}" --locked 2>&1 | tee "${tmp_log}"
+    local rc="${PIPESTATUS[0]}"
+    set -e
+
+    if [[ "${rc}" -eq 0 ]]; then
+      return 0
+    fi
+
+    local decision
+    decision="$(parse_retry_wait_secs "${tmp_log}" "${attempt}")"
+    if [[ "${decision}" == "ALREADY_PUBLISHED" ]]; then
+      echo "  [idempotent] ${crate}@${ver} is already uploaded on crates.io"
+      return 0
+    fi
+    if [[ "${decision}" == RETRY:* ]]; then
+      local wait_secs="${decision#RETRY:}"
+      if (( wait_secs > MAX_RETRY_WAIT_SECS )); then
+        echo "ERROR: crates.io HTTP 429 retry wait (${wait_secs}s) exceeds CRATES_IO_MAX_RETRY_WAIT_SECS (${MAX_RETRY_WAIT_SECS}s) for ${crate}@${ver}" >&2
+        return 1
+      fi
+      if (( attempt == MAX_RETRIES )); then
+        echo "ERROR: Exhausted ${MAX_RETRIES} retries on crates.io HTTP 429 for ${crate}@${ver}" >&2
+        return 1
+      fi
+      echo "  [rate-limit 429] Waiting ${wait_secs}s before retry $((attempt + 1))/${MAX_RETRIES} for ${crate}@${ver}..."
+      sleep "${wait_secs}"
+      attempt=$(( attempt + 1 ))
+      continue
+    fi
+
+    echo "ERROR: cargo publish failed (exit ${rc}) for ${crate}@${ver}" >&2
+    return "${rc}"
+  done
+  return 1
+}
+
 echo ""
-echo "Executing topological crates.io publish for ${#PLAN_ROWS[@]} crates..."
+echo "Executing topological crates.io publish for ${#PLAN_ROWS[@]} crates (max 429 wait=${MAX_RETRY_WAIT_SECS}s)..."
 for row in "${PLAN_ROWS[@]}"; do
   IFS=$'\t' read -r idx name ver has_dependents _deps <<< "${row}"
   if crate_version_visible_on_crates_io "${name}" "${ver}"; then
@@ -199,7 +334,7 @@ for row in "${PLAN_ROWS[@]}"; do
   fi
 
   echo "  [${idx}/${#PLAN_ROWS[@]}] PUBLISH ${name}@${ver}..."
-  cargo publish -p "${name}" --locked
+  publish_crate_with_retry "${name}" "${ver}"
 
   if [[ "${has_dependents}" == "1" ]]; then
     echo "  [${idx}/${#PLAN_ROWS[@]}] Waiting for ${name}@${ver} in crates.io index (up to ${POLL_TIMEOUT_SECS}s)..."

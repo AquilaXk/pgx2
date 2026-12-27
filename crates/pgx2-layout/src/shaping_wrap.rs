@@ -2,10 +2,13 @@
 
 //! Paragraph shaping, line wrapping, inline run segmentation, metadata caching, and floating box layout.
 
-use crate::shaping_bridge::{greedy_break_from_opportunities, shape_and_wrap_paragraph_opentype};
+use crate::shaping_bridge::{
+    greedy_break_from_opportunities, shape_and_wrap_paragraph_opentype_calibrated,
+};
 use crate::*;
 use pgx2_contracts::{Q26Pt, SecurityBudget};
 use pgx2_drawable::{DrawableContent, DrawableNode, WrapFitMode};
+use pgx2_font::substitute_font_metrics;
 use pgx2_image::{decode_image, raw_bytes_to_svg_data_uri_fast, RasterImage};
 use pgx2_model::{
     decode_section_object, BodyStorageSnapshot, CellAlign, CellValue, CharacterStyleSummary,
@@ -113,9 +116,24 @@ pub(crate) fn compute_line_metrics_for_style(
         style.italic,
         is_mono,
     ) {
-        let lh = if cfg.line_height_ratio_x64 == 78 {
-            let lead_x64 =
-                if face.names.family.contains("Lucida") || style.font_family.contains("Lucida") {
+        if let Some(sub) =
+            substitute_font_metrics(&style.font_family, face, style.font_size_pt, is_mono)
+        {
+            let lh = if cfg.line_height_ratio_x64 == 78 {
+                sub.line_height_q26(Q26Pt(font_size.0)).0
+            } else {
+                (font_size.0 * cfg.line_height_ratio_x64) >> 6
+            };
+            let bo = sub
+                .baseline_offset_q26(Q26Pt(font_size.0))
+                .0
+                .min(lh - (font_size.0 >> 3));
+            (lh.max(font_size.0), bo.max((font_size.0 * 75) / 100))
+        } else {
+            let lh = if cfg.line_height_ratio_x64 == 78 {
+                let lead_x64 = if face.names.family.contains("Lucida")
+                    || style.font_family.contains("Lucida")
+                {
                     67
                 } else if (style.font_family == "HelveticaNeue"
                     || style.font_family == "Helvetica Neue")
@@ -132,15 +150,16 @@ pub(crate) fn compute_line_metrics_for_style(
                 } else {
                     65
                 };
-            face.natural_line_height_q26(Q26Pt(font_size.0), lead_x64).0
-        } else {
-            (font_size.0 * cfg.line_height_ratio_x64) >> 6
-        };
-        let bo = face
-            .baseline_offset_q26(Q26Pt(font_size.0))
-            .0
-            .min(lh - (font_size.0 >> 3));
-        (lh.max(font_size.0), bo.max((font_size.0 * 78) / 100))
+                face.natural_line_height_q26(Q26Pt(font_size.0), lead_x64).0
+            } else {
+                (font_size.0 * cfg.line_height_ratio_x64) >> 6
+            };
+            let bo = face
+                .baseline_offset_q26(Q26Pt(font_size.0))
+                .0
+                .min(lh - (font_size.0 >> 3));
+            (lh.max(font_size.0), bo.max((font_size.0 * 78) / 100))
+        }
     } else {
         compute_line_metrics(font_size, style.bold_heading, cfg)
     };
@@ -372,7 +391,18 @@ pub(crate) fn shape_paragraph_with_runs(
             let lookup_ch = if ch == '\u{00A0}' { ' ' } else { ch };
             let gid = face.glyph_id(lookup_ch);
             if gid != 0 {
-                face.glyph_advance_q26(gid, Q26Pt(seg_fp.0)).0
+                let raw_adv = face.glyph_advance_q26(gid, Q26Pt(seg_fp.0));
+                if (lookup_ch as u32) < 0x0250 {
+                    if let Some(sub) = substitute_font_metrics(seg_fam, face, seg_size_pt, seg_mono)
+                    {
+                        sub.scale_char_advance_q26(lookup_ch, raw_adv, Q26Pt(seg_fp.0))
+                            .0
+                    } else {
+                        raw_adv.0
+                    }
+                } else {
+                    raw_adv.0
+                }
             } else {
                 measure_char_q26(lookup_ch, seg_fp, seg_bold, cfg)
             }
@@ -473,7 +503,8 @@ pub(crate) fn shape_paragraph_unmemoized(
         style.italic,
         is_mono,
     ) {
-        let ot_lines = shape_and_wrap_paragraph_opentype(
+        let sub = substitute_font_metrics(&style.font_family, face, style.font_size_pt, is_mono);
+        let ot_lines = shape_and_wrap_paragraph_opentype_calibrated(
             display_text,
             para_u16_base,
             avail_width,
@@ -486,6 +517,7 @@ pub(crate) fn shape_paragraph_unmemoized(
             face_id,
             &cfg.opentype_features,
             word_cache,
+            sub,
         );
         let mut lines = Vec::with_capacity(ot_lines.len());
         let mut shaped_lines = Vec::with_capacity(ot_lines.len());

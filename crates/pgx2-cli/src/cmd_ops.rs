@@ -98,11 +98,19 @@ pub(crate) fn run_render_png(
             let budget = SecurityBudget::strict_default();
             let mut reg = pgx2_font::FontRegistry::new();
             let _ = reg.load_font_dir(fd, &budget);
-            if let Some(f0) = reg.face(0).cloned() {
-                reg.add_alias("Helvetica Neue", 0);
-                reg.add_alias("HelveticaNeue", 0);
+            if let Some((reg_id, reg_face)) =
+                reg.resolve_font_style("HelveticaNeue", false, false, false)
+            {
+                ed.layout_cfg.primary_registry_face_id = reg_id;
+                ed.layout_cfg.shaping_face = Some(reg_face.clone());
+            } else if let Some(f0) = reg.face(0).cloned() {
                 ed.layout_cfg.shaping_face = Some(f0);
                 ed.layout_cfg.primary_registry_face_id = 0;
+            }
+            if let Some((_, bold_face)) =
+                reg.resolve_font_style("HelveticaNeue", true, false, false)
+            {
+                ed.layout_cfg.bold_shaping_face = Some(bold_face.clone());
             }
             ed.layout_cfg.font_registry = Some(reg);
         } else {

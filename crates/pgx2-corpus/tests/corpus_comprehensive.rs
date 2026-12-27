@@ -134,3 +134,112 @@ fn ordered_structural_ast_audit_verifies_rich_document_elements_strictly() {
     assert!(!diff_reordered.is_exact_match());
     assert!(diff_reordered.ordered_paragraph_match_pct < 100);
 }
+
+#[test]
+fn run_level_ast_audit_rejects_every_single_run_style_and_text_mutation() {
+    use pgx2::prelude::*;
+
+    let italic_span = Span {
+        text: "italic ".to_string(),
+        bold: false,
+        italic: true,
+        underline: false,
+        url: None,
+    };
+    let mut rich_ed = DocumentBuilder::a4_korean()
+        .rich_paragraph(vec![
+            Span::plain("Alpha "),
+            Span::bold("Beta "),
+            italic_span,
+            Span::link("Gamma", "https://example.org/run-audit"),
+        ])
+        .paragraph_with_footnote(
+            "Footnote anchor ",
+            "Run footnote body",
+            " tail.",
+            TextAlignment::Left,
+        )
+        .build_editor()
+        .unwrap();
+
+    let baseline = capture_structural_ast_snapshot(&mut rich_ed);
+    assert_eq!(baseline.paragraph_runs.len(), baseline.paragraphs.len());
+    let total_runs: usize = baseline.paragraph_runs.iter().map(|p| p.runs.len()).sum();
+    assert!(
+        total_runs >= 5,
+        "expected multi-run AST, got {}",
+        total_runs
+    );
+
+    let all_runs: Vec<&StyledRunAst> = baseline
+        .paragraph_runs
+        .iter()
+        .flat_map(|p| p.runs.iter())
+        .collect();
+    assert!(all_runs.iter().any(|r| r.bold && r.text.contains("Beta")));
+    assert!(all_runs
+        .iter()
+        .any(|r| r.italic && r.text.contains("italic")));
+    assert!(all_runs.iter().any(|r| {
+        r.hyperlink_url.as_deref() == Some("https://example.org/run-audit")
+            && r.text.contains("Gamma")
+    }));
+    assert!(all_runs.iter().any(|r| r.footnote_marker == Some(1)));
+
+    let identical = compare_structural_ast(&baseline, &baseline);
+    assert!(identical.runs_exact);
+    assert!(identical.first_run_mismatch.is_none());
+    assert!(identical.is_exact_match());
+
+    type RunMutator = (&'static str, fn(&mut StyledRunAst));
+    let mutations: [RunMutator; 12] = [
+        ("text", |r| r.text.push('!')),
+        ("font_family", |r| r.font_family = "Courier".to_string()),
+        ("font_size_tenths", |r| {
+            r.font_size_tenths = r.font_size_tenths.wrapping_add(10)
+        }),
+        ("bold", |r| r.bold = !r.bold),
+        ("italic", |r| r.italic = !r.italic),
+        ("underline", |r| r.underline = !r.underline),
+        ("strikethrough", |r| r.strikethrough = !r.strikethrough),
+        ("color_rgba", |r| {
+            r.color_rgba = Some(match r.color_rgba {
+                Some([255, 0, 0, 255]) => [0, 0, 255, 255],
+                _ => [255, 0, 0, 255],
+            });
+        }),
+        ("superscript", |r| r.superscript = !r.superscript),
+        ("subscript", |r| r.subscript = !r.subscript),
+        ("hyperlink_url", |r| {
+            r.hyperlink_url = Some("https://example.org/tampered".to_string());
+        }),
+        ("footnote_marker", |r| r.footnote_marker = Some(99)),
+    ];
+
+    for (field_name, mutate) in mutations {
+        let mut mutated = baseline.clone();
+        let target_run = &mut mutated.paragraph_runs[0].runs[0];
+        mutate(target_run);
+        let diff = compare_structural_ast(&baseline, &mutated);
+        assert!(
+            !diff.runs_exact,
+            "mutation '{}' should fail runs_exact",
+            field_name
+        );
+        assert!(
+            !diff.is_exact_match(),
+            "mutation '{}' should fail is_exact_match",
+            field_name
+        );
+        let msg = diff
+            .first_run_mismatch
+            .as_deref()
+            .expect("expected descriptive mismatch message");
+        assert!(
+            msg.contains(field_name),
+            "expected mismatch '{}' to name field '{}'",
+            msg,
+            field_name
+        );
+    }
+}

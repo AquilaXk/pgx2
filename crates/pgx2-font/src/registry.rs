@@ -696,6 +696,15 @@ impl FontRegistry {
     }
 
     pub fn load_font_dir(&mut self, dir: &Path, budget: &SecurityBudget) -> usize {
+        let before = self.faces.len();
+        let loaded = self.load_font_dir_raw(dir, budget);
+        if self.faces.len() > before {
+            self.register_fallback_style_aliases(before);
+        }
+        loaded
+    }
+
+    fn load_font_dir_raw(&mut self, dir: &Path, budget: &SecurityBudget) -> usize {
         if budget.validate().is_err() {
             return 0;
         }
@@ -733,10 +742,11 @@ impl FontRegistry {
         }
         let mut reg = Self::new();
         reg.system_emoji_enabled = true;
+        let mut env_dir_loaded = false;
         if let Ok(font_dir) = std::env::var("PGX2_FONT_DIR") {
             let dir_path = Path::new(&font_dir);
-            if dir_path.is_dir() {
-                let _ = reg.load_font_dir(dir_path, budget);
+            if dir_path.is_dir() && reg.load_font_dir_raw(dir_path, budget) > 0 {
+                env_dir_loaded = true;
             }
         }
         let candidates: &[(&str, &[&str])] = &[
@@ -914,6 +924,9 @@ impl FontRegistry {
             }
         }
         reg.load_bundled_fallback_fonts(budget);
+        if env_dir_loaded {
+            reg.register_fallback_style_aliases(0);
+        }
         reg
     }
 
@@ -949,80 +962,122 @@ impl FontRegistry {
         }
         let before = self.faces.len();
         for dir in dirs {
-            if self.load_font_dir(&dir, budget) > 0 {
+            if self.load_font_dir_raw(&dir, budget) > 0 {
                 break;
             }
         }
         if self.faces.len() > before {
-            let mut reg_id = None;
-            let mut bold_id = None;
-            let mut italic_id = None;
-            let mut bold_italic_id = None;
-            for (offset, f) in self.faces[before..].iter().enumerate() {
-                let id = before + offset;
-                match (f.is_bold(), f.is_italic()) {
-                    (false, false) => {
-                        if reg_id.is_none() {
-                            reg_id = Some(id);
-                        }
+            self.register_fallback_style_aliases(before);
+        }
+    }
+
+    fn register_fallback_style_aliases(&mut self, start_idx: usize) {
+        let mut reg_id = None;
+        let mut bold_id = None;
+        let mut italic_id = None;
+        let mut bold_italic_id = None;
+        for (offset, f) in self.faces[start_idx..].iter().enumerate() {
+            let id = start_idx + offset;
+            let is_fixed = f.post.as_ref().is_some_and(|p| p.is_fixed_pitch);
+            if is_fixed {
+                continue;
+            }
+            match (f.is_bold(), f.is_italic()) {
+                (false, false) => {
+                    if reg_id.is_none() {
+                        reg_id = Some(id);
                     }
-                    (true, false) => {
-                        if bold_id.is_none() {
-                            bold_id = Some(id);
-                        }
+                }
+                (true, false) => {
+                    if bold_id.is_none() {
+                        bold_id = Some(id);
                     }
-                    (false, true) => {
-                        if italic_id.is_none() {
-                            italic_id = Some(id);
-                        }
+                }
+                (false, true) => {
+                    if italic_id.is_none() {
+                        italic_id = Some(id);
                     }
-                    (true, true) => {
-                        if bold_italic_id.is_none() {
-                            bold_italic_id = Some(id);
-                        }
+                }
+                (true, true) => {
+                    if bold_italic_id.is_none() {
+                        bold_italic_id = Some(id);
                     }
                 }
             }
-            if let Some(id) = reg_id {
-                for alias in [
-                    "helveticaneue",
-                    "helvetica",
-                    "arial",
-                    "calibri",
-                    "sansserif",
-                ] {
-                    self.alias_to_face.entry(alias.to_string()).or_insert(id);
+        }
+        if reg_id.is_none() {
+            for (offset, f) in self.faces[start_idx..].iter().enumerate() {
+                if !f.is_bold() && !f.is_italic() {
+                    reg_id = Some(start_idx + offset);
+                    break;
                 }
             }
-            if let Some(id) = bold_id {
-                for alias in [
-                    "helveticaneuebold",
-                    "helveticabold",
-                    "arialbold",
-                    "calibribold",
-                ] {
-                    self.alias_to_face.entry(alias.to_string()).or_insert(id);
-                }
+        }
+        if let Some(id) = reg_id {
+            for alias in [
+                "helveticaneue",
+                "helvetica",
+                "arial",
+                "arialmt",
+                "calibri",
+                "sansserif",
+                "lucidagrande",
+                "timesnewromanpsmt",
+                "georgia",
+                "applesdgothicneoregular",
+                "courier",
+                "couriernewpsmt",
+                "menloregular",
+            ] {
+                self.alias_to_face.entry(alias.to_string()).or_insert(id);
             }
-            if let Some(id) = italic_id {
-                for alias in [
-                    "helveticaneueitalic",
-                    "helveticaitalic",
-                    "arialitalic",
-                    "calibriitalic",
-                ] {
-                    self.alias_to_face.entry(alias.to_string()).or_insert(id);
-                }
+        }
+        if let Some(id) = bold_id.or(reg_id) {
+            for alias in [
+                "helveticaneuebold",
+                "helveticabold",
+                "arialbold",
+                "arialboldmt",
+                "calibribold",
+                "lucidagrandebold",
+                "timesnewromanpsboldmt",
+                "georgiabold",
+                "applesdgothicneobold",
+                "courierbold",
+                "couriernewpsboldmt",
+                "menlobold",
+            ] {
+                self.alias_to_face.entry(alias.to_string()).or_insert(id);
             }
-            if let Some(id) = bold_italic_id {
-                for alias in [
-                    "helveticaneuebolditalic",
-                    "helveticabolditalic",
-                    "arialbolditalic",
-                    "calibribolditalic",
-                ] {
-                    self.alias_to_face.entry(alias.to_string()).or_insert(id);
-                }
+        }
+        if let Some(id) = italic_id.or(reg_id) {
+            for alias in [
+                "helveticaneueitalic",
+                "helveticaitalic",
+                "helveticaoblique",
+                "arialitalic",
+                "calibriitalic",
+                "timesnewromanpsitalicmt",
+                "georgiaitalic",
+                "courieroblique",
+                "couriernewpsitalicmt",
+            ] {
+                self.alias_to_face.entry(alias.to_string()).or_insert(id);
+            }
+        }
+        if let Some(id) = bold_italic_id.or(bold_id).or(italic_id).or(reg_id) {
+            for alias in [
+                "helveticaneuebolditalic",
+                "helveticabolditalic",
+                "helveticaboldoblique",
+                "arialbolditalic",
+                "calibribolditalic",
+                "timesnewromanpsbolditalicmt",
+                "georgiabolditalic",
+                "courierboldoblique",
+                "couriernewpsbolditalicmt",
+            ] {
+                self.alias_to_face.entry(alias.to_string()).or_insert(id);
             }
         }
     }
@@ -1502,4 +1557,343 @@ fn map_pages_postscript_alias(canon: &str, bold: bool) -> String {
             }
         }
     }
+}
+
+const HELVETICA_NEUE_REG_ASCII_W1000: [u16; 95] = [
+    278, 259, 426, 556, 556, 1000, 630, 278, 259, 259, 352, 600, 278, 389, 278, 333, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 278, 278, 600, 600, 600, 556, 800, 648, 685, 722, 704, 611,
+    574, 759, 722, 259, 519, 667, 556, 871, 722, 760, 648, 760, 685, 648, 574, 722, 611, 926, 611,
+    648, 611, 259, 333, 259, 600, 500, 222, 537, 593, 537, 593, 537, 296, 574, 556, 222, 222, 519,
+    222, 853, 556, 574, 593, 593, 333, 500, 315, 556, 500, 758, 518, 500, 480, 333, 222, 333, 600,
+];
+const HELVETICA_NEUE_BOLD_ASCII_W1000: [u16; 95] = [
+    278, 278, 463, 556, 556, 1000, 685, 278, 296, 296, 407, 600, 278, 407, 278, 371, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 278, 278, 600, 600, 600, 556, 800, 685, 704, 741, 741, 648,
+    593, 759, 741, 295, 556, 722, 593, 907, 741, 778, 667, 778, 722, 649, 611, 741, 630, 944, 667,
+    667, 648, 333, 371, 333, 600, 500, 259, 574, 611, 574, 611, 574, 333, 611, 593, 258, 278, 574,
+    258, 906, 593, 611, 611, 611, 389, 537, 352, 593, 520, 814, 537, 519, 519, 333, 223, 333, 600,
+];
+const HELVETICA_REG_ASCII_W1000: [u16; 95] = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
+    611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+    667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
+    222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+const HELVETICA_BOLD_ASCII_W1000: [u16; 95] = [
+    278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667,
+    611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+    667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556,
+    278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+];
+const LUCIDA_GRANDE_REG_ASCII_W1000: [u16; 95] = [
+    316, 316, 374, 632, 632, 668, 697, 229, 325, 325, 482, 795, 316, 579, 316, 524, 632, 632, 632,
+    632, 632, 632, 632, 632, 632, 632, 316, 316, 795, 795, 795, 422, 858, 690, 575, 692, 749, 542,
+    536, 723, 735, 288, 311, 653, 533, 861, 739, 777, 553, 777, 632, 539, 632, 693, 654, 855, 626,
+    623, 604, 325, 524, 325, 632, 500, 614, 552, 629, 512, 629, 557, 368, 624, 621, 289, 304, 584,
+    289, 934, 621, 614, 629, 629, 409, 510, 374, 621, 518, 771, 613, 522, 573, 325, 374, 325, 632,
+];
+const LUCIDA_GRANDE_BOLD_ASCII_W1000: [u16; 95] = [
+    330, 313, 452, 660, 660, 783, 745, 247, 371, 371, 466, 795, 247, 639, 247, 565, 660, 660, 660,
+    660, 660, 660, 660, 660, 660, 660, 247, 247, 795, 795, 795, 497, 858, 736, 630, 712, 793, 601,
+    574, 746, 780, 332, 418, 710, 582, 908, 769, 823, 613, 824, 690, 571, 690, 736, 699, 904, 667,
+    687, 645, 371, 565, 371, 660, 500, 639, 588, 663, 532, 663, 586, 415, 660, 657, 325, 333, 633,
+    325, 970, 657, 639, 663, 663, 455, 565, 405, 657, 593, 863, 591, 583, 591, 371, 386, 371, 795,
+];
+const TIMES_REG_ASCII_W1000: [u16; 95] = [
+    250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250, 278, 500, 500, 500,
+    500, 500, 500, 500, 500, 500, 500, 278, 278, 564, 564, 564, 444, 921, 722, 667, 667, 722, 611,
+    556, 722, 722, 333, 389, 722, 611, 889, 722, 722, 556, 722, 667, 556, 611, 722, 722, 944, 722,
+    722, 611, 333, 278, 333, 469, 500, 333, 444, 500, 444, 500, 444, 333, 500, 500, 278, 278, 500,
+    278, 778, 500, 500, 500, 500, 333, 389, 278, 500, 500, 722, 500, 500, 444, 480, 200, 480, 541,
+];
+const TIMES_BOLD_ASCII_W1000: [u16; 95] = [
+    250, 333, 555, 500, 500, 1000, 833, 278, 333, 333, 500, 570, 250, 333, 250, 278, 500, 500, 500,
+    500, 500, 500, 500, 500, 500, 500, 333, 333, 570, 570, 570, 500, 930, 722, 667, 722, 722, 667,
+    611, 778, 778, 389, 500, 778, 667, 944, 722, 778, 611, 778, 722, 556, 667, 722, 722, 1000, 722,
+    722, 667, 333, 278, 333, 581, 500, 333, 500, 556, 444, 556, 444, 333, 500, 556, 278, 333, 556,
+    278, 833, 556, 500, 556, 556, 444, 389, 333, 556, 500, 722, 500, 500, 444, 394, 220, 394, 520,
+];
+
+/// Clean-room typographic metric calibration applied when a fallback/bundled font
+/// substitutes for an unavailable requested document font family.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubstituteFontMetrics {
+    pub asc_ratio_x1000: i32,
+    pub line_height_x1000: i32,
+    pub advance_scale_x1000: i32,
+    pub optical_scale_x1000: i32,
+    pub fixed_mono_em_x1000: Option<i32>,
+    pub ascii_widths: Option<&'static [u16; 95]>,
+}
+
+impl SubstituteFontMetrics {
+    #[inline]
+    pub const fn line_height_q26(self, font_size: Q26Pt) -> Q26Pt {
+        let v = ((font_size.0 as i64) * (self.line_height_x1000 as i64) + 500) / 1000;
+        Q26Pt(if v < font_size.0 as i64 {
+            font_size.0
+        } else {
+            v as i32
+        })
+    }
+
+    #[inline]
+    pub const fn baseline_offset_q26(self, font_size: Q26Pt) -> Q26Pt {
+        let v = ((font_size.0 as i64) * (self.asc_ratio_x1000 as i64) + 500) / 1000;
+        Q26Pt(v as i32)
+    }
+
+    #[inline]
+    pub const fn optical_font_size_q26(self, font_size: Q26Pt) -> Q26Pt {
+        if self.optical_scale_x1000 == 1000 {
+            return font_size;
+        }
+        let v = ((font_size.0 as i64) * (self.optical_scale_x1000 as i64) + 500) / 1000;
+        Q26Pt(if v < 64 { 64 } else { v as i32 })
+    }
+
+    #[inline]
+    pub const fn scale_advance_q26(self, orig_adv: Q26Pt, font_size: Q26Pt) -> Q26Pt {
+        if orig_adv.0 <= 0 {
+            return orig_adv;
+        }
+        if let Some(mono_em) = self.fixed_mono_em_x1000 {
+            let v = ((font_size.0 as i64) * (mono_em as i64) + 500) / 1000;
+            return Q26Pt(v as i32);
+        }
+        if self.advance_scale_x1000 == 1000 {
+            return orig_adv;
+        }
+        let v = ((orig_adv.0 as i64) * (self.advance_scale_x1000 as i64) + 500) / 1000;
+        Q26Pt(v as i32)
+    }
+
+    #[inline]
+    pub fn scale_char_advance_q26(self, ch: char, orig_adv: Q26Pt, font_size: Q26Pt) -> Q26Pt {
+        if orig_adv.0 <= 0 {
+            return orig_adv;
+        }
+        let code = ch as u32;
+        if let Some(mono_em) = self.fixed_mono_em_x1000 {
+            if code < 0x0250 {
+                let v = ((font_size.0 as i64) * (mono_em as i64) + 500) / 1000;
+                return Q26Pt(v as i32);
+            }
+            return orig_adv;
+        }
+        if (0x20..=0x7E).contains(&code) {
+            if let Some(tbl) = self.ascii_widths {
+                let w1000 = tbl[(code - 0x20) as usize] as i64;
+                let v = ((font_size.0 as i64) * w1000 + 500) / 1000;
+                return Q26Pt(v as i32);
+            }
+        }
+        if code < 0x0250 {
+            self.scale_advance_q26(orig_adv, font_size)
+        } else {
+            orig_adv
+        }
+    }
+
+    #[inline]
+    pub const fn outline_x_offset_q26(self, orig_adv: Q26Pt, scaled_adv: Q26Pt) -> i32 {
+        let drawn_adv =
+            (((orig_adv.0 as i64) * (self.optical_scale_x1000 as i64) + 500) / 1000) as i32;
+        (scaled_adv.0 - drawn_adv) / 2
+    }
+}
+
+fn measure_latin_sample_em_x1000(face: &FontFace) -> i32 {
+    const SAMPLE: &[char] = &[
+        'a', 'e', 'i', 'n', 'o', 'r', 's', 't', 'h', 'l', 'd', 'c', 'u', 'm', 'p', ' ',
+    ];
+    let upem = face.units_per_em().max(1) as i64;
+    let mut sum = 0i64;
+    let mut cnt = 0i64;
+    for &ch in SAMPLE {
+        let gid = face.glyph_id(ch);
+        if gid != 0 {
+            sum += face.glyph_advance_units(gid) as i64;
+            cnt += 1;
+        }
+    }
+    if cnt == 0 {
+        return 450;
+    }
+    ((sum * 1000) / (cnt * upem)).clamp(250, 900) as i32
+}
+
+fn is_cjk_or_emoji_face(face: &FontFace) -> bool {
+    if face.sbix.is_some() {
+        return true;
+    }
+    let fam = canonical_font_key(face.names.effective_family());
+    let ps = canonical_font_key(&face.names.postscript_name);
+    fam.contains("gothic")
+        || fam.contains("hiragino")
+        || fam.contains("notosanscjk")
+        || fam.contains("malgun")
+        || fam.contains("emoji")
+        || fam.contains("geezapro")
+        || fam.contains("applesymbols")
+        || ps.contains("gothic")
+        || ps.contains("hiragino")
+        || ps.contains("emoji")
+}
+
+fn face_matches_requested_family(req_base: &str, face: &FontFace) -> bool {
+    let face_fam = canonical_font_key(face.names.effective_family());
+    let face_ps = canonical_font_key(&face.names.postscript_name);
+    match req_base {
+        "helveticaneue" => face_fam.contains("helveticaneue") || face_ps.contains("helveticaneue"),
+        "helvetica" => {
+            (face_fam == "helvetica" || face_ps.starts_with("helvetica"))
+                && !face_fam.contains("neue")
+                && !face_ps.contains("neue")
+        }
+        "lucidagrande" => face_fam.contains("lucida") || face_ps.contains("lucida"),
+        "times" | "timesnewroman" | "timesroman" | "timesnewromanps" => {
+            face_fam.contains("times") || face_ps.contains("times")
+        }
+        "georgia" => face_fam.contains("georgia") || face_ps.contains("georgia"),
+        "arial" => face_fam.contains("arial") || face_ps.contains("arial"),
+        "menlo" | "monaco" | "consolas" => {
+            face_fam.contains("menlo")
+                || face_ps.contains("menlo")
+                || face_fam.contains("monaco")
+                || face_fam.contains("consola")
+        }
+        "courier" | "couriernew" | "couriernewps" => {
+            face_fam.contains("courier") || face_ps.contains("courier")
+        }
+        "applesdgothicneo" | "applegothic" | "nanumgothic" | "notosanscjkkr" | "malgungothic" => {
+            face_fam.contains("gothic")
+                || face_fam.contains("noto")
+                || face_fam.contains("hiragino")
+                || face_ps.contains("gothic")
+        }
+        other => !other.is_empty() && (face_fam.contains(other) || face_ps.contains(other)),
+    }
+}
+
+#[doc(hidden)]
+pub fn substitute_font_metrics(
+    requested_family: &str,
+    resolved_face: &FontFace,
+    font_size_pt: f32,
+    monospace: bool,
+) -> Option<SubstituteFontMetrics> {
+    if is_cjk_or_emoji_face(resolved_face) {
+        return None;
+    }
+    let eff_req = if monospace && requested_family.is_empty() {
+        "Menlo-Regular"
+    } else if requested_family.is_empty() {
+        "HelveticaNeue"
+    } else {
+        requested_family
+    };
+    let canon = canonical_font_key(eff_req);
+    let base = strip_style_suffix(&canon);
+    if face_matches_requested_family(base, resolved_face) {
+        return None;
+    }
+
+    let face_em = measure_latin_sample_em_x1000(resolved_face);
+    let compute_scale = |target_em: i32| -> i32 {
+        (((target_em as i64) * 1000 + (face_em as i64) / 2) / (face_em as i64)).clamp(850, 1450)
+            as i32
+    };
+
+    if monospace || matches!(base, "menlo" | "monaco" | "consolas") {
+        return Some(SubstituteFontMetrics {
+            asc_ratio_x1000: 928,
+            line_height_x1000: 1164,
+            advance_scale_x1000: 1000,
+            optical_scale_x1000: 1000,
+            fixed_mono_em_x1000: Some(600),
+            ascii_widths: None,
+        });
+    }
+    if matches!(base, "courier" | "couriernew" | "couriernewps") {
+        return Some(SubstituteFontMetrics {
+            asc_ratio_x1000: 754,
+            line_height_x1000: 1016,
+            advance_scale_x1000: 1000,
+            optical_scale_x1000: 1000,
+            fixed_mono_em_x1000: Some(600),
+            ascii_widths: None,
+        });
+    }
+
+    let bold = resolved_face.is_bold();
+    let (asc, lh, target_em, ascii_tbl): (i32, i32, i32, Option<&'static [u16; 95]>) = match base {
+        "helveticaneue" => (
+            if bold { 975 } else { 952 },
+            if font_size_pt <= 12.5 {
+                if bold {
+                    1126
+                } else {
+                    1100
+                }
+            } else if bold {
+                1221
+            } else {
+                1193
+            },
+            if bold { 519 } else { 485 },
+            Some(if bold {
+                &HELVETICA_NEUE_BOLD_ASCII_W1000
+            } else {
+                &HELVETICA_NEUE_REG_ASCII_W1000
+            }),
+        ),
+        "helvetica" | "arial" => (
+            770,
+            1172,
+            if bold { 520 } else { 475 },
+            Some(if bold {
+                &HELVETICA_BOLD_ASCII_W1000
+            } else {
+                &HELVETICA_REG_ASCII_W1000
+            }),
+        ),
+        "lucidagrande" => (
+            967,
+            1233,
+            if bold { 555 } else { 529 },
+            Some(if bold {
+                &LUCIDA_GRANDE_BOLD_ASCII_W1000
+            } else {
+                &LUCIDA_GRANDE_REG_ASCII_W1000
+            }),
+        ),
+        "times" | "timesnewroman" | "timesroman" | "timesnewromanps" => (
+            891,
+            1150,
+            if bold { 450 } else { 432 },
+            Some(if bold {
+                &TIMES_BOLD_ASCII_W1000
+            } else {
+                &TIMES_REG_ASCII_W1000
+            }),
+        ),
+        "georgia" => (917, 1136, if bold { 515 } else { 485 }, None),
+        "applesdgothicneo" | "applegothic" | "nanumgothic" | "notosanscjkkr" | "malgungothic" => {
+            (900, 1200, if bold { 500 } else { 470 }, None)
+        }
+        _ => return None,
+    };
+
+    Some(SubstituteFontMetrics {
+        asc_ratio_x1000: asc,
+        line_height_x1000: lh,
+        advance_scale_x1000: compute_scale(target_em),
+        optical_scale_x1000: 1000,
+        fixed_mono_em_x1000: None,
+        ascii_widths: ascii_tbl,
+    })
 }
