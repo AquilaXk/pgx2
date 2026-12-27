@@ -122,6 +122,12 @@ export async function runSelfCheck(rootDir = __dirname) {
       ["/dist/pgx2_wasm.wasm", "application/wasm"],
       ["/PROVENANCE.json", "application/json"],
       ["/assets/fonts/Carlito-Regular.ttf", "font/ttf"],
+      ["/assets/fonts/LiberationSans-Regular.ttf", "font/ttf"],
+      ["/assets/fonts/LiberationMono-Regular.ttf", "font/ttf"],
+      ["/assets/fonts/LiberationSerif-Regular.ttf", "font/ttf"],
+      ["/assets/fonts/DejaVuSans.ttf", "font/ttf"],
+      ["/assets/fonts/NotoSansKR-Subset-Regular.ttf", "font/ttf"],
+      ["/assets/fonts/NotoSansKR-Subset-Bold.ttf", "font/ttf"],
     ];
     for (const [route, expectedMime] of routes) {
       const resp = await fetch(`${base}${route}`);

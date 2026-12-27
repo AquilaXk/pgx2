@@ -331,7 +331,7 @@ fn substitute_font_metrics_calibrates_weights_and_latin_families_on_bundled_carl
     let budget = SecurityBudget::strict_default();
     let mut reg = FontRegistry::new();
     let loaded = reg.load_font_dir(&repo_root().join("assets").join("fonts"), &budget);
-    assert_eq!(loaded, 4);
+    assert_eq!(loaded, 16);
 
     let (_, reg_face) = reg
         .resolve_font_style("Carlito", false, false, false)

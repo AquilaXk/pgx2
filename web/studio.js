@@ -10,10 +10,97 @@ import {
 } from "./src/index.js";
 
 const BUNDLED_FONTS = [
-  { url: "/assets/fonts/Carlito-Regular.ttf", aliases: ["Carlito", "Helvetica Neue", "HelveticaNeue"] },
-  { url: "/assets/fonts/Carlito-Bold.ttf", aliases: ["Carlito"] },
-  { url: "/assets/fonts/Carlito-Italic.ttf", aliases: ["Carlito"] },
-  { url: "/assets/fonts/Carlito-BoldItalic.ttf", aliases: ["Carlito"] },
+  {
+    url: "/assets/fonts/Carlito-Regular.ttf",
+    aliases: ["Carlito", "Calibri"],
+  },
+  {
+    url: "/assets/fonts/Carlito-Bold.ttf",
+    aliases: ["Carlito-Bold", "Calibri-Bold"],
+  },
+  {
+    url: "/assets/fonts/Carlito-Italic.ttf",
+    aliases: ["Carlito-Italic", "Calibri-Italic"],
+  },
+  {
+    url: "/assets/fonts/Carlito-BoldItalic.ttf",
+    aliases: ["Carlito-BoldItalic", "Calibri-BoldItalic"],
+  },
+  {
+    url: "/assets/fonts/LiberationSans-Regular.ttf",
+    aliases: [
+      "Liberation Sans",
+      "Helvetica Neue",
+      "HelveticaNeue",
+      "Helvetica",
+      "Arial",
+      "ArialMT",
+      "SansSerif",
+    ],
+  },
+  {
+    url: "/assets/fonts/LiberationSans-Bold.ttf",
+    aliases: ["LiberationSans-Bold", "HelveticaNeue-Bold", "Helvetica-Bold", "Arial-BoldMT"],
+  },
+  {
+    url: "/assets/fonts/LiberationSans-Italic.ttf",
+    aliases: ["LiberationSans-Italic", "HelveticaNeue-Italic", "Helvetica-Oblique", "Arial-ItalicMT"],
+  },
+  {
+    url: "/assets/fonts/LiberationSans-BoldItalic.ttf",
+    aliases: [
+      "LiberationSans-BoldItalic",
+      "HelveticaNeue-BoldItalic",
+      "Helvetica-BoldOblique",
+      "Arial-BoldItalicMT",
+    ],
+  },
+  {
+    url: "/assets/fonts/DejaVuSans.ttf",
+    aliases: ["DejaVu Sans", "LucidaGrande"],
+  },
+  {
+    url: "/assets/fonts/DejaVuSans-Bold.ttf",
+    aliases: ["DejaVuSans-Bold", "LucidaGrande-Bold"],
+  },
+  {
+    url: "/assets/fonts/LiberationMono-Regular.ttf",
+    aliases: ["Liberation Mono", "Courier", "CourierNewPSMT", "Menlo-Regular"],
+  },
+  {
+    url: "/assets/fonts/LiberationMono-Bold.ttf",
+    aliases: ["LiberationMono-Bold", "Courier-Bold", "CourierNewPS-BoldMT", "Menlo-Bold"],
+  },
+  {
+    url: "/assets/fonts/LiberationSerif-Regular.ttf",
+    aliases: ["Liberation Serif", "Times-Roman", "TimesNewRomanPSMT", "Georgia"],
+  },
+  {
+    url: "/assets/fonts/LiberationSerif-Bold.ttf",
+    aliases: ["LiberationSerif-Bold", "Times-Bold", "TimesNewRomanPS-BoldMT", "Georgia-Bold"],
+  },
+  {
+    url: "/assets/fonts/NotoSansKR-Subset-Regular.ttf",
+    aliases: [
+      "Noto Sans KR",
+      "AppleSDGothicNeo",
+      "AppleSDGothicNeo-Regular",
+      "AppleSDGothicNeo-Medium",
+      "AppleSDGothicNeo-Light",
+      "NanumGothic",
+      "MalgunGothic",
+    ],
+  },
+  {
+    url: "/assets/fonts/NotoSansKR-Subset-Bold.ttf",
+    aliases: [
+      "NotoSansKR-Bold",
+      "AppleSDGothicNeo-Bold",
+      "AppleSDGothicNeo-SemiBold",
+      "NanumGothicBold",
+      "MalgunGothicBold",
+    ],
+  },
 ];
 
 const toolbar = document.getElementById("toolbar");
