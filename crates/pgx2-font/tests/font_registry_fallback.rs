@@ -156,6 +156,9 @@ fn substitute_font_metrics_applies_bounded_optical_cap_height_scale_for_carlito(
         .expect("resolve bundled Carlito Regular");
     let sub_body = pgx2_font::substitute_font_metrics("HelveticaNeue", reg_face, 12.0, false)
         .expect("substitute metrics for Carlito Regular");
-    assert_eq!(sub_body.asc_ratio_x1000, 952);
+    assert_eq!(sub_body.asc_ratio_x1000, 912);
     assert!(sub_body.optical_scale_x1000 > 1000 && sub_body.optical_scale_x1000 <= 1065);
+    let sub_large = pgx2_font::substitute_font_metrics("HelveticaNeue", reg_face, 14.0, false)
+        .expect("substitute metrics for Carlito Regular 14pt");
+    assert_eq!(sub_large.asc_ratio_x1000, 952);
 }

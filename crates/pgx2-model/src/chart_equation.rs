@@ -3,9 +3,9 @@
 use crate::{ModelError, ShapeAnchor, MSG_DRAWABLE_ATTACHMENT};
 use pgx2_chart::{
     tsch_wire::{
-        decode_chart_archive_5021, TschStyleObjectStore, MSG_TSCH_AXIS_STYLE, MSG_TSCH_CHART_GRID,
-        MSG_TSCH_CHART_STYLE, MSG_TSCH_LEGEND_STYLE, MSG_TSCH_REFERENCE_LINE_STYLE,
-        MSG_TSCH_SERIES_STYLE,
+        decode_chart_archive_5021, TschStyleObjectStore, TschWireError, MSG_TSCH_AXIS_STYLE,
+        MSG_TSCH_CHART_GRID, MSG_TSCH_CHART_STYLE, MSG_TSCH_LEGEND_STYLE,
+        MSG_TSCH_REFERENCE_LINE_STYLE, MSG_TSCH_SERIES_STYLE,
     },
     AxisConfig, ChartAxisRole, ChartKind, ChartPalette, ChartSeries, ChartSpec,
     ChartStyleOverrides, ComboSeriesGlyph, CurveInterpolation, ErrorBarSpec, LegendPlacement,
@@ -491,34 +491,38 @@ pub fn decode_all_charts_with_overrides(
         {
             let store = tsch_store_opt.get_or_insert_with(|| build_tsch_style_store(all_objs));
             let raw_bytes = m.encode();
-            if let Ok(decoded) = decode_chart_archive_5021(&raw_bytes, store, &budget) {
-                if let Some(model_b) = m.get_bytes(3) {
-                    if let Ok(model_m) = RawMessage::decode(model_b) {
-                        if let Some(grid_ref_b) = model_m.get_bytes(4) {
-                            if let Ok(gid) = decode_reference(grid_ref_b) {
-                                claimed_grids.insert(gid);
+            match decode_chart_archive_5021(&raw_bytes, store, &budget) {
+                Ok(decoded) => {
+                    if let Some(model_b) = m.get_bytes(3) {
+                        if let Ok(model_m) = RawMessage::decode(model_b) {
+                            if let Some(grid_ref_b) = model_m.get_bytes(4) {
+                                if let Ok(gid) = decode_reference(grid_ref_b) {
+                                    claimed_grids.insert(gid);
+                                }
                             }
                         }
                     }
+                    let anchor = if let Some(&(att_id, u16_pos)) = reverse_attach.get(&oid) {
+                        ShapeAnchor::TextAnchored {
+                            attachment_id: att_id,
+                            anchor_utf16: u16_pos,
+                        }
+                    } else {
+                        ShapeAnchor::PageFloating { page_index: 0 }
+                    };
+                    overrides_map.insert(oid, decoded.overrides);
+                    out.push(PagesChart {
+                        chart_id: oid,
+                        anchor,
+                        x_pt: decoded.x_pt,
+                        y_pt: decoded.y_pt,
+                        z_order: 1,
+                        spec: decoded.spec,
+                    });
+                    continue;
                 }
-                let anchor = if let Some(&(att_id, u16_pos)) = reverse_attach.get(&oid) {
-                    ShapeAnchor::TextAnchored {
-                        attachment_id: att_id,
-                        anchor_utf16: u16_pos,
-                    }
-                } else {
-                    ShapeAnchor::PageFloating { page_index: 0 }
-                };
-                overrides_map.insert(oid, decoded.overrides);
-                out.push(PagesChart {
-                    chart_id: oid,
-                    anchor,
-                    x_pt: decoded.x_pt,
-                    y_pt: decoded.y_pt,
-                    z_order: 1,
-                    spec: decoded.spec,
-                });
-                continue;
+                Err(TschWireError::Budget(bv)) => return Err(ModelError::Budget(bv)),
+                Err(_) => {}
             }
         }
 

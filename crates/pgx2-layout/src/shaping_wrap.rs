@@ -163,6 +163,18 @@ pub(crate) fn compute_line_metrics_for_style_ext(
             (lh.max(font_size.0), bo.max((font_size.0 * 75) / 100))
         } else {
             let helv_no_gap = style.font_family == "Helvetica" && face.typographic_line_gap() == 0;
+            let is_hn_small = (style.font_family == "HelveticaNeue"
+                || style.font_family == "Helvetica Neue")
+                && !style.bold_heading
+                && style.font_size_pt <= 12.5;
+            let is_hn_bold_large = style.bold_heading
+                && style.font_size_pt > 12.5
+                && (style.font_family.contains("HelveticaNeue")
+                    || style.font_family.contains("Helvetica Neue"));
+            let is_hn_bold_display = style.bold_heading
+                && style.font_size_pt >= 24.0
+                && (style.font_family.contains("HelveticaNeue")
+                    || style.font_family.contains("Helvetica Neue"));
             let lh = if cfg.line_height_ratio_x64 == 78 {
                 let lead_x64 = if face.names.family.contains("Lucida")
                     || style.font_family.contains("Lucida")
@@ -179,6 +191,8 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                     } else {
                         75
                     }
+                } else if is_hn_bold_display {
+                    65
                 } else if face.names.family.contains("Helvetica")
                     || style.font_family.contains("Helvetica")
                     || face.typographic_line_gap() > 0
@@ -193,12 +207,10 @@ pub(crate) fn compute_line_metrics_for_style_ext(
             };
             let bo = if helv_no_gap && style.font_size_pt >= 13.5 {
                 ((font_size.0 * 102) / 100).min(lh - (font_size.0 >> 3))
-            } else if style.bold_heading
-                && style.font_size_pt > 12.5
-                && (style.font_family.contains("HelveticaNeue")
-                    || style.font_family.contains("Helvetica Neue"))
-            {
+            } else if is_hn_bold_large {
                 ((font_size.0 * 103) / 100).min(lh - (font_size.0 >> 3))
+            } else if is_hn_small {
+                ((font_size.0 * 912) / 1000).min(lh - (font_size.0 >> 3))
             } else {
                 face.baseline_offset_q26(Q26Pt(font_size.0))
                     .0
@@ -451,9 +463,9 @@ pub(crate) fn shape_paragraph_with_runs(
     let (mut line_h, mut baseline_off) =
         compute_line_metrics_for_style_ext(font_fp, style, ext_style, cfg);
     if display_text.chars().any(|c| (c as u32) >= 0x1F300) {
-        let emoji_h = ((font_fp.0 as f32) * 1.70).round() as i32;
+        let emoji_h = ((font_fp.0 as f32) * 1.78).round() as i32;
         if emoji_h > line_h {
-            baseline_off += ((emoji_h - line_h) * 3) / 8;
+            baseline_off += ((emoji_h - line_h) * 53) / 100;
             line_h = emoji_h;
         }
     }
@@ -635,9 +647,9 @@ pub(crate) fn shape_paragraph_unmemoized_ext(
     let (mut line_h, mut baseline_off) =
         compute_line_metrics_for_style_ext(font_fp, style, ext_style, cfg);
     if display_text.chars().any(|c| (c as u32) >= 0x1F300) {
-        let emoji_h = ((font_fp.0 as f32) * 1.70).round() as i32;
+        let emoji_h = ((font_fp.0 as f32) * 1.78).round() as i32;
         if emoji_h > line_h {
-            baseline_off += ((emoji_h - line_h) * 3) / 8;
+            baseline_off += ((emoji_h - line_h) * 53) / 100;
             line_h = emoji_h;
         }
     }
@@ -1510,8 +1522,19 @@ pub(crate) fn layout_floating_shape_box(
             .map(|c| if c == '\u{00A0}' { ' ' } else { c })
             .collect();
         let ext_st = meta.extended_para_styles.get(&st.id);
-        let shaped =
+        let mut shaped =
             shape_paragraph_unmemoized_ext(&clean, u16_cur, col0_w, &st, ext_st, cfg, word_cache);
+        let box_font_fp = FpPt::from_f32(st.font_size_pt).0;
+        if (st.font_family == "HelveticaNeue" || st.font_family == "Helvetica Neue")
+            && !st.bold_heading
+            && st.font_size_pt <= 12.5
+        {
+            shaped.baseline_off = (shaped.baseline_off + FpPt::from_f32(0.50).0)
+                .min(shaped.line_h - (box_font_fp >> 3));
+        } else if st.font_family == "Helvetica" && st.font_size_pt < 13.5 {
+            shaped.baseline_off =
+                ((box_font_fp * 88) / 100).min(shaped.line_h - (box_font_fp >> 3));
+        }
         total_est_h += (shaped.lines.len() as i32) * shaped.line_h
             + FpPt::from_f32(st.space_before_pt + st.space_after_pt).0;
         raw_shaped.push((st, shaped));

@@ -20,6 +20,8 @@ fn apply_substitute_advances_to_shaped_line(
     text: &str,
     base_u16: u32,
     shaped: &mut ShapedLine,
+    face: &FontFace,
+    primary_face_id: usize,
     sub: SubstituteFontMetrics,
     q_size: Q26Pt,
 ) {
@@ -36,12 +38,31 @@ fn apply_substitute_advances_to_shaped_line(
             .binary_search_by_key(&g.cluster_utf16, |&(u, _)| u)
             .ok()
             .map(|idx| u16_to_char[idx].1);
-        let new_adv = match ch_opt {
-            Some(ch) if g.cluster_utf16_len <= 1 => sub.scale_char_advance_q26(ch, old_adv, q_size),
-            _ => sub.scale_advance_q26(old_adv, q_size),
+        let (base_adv, kern_delta) = if g.face_id == primary_face_id && g.glyph_id != 0 {
+            let unkerned = face.glyph_advance_q26(g.glyph_id, q_size);
+            if unkerned.0 > 0 {
+                let raw_kern = old_adv.0 - unkerned.0;
+                let strong_neg_kern = if q_size.0 >= 15 * 64 && raw_kern < -(q_size.0 / 25) {
+                    raw_kern
+                } else {
+                    0
+                };
+                (unkerned, strong_neg_kern)
+            } else {
+                (old_adv, 0)
+            }
+        } else {
+            (old_adv, 0)
         };
-        let delta = sub.outline_x_offset_q26(old_adv, new_adv);
+        let scaled_base = match ch_opt {
+            Some(ch) if g.cluster_utf16_len <= 1 => {
+                sub.scale_char_advance_q26(ch, base_adv, q_size)
+            }
+            _ => sub.scale_advance_q26(base_adv, q_size),
+        };
+        let delta = sub.outline_x_offset_q26(base_adv, scaled_base);
         g.x_offset = Q26Pt(g.x_offset.0 + delta);
+        let new_adv = Q26Pt((scaled_base.0 + kern_delta).max(0));
         g.x_advance = new_adv;
         total += new_adv.0;
     }
@@ -158,6 +179,8 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
             display_text,
             para_u16_base,
             &mut full_shaped,
+            face,
+            primary_face_id,
             sub,
             q_size,
         );
@@ -261,7 +284,15 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
             )
         };
         if let Some(sub) = substitute {
-            apply_substitute_advances_to_shaped_line(sub_str, u0, &mut shaped_line, sub, q_size);
+            apply_substitute_advances_to_shaped_line(
+                sub_str,
+                u0,
+                &mut shaped_line,
+                face,
+                primary_face_id,
+                sub,
+                q_size,
+            );
         }
         let w = shaped_line.total_advance.0;
         lines.push((sub_str.to_string(), u0, u1, w, Some(shaped_line)));

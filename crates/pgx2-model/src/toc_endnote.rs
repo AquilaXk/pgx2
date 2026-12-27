@@ -281,7 +281,7 @@ pub fn build_toc_definition_from_native_2051(
         let inferred_lvl = para_by_id
             .get(&ent.paragraph_style_id)
             .and_then(|ps| infer_style_heading_level(ps))
-            .unwrap_or(((idx as u8) + 1).clamp(1, 6));
+            .unwrap_or(idx.saturating_add(1).clamp(1, 6) as u8);
         max_lvl = max_lvl.max(inferred_lvl);
         let mut rule = TocLevelRule::default_for_level(inferred_lvl);
         if let Some(ps) = para_by_id.get(&ent.paragraph_style_id) {

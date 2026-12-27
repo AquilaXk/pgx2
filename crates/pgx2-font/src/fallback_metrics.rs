@@ -37,7 +37,7 @@ pub const fn fallback_glyph_metrics(ch: char) -> FallbackGlyphMetrics {
     match group {
         FallbackScriptGroup::KoreanHangul => FallbackGlyphMetrics {
             script_group: group,
-            advance_units_1000: 880,
+            advance_units_1000: 868,
             ascender_units_1000: 880,
             descender_units_1000: -120,
             stroke_width_units_1000: 88,
@@ -169,8 +169,8 @@ impl StrokeBuilder {
     }
 
     fn stroke(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
-        let y0 = y0 - 80;
-        let y1 = y1 - 80;
+        let y0 = y0 - 48;
+        let y1 = y1 - 48;
         let dx = (x1 - x0) as f32;
         let dy = (y1 - y0) as f32;
         let len = (dx * dx + dy * dy).sqrt();
@@ -225,7 +225,7 @@ impl StrokeBuilder {
     }
 
     fn dot(&mut self, cx: i32, cy: i32, r: i32) {
-        let cy = cy - 80;
+        let cy = cy - 48;
         let rad = r.max(18);
         self.cmds.push(DesignOutlineCmd::MoveTo(DesignPoint::new(
             cx - rad,

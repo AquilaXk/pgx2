@@ -494,10 +494,21 @@ pub fn paginate_page_layout_mode(
 
 fn strip_legacy_footnotes_from_pages(pages: &mut [PageScene]) {
     for p in pages.iter_mut() {
+        let sep_y = p.primitives.iter().find_map(|pr| match pr {
+            PagePrimitive::FootnoteSeparator { y, .. } => Some(y.0),
+            _ => None,
+        });
         p.primitives
             .retain(|pr| !matches!(pr, PagePrimitive::FootnoteSeparator { .. }));
-        p.lines
-            .retain(|ln| !(ln.color_hex == "#4b5563" && ln.segments.is_empty()));
+        p.lines.retain(|ln| {
+            let is_old_gray = ln.color_hex == "#4b5563" && ln.segments.is_empty();
+            let is_legacy_flushed = sep_y.is_some_and(|sy| {
+                ln.y.0 >= sy
+                    && ln.shaped.is_none()
+                    && ln.utf16_end == ln.utf16_start.saturating_add(1)
+            });
+            !(is_old_gray || is_legacy_flushed)
+        });
     }
 }
 

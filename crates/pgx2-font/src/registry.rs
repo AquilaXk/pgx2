@@ -2519,6 +2519,8 @@ pub fn substitute_font_metrics(
                     1060
                 } else if bold {
                     975
+                } else if font_size_pt <= 12.5 {
+                    912
                 } else {
                     952
                 },
@@ -2528,6 +2530,8 @@ pub fn substitute_font_metrics(
                     } else {
                         1100
                     }
+                } else if bold && font_size_pt >= 24.0 {
+                    1240
                 } else if bold {
                     1221
                 } else {
@@ -2598,7 +2602,7 @@ pub fn substitute_font_metrics(
             }),
         ),
         "applesdgothicneo" | "applegothic" | "nanumgothic" | "notosanscjkkr" | "malgungothic" => {
-            (925, 1235, if bold { 495 } else { 458 }, 714, None)
+            (912, 1222, if bold { 495 } else { 458 }, 714, None)
         }
         _ => return None,
     };

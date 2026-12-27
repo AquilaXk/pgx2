@@ -2526,6 +2526,10 @@ pub fn decode_table_from_info_object(
 
     let rows = model_msg.get_varint(6).unwrap_or(0) as u32;
     let cols = model_msg.get_varint(7).unwrap_or(0) as u32;
+    let native_budget = SecurityBudget::strict_default();
+    native_budget
+        .check_table_cells(rows.max(1), cols.max(1))
+        .map_err(ModelError::Budget)?;
     let name = model_msg.get_str(8)?.unwrap_or("").to_string();
     let explicit_hdr = model_msg.get_varint(9).map(|v| v as u32);
     let header_cols = model_msg.get_varint(10).unwrap_or(0) as u32;
@@ -2622,7 +2626,6 @@ pub fn decode_table_from_info_object(
         decode_reference(ds_msg.get_bytes(4).ok_or(ModelError::CorruptTableGraph)?)?;
     let rich_text_table_id = ds_msg.get_bytes(17).and_then(|b| decode_reference(b).ok());
 
-    let native_budget = SecurityBudget::strict_default();
     let (uid_map, header_names, custom_formats) =
         decode_native_table_aux_context(model_msg, all_objs, &native_budget);
 
@@ -2683,7 +2686,7 @@ pub fn decode_table_from_info_object(
         let te = RawMessage::decode(te_b)?;
         let bucket = te.get_varint(1).unwrap_or(0) as u32;
         let tid = decode_reference(te.get_bytes(2).ok_or(ModelError::CorruptTableGraph)?)?;
-        tile_refs.push((bucket * tile_size, tid));
+        tile_refs.push((bucket.saturating_mul(tile_size), tid));
     }
     let primary_tile_id = tile_refs[0].1;
     let extra_tile_ids: Vec<ObjectId> = tile_refs.iter().skip(1).map(|x| x.1).collect();
@@ -3054,7 +3057,7 @@ pub fn decode_table_from_info_object(
     }
     if has_native_vis {
         for r in 0..rows {
-            if !native_row_vis.is_visible(r) && !ext.hidden_rows.contains(&r) {
+            if !native_row_vis.is_visible(r) {
                 ext.hidden_rows.push(r);
             }
         }

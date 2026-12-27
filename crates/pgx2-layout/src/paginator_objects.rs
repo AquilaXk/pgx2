@@ -137,7 +137,7 @@ fn resolve_footnote_para_style(meta: &CachedDocMetadata) -> ParagraphStyleSummar
         n.contains("footnote") || id.contains("footnote") || s.name.contains("각주")
     }) {
         let mut s = st.clone();
-        if s.font_size_pt > 9.5 || s.font_size_pt < 6.0 {
+        if s.font_size_pt > 12.5 || s.font_size_pt < 6.0 {
             s.font_size_pt = 9.0;
         }
         return s;

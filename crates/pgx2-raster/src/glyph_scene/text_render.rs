@@ -398,18 +398,11 @@ fn render_shaped_line_from_font(
             {
                 let cm = active_face.color_glyph_metrics_q26(g.glyph_id, q_size);
                 let adv_px = ((g.x_advance.0.max(cm.x_advance.0) as f32) * q26_px).max(fsz_px);
-                let em_box = (fsz_px * 1.08).min(adv_px);
+                let em_box = (fsz_px * 1.24).min(adv_px);
                 let x_off = 0.5 * (adv_px - em_box);
-                let asc_ratio = if cm.line_height.0 > 0 {
-                    ((cm.ascent.0 as f32) / (cm.line_height.0 as f32)).clamp(0.76, 0.92)
-                } else {
-                    ((active_face.typographic_ascender() as f32)
-                        / (active_face.head.units_per_em.max(1) as f32))
-                        .clamp(0.78, 0.92)
-                };
                 let dst = RectF32::from_xywh(
                     (gx.0 as f32) * q26_px + x_off,
-                    (gy.0 as f32) * q26_px - em_box * asc_ratio,
+                    (gy.0 as f32) * q26_px - em_box * 0.84,
                     em_box,
                     em_box,
                 );
@@ -438,6 +431,8 @@ fn render_shaped_line_from_font(
             let fsz_px = ((eff_q_size.0 as f32) * q26_px).max(4.0);
             let synth_bold_px = if line.bold && !active_face.is_bold() {
                 (fsz_px * 0.045).clamp(0.45, 2.0)
+            } else if line.bold && sub_opt.is_some() && font_size_pt >= 15.0 {
+                (fsz_px * 0.025).clamp(0.25, 0.70)
             } else {
                 0.0
             };
@@ -1007,10 +1002,11 @@ pub(super) fn render_text_run_styled(
                 if !drawn_by_font {
                     if let Some(sbix_img) = decode_sbix_png_cached(face, gid, target_ppem, budget) {
                         let adv_px = sbix_emoji_advance_px(face, gid, q_size, q26_px, font_size_px);
-                        let em_box = (font_size_px * 1.12).min(adv_px);
+                        let em_box = (font_size_px * 1.24).min(adv_px);
+                        let x_off = 0.5 * (adv_px - em_box);
                         let dst = RectF32::from_xywh(
-                            pen_x,
-                            baseline_y_px - font_size_px * 0.80,
+                            pen_x + x_off,
+                            baseline_y_px - em_box * 0.84,
                             em_box,
                             em_box,
                         );
@@ -1032,6 +1028,8 @@ pub(super) fn render_text_run_styled(
                 if !drawn_by_font {
                     let synth_bold_px = if bold && !face.is_bold() {
                         (font_size_px * 0.045).clamp(0.45, 2.0)
+                    } else if bold && sub_opt.is_some() && font_size_pt >= 15.0 {
+                        (font_size_px * 0.025).clamp(0.25, 0.70)
                     } else {
                         0.0
                     };

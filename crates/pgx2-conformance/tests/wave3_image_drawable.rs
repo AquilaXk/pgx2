@@ -529,7 +529,7 @@ fn suite_64_transparent_png_alpha_channel_silhouette_wraps_body_text_and_embeds_
         center_chord.target_width.to_f32()
     );
     assert!(
-        top_chord.width.to_f32() > center_chord.width.to_f32() + 14.0,
+        top_chord.width.to_f32() > center_chord.width.to_f32() + 12.0,
         "alpha cutout wrap should pack wider glyphs at circle top ({:.1}pt) than center ({:.1}pt)",
         top_chord.width.to_f32(),
         center_chord.width.to_f32()

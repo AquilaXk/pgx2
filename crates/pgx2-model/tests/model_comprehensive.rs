@@ -1048,3 +1048,56 @@ fn native_tsch_5021_chart_and_tsp_color_grayscale_cmyk_decode() {
     assert_eq!(charts[0].spec.series.len(), 1);
     assert_eq!(charts[0].spec.series[0].values, vec![12.5, 28.0]);
 }
+
+#[test]
+fn table_decode_rejects_unbounded_rows_cols_budget() {
+    use pgx2_wire::{encode_reference, ArchiveObject, RawMessage};
+
+    let info_id = ObjectId(8100);
+    let model_id = ObjectId(8101);
+    let mut info_msg = RawMessage::default();
+    info_msg.set_bytes(2, encode_reference(model_id));
+    let info_obj = ArchiveObject::new_single(info_id, MSG_TABLE_INFO, vec![1, 0, 5], info_msg);
+
+    let mut model_msg = RawMessage::default();
+    model_msg.set_varint(6, u32::MAX as u64);
+    model_msg.set_varint(7, 1);
+    let model_obj = ArchiveObject::new_single(model_id, MSG_TABLE_MODEL, vec![1, 0, 5], model_msg);
+
+    let mut all_objs: BTreeMap<ObjectId, &ArchiveObject> = BTreeMap::new();
+    all_objs.insert(info_id, &info_obj);
+    all_objs.insert(model_id, &model_obj);
+
+    let err = decode_table_from_info_object(ObjectId(8099), info_id, 0, None, &all_objs)
+        .expect_err("unbounded table rows must fail closed with budget error");
+    assert!(matches!(err, ModelError::Budget(_)));
+}
+
+#[test]
+fn native_toc_2051_256_entries_does_not_overflow_u8() {
+    use pgx2_wire::{encode_reference, ArchiveObject, RawMessage};
+
+    let mut raw_entries = Vec::with_capacity(256);
+    for i in 0..256u64 {
+        let mut em = RawMessage::default();
+        em.set_bytes(1, encode_reference(ObjectId(9000 + i)));
+        em.set_bool(2, true);
+        em.set_bool(3, true);
+        raw_entries.push(em.encode());
+    }
+    let mut toc_msg = RawMessage::default();
+    toc_msg.set_str(1, "Overflow Guard TOC");
+    toc_msg.set_varint(2, 0);
+    toc_msg.replace_repeated_bytes(3, raw_entries);
+    let toc_obj =
+        ArchiveObject::new_single(ObjectId(8999), MSG_TOC_SETTINGS, vec![1, 0, 5], toc_msg);
+
+    let settings = decode_toc_settings_2051(&toc_obj)
+        .unwrap()
+        .expect("decoded 256-entry 2051 TOC settings");
+    assert_eq!(settings.entries.len(), 256);
+
+    let def = build_toc_definition_from_native_2051(&settings, &BTreeMap::new(), &[]);
+    let levels: Vec<u8> = def.level_rules.iter().map(|r| r.heading_level).collect();
+    assert_eq!(levels, vec![1, 2, 3, 4, 5, 6]);
+}

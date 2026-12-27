@@ -1386,6 +1386,9 @@ fn render_table_slice(
     }
     row_y_px.push(acc_y);
 
+    let rows_u32 = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+    let cols_u32 = u32::try_from(col_count).unwrap_or(u32::MAX);
+    budget.check_table_cells(rows_u32, cols_u32)?;
     let mut occupied = vec![vec![false; col_count]; rows.len()];
     let mut cell_spans: Vec<(usize, usize, usize, usize)> = Vec::new();
     for (ri, r) in rows.iter().enumerate() {
