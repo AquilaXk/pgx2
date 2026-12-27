@@ -194,6 +194,8 @@ pub struct Pages09Table {
     pub row_heights_pt: Vec<f32>,
     pub default_row_height_pt: f32,
     pub cells: BTreeMap<(u32, u32), Pages09Cell>,
+    #[doc(hidden)]
+    pub borders: BTreeMap<(u32, u32), pgx2_model::CellBorderBox>,
     pub floating_pos_pt: Option<(u32, f32, f32)>,
 }
 

@@ -586,7 +586,9 @@ impl PagesDocument {
                 }
                 let substituted = !was_empty && normalize_ios_unavailable_font(&mut s.font_family);
                 if substituted
-                    || (s.font_family == "Helvetica" && s.line_spacing_multiple.is_none())
+                    || (s.font_family == "Helvetica"
+                        && s.line_spacing_multiple
+                            .is_none_or(|m| (m - 1.0).abs() < 0.01))
                 {
                     let base = s.line_spacing_multiple.unwrap_or(1.0);
                     s.line_spacing_multiple = Some(base * 1.052);

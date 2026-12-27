@@ -161,9 +161,9 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 && style.font_size_pt >= 19.5
                 && (style.font_family == "HelveticaNeue" || style.font_family == "Helvetica Neue");
             let lh = if cfg.line_height_ratio_x64 == 78 {
-                if is_ios_helv_sub {
+                if is_ios_helv_sub && style.font_size_pt >= 12.5 {
                     ((font_size.0 as i64 * 79) >> 6) as i32
-                } else if is_hn_reg_display || is_helv_small_sub {
+                } else if is_hn_reg_display || is_helv_small_sub || is_ios_helv_sub {
                     let raw = sub.line_height_q26(Q26Pt(font_size.0)).0;
                     ((raw + (FpPt::SCALE >> 1)) / FpPt::SCALE) * FpPt::SCALE
                 } else {
@@ -208,7 +208,7 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                     .line_spacing_multiple
                     .is_some_and(|m| (m - 1.052).abs() < 0.01);
             let lh = if cfg.line_height_ratio_x64 == 78 {
-                if is_ios_helv_sub {
+                if is_ios_helv_sub && style.font_size_pt >= 12.5 {
                     ((font_size.0 as i64 * 79) >> 6) as i32
                 } else {
                     let lead_x64 = if is_lucida {
@@ -261,9 +261,10 @@ pub(crate) fn compute_line_metrics_for_style_ext(
             } else if face.names.family.contains("AppleSDGothic")
                 || style.font_family.contains("AppleSDGothic")
             {
+                let cjk_asc_pct = if style.font_size_pt >= 18.0 { 92 } else { 94 };
                 face.baseline_offset_q26(Q26Pt(font_size.0))
                     .0
-                    .max((font_size.0 * 94) / 100)
+                    .max((font_size.0 * cjk_asc_pct) / 100)
                     .min(lh - (font_size.0 >> 3))
             } else {
                 face.baseline_offset_q26(Q26Pt(font_size.0))
@@ -309,9 +310,9 @@ pub(crate) fn compute_line_metrics_for_style_ext(
     }
 }
 
-/// Expands paragraph line height and baseline offset when CJK/Hangul characters trigger
+/// Expands line height and baseline offset when CJK/Hangul characters on a line trigger
 /// fallback font line-box union (`max(asc) + max(|desc|) + max(gap)`).
-fn apply_cjk_fallback_line_metrics(
+pub(crate) fn apply_cjk_fallback_line_metrics(
     display_text: &str,
     font_fp: FpPt,
     style: &ParagraphStyleSummary,
@@ -356,7 +357,11 @@ fn apply_cjk_fallback_line_metrics(
             let floor_ratio = if face.names.family.contains("AppleSDGothic")
                 || style.font_family.contains("AppleSDGothic")
             {
-                94
+                if style.font_size_pt >= 18.0 {
+                    92
+                } else {
+                    94
+                }
             } else {
                 90
             };
@@ -398,7 +403,14 @@ fn apply_cjk_fallback_line_metrics(
     let Some(fb) = fb_face_opt else {
         return;
     };
+    let primary_is_cjk = primary_opt.is_some_and(|(_, face)| {
+        face.names.family.contains("AppleSDGothic")
+            || style.font_family.contains("AppleSDGothic")
+            || face.names.family.contains("Noto Sans KR")
+            || face.names.postscript_name.contains("NotoSansKR")
+    });
     let gap_cap = (font_fp.0 * 14) / 100;
+    let prev_gap = max_gap;
     max_asc = max_asc.max(
         fb.design_units_to_q26(fb.typographic_ascender().max(0) as i32, q_size)
             .0,
@@ -412,6 +424,7 @@ fn apply_cjk_fallback_line_metrics(
         .0
         .min(gap_cap);
     max_gap = max_gap.max(fb_gap);
+    let added_gap = (max_gap - prev_gap).max(0);
     let mut union_lh = max_asc + max_desc + max_gap;
     match ext_style.and_then(|e| e.line_spacing) {
         Some(LineSpacingMode::Multiple(mult)) if mult > 0.1 && mult < 10.0 => {
@@ -434,7 +447,8 @@ fn apply_cjk_fallback_line_metrics(
     if union_lh > *line_h {
         *line_h = union_lh;
     }
-    let target_bo = max_asc.min(*line_h - (font_fp.0 >> 3));
+    let extra_top = if primary_is_cjk { added_gap } else { 0 };
+    let target_bo = (max_asc + extra_top).min(*line_h - (font_fp.0 >> 3));
     if target_bo > *baseline_off {
         *baseline_off = target_bo;
     }
@@ -658,15 +672,6 @@ pub(crate) fn shape_paragraph_with_runs(
     let font_fp = FpPt::from_f32(style.font_size_pt);
     let (mut line_h, mut baseline_off) =
         compute_line_metrics_for_style_ext(font_fp, style, ext_style, cfg);
-    apply_cjk_fallback_line_metrics(
-        display_text,
-        font_fp,
-        style,
-        ext_style,
-        cfg,
-        &mut line_h,
-        &mut baseline_off,
-    );
     if display_text.chars().any(|c| (c as u32) >= 0x1F300) {
         let emoji_h = ((font_fp.0 as f32) * 1.78).round() as i32;
         if emoji_h > line_h {
@@ -731,11 +736,7 @@ pub(crate) fn shape_paragraph_with_runs(
                 } else {
                     face.glyph_advance_q26(gid, Q26Pt(seg_fp.0))
                 };
-                let sub_opt = if (lookup_ch as u32) < 0x0250 {
-                    substitute_font_metrics(seg_fam, face, seg_size_pt, seg_mono)
-                } else {
-                    None
-                };
+                let sub_opt = substitute_font_metrics(seg_fam, face, seg_size_pt, seg_mono);
                 let kern_q26 = if sub_opt.is_none()
                     && prev_gid != 0
                     && prev_face_fp == face.fingerprint
@@ -867,15 +868,6 @@ pub(crate) fn shape_paragraph_unmemoized_ext(
     let font_fp = FpPt::from_f32(style.font_size_pt);
     let (mut line_h, mut baseline_off) =
         compute_line_metrics_for_style_ext(font_fp, style, ext_style, cfg);
-    apply_cjk_fallback_line_metrics(
-        display_text,
-        font_fp,
-        style,
-        ext_style,
-        cfg,
-        &mut line_h,
-        &mut baseline_off,
-    );
     if display_text.chars().any(|c| (c as u32) >= 0x1F300) {
         let emoji_h = ((font_fp.0 as f32) * 1.78).round() as i32;
         if emoji_h > line_h {
@@ -1892,7 +1884,7 @@ pub(crate) fn layout_floating_shape_box(
     let mut line_hits: Vec<HitRect> = Vec::new();
     let mut col_idx = 0usize;
     let mut cur_y = if is_circular_shape {
-        by.0 + FpPt::from_f32((shape.height_pt * 0.095).max(shape.padding_pt[1])).0
+        by.0 + FpPt::from_f32((shape.height_pt * 0.105).max(shape.padding_pt[1])).0
     } else {
         inner_y0
     };

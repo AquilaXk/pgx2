@@ -42,6 +42,8 @@ pub use page_master::{
     SmartFieldToken, MSG_PAGE_MASTER,
 };
 pub use page_master::{DocumentMode, PageOrientation, PaperPreset};
+#[doc(hidden)]
+pub use pgx2_table::{BorderStroke, CellBorderBox};
 pub use rich::RgbaColor;
 #[doc(hidden)]
 pub use rich::{

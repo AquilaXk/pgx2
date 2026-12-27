@@ -11,13 +11,14 @@ use crate::paginator_objects::{
     paginate_vertical_writing_mode, PageMetricsSpec,
 };
 use crate::shaping_wrap::{
-    build_inline_segments_from_runs, compute_line_metrics, ensure_doc_metadata,
-    fallback_para_style, measure_char_q26, pack_single_line_from_tokens,
+    apply_cjk_fallback_line_metrics, build_inline_segments_from_runs, compute_line_metrics,
+    ensure_doc_metadata, fallback_para_style, measure_char_q26, pack_single_line_from_tokens,
     resolve_sections_for_snapshot, shape_paragraph_with_runs, tokenize_line_units,
 };
 use crate::wave4_orchestrator::{enhance_word_processing_scene, paginate_page_layout_mode};
 use crate::*;
 use pgx2_contracts::{Q26Pt, SecurityBudget};
+use pgx2_font::{substitute_font_metrics, FontFace};
 use pgx2_model::{
     BodyStorageSnapshot, DocumentMode, FloatingShape, FootnoteEntry, InlineImage, ListKind,
     ModelError, NumberAttachmentKind, NumberAttachmentSpan, PagesChart, PagesDocument,
@@ -63,7 +64,7 @@ pub fn paginate_snapshot_cached(
     if (has_header || setup.header_margin_pt >= 12.0)
         && setup.top_margin_pt <= setup.header_margin_pt + 12.0
     {
-        header_y = FpPt(header_y.0 + FpPt::from_f32(9.5).0);
+        header_y = FpPt(header_y.0 + FpPt::from_f32(9.1).0);
         top_m = FpPt(top_m.0.max(FpPt::from_f32(setup.header_margin_pt + 11.5).0));
     }
 
@@ -1033,6 +1034,16 @@ pub fn paginate_snapshot_cached(
                     });
 
                 let mut eff_line_h = shaped_memo.line_h;
+                let mut eff_baseline_off = shaped_memo.baseline_off;
+                apply_cjk_fallback_line_metrics(
+                    l_text,
+                    font_fp,
+                    active_style,
+                    ext_para,
+                    cfg,
+                    &mut eff_line_h,
+                    &mut eff_baseline_off,
+                );
                 if !is_last_line
                     && segments.iter().any(|s| {
                         s.font_family
@@ -1040,19 +1051,23 @@ pub fn paginate_snapshot_cached(
                             .is_some_and(|f| !f.is_empty() && f != active_style.font_family)
                     })
                 {
+                    let base_mono = active_style.font_family.contains("Courier")
+                        || active_style.font_family.contains("Menlo")
+                        || active_style.font_family.contains("Mono");
                     if let Some((_, base_face)) = cfg.resolve_face_for_style(
                         &active_style.font_family,
                         is_bold,
                         active_style.italic,
-                        false,
+                        base_mono,
                     ) {
                         let base_q = Q26Pt(font_fp.0);
-                        let base_desc_q = base_face
-                            .design_units_to_q26(
-                                (-(base_face.typographic_descender() as i32)).max(0),
-                                base_q,
-                            )
-                            .0;
+                        let base_desc_q = effective_font_descender_q26(
+                            &active_style.font_family,
+                            base_face,
+                            active_style.font_size_pt,
+                            base_q,
+                            base_mono,
+                        );
                         let base_desc_pt = (base_desc_q + FpPt::SCALE - 1) / FpPt::SCALE;
                         let mut max_extra_pt = 0i32;
                         for seg in &segments {
@@ -1067,13 +1082,15 @@ pub fn paginate_snapshot_cached(
                                 if let Some((_, seg_face)) =
                                     cfg.resolve_face_for_style(fam, seg.bold, seg.italic, seg_mono)
                                 {
-                                    let seg_q = Q26Pt(seg.font_size_override.unwrap_or(font_fp).0);
-                                    let seg_desc_q = seg_face
-                                        .design_units_to_q26(
-                                            (-(seg_face.typographic_descender() as i32)).max(0),
-                                            seg_q,
-                                        )
-                                        .0;
+                                    let seg_fp = seg.font_size_override.unwrap_or(font_fp);
+                                    let seg_sz_pt = (seg_fp.0 as f32) / (FpPt::SCALE as f32);
+                                    let seg_desc_q = effective_font_descender_q26(
+                                        fam,
+                                        seg_face,
+                                        seg_sz_pt,
+                                        Q26Pt(seg_fp.0),
+                                        seg_mono,
+                                    );
                                     let seg_desc_pt = (seg_desc_q + FpPt::SCALE - 1) / FpPt::SCALE;
                                     if seg_desc_pt > base_desc_pt {
                                         max_extra_pt = max_extra_pt.max(seg_desc_pt - base_desc_pt);
@@ -1093,7 +1110,7 @@ pub fn paginate_snapshot_cached(
                     utf16_end: *u_end,
                     x,
                     y: FpPt(cur_y),
-                    baseline_y: FpPt(cur_y + shaped_memo.baseline_off),
+                    baseline_y: FpPt(cur_y + eff_baseline_off),
                     width: FpPt(*l_w),
                     target_width: FpPt(line_avail_w),
                     height: FpPt(eff_line_h),
@@ -1354,6 +1371,17 @@ pub fn paginate_snapshot_cached(
                             || s.italic != active_style.italic
                     });
 
+                let mut dyn_line_h = shaped_memo.line_h;
+                let mut dyn_baseline_off = shaped_memo.baseline_off;
+                apply_cjk_fallback_line_metrics(
+                    &l_text,
+                    font_fp,
+                    active_style,
+                    ext_para,
+                    cfg,
+                    &mut dyn_line_h,
+                    &mut dyn_baseline_off,
+                );
                 let has_left_border =
                     (active_style.border_sides & 4) != 0 && !l_text.trim().is_empty();
                 cur_lines.push(PositionedLine {
@@ -1362,10 +1390,10 @@ pub fn paginate_snapshot_cached(
                     utf16_end: u_end,
                     x,
                     y: FpPt(cur_y),
-                    baseline_y: FpPt(cur_y + shaped_memo.baseline_off),
+                    baseline_y: FpPt(cur_y + dyn_baseline_off),
                     width: FpPt(l_w),
                     target_width: FpPt(band_w),
-                    height: FpPt(shaped_memo.line_h),
+                    height: FpPt(dyn_line_h),
                     font_size: font_fp,
                     alignment: line_align,
                     bold: is_bold,
@@ -1445,9 +1473,9 @@ pub fn paginate_snapshot_cached(
                     block_x_min = block_x_min.min(x.0);
                     block_x_max = block_x_max.max(x.0 + l_w.max(band_w));
                 }
-                cur_y += shaped_memo.line_h;
+                cur_y += dyn_line_h;
                 col_max_y = col_max_y.max(cur_y);
-                sec_remaining_h = (sec_remaining_h - shaped_memo.line_h).max(0);
+                sec_remaining_h = (sec_remaining_h - dyn_line_h).max(0);
                 dyn_line_idx += 1;
 
                 if is_last_line {
@@ -1591,4 +1619,53 @@ pub fn paginate_snapshot_cached(
     );
     cache.doc_meta = Some(meta);
     res
+}
+
+/// Computes the effective typographic descender in Q26 points for inline line-box expansion,
+/// using canonical family descender metrics when `face` is a cross-platform substitute font.
+fn effective_font_descender_q26(
+    requested_family: &str,
+    face: &FontFace,
+    font_size_pt: f32,
+    q_size: Q26Pt,
+    is_mono: bool,
+) -> i32 {
+    if let Some(sub) = substitute_font_metrics(requested_family, face, font_size_pt, is_mono) {
+        let lower = requested_family.to_ascii_lowercase();
+        let desc_x1000 = if lower.is_empty()
+            || lower.contains("sfns")
+            || lower.contains("sfpro")
+            || lower.contains("system")
+        {
+            if is_mono {
+                236
+            } else {
+                213
+            }
+        } else if lower.contains("lucida") {
+            211
+        } else if lower.contains("helveticaneue") || lower.contains("helvetica neue") {
+            213
+        } else if lower.contains("helvetica") {
+            230
+        } else if lower.contains("arial") {
+            212
+        } else if lower.contains("menlo") || lower.contains("monaco") || lower.contains("consolas")
+        {
+            236
+        } else if lower.contains("courier") {
+            246
+        } else if lower.contains("times") {
+            216
+        } else if lower.contains("georgia") {
+            217
+        } else if lower.contains("gothic") || lower.contains("noto") || lower.contains("malgun") {
+            300
+        } else {
+            (sub.line_height_x1000 - sub.asc_ratio_x1000).clamp(150, 260)
+        };
+        return (((q_size.0 as i64) * (desc_x1000 as i64) + 500) / 1000) as i32;
+    }
+    face.design_units_to_q26((-(face.typographic_descender() as i32)).max(0), q_size)
+        .0
 }

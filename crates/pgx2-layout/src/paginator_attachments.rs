@@ -146,7 +146,17 @@ pub(crate) fn try_paginate_inline_attachment(
                 .iter()
                 .map(|&w| FpPt::from_f32(w))
                 .collect();
-            let table_w_q26: i32 = col_widths.iter().map(|w| w.0).sum::<i32>().max(col_w);
+            let raw_table_w: i32 = col_widths.iter().map(|w| w.0).sum();
+            let stroke_inset_x = if raw_table_w > 0
+                && raw_table_w < col_w
+                && (col_w - raw_table_w) <= FpPt::SCALE * 2
+            {
+                (col_w - raw_table_w) / 2
+            } else {
+                0
+            };
+            let table_x = FpPt(col_x.0 + stroke_inset_x);
+            let table_w_q26: i32 = raw_table_w.max(col_w);
             let table_h_q26: i32 = (0..tbl.rows).map(|r| row_height_for(r).0).sum();
             let base_table_y = if tbl.ext.legacy_style {
                 *cur_y
@@ -154,13 +164,13 @@ pub(crate) fn try_paginate_inline_attachment(
                 *cur_y + FpPt::from_f32(4.0).0
             };
             let raw_cleared_y = cur_wrap_grid.clear_y_below_obstacles(
-                col_x.0,
+                table_x.0,
                 table_w_q26,
                 base_table_y,
                 table_h_q26,
             );
             let cleared_y = if raw_cleared_y > base_table_y {
-                let extra = if tbl.ext.legacy_style { 2.5 } else { 3.0 };
+                let extra = if tbl.ext.legacy_style { 2.5 } else { 3.5 };
                 raw_cleared_y + FpPt::from_f32(extra).0
             } else {
                 raw_cleared_y
@@ -179,7 +189,7 @@ pub(crate) fn try_paginate_inline_attachment(
                 {
                     if !slice_rows.is_empty() {
                         cur_prims.push(PagePrimitive::TableSlice {
-                            x: col_x,
+                            x: table_x,
                             y: FpPt(slice_y),
                             col_widths: col_widths.clone(),
                             rows: std::mem::take(&mut slice_rows),
@@ -220,7 +230,7 @@ pub(crate) fn try_paginate_inline_attachment(
                 *cur_y += row_h.0;
             }
             if !slice_rows.is_empty() {
-                let cur_col_x = FpPt(left_m.0 + cols_geom[*cur_col].0);
+                let cur_col_x = FpPt(left_m.0 + cols_geom[*cur_col].0 + stroke_inset_x);
                 cur_prims.push(PagePrimitive::TableSlice {
                     x: cur_col_x,
                     y: FpPt(slice_y),
@@ -228,7 +238,13 @@ pub(crate) fn try_paginate_inline_attachment(
                     rows: slice_rows,
                 });
             }
-            let post_table_gap = if tbl.ext.legacy_style { 1.5 } else { 3.0 };
+            let post_table_gap = if tbl.ext.legacy_style {
+                1.5
+            } else if raw_cleared_y > base_table_y {
+                2.5
+            } else {
+                3.0
+            };
             *cur_y += FpPt::from_f32(post_table_gap).0;
             *col_max_y = (*col_max_y).max(*cur_y);
             block_metrics.push(BlockLayoutMetric {

@@ -598,6 +598,8 @@ pub(crate) fn parse_tabular_attachment(
         col_widths_pt.push(120.0);
     }
 
+    let borders = parse_tabular_gridline_borders(arena, grid_node, rows, cols, budget);
+
     Ok(Some(Pages09Table {
         attachment_id: att_id.to_string(),
         name,
@@ -610,8 +612,153 @@ pub(crate) fn parse_tabular_attachment(
         row_heights_pt,
         default_row_height_pt,
         cells,
+        borders,
         floating_pos_pt,
     }))
+}
+
+/// Resolves `<sf:horizontal-gridline-styles>` and `<sf:vertical-gridline-styles>` stroke runs
+/// into per-cell `CellBorderBox` entries by following `<sf:vector-style>` `sf:parent-ident` chains.
+fn parse_tabular_gridline_borders(
+    arena: &XmlArena,
+    grid_node: NodeId,
+    rows: u32,
+    cols: u32,
+    budget: &SecurityBudget,
+) -> BTreeMap<(u32, u32), pgx2_model::CellBorderBox> {
+    let mut borders: BTreeMap<(u32, u32), pgx2_model::CellBorderBox> = BTreeMap::new();
+    let h_el = arena.first_child_element(grid_node, "horizontal-gridline-styles");
+    let v_el = arena.first_child_element(grid_node, "vertical-gridline-styles");
+    if h_el.is_none() && v_el.is_none() {
+        return borders;
+    }
+
+    let mut vector_styles_by_ident: BTreeMap<&str, NodeId> = BTreeMap::new();
+    for (idx, _) in arena.nodes.iter().enumerate() {
+        let nid = NodeId(idx as u32);
+        if arena.is_element(nid, "vector-style") {
+            if let Some(ident) = arena.attr(nid, "ident") {
+                vector_styles_by_ident.insert(ident, nid);
+            }
+        }
+    }
+
+    let resolve_vector_stroke = |vs_ref_node: NodeId| -> Option<pgx2_model::BorderStroke> {
+        let mut cur = arena.resolve_ref_node(vs_ref_node, budget).ok()?;
+        for _ in 0..8 {
+            if let Some(pm) = arena.first_child_element(cur, "property-map") {
+                if let Some(sp) = arena.first_child_element(pm, "SFTStrokeProperty") {
+                    if arena.first_child_element(sp, "null").is_some() {
+                        return None;
+                    }
+                    if let Some(stroke_el) = arena
+                        .first_child_element(sp, "stroke")
+                        .and_then(|s| arena.resolve_ref_node(s, budget).ok())
+                    {
+                        if let Some(pat) = arena.first_child_element(stroke_el, "pattern") {
+                            if arena.attr(pat, "type") == Some("empty") {
+                                return None;
+                            }
+                        }
+                        let width_pt = arena.attr_f32(stroke_el, "width").unwrap_or(0.5);
+                        if width_pt <= 0.01 {
+                            return None;
+                        }
+                        let col =
+                            extract_prop_color(arena, stroke_el).unwrap_or(pgx2_model::RgbaColor {
+                                r: 0,
+                                g: 0,
+                                b: 0,
+                                a: 255,
+                            });
+                        if col.a == 0 {
+                            return None;
+                        }
+                        let rgba = ((col.r as u32) << 24)
+                            | ((col.g as u32) << 16)
+                            | ((col.b as u32) << 8)
+                            | (col.a as u32);
+                        return Some(pgx2_model::BorderStroke::solid(width_pt, rgba));
+                    }
+                }
+            }
+            let parent_ident = arena.attr(cur, "parent-ident")?;
+            cur = *vector_styles_by_ident.get(parent_ident)?;
+        }
+        None
+    };
+
+    if let Some(h_grid) = h_el {
+        for run in arena.children(h_grid) {
+            if !arena.is_element(run, "style-run") {
+                continue;
+            }
+            let Some(g_idx) = arena.attr_u32(run, "gridline-index") else {
+                continue;
+            };
+            for vs_ref in arena.children(run) {
+                let Some((_, l)) = arena.element_names(vs_ref) else {
+                    continue;
+                };
+                if l != "vector-style-ref" && l != "vector-style" {
+                    continue;
+                }
+                let start = arena.attr_u32(vs_ref, "start-index").unwrap_or(0);
+                let stop = arena
+                    .attr_u32(vs_ref, "stop-index")
+                    .unwrap_or(cols)
+                    .min(cols);
+                let Some(stroke) = resolve_vector_stroke(vs_ref) else {
+                    continue;
+                };
+                for c in start..stop {
+                    if g_idx < rows {
+                        borders.entry((g_idx, c)).or_default().top = Some(stroke);
+                    }
+                    if g_idx > 0 && g_idx <= rows {
+                        borders.entry((g_idx - 1, c)).or_default().bottom = Some(stroke);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(v_grid) = v_el {
+        for run in arena.children(v_grid) {
+            if !arena.is_element(run, "style-run") {
+                continue;
+            }
+            let Some(g_idx) = arena.attr_u32(run, "gridline-index") else {
+                continue;
+            };
+            for vs_ref in arena.children(run) {
+                let Some((_, l)) = arena.element_names(vs_ref) else {
+                    continue;
+                };
+                if l != "vector-style-ref" && l != "vector-style" {
+                    continue;
+                }
+                let start = arena.attr_u32(vs_ref, "start-index").unwrap_or(0);
+                let stop = arena
+                    .attr_u32(vs_ref, "stop-index")
+                    .unwrap_or(rows)
+                    .min(rows);
+                let Some(stroke) = resolve_vector_stroke(vs_ref) else {
+                    continue;
+                };
+                for r in start..stop {
+                    if g_idx < cols {
+                        borders.entry((r, g_idx)).or_default().left = Some(stroke);
+                    }
+                    if g_idx > 0 && g_idx <= cols {
+                        borders.entry((r, g_idx - 1)).or_default().right = Some(stroke);
+                    }
+                }
+            }
+        }
+    }
+
+    borders
 }
 
 fn find_first_data_node(arena: &XmlArena, node: NodeId, depth: usize) -> Option<NodeId> {

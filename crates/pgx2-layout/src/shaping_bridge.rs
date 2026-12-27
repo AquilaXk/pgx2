@@ -16,15 +16,27 @@ pub enum GlyphRenderMode {
     VectorOutlinePaths,
 }
 
+struct SubstituteAdvanceCtx<'a> {
+    face: &'a FontFace,
+    registry: Option<&'a FontRegistry>,
+    primary_face_id: usize,
+    sub: SubstituteFontMetrics,
+    q_size: Q26Pt,
+}
+
 fn apply_substitute_advances_to_shaped_line(
     text: &str,
     base_u16: u32,
     shaped: &mut ShapedLine,
-    face: &FontFace,
-    primary_face_id: usize,
-    sub: SubstituteFontMetrics,
-    q_size: Q26Pt,
+    ctx: SubstituteAdvanceCtx<'_>,
 ) {
+    let SubstituteAdvanceCtx {
+        face,
+        registry: registry_opt,
+        primary_face_id,
+        sub,
+        q_size,
+    } = ctx;
     let mut u16_to_char: Vec<(u32, char)> = Vec::with_capacity(text.len());
     let mut cur = base_u16;
     for ch in text.chars() {
@@ -38,7 +50,44 @@ fn apply_substitute_advances_to_shaped_line(
             .binary_search_by_key(&g.cluster_utf16, |&(u, _)| u)
             .ok()
             .map(|idx| u16_to_char[idx].1);
-        let (base_adv, kern_delta) = if g.face_id == primary_face_id && g.glyph_id != 0 {
+        if g.face_id != primary_face_id {
+            let is_noto_kr_fb = registry_opt
+                .and_then(|reg| reg.face(g.face_id))
+                .is_some_and(|fb| {
+                    fb.names.effective_family().contains("Noto Sans KR")
+                        || fb.names.postscript_name.contains("NotoSansKR")
+                });
+            let new_adv = if is_noto_kr_fb {
+                if let Some(ch) = ch_opt {
+                    let code = ch as u32;
+                    let target = if code == 0x30FB {
+                        Some(((q_size.0 as i64) * 303 + 500) / 1000)
+                    } else if (0x3040..=0x30FF).contains(&code)
+                        || (0x4E00..=0x9FFF).contains(&code)
+                        || (0x3400..=0x4DBF).contains(&code)
+                    {
+                        Some(((q_size.0 as i64) * 865 + 500) / 1000)
+                    } else {
+                        None
+                    };
+                    if let Some(t) = target {
+                        let t_q26 = Q26Pt(t as i32);
+                        g.x_offset = Q26Pt(g.x_offset.0 + (t_q26.0 - old_adv.0) / 2);
+                        t_q26
+                    } else {
+                        old_adv
+                    }
+                } else {
+                    old_adv
+                }
+            } else {
+                old_adv
+            };
+            g.x_advance = new_adv;
+            total += new_adv.0;
+            continue;
+        }
+        let (base_adv, kern_delta) = if g.glyph_id != 0 {
             let unkerned = face.glyph_advance_q26(g.glyph_id, q_size);
             if unkerned.0 > 0 {
                 let raw_kern = old_adv.0 - unkerned.0;
@@ -191,10 +240,13 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
             display_text,
             para_u16_base,
             &mut full_shaped,
-            face,
-            primary_face_id,
-            sub,
-            q_size,
+            SubstituteAdvanceCtx {
+                face,
+                registry: registry_opt,
+                primary_face_id,
+                sub,
+                q_size,
+            },
         );
     }
 
@@ -300,10 +352,13 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
                 sub_str,
                 u0,
                 &mut shaped_line,
-                face,
-                primary_face_id,
-                sub,
-                q_size,
+                SubstituteAdvanceCtx {
+                    face,
+                    registry: registry_opt,
+                    primary_face_id,
+                    sub,
+                    q_size,
+                },
             );
         }
         let w = shaped_line.total_advance.0;

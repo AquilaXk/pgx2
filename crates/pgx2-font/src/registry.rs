@@ -2538,6 +2538,21 @@ impl SubstituteFontMetrics {
         }
         if code < 0x0250 || ((0xAC00..=0xD7AF).contains(&code) && self.advance_scale_x1000 < 1000) {
             self.scale_advance_q26(orig_adv, font_size)
+        } else if (self.asc_ratio_x1000 == 940 || self.asc_ratio_x1000 == 920)
+            && self.line_height_x1000 == 1200
+        {
+            if code == 0x30FB {
+                let v = ((font_size.0 as i64) * 303 + 500) / 1000;
+                Q26Pt(v as i32)
+            } else if (0x3040..=0x30FF).contains(&code)
+                || (0x4E00..=0x9FFF).contains(&code)
+                || (0x3400..=0x4DBF).contains(&code)
+            {
+                let v = ((font_size.0 as i64) * 865 + 500) / 1000;
+                Q26Pt(v as i32)
+            } else {
+                orig_adv
+            }
         } else {
             orig_adv
         }
@@ -2701,7 +2716,7 @@ pub fn substitute_font_metrics(
         if face_fam.contains("notosanskr") || face_ps.contains("notosanskr") {
             let bold = resolved_face.is_bold();
             return Some(SubstituteFontMetrics {
-                asc_ratio_x1000: 900,
+                asc_ratio_x1000: if font_size_pt >= 18.0 { 920 } else { 940 },
                 line_height_x1000: 1200,
                 advance_scale_x1000: 1000,
                 optical_scale_x1000: 1000,
