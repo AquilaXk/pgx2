@@ -194,4 +194,260 @@ mod tests {
         assert_eq!(exact_img.height, 1024);
         assert!(exact_stats.dirty_tiles_rendered > 0);
     }
+
+    #[test]
+    fn analytic_256_level_coverage_exact_area_and_distinct_ramp_levels() {
+        let budget = SecurityBudget::strict_default();
+        let clip = IntRectPx::new(0, 0, 128, 128);
+
+        let frac_rect = RasterPath2D::rect_px(10.25, 5.5, 10.5, 9.5);
+        let mask = subpixel_edge::rasterize_path_coverage_analytic(
+            &frac_rect,
+            FillRule::NonZero,
+            clip,
+            &budget,
+        )
+        .unwrap();
+        assert_eq!(mask.alpha_at_canvas(9, 5), 0);
+        assert_eq!(mask.alpha_at_canvas(10, 5), 96);
+        assert_eq!(mask.alpha_at_canvas(15, 5), 128);
+        assert_eq!(mask.alpha_at_canvas(15, 10), 255);
+        assert_eq!(mask.alpha_at_canvas(20, 10), 191);
+        assert_eq!(mask.alpha_at_canvas(21, 10), 0);
+
+        let circle = RasterPath2D::circle_px(64.3, 64.7, 41.2);
+        let cmask = subpixel_edge::rasterize_path_coverage_analytic(
+            &circle,
+            FillRule::NonZero,
+            clip,
+            &budget,
+        )
+        .unwrap();
+        let mut seen = [false; 256];
+        for &a in &cmask.alphas {
+            seen[a as usize] = true;
+        }
+        let mid_levels = seen[1..255].iter().filter(|&&v| v).count();
+        assert!(
+            mid_levels > 40,
+            "expected true 256-level analytic AA (>40 distinct partial levels), got {}",
+            mid_levels
+        );
+
+        let donut = ParametricPresetSpec::for_kind(PresetShapeKind::DonutRing)
+            .build_bezier_path(RectF32::from_xywh(16.0, 16.0, 96.0, 96.0));
+        let dpath = RasterPath2D::from_bezier_path_px(&donut, 1.0, 0.0, 0.0);
+        let dmask = subpixel_edge::rasterize_path_coverage_analytic(
+            &dpath,
+            FillRule::EvenOdd,
+            clip,
+            &budget,
+        )
+        .unwrap();
+        assert_eq!(dmask.alpha_at_canvas(64, 64), 0);
+        assert_eq!(dmask.alpha_at_canvas(24, 64), 255);
+    }
+
+    #[test]
+    fn gamma_text_blending_and_synthetic_bold_dilation_invariants() {
+        let budget = SecurityBudget::strict_default();
+
+        let mut dark_on_white = [255u8, 255, 255, 255];
+        paint_blend::blend_pixel_gamma_rgba8(
+            &mut dark_on_white,
+            [0, 0, 0, 255],
+            128,
+            BlendMode::SrcOver,
+        );
+        assert!(
+            (115..=145).contains(&dark_on_white[0]),
+            "dark-on-white 50% coverage should stay balanced, got {:?}",
+            dark_on_white
+        );
+
+        let mut white_on_dark = [0u8, 0, 0, 255];
+        paint_blend::blend_pixel_gamma_rgba8(
+            &mut white_on_dark,
+            [255, 255, 255, 255],
+            128,
+            BlendMode::SrcOver,
+        );
+        assert!(
+            white_on_dark[0] > 140,
+            "white-on-dark 50% coverage should brighten in linear light, got {:?}",
+            white_on_dark
+        );
+
+        let src_row = [0u8, 0, 255, 0, 0, 0];
+        let mut dst_row = [0u8; 6];
+        subpixel_edge::dilate_coverage_row_horizontal(&src_row, &mut dst_row, 0.5);
+        assert_eq!(dst_row[1], 0);
+        assert_eq!(dst_row[2], 255);
+        assert!(dst_row[3] >= 120 && dst_row[3] <= 136);
+        assert_eq!(dst_row[4], 0);
+
+        let stem = RasterPath2D::rect_px(10.0, 10.0, 2.0, 20.0);
+        let mut c_reg = RasterCanvas::new_rgba(40, 40, 96, ColorRgba8::WHITE, &budget).unwrap();
+        let mut c_bold = RasterCanvas::new_rgba(40, 40, 96, ColorRgba8::WHITE, &budget).unwrap();
+        c_reg
+            .fill_text_path(
+                &stem,
+                FillRule::NonZero,
+                &PaintShader::Solid(ColorRgba8::BLACK),
+                BlendMode::SrcOver,
+                0.0,
+                &budget,
+            )
+            .unwrap();
+        c_bold
+            .fill_text_path(
+                &stem,
+                FillRule::NonZero,
+                &PaintShader::Solid(ColorRgba8::BLACK),
+                BlendMode::SrcOver,
+                1.0,
+                &budget,
+            )
+            .unwrap();
+        let reg_ink =
+            count_non_background_pixels(&c_reg.into_raster_image().unwrap(), ColorRgba8::WHITE, 4);
+        let bold_ink =
+            count_non_background_pixels(&c_bold.into_raster_image().unwrap(), ColorRgba8::WHITE, 4);
+        assert!(
+            bold_ink > reg_ink,
+            "bold_ink={} reg_ink={}",
+            bold_ink,
+            reg_ink
+        );
+    }
+
+    #[test]
+    fn area_box_downsampling_prevents_checkerboard_aliasing_and_alpha_fringe() {
+        let budget = SecurityBudget::strict_default();
+        let mut checker = vec![0u8; 64 * 64 * 4];
+        for y in 0..64usize {
+            for x in 0..64usize {
+                let v = if (x + y) % 2 == 0 { 0u8 } else { 255u8 };
+                let idx = (y * 64 + x) * 4;
+                checker[idx] = v;
+                checker[idx + 1] = v;
+                checker[idx + 2] = v;
+                checker[idx + 3] = 255;
+            }
+        }
+        let src_img = pgx2_image::RasterImage::new_rgba(64, 64, checker).unwrap();
+        let mut canvas = RasterCanvas::new_rgba(32, 32, 96, ColorRgba8::WHITE, &budget).unwrap();
+        canvas.blit_rgba_image(
+            &src_img,
+            RectF32::from_xywh(0.0, 0.0, 16.0, 16.0),
+            None,
+            pgx2_drawable::ImageFillTechnique::Stretch,
+            1.0,
+            None,
+        );
+        let out = canvas.into_raster_image().unwrap();
+        let mid = out.pixel_rgba(8, 8);
+        assert!(
+            (120..=136).contains(&mid[0]) && mid[0] == mid[1] && mid[1] == mid[2],
+            "area-box downsampled checkerboard should average near 128, got {:?}",
+            mid
+        );
+
+        let mut half_alpha = vec![0u8; 32 * 32 * 4];
+        for y in 0..32usize {
+            for x in 0..16usize {
+                let idx = (y * 32 + x) * 4;
+                half_alpha[idx..idx + 4].copy_from_slice(&[255, 220, 0, 255]);
+            }
+        }
+        let alpha_img = pgx2_image::RasterImage::new_rgba(32, 32, half_alpha).unwrap();
+        let mut c2 = RasterCanvas::new_rgba(16, 16, 96, ColorRgba8::WHITE, &budget).unwrap();
+        c2.blit_rgba_image(
+            &alpha_img,
+            RectF32::from_xywh(0.0, 0.0, 8.0, 8.0),
+            None,
+            pgx2_drawable::ImageFillTechnique::Stretch,
+            1.0,
+            None,
+        );
+        let out2 = c2.into_raster_image().unwrap();
+        let px_left = out2.pixel_rgba(1, 4);
+        assert_eq!(px_left, [255, 220, 0, 255]);
+        let px_right = out2.pixel_rgba(6, 4);
+        assert_eq!(px_right, [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn bezier_parser_supports_relative_commands_and_preserves_open_polylines() {
+        let (rel_path, rel_open, _) = glyph_scene::parse_pages_bezier_to_raster_path(
+            "M10,20 l15,0 v10 h-15 z",
+            0.0,
+            0.0,
+            1.0,
+        )
+        .unwrap();
+        assert!(!rel_open);
+        assert!(rel_path.verbs.len() >= 5);
+
+        let (_, multi_open, first_seg) = glyph_scene::parse_pages_bezier_to_raster_path(
+            "M 0 0 L 20 0 L 20 15 L 45 15 L 45 30",
+            5.0,
+            5.0,
+            1.0,
+        )
+        .unwrap();
+        assert!(multi_open, "4-segment open polyline must remain open");
+        assert_eq!(first_seg, Some((5.0, 5.0, 25.0, 5.0)));
+
+        let (quad_path, quad_open, _) = glyph_scene::parse_pages_bezier_to_raster_path(
+            "m 0 0 q 10 20 20 0 c 5 -10 15 -10 20 0",
+            0.0,
+            0.0,
+            1.0,
+        )
+        .unwrap();
+        assert!(quad_open);
+        assert!(quad_path.verbs.len() >= 3);
+    }
+
+    #[test]
+    fn tab_stops_advance_pen_x_without_overlapping() {
+        let budget = SecurityBudget::strict_default();
+        let mut doc = PagesDocument::new_blank_korean_a4("Left\tRight").unwrap();
+        let scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
+        let mut c_tab = RasterCanvas::new_rgba(400, 120, 96, ColorRgba8::WHITE, &budget).unwrap();
+        let mut c_notab = RasterCanvas::new_rgba(400, 120, 96, ColorRgba8::WHITE, &budget).unwrap();
+        render_plain_text_run(
+            &mut c_tab,
+            &scene.pages[0],
+            "Left\tRight",
+            20.0,
+            60.0,
+            14.0,
+            false,
+            false,
+            ColorRgba8::BLACK,
+            true,
+            &budget,
+        )
+        .unwrap();
+        render_plain_text_run(
+            &mut c_notab,
+            &scene.pages[0],
+            "LeftRight",
+            20.0,
+            60.0,
+            14.0,
+            false,
+            false,
+            ColorRgba8::BLACK,
+            true,
+            &budget,
+        )
+        .unwrap();
+        assert_ne!(
+            c_tab.rgba, c_notab.rgba,
+            "tab character must advance to a tab stop rather than collapsing to zero width"
+        );
+    }
 }

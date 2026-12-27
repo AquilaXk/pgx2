@@ -526,16 +526,22 @@ impl RasterPath2D {
         b
     }
 
-    pub fn flatten_segments_px(
+    /// Flattens path verbs into line segments, reusing `out` to avoid per-path heap allocation.
+    pub(crate) fn flatten_segments_into_px(
         &self,
         flatness_px: f32,
         auto_close: bool,
         budget: &SecurityBudget,
-    ) -> Result<Vec<(f32, f32, f32, f32)>, RasterError> {
+        out: &mut Vec<(f32, f32, f32, f32)>,
+    ) -> Result<(), RasterError> {
         budget.validate()?;
+        out.clear();
         let tol = flatness_px.max(0.05);
         let tol_sq = tol * tol;
-        let mut segs: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(self.verbs.len() * 2);
+        let needed = self.verbs.len() * 2;
+        if out.capacity() < needed {
+            out.reserve(needed - out.capacity());
+        }
         let mut start_x = 0.0f32;
         let mut start_y = 0.0f32;
         let mut cur_x = 0.0f32;
@@ -546,7 +552,7 @@ impl RasterPath2D {
                         y0: f32,
                         x1: f32,
                         y1: f32,
-                        out: &mut Vec<(f32, f32, f32, f32)>|
+                        segs: &mut Vec<(f32, f32, f32, f32)>|
          -> Result<(), RasterError> {
             if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
                 return Ok(());
@@ -554,8 +560,8 @@ impl RasterPath2D {
             if (x1 - x0).abs() <= 1.0e-6 && (y1 - y0).abs() <= 1.0e-6 {
                 return Ok(());
             }
-            budget.check_raster_path_segments(out.len() + 1)?;
-            out.push((x0, y0, x1, y1));
+            budget.check_raster_path_segments(segs.len() + 1)?;
+            segs.push((x0, y0, x1, y1));
             Ok(())
         };
 
@@ -563,7 +569,7 @@ impl RasterPath2D {
             match v {
                 RasterVerbPx::MoveTo(x, y) => {
                     if auto_close && open_subpath {
-                        push_seg(cur_x, cur_y, start_x, start_y, &mut segs)?;
+                        push_seg(cur_x, cur_y, start_x, start_y, out)?;
                     }
                     start_x = x;
                     start_y = y;
@@ -577,7 +583,7 @@ impl RasterPath2D {
                         start_y = cur_y;
                         open_subpath = true;
                     }
-                    push_seg(cur_x, cur_y, x, y, &mut segs)?;
+                    push_seg(cur_x, cur_y, x, y, out)?;
                     cur_x = x;
                     cur_y = y;
                 }
@@ -587,9 +593,7 @@ impl RasterPath2D {
                         start_y = cur_y;
                         open_subpath = true;
                     }
-                    flatten_quad_de_casteljau(
-                        cur_x, cur_y, cx, cy, x, y, tol_sq, 0, &mut segs, budget,
-                    )?;
+                    flatten_quad_de_casteljau(cur_x, cur_y, cx, cy, x, y, tol_sq, 0, out, budget)?;
                     cur_x = x;
                     cur_y = y;
                 }
@@ -600,14 +604,14 @@ impl RasterPath2D {
                         open_subpath = true;
                     }
                     flatten_cubic_de_casteljau(
-                        cur_x, cur_y, c1x, c1y, c2x, c2y, x, y, tol_sq, 0, &mut segs, budget,
+                        cur_x, cur_y, c1x, c1y, c2x, c2y, x, y, tol_sq, 0, out, budget,
                     )?;
                     cur_x = x;
                     cur_y = y;
                 }
                 RasterVerbPx::Close => {
                     if open_subpath {
-                        push_seg(cur_x, cur_y, start_x, start_y, &mut segs)?;
+                        push_seg(cur_x, cur_y, start_x, start_y, out)?;
                         cur_x = start_x;
                         cur_y = start_y;
                         open_subpath = false;
@@ -616,8 +620,19 @@ impl RasterPath2D {
             }
         }
         if auto_close && open_subpath {
-            push_seg(cur_x, cur_y, start_x, start_y, &mut segs)?;
+            push_seg(cur_x, cur_y, start_x, start_y, out)?;
         }
+        Ok(())
+    }
+
+    pub fn flatten_segments_px(
+        &self,
+        flatness_px: f32,
+        auto_close: bool,
+        budget: &SecurityBudget,
+    ) -> Result<Vec<(f32, f32, f32, f32)>, RasterError> {
+        let mut segs: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(self.verbs.len() * 2);
+        self.flatten_segments_into_px(flatness_px, auto_close, budget, &mut segs)?;
         Ok(segs)
     }
 }
@@ -999,6 +1014,295 @@ pub fn rasterize_segments_coverage_4x4_popcnt(
         height: bbox.height(),
         alphas,
     })
+}
+
+/// Fixed-point 1.0 coverage unit for analytic scanline area integration (Q14).
+const ANALYTIC_ONE_I32: i32 = 16_384;
+const ANALYTIC_ONE_U32: u32 = 16_384;
+const ANALYTIC_ONE_F32: f32 = 16_384.0;
+
+/// Converts an accumulated Q14 analytic signed winding value into a 0..=255 coverage byte.
+#[inline]
+pub(crate) const fn analytic_winding_to_alpha_u8(acc: i32, fill_rule: FillRule) -> u8 {
+    let a = match fill_rule {
+        FillRule::NonZero => {
+            let mag = acc.unsigned_abs();
+            if mag >= ANALYTIC_ONE_U32 {
+                ANALYTIC_ONE_U32
+            } else {
+                mag
+            }
+        }
+        FillRule::EvenOdd => {
+            let m = acc.unsigned_abs() & ((ANALYTIC_ONE_U32 * 2) - 1);
+            if m > ANALYTIC_ONE_U32 {
+                (ANALYTIC_ONE_U32 * 2) - m
+            } else {
+                m
+            }
+        }
+    };
+    ((a * 255 + (ANALYTIC_ONE_U32 >> 1)) >> 14) as u8
+}
+
+/// Accumulates exact Q14 signed-area scanline deltas into `deltas` (row stride `bbox.width() + 1`).
+/// Returns the clipped integer bounding box if any non-empty coverage region overlaps `clip_bounds`.
+pub(crate) fn accumulate_analytic_deltas(
+    segs: &[(f32, f32, f32, f32)],
+    clip_bounds: IntRectPx,
+    deltas: &mut Vec<i32>,
+) -> Option<IntRectPx> {
+    if segs.is_empty() || clip_bounds.is_empty() {
+        return None;
+    }
+
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for &(x0, y0, x1, y1) in segs {
+        min_x = min_x.min(x0.min(x1));
+        min_y = min_y.min(y0.min(y1));
+        max_x = max_x.max(x0.max(x1));
+        max_y = max_y.max(y0.max(y1));
+    }
+    if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
+        return None;
+    }
+
+    let raw_box = IntRectPx::new(
+        min_x.floor() as i32,
+        min_y.floor() as i32,
+        max_x.ceil() as i32,
+        max_y.ceil() as i32,
+    );
+    let bbox = raw_box.intersect(clip_bounds);
+    if bbox.is_empty() {
+        return None;
+    }
+
+    let w_usize = bbox.width() as usize;
+    let h_usize = bbox.height() as usize;
+    let stride = w_usize + 1;
+    let needed = stride * h_usize;
+    deltas.clear();
+    deltas.resize(needed, 0);
+
+    let clip_x0_f = bbox.x0 as f32;
+    let clip_x1_f = bbox.x1 as f32;
+    let clip_y0_f = bbox.y0 as f32;
+    let clip_y1_f = bbox.y1 as f32;
+
+    for &(rx0, ry0, rx1, ry1) in segs {
+        if (ry1 - ry0).abs() <= 1.0e-7 {
+            continue;
+        }
+        let (mut x0, mut y0, mut x1, mut y1, winding) = if ry0 < ry1 {
+            (rx0, ry0, rx1, ry1, 1i32)
+        } else {
+            (rx1, ry1, rx0, ry0, -1i32)
+        };
+        if y1 <= clip_y0_f || y0 >= clip_y1_f {
+            continue;
+        }
+        let dx_dy = (x1 - x0) / (y1 - y0);
+        if y0 < clip_y0_f {
+            x0 += (clip_y0_f - y0) * dx_dy;
+            y0 = clip_y0_f;
+        }
+        if y1 > clip_y1_f {
+            x1 += (clip_y1_f - y1) * dx_dy;
+            y1 = clip_y1_f;
+        }
+        if y1 <= y0 {
+            continue;
+        }
+
+        let py_start = (y0.floor() as i32).max(bbox.y0);
+        let py_end = (y1.ceil() as i32).min(bbox.y1);
+        let mut cur_y = y0;
+        let mut cur_x = x0;
+
+        for py in py_start..py_end {
+            let next_y = ((py + 1) as f32).min(y1);
+            let next_x = if py + 1 >= py_end {
+                x1
+            } else {
+                x0 + (next_y - y0) * dx_dy
+            };
+            let py_f = py as f32;
+            let y0_q = ((cur_y - py_f) * ANALYTIC_ONE_F32)
+                .round()
+                .clamp(0.0, ANALYTIC_ONE_F32) as i32;
+            let y1_q = ((next_y - py_f) * ANALYTIC_ONE_F32)
+                .round()
+                .clamp(0.0, ANALYTIC_ONE_F32) as i32;
+            let dh_q = y1_q - y0_q;
+            if dh_q == 0 {
+                cur_y = next_y;
+                cur_x = next_x;
+                continue;
+            }
+            let total_full_q = if winding > 0 { dh_q } else { -dh_q };
+            let row_off = ((py - bbox.y0) as usize) * stride;
+            let row_slice = &mut deltas[row_off..row_off + stride];
+
+            let (lx_f, rx_f) = if cur_x <= next_x {
+                (cur_x, next_x)
+            } else {
+                (next_x, cur_x)
+            };
+
+            if rx_f <= clip_x0_f {
+                row_slice[0] += total_full_q;
+            } else if lx_f < clip_x1_f {
+                let px_min = lx_f.floor() as i32;
+                if rx_f <= (px_min + 1) as f32 {
+                    if px_min < bbox.x0 {
+                        row_slice[0] += total_full_q;
+                    } else if px_min < bbox.x1 {
+                        let x_mid_rel = (0.5 * (lx_f + rx_f) - (px_min as f32)).clamp(0.0, 1.0);
+                        let right_q = ((total_full_q as f32) * x_mid_rel).round() as i32;
+                        let left_q = total_full_q - right_q;
+                        let idx = (px_min - bbox.x0) as usize;
+                        row_slice[idx] += left_q;
+                        row_slice[idx + 1] += right_q;
+                    }
+                } else {
+                    let span_x = (rx_f - lx_f).max(1.0e-7);
+                    let inv_span_x = 1.0 / span_x;
+                    let mut acc_q = 0i32;
+
+                    if lx_f < clip_x0_f {
+                        let t_left = ((rx_f.min(clip_x0_f) - lx_f) * inv_span_x).clamp(0.0, 1.0);
+                        let sub_q = ((total_full_q as f32) * t_left).round() as i32;
+                        row_slice[0] += sub_q;
+                        acc_q = sub_q;
+                    }
+
+                    let col_start = px_min.max(bbox.x0);
+                    let col_end = (rx_f.ceil() as i32).min(bbox.x1);
+                    for px in col_start..col_end {
+                        let cx0 = lx_f.max(px as f32);
+                        let cx1 = rx_f.min((px + 1) as f32);
+                        if cx1 <= cx0 {
+                            continue;
+                        }
+                        let t_end = ((cx1 - lx_f) * inv_span_x).clamp(0.0, 1.0);
+                        let target_q = if cx1 >= rx_f - 1.0e-6 {
+                            total_full_q
+                        } else {
+                            ((total_full_q as f32) * t_end).round() as i32
+                        };
+                        let sub_q = target_q - acc_q;
+                        acc_q = target_q;
+                        let x_mid_rel = (0.5 * (cx0 + cx1) - (px as f32)).clamp(0.0, 1.0);
+                        let right_q = ((sub_q as f32) * x_mid_rel).round() as i32;
+                        let left_q = sub_q - right_q;
+                        let idx = (px - bbox.x0) as usize;
+                        row_slice[idx] += left_q;
+                        row_slice[idx + 1] += right_q;
+                    }
+                }
+            }
+
+            cur_y = next_y;
+            cur_x = next_x;
+        }
+    }
+
+    let _ = ANALYTIC_ONE_I32;
+    Some(bbox)
+}
+
+/// Rasterizes flattened line segments using exact 256-level analytic scanline area coverage.
+pub(crate) fn rasterize_segments_coverage_analytic(
+    segs: &[(f32, f32, f32, f32)],
+    fill_rule: FillRule,
+    clip_bounds: IntRectPx,
+) -> Result<PixelCoverageMask, RasterError> {
+    let mut deltas = Vec::new();
+    let Some(bbox) = accumulate_analytic_deltas(segs, clip_bounds, &mut deltas) else {
+        return Ok(PixelCoverageMask::empty());
+    };
+    let w_usize = bbox.width() as usize;
+    let h_usize = bbox.height() as usize;
+    let stride = w_usize + 1;
+    let mut alphas = vec![0u8; w_usize * h_usize];
+
+    for ly in 0..h_usize {
+        let delta_row = &deltas[ly * stride..ly * stride + w_usize];
+        let out_row = &mut alphas[ly * w_usize..(ly + 1) * w_usize];
+        let mut acc = 0i32;
+        for lx in 0..w_usize {
+            acc += delta_row[lx];
+            if acc != 0 {
+                out_row[lx] = analytic_winding_to_alpha_u8(acc, fill_rule);
+            }
+        }
+    }
+
+    Ok(PixelCoverageMask {
+        x0: bbox.x0.max(0) as u32,
+        y0: bbox.y0.max(0) as u32,
+        width: bbox.width(),
+        height: bbox.height(),
+        alphas,
+    })
+}
+
+/// Rasterizes a `RasterPath2D` into a 256-level analytic coverage mask bounded by `clip_bounds`.
+pub(crate) fn rasterize_path_coverage_analytic(
+    path: &RasterPath2D,
+    fill_rule: FillRule,
+    clip_bounds: IntRectPx,
+    budget: &SecurityBudget,
+) -> Result<PixelCoverageMask, RasterError> {
+    budget.validate()?;
+    if path.is_empty() || clip_bounds.is_empty() {
+        return Ok(PixelCoverageMask::empty());
+    }
+    let segs = path.flatten_segments_px(0.125, true, budget)?;
+    if segs.is_empty() {
+        return Ok(PixelCoverageMask::empty());
+    }
+    rasterize_segments_coverage_analytic(&segs, fill_rule, clip_bounds)
+}
+
+/// Dilates a single scanline's 0..=255 coverage row horizontally right by `shift_px` for synthetic bold.
+pub(crate) fn dilate_coverage_row_horizontal(src: &[u8], dst: &mut [u8], shift_px: f32) {
+    let w = src.len();
+    if w == 0 || dst.len() < w {
+        return;
+    }
+    let s = shift_px.clamp(0.0, 3.0);
+    if s <= 1.0e-4 {
+        dst[..w].copy_from_slice(src);
+        return;
+    }
+    let whole = s.floor() as usize;
+    let frac_q8 = ((s - (whole as f32)) * 256.0).round() as u32;
+    let inv_q8 = 256 - frac_q8;
+
+    for x in 0..w {
+        let mut best = src[x];
+        let max_k = whole.min(x);
+        for k in 1..=max_k {
+            let v = src[x - k];
+            if v > best {
+                best = v;
+            }
+        }
+        if frac_q8 > 0 && x > whole {
+            let cur_w = src[x - whole] as u32;
+            let prev_w = src[x - whole - 1] as u32;
+            let interp = ((cur_w * inv_q8 + prev_w * frac_q8 + 128) >> 8) as u8;
+            if interp > best {
+                best = interp;
+            }
+        }
+        dst[x] = best;
+    }
 }
 
 pub fn naive_point_in_poly_supersample_4x4(

@@ -9,6 +9,8 @@ mod text_render;
 mod tiles;
 
 pub use fallback_glyphs::synthesize_fallback_glyph_paths_px;
+#[cfg(test)]
+pub(crate) use primitives::parse_pages_bezier_to_raster_path;
 pub use primitives::render_page_into_canvas;
 pub use svg_parity::{
     compute_ssim_luma_rgba, compute_visual_parity_metrics, count_non_background_pixels,

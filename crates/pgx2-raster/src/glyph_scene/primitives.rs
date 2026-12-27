@@ -446,11 +446,12 @@ fn render_page_filtered_into_canvas(
                             ) {
                                 let gp =
                                     RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, 0.0);
-                                canvas.fill_path(
+                                canvas.fill_text_path(
                                     &gp,
                                     FillRule::NonZero,
                                     &shader,
                                     BlendMode::SrcOver,
+                                    0.0,
                                     budget,
                                 )?;
                             }
@@ -562,14 +563,16 @@ fn render_page_filtered_into_canvas(
                 let (shape_path, is_open_path, tail_seg) = match parsed_custom {
                     Some((p, open, seg)) => (p, open, seg),
                     None if is_horiz_rule => {
+                        let cy = fy + raw_fh * 0.5;
                         let mut lp = RasterPath2D::new();
-                        lp.move_to(fx, fy).line_to(fx + raw_fw, fy);
-                        (lp, true, None)
+                        lp.move_to(fx, cy).line_to(fx + raw_fw, cy);
+                        (lp, true, Some((fx, cy, fx + raw_fw, cy)))
                     }
                     None if is_vert_rule => {
+                        let cx = fx + raw_fw * 0.5;
                         let mut lp = RasterPath2D::new();
-                        lp.move_to(fx, fy).line_to(fx, fy + raw_fh);
-                        (lp, true, None)
+                        lp.move_to(cx, fy).line_to(cx, fy + raw_fh);
+                        (lp, true, Some((cx, fy, cx, fy + raw_fh)))
                     }
                     None => (
                         RasterPath2D::rounded_rect_px(fx, fy, fw, fh, rx),
@@ -606,8 +609,32 @@ fn render_page_filtered_into_canvas(
                     let sc = parse_css_color(sh_str, ColorRgba8::TRANSPARENT);
                     let sw = ((stroke_width.0 as f32) * q26_px).max(1.0);
                     if sc.a > 0 && sw > 0.0 {
+                        let head_len = (9.0 * pt_px).max(sw * 4.2);
+                        let mut stroke_target = shape_path.clone();
+                        if *tail_arrow && is_open_path {
+                            if let Some((x0, y0, x1, y1)) = tail_seg {
+                                let dx = x0 - x1;
+                                let dy = y0 - y1;
+                                let len = (dx * dx + dy * dy).sqrt();
+                                if len > head_len * 0.75 {
+                                    let ux = dx / len;
+                                    let uy = dy / len;
+                                    let trim = head_len * 0.60;
+                                    if let Some(crate::subpixel_edge::RasterVerbPx::MoveTo(
+                                        mx,
+                                        my,
+                                    )) = stroke_target.verbs.first_mut()
+                                    {
+                                        if (*mx - x0).abs() <= 0.5 && (*my - y0).abs() <= 0.5 {
+                                            *mx -= ux * trim;
+                                            *my -= uy * trim;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         canvas.stroke_path(
-                            &shape_path,
+                            &stroke_target,
                             &StrokeStylePx::solid(sw),
                             &PaintShader::Solid(sc),
                             BlendMode::SrcOver,
@@ -623,17 +650,18 @@ fn render_page_filtered_into_canvas(
                                     let uy = dy / len;
                                     let px = -uy;
                                     let py = ux;
-                                    let head_len = (7.5 * pt_px).max(sw * 4.0);
-                                    let head_half_w = head_len * 0.45;
+                                    let head_half_w = head_len * 0.44;
+                                    let base_x = x0 - ux * head_len;
+                                    let base_y = y0 - uy * head_len;
                                     let mut arrow = RasterPath2D::new();
                                     arrow.move_to(x0, y0);
                                     arrow.line_to(
-                                        x0 - ux * head_len + px * head_half_w,
-                                        y0 - uy * head_len + py * head_half_w,
+                                        base_x + px * head_half_w,
+                                        base_y + py * head_half_w,
                                     );
                                     arrow.line_to(
-                                        x0 - ux * head_len - px * head_half_w,
-                                        y0 - uy * head_len - py * head_half_w,
+                                        base_x - px * head_half_w,
+                                        base_y - py * head_half_w,
                                     );
                                     arrow.close();
                                     canvas.fill_path(
@@ -1241,15 +1269,63 @@ pub(super) fn draw_line_px(
 
 type ParsedBezierPath = (RasterPath2D, bool, Option<(f32, f32, f32, f32)>);
 
-/// Parses an IWA / SVG-style Bezier path (`M`, `L`, `C`, `Z`) in local
-/// shape point coordinates into a `RasterPath2D`, returning `(path, is_open, last_segment)`.
-fn parse_pages_bezier_to_raster_path(
+/// Tokenizes an SVG/IWA Bezier path string into command letters and numeric strings.
+fn tokenize_pages_bezier(d: &str) -> Vec<&str> {
+    let bytes = d.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() || b == b',' {
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_alphabetic() {
+            out.push(&d[i..i + 1]);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        if b == b'+' || b == b'-' {
+            i += 1;
+        }
+        let mut seen_dot = false;
+        let mut seen_exp = false;
+        while i < bytes.len() {
+            let c = bytes[i];
+            if c.is_ascii_digit() {
+                i += 1;
+            } else if c == b'.' && !seen_dot && !seen_exp {
+                seen_dot = true;
+                i += 1;
+            } else if (c == b'e' || c == b'E') && !seen_exp {
+                seen_exp = true;
+                i += 1;
+                if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+                    i += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        if i > start {
+            out.push(&d[start..i]);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Parses an IWA / SVG-style Bezier path (`M/m`, `L/l`, `H/h`, `V/v`, `C/c`, `Q/q`, `Z/z`) in local
+/// shape point coordinates into a `RasterPath2D`, returning `(path, is_open, first_segment)`.
+pub(crate) fn parse_pages_bezier_to_raster_path(
     d: &str,
     fx: f32,
     fy: f32,
     pt_px: f32,
 ) -> Option<ParsedBezierPath> {
-    let tokens: Vec<&str> = d.split_whitespace().collect();
+    let tokens = tokenize_pages_bezier(d);
     if tokens.is_empty() {
         return None;
     }
@@ -1258,18 +1334,25 @@ fn parse_pages_bezier_to_raster_path(
     let mut cmd = "";
     let mut cur_x = fx;
     let mut cur_y = fy;
+    let mut sub_start_x = fx;
+    let mut sub_start_y = fy;
+    let mut has_started = false;
     let mut has_close = false;
-    let mut has_cubic = false;
     let mut segment_count = 0usize;
-    let mut last_seg: Option<(f32, f32, f32, f32)> = None;
+    let mut first_seg: Option<(f32, f32, f32, f32)> = None;
 
     while i < tokens.len() {
         let tok = tokens[i];
-        if matches!(tok, "M" | "L" | "C" | "Z" | "z" | "m" | "l" | "c") {
+        if matches!(
+            tok,
+            "M" | "m" | "L" | "l" | "H" | "h" | "V" | "v" | "C" | "c" | "Q" | "q" | "Z" | "z"
+        ) {
             cmd = tok;
             i += 1;
             if cmd == "Z" || cmd == "z" {
                 path.close();
+                cur_x = sub_start_x;
+                cur_y = sub_start_y;
                 has_close = true;
             }
             continue;
@@ -1279,21 +1362,91 @@ fn parse_pages_bezier_to_raster_path(
                 let x = tokens.get(i)?.parse::<f32>().ok()?;
                 let y = tokens.get(i + 1)?.parse::<f32>().ok()?;
                 i += 2;
-                let px = fx + x * pt_px;
-                let py = fy + y * pt_px;
+                let (px, py) = if cmd == "m" && has_started {
+                    (cur_x + x * pt_px, cur_y + y * pt_px)
+                } else {
+                    (fx + x * pt_px, fy + y * pt_px)
+                };
                 path.move_to(px, py);
                 cur_x = px;
                 cur_y = py;
-                cmd = "L";
+                sub_start_x = px;
+                sub_start_y = py;
+                has_started = true;
+                cmd = if cmd == "m" { "l" } else { "L" };
             }
             "L" | "l" => {
                 let x = tokens.get(i)?.parse::<f32>().ok()?;
                 let y = tokens.get(i + 1)?.parse::<f32>().ok()?;
                 i += 2;
-                let px = fx + x * pt_px;
-                let py = fy + y * pt_px;
-                last_seg = Some((cur_x, cur_y, px, py));
+                let (px, py) = if cmd == "l" {
+                    (cur_x + x * pt_px, cur_y + y * pt_px)
+                } else {
+                    (fx + x * pt_px, fy + y * pt_px)
+                };
+                if first_seg.is_none() {
+                    first_seg = Some((cur_x, cur_y, px, py));
+                }
                 path.line_to(px, py);
+                cur_x = px;
+                cur_y = py;
+                segment_count += 1;
+            }
+            "H" | "h" => {
+                let x = tokens.get(i)?.parse::<f32>().ok()?;
+                i += 1;
+                let px = if cmd == "h" {
+                    cur_x + x * pt_px
+                } else {
+                    fx + x * pt_px
+                };
+                if first_seg.is_none() {
+                    first_seg = Some((cur_x, cur_y, px, cur_y));
+                }
+                path.line_to(px, cur_y);
+                cur_x = px;
+                segment_count += 1;
+            }
+            "V" | "v" => {
+                let y = tokens.get(i)?.parse::<f32>().ok()?;
+                i += 1;
+                let py = if cmd == "v" {
+                    cur_y + y * pt_px
+                } else {
+                    fy + y * pt_px
+                };
+                if first_seg.is_none() {
+                    first_seg = Some((cur_x, cur_y, cur_x, py));
+                }
+                path.line_to(cur_x, py);
+                cur_y = py;
+                segment_count += 1;
+            }
+            "Q" | "q" => {
+                let cx = tokens.get(i)?.parse::<f32>().ok()?;
+                let cy = tokens.get(i + 1)?.parse::<f32>().ok()?;
+                let x = tokens.get(i + 2)?.parse::<f32>().ok()?;
+                let y = tokens.get(i + 3)?.parse::<f32>().ok()?;
+                i += 4;
+                let (pcx, pcy, px, py) = if cmd == "q" {
+                    (
+                        cur_x + cx * pt_px,
+                        cur_y + cy * pt_px,
+                        cur_x + x * pt_px,
+                        cur_y + y * pt_px,
+                    )
+                } else {
+                    (
+                        fx + cx * pt_px,
+                        fy + cy * pt_px,
+                        fx + x * pt_px,
+                        fy + y * pt_px,
+                    )
+                };
+                if first_seg.is_none() {
+                    first_seg = Some((cur_x, cur_y, pcx, pcy));
+                }
+                path.quad_to(pcx, pcy, px, py);
                 cur_x = px;
                 cur_y = py;
                 segment_count += 1;
@@ -1306,17 +1459,31 @@ fn parse_pages_bezier_to_raster_path(
                 let x3 = tokens.get(i + 4)?.parse::<f32>().ok()?;
                 let y3 = tokens.get(i + 5)?.parse::<f32>().ok()?;
                 i += 6;
-                let px1 = fx + x1 * pt_px;
-                let py1 = fy + y1 * pt_px;
-                let px2 = fx + x2 * pt_px;
-                let py2 = fy + y2 * pt_px;
-                let px3 = fx + x3 * pt_px;
-                let py3 = fy + y3 * pt_px;
-                last_seg = Some((px2, py2, px3, py3));
+                let (px1, py1, px2, py2, px3, py3) = if cmd == "c" {
+                    (
+                        cur_x + x1 * pt_px,
+                        cur_y + y1 * pt_px,
+                        cur_x + x2 * pt_px,
+                        cur_y + y2 * pt_px,
+                        cur_x + x3 * pt_px,
+                        cur_y + y3 * pt_px,
+                    )
+                } else {
+                    (
+                        fx + x1 * pt_px,
+                        fy + y1 * pt_px,
+                        fx + x2 * pt_px,
+                        fy + y2 * pt_px,
+                        fx + x3 * pt_px,
+                        fy + y3 * pt_px,
+                    )
+                };
+                if first_seg.is_none() {
+                    first_seg = Some((cur_x, cur_y, px1, py1));
+                }
                 path.cubic_to(px1, py1, px2, py2, px3, py3);
                 cur_x = px3;
                 cur_y = py3;
-                has_cubic = true;
                 segment_count += 1;
             }
             _ => {
@@ -1327,9 +1494,13 @@ fn parse_pages_bezier_to_raster_path(
     if segment_count == 0 {
         return None;
     }
-    let is_open = !has_close && !has_cubic && segment_count <= 2;
-    if has_cubic && !has_close {
+    let close_tol = 0.5 * pt_px.max(1.0);
+    let geom_closed = segment_count >= 2
+        && (cur_x - sub_start_x).abs() <= close_tol
+        && (cur_y - sub_start_y).abs() <= close_tol;
+    let is_open = !has_close && !geom_closed;
+    if !has_close && geom_closed {
         path.close();
     }
-    Some((path, is_open, last_seg))
+    Some((path, is_open, first_seg))
 }

@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 
 use crate::subpixel_edge::{
-    rasterize_path_coverage_4x4_popcnt, IntRectPx, PixelCoverageMask, RasterError, RasterPath2D,
+    accumulate_analytic_deltas, analytic_winding_to_alpha_u8, dilate_coverage_row_horizontal,
+    rasterize_path_coverage_analytic, IntRectPx, PixelCoverageMask, RasterError, RasterPath2D,
     RasterVerbPx,
 };
 use pgx2_contracts::SecurityBudget;
@@ -245,6 +246,134 @@ impl PaintShader {
             }
         }
     }
+}
+
+/// Static 256-entry forward C1 piecewise gamma LUT (gamma 1.80 with sRGB-style linear dark toe,
+/// `a = 0.120`) mapping encoded sRGB bytes to 12-bit linear light.
+const TEXT_GAMMA_FWD_LUT: [u16; 256] = [
+    0, 8, 17, 25, 33, 41, 50, 58, 66, 74, 83, 91, 99, 108, 116, 124, 132, 141, 149, 157, 165, 174,
+    182, 190, 198, 207, 215, 223, 232, 240, 248, 256, 265, 273, 281, 289, 298, 306, 314, 323, 331,
+    339, 348, 357, 365, 374, 383, 392, 401, 411, 420, 429, 439, 449, 458, 468, 478, 488, 498, 508,
+    518, 529, 539, 550, 560, 571, 582, 593, 604, 615, 626, 637, 649, 660, 672, 683, 695, 707, 718,
+    730, 742, 755, 767, 779, 791, 804, 816, 829, 842, 855, 868, 881, 894, 907, 920, 933, 947, 960,
+    974, 988, 1001, 1015, 1029, 1043, 1057, 1071, 1086, 1100, 1114, 1129, 1144, 1158, 1173, 1188,
+    1203, 1218, 1233, 1248, 1263, 1279, 1294, 1310, 1325, 1341, 1357, 1372, 1388, 1404, 1420, 1437,
+    1453, 1469, 1486, 1502, 1519, 1535, 1552, 1569, 1586, 1603, 1620, 1637, 1654, 1671, 1689, 1706,
+    1724, 1741, 1759, 1777, 1795, 1813, 1831, 1849, 1867, 1885, 1903, 1922, 1940, 1959, 1977, 1996,
+    2015, 2034, 2053, 2072, 2091, 2110, 2129, 2149, 2168, 2188, 2207, 2227, 2247, 2266, 2286, 2306,
+    2326, 2346, 2367, 2387, 2407, 2428, 2448, 2469, 2489, 2510, 2531, 2552, 2573, 2594, 2615, 2636,
+    2657, 2679, 2700, 2721, 2743, 2765, 2786, 2808, 2830, 2852, 2874, 2896, 2918, 2940, 2963, 2985,
+    3008, 3030, 3053, 3075, 3098, 3121, 3144, 3167, 3190, 3213, 3236, 3260, 3283, 3306, 3330, 3354,
+    3377, 3401, 3425, 3449, 3473, 3497, 3521, 3545, 3569, 3593, 3618, 3642, 3667, 3691, 3716, 3741,
+    3766, 3791, 3815, 3841, 3866, 3891, 3916, 3941, 3967, 3992, 4018, 4044, 4069, 4095,
+];
+
+/// Builds the exact compile-time inverse LUT from the 256-entry forward gamma table.
+const fn build_inv_gamma_lut(fwd: &[u16; 256]) -> [u8; 4096] {
+    let mut inv = [0u8; 4096];
+    let mut l = 1usize;
+    let mut v = 0usize;
+    while l < 4096 {
+        while v < 255 {
+            let cur = fwd[v] as usize;
+            let next = fwd[v + 1] as usize;
+            if cur == next {
+                if l > cur {
+                    v += 1;
+                } else {
+                    break;
+                }
+            } else {
+                let mid = (cur + next + 1) >> 1;
+                if l >= mid {
+                    v += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        inv[l] = v as u8;
+        l += 1;
+    }
+    inv
+}
+
+/// Compile-time inverse LUT mapping 12-bit linear light back to encoded 8-bit sRGB.
+const TEXT_GAMMA_INV_LUT: [u8; 4096] = build_inv_gamma_lut(&TEXT_GAMMA_FWD_LUT);
+
+/// Static 256-entry stem-darkening contrast LUT compensating linear-light thinning on dark glyphs
+/// (`a_eff = a * (1 + 0.90) / (1 + 0.90 * a)`), paired with piecewise gamma 1.80 blending.
+const TEXT_STEM_DARKEN_LUT: [u8; 256] = [
+    0, 2, 4, 6, 7, 9, 11, 13, 15, 17, 18, 20, 22, 24, 25, 27, 29, 30, 32, 34, 35, 37, 39, 40, 42,
+    44, 45, 47, 48, 50, 52, 53, 55, 56, 58, 59, 61, 62, 64, 65, 67, 68, 69, 71, 72, 74, 75, 77, 78,
+    79, 81, 82, 83, 85, 86, 88, 89, 90, 91, 93, 94, 95, 97, 98, 99, 100, 102, 103, 104, 105, 107,
+    108, 109, 110, 111, 113, 114, 115, 116, 117, 119, 120, 121, 122, 123, 124, 125, 126, 128, 129,
+    130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 144, 145, 146, 147, 148, 149,
+    150, 151, 152, 153, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167,
+    168, 168, 169, 170, 171, 172, 173, 174, 175, 175, 176, 177, 178, 179, 180, 181, 181, 182, 183,
+    184, 185, 186, 186, 187, 188, 189, 190, 190, 191, 192, 193, 194, 194, 195, 196, 197, 197, 198,
+    199, 200, 200, 201, 202, 203, 203, 204, 205, 206, 206, 207, 208, 208, 209, 210, 211, 211, 212,
+    213, 213, 214, 215, 215, 216, 217, 217, 218, 219, 219, 220, 221, 221, 222, 223, 223, 224, 225,
+    225, 226, 227, 227, 228, 229, 229, 230, 230, 231, 232, 232, 233, 233, 234, 235, 235, 236, 236,
+    237, 238, 238, 239, 239, 240, 241, 241, 242, 242, 243, 243, 244, 245, 245, 246, 246, 247, 247,
+    248, 249, 249, 250, 250, 251, 251, 252, 252, 253, 253, 254, 254, 255,
+];
+
+/// Blends an antialiased foreground sample onto an RGBA8 pixel in gamma-calibrated linear light,
+/// applying luminance-weighted stem darkening for dark ink over bright surfaces.
+#[inline]
+pub(crate) fn blend_pixel_gamma_rgba8(
+    dst: &mut [u8],
+    src: [u8; 4],
+    cov_alpha: u8,
+    mode: BlendMode,
+) {
+    if cov_alpha == 0 || src[3] == 0 {
+        return;
+    }
+    if mode != BlendMode::SrcOver || dst[3] != 255 {
+        blend_pixel_rgba8(dst, src, cov_alpha, mode);
+        return;
+    }
+    let src_luma =
+        (77u32 * (src[0] as u32) + 150u32 * (src[1] as u32) + 29u32 * (src[2] as u32)) >> 8;
+    let eff_cov = if src_luma < 128 && cov_alpha < 255 {
+        let dark_cov = TEXT_STEM_DARKEN_LUT[cov_alpha as usize] as u32;
+        let base_cov = cov_alpha as u32;
+        let weight = 128 - src_luma;
+        ((base_cov * src_luma + dark_cov * weight + 64) >> 7).min(255) as u8
+    } else {
+        cov_alpha
+    };
+    let sa = div255_u32((src[3] as u32) * (eff_cov as u32));
+    if sa == 0 {
+        return;
+    }
+    if sa == 255 {
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
+        dst[3] = 255;
+        return;
+    }
+
+    let sa_u = sa as u32;
+    let inv_sa = 255 - sa_u;
+    let sr_l = TEXT_GAMMA_FWD_LUT[src[0] as usize] as u32;
+    let sg_l = TEXT_GAMMA_FWD_LUT[src[1] as usize] as u32;
+    let sb_l = TEXT_GAMMA_FWD_LUT[src[2] as usize] as u32;
+    let dr_l = TEXT_GAMMA_FWD_LUT[dst[0] as usize] as u32;
+    let dg_l = TEXT_GAMMA_FWD_LUT[dst[1] as usize] as u32;
+    let db_l = TEXT_GAMMA_FWD_LUT[dst[2] as usize] as u32;
+
+    let out_r_l = ((sr_l * sa_u + dr_l * inv_sa + 127) / 255).min(4095) as usize;
+    let out_g_l = ((sg_l * sa_u + dg_l * inv_sa + 127) / 255).min(4095) as usize;
+    let out_b_l = ((sb_l * sa_u + db_l * inv_sa + 127) / 255).min(4095) as usize;
+
+    dst[0] = TEXT_GAMMA_INV_LUT[out_r_l];
+    dst[1] = TEXT_GAMMA_INV_LUT[out_g_l];
+    dst[2] = TEXT_GAMMA_INV_LUT[out_b_l];
+    dst[3] = 255;
 }
 
 #[inline]
@@ -849,6 +978,10 @@ pub struct RasterCanvas {
     pub rgba: Vec<u8>,
     pub scissor: IntRectPx,
     clip_stack: Vec<PixelCoverageMask>,
+    scratch_segs: Vec<(f32, f32, f32, f32)>,
+    scratch_deltas: Vec<i32>,
+    scratch_cov_row: Vec<u8>,
+    scratch_dilated_row: Vec<u8>,
     pub draw_calls: usize,
     pub subpixel_aa_pixels: u64,
 }
@@ -897,6 +1030,10 @@ impl RasterCanvas {
             rgba,
             scissor: IntRectPx::new(0, 0, width as i32, height as i32),
             clip_stack: Vec::new(),
+            scratch_segs: Vec::new(),
+            scratch_deltas: Vec::new(),
+            scratch_cov_row: Vec::new(),
+            scratch_dilated_row: Vec::new(),
             draw_calls: 0,
             subpixel_aa_pixels: 0,
         })
@@ -945,7 +1082,7 @@ impl RasterCanvas {
         budget: &SecurityBudget,
     ) -> Result<(), RasterError> {
         budget.validate()?;
-        let mut mask = rasterize_path_coverage_4x4_popcnt(path, fill_rule, self.scissor, budget)?;
+        let mut mask = rasterize_path_coverage_analytic(path, fill_rule, self.scissor, budget)?;
         if let Some(parent) = self.clip_stack.last() {
             mask.intersect_with_clip(parent);
         }
@@ -1014,12 +1151,287 @@ impl RasterCanvas {
         mode: BlendMode,
         budget: &SecurityBudget,
     ) -> Result<(), RasterError> {
+        self.fill_path_analytic_internal(path, fill_rule, shader, mode, false, 0.0, budget)
+    }
+
+    /// Fills a glyph outline using 256-level analytic coverage, gamma-calibrated blending,
+    /// and optional horizontal dilation for synthetic bold fallback.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fill_text_path(
+        &mut self,
+        path: &RasterPath2D,
+        fill_rule: FillRule,
+        shader: &PaintShader,
+        mode: BlendMode,
+        bold_dilate_px: f32,
+        budget: &SecurityBudget,
+    ) -> Result<(), RasterError> {
+        self.fill_path_analytic_internal(
+            path,
+            fill_rule,
+            shader,
+            mode,
+            true,
+            bold_dilate_px,
+            budget,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fill_path_analytic_internal(
+        &mut self,
+        path: &RasterPath2D,
+        fill_rule: FillRule,
+        shader: &PaintShader,
+        mode: BlendMode,
+        use_gamma: bool,
+        bold_dilate_px: f32,
+        budget: &SecurityBudget,
+    ) -> Result<(), RasterError> {
         budget.validate()?;
         if path.is_empty() || self.scissor.is_empty() {
             return Ok(());
         }
-        let mask = rasterize_path_coverage_4x4_popcnt(path, fill_rule, self.scissor, budget)?;
-        self.composite_mask(&mask, shader, mode);
+        let mut segs = std::mem::take(&mut self.scratch_segs);
+        let flatten_res = path.flatten_segments_into_px(0.125, true, budget, &mut segs);
+        if let Err(err) = flatten_res {
+            self.scratch_segs = segs;
+            return Err(err);
+        }
+        if segs.is_empty() {
+            self.scratch_segs = segs;
+            return Ok(());
+        }
+
+        let dilate = bold_dilate_px.clamp(0.0, 3.0);
+        let raster_clip = if dilate > 1.0e-4 {
+            let pad = (dilate.ceil() as i32) + 1;
+            let full = IntRectPx::new(0, 0, self.width as i32, self.height as i32);
+            IntRectPx::new(
+                self.scissor.x0.saturating_sub(pad),
+                self.scissor.y0,
+                self.scissor.x1,
+                self.scissor.y1,
+            )
+            .intersect(full)
+        } else {
+            self.scissor
+        };
+
+        let mut deltas = std::mem::take(&mut self.scratch_deltas);
+        let bbox_opt = accumulate_analytic_deltas(&segs, raster_clip, &mut deltas);
+        self.scratch_segs = segs;
+        let Some(bbox) = bbox_opt else {
+            self.scratch_deltas = deltas;
+            return Ok(());
+        };
+
+        let w_usize = bbox.width() as usize;
+        let h_usize = bbox.height() as usize;
+        let stride = w_usize + 1;
+        let canvas_w = self.width as usize;
+        let active_clip = self.clip_stack.last();
+        self.draw_calls += 1;
+
+        if dilate > 1.0e-4 {
+            let extra_r = (dilate.ceil() as usize) + 1;
+            let ext_w = w_usize + extra_r;
+            let mut cov_row = std::mem::take(&mut self.scratch_cov_row);
+            let mut dil_row = std::mem::take(&mut self.scratch_dilated_row);
+            cov_row.clear();
+            cov_row.resize(ext_w, 0);
+            dil_row.clear();
+            dil_row.resize(ext_w, 0);
+
+            for ly in 0..h_usize {
+                let cy_i = bbox.y0 + (ly as i32);
+                if cy_i < self.scissor.y0 || cy_i >= self.scissor.y1 {
+                    continue;
+                }
+                let cy = cy_i as u32;
+                let fy = (cy as f32) + 0.5;
+                let delta_row = &deltas[ly * stride..ly * stride + w_usize];
+                let mut acc = 0i32;
+                for lx in 0..w_usize {
+                    acc += delta_row[lx];
+                    cov_row[lx] = if acc != 0 {
+                        analytic_winding_to_alpha_u8(acc, fill_rule)
+                    } else {
+                        0
+                    };
+                }
+                for slot in &mut cov_row[w_usize..ext_w] {
+                    *slot = 0;
+                }
+                dilate_coverage_row_horizontal(&cov_row, &mut dil_row, dilate);
+
+                let dst_row = (cy as usize) * canvas_w * 4;
+                for (lx, &raw_cov) in dil_row.iter().enumerate() {
+                    if raw_cov == 0 {
+                        continue;
+                    }
+                    let cx_i = bbox.x0 + (lx as i32);
+                    if cx_i < self.scissor.x0 || cx_i >= self.scissor.x1 {
+                        continue;
+                    }
+                    let cx = cx_i as u32;
+                    let mut cov = raw_cov;
+                    if let Some(clip) = active_clip {
+                        let ca = clip.alpha_at_canvas(cx, cy);
+                        if ca == 0 {
+                            continue;
+                        }
+                        if ca < 255 {
+                            cov = div255_u32((cov as u32) * (ca as u32));
+                            if cov == 0 {
+                                continue;
+                            }
+                        }
+                    }
+                    self.subpixel_aa_pixels += 1;
+                    let src_px = shader.sample_rgba((cx as f32) + 0.5, fy);
+                    let dst_idx = dst_row + (cx as usize) * 4;
+                    if use_gamma {
+                        blend_pixel_gamma_rgba8(
+                            &mut self.rgba[dst_idx..dst_idx + 4],
+                            src_px,
+                            cov,
+                            mode,
+                        );
+                    } else {
+                        blend_pixel_rgba8(&mut self.rgba[dst_idx..dst_idx + 4], src_px, cov, mode);
+                    }
+                }
+            }
+            self.scratch_cov_row = cov_row;
+            self.scratch_dilated_row = dil_row;
+            self.scratch_deltas = deltas;
+            return Ok(());
+        }
+
+        if let PaintShader::Solid(solid_col) = shader {
+            let src_px = [solid_col.r, solid_col.g, solid_col.b, solid_col.a];
+            if src_px[3] == 0 {
+                self.scratch_deltas = deltas;
+                return Ok(());
+            }
+            let fast_opaque =
+                active_clip.is_none() && mode == BlendMode::SrcOver && src_px[3] == 255;
+            for ly in 0..h_usize {
+                let cy_i = bbox.y0 + (ly as i32);
+                let cy = cy_i as u32;
+                let dst_row = (cy as usize) * canvas_w * 4;
+                let delta_row = &deltas[ly * stride..ly * stride + w_usize];
+                let mut acc = 0i32;
+                for (lx, &d) in delta_row.iter().enumerate() {
+                    acc += d;
+                    if acc == 0 {
+                        continue;
+                    }
+                    let mut cov = analytic_winding_to_alpha_u8(acc, fill_rule);
+                    if cov == 0 {
+                        continue;
+                    }
+                    let cx = (bbox.x0 + (lx as i32)) as u32;
+                    let dst_idx = dst_row + (cx as usize) * 4;
+                    if fast_opaque {
+                        self.subpixel_aa_pixels += 1;
+                        if cov == 255 {
+                            self.rgba[dst_idx] = src_px[0];
+                            self.rgba[dst_idx + 1] = src_px[1];
+                            self.rgba[dst_idx + 2] = src_px[2];
+                            self.rgba[dst_idx + 3] = 255;
+                        } else if use_gamma {
+                            blend_pixel_gamma_rgba8(
+                                &mut self.rgba[dst_idx..dst_idx + 4],
+                                src_px,
+                                cov,
+                                mode,
+                            );
+                        } else {
+                            blend_pixel_rgba8(
+                                &mut self.rgba[dst_idx..dst_idx + 4],
+                                src_px,
+                                cov,
+                                mode,
+                            );
+                        }
+                        continue;
+                    }
+                    if let Some(clip) = active_clip {
+                        let ca = clip.alpha_at_canvas(cx, cy);
+                        if ca == 0 {
+                            continue;
+                        }
+                        if ca < 255 {
+                            cov = div255_u32((cov as u32) * (ca as u32));
+                            if cov == 0 {
+                                continue;
+                            }
+                        }
+                    }
+                    self.subpixel_aa_pixels += 1;
+                    if use_gamma {
+                        blend_pixel_gamma_rgba8(
+                            &mut self.rgba[dst_idx..dst_idx + 4],
+                            src_px,
+                            cov,
+                            mode,
+                        );
+                    } else {
+                        blend_pixel_rgba8(&mut self.rgba[dst_idx..dst_idx + 4], src_px, cov, mode);
+                    }
+                }
+            }
+            self.scratch_deltas = deltas;
+            return Ok(());
+        }
+
+        for ly in 0..h_usize {
+            let cy_i = bbox.y0 + (ly as i32);
+            let cy = cy_i as u32;
+            let fy = (cy as f32) + 0.5;
+            let dst_row = (cy as usize) * canvas_w * 4;
+            let delta_row = &deltas[ly * stride..ly * stride + w_usize];
+            let mut acc = 0i32;
+            for (lx, &d) in delta_row.iter().enumerate() {
+                acc += d;
+                if acc == 0 {
+                    continue;
+                }
+                let mut cov = analytic_winding_to_alpha_u8(acc, fill_rule);
+                if cov == 0 {
+                    continue;
+                }
+                let cx = (bbox.x0 + (lx as i32)) as u32;
+                if let Some(clip) = active_clip {
+                    let ca = clip.alpha_at_canvas(cx, cy);
+                    if ca == 0 {
+                        continue;
+                    }
+                    if ca < 255 {
+                        cov = div255_u32((cov as u32) * (ca as u32));
+                        if cov == 0 {
+                            continue;
+                        }
+                    }
+                }
+                self.subpixel_aa_pixels += 1;
+                let src_px = shader.sample_rgba((cx as f32) + 0.5, fy);
+                let dst_idx = dst_row + (cx as usize) * 4;
+                if use_gamma {
+                    blend_pixel_gamma_rgba8(
+                        &mut self.rgba[dst_idx..dst_idx + 4],
+                        src_px,
+                        cov,
+                        mode,
+                    );
+                } else {
+                    blend_pixel_rgba8(&mut self.rgba[dst_idx..dst_idx + 4], src_px, cov, mode);
+                }
+            }
+        }
+        self.scratch_deltas = deltas;
         Ok(())
     }
 
@@ -1056,7 +1468,7 @@ impl RasterCanvas {
         let blur_px = ((shadow.blur_radius_pt * scale * 0.45).round() as u32).clamp(1, 24);
         let expanded_clip = self.scissor.expand((blur_px as i32) * 3);
         let base_mask =
-            rasterize_path_coverage_4x4_popcnt(&shifted, fill_rule, expanded_clip, budget)?;
+            rasterize_path_coverage_analytic(&shifted, fill_rule, expanded_clip, budget)?;
         let blurred = blur_coverage_mask_3pass(&base_mask, blur_px, self.scissor);
         let base_alpha = (shadow.color.a as f32 / 255.0).max(0.35);
         let eff_a = (base_alpha * shadow.opacity * 255.0)
@@ -1110,11 +1522,16 @@ impl RasterCanvas {
         let canvas_w = self.width as usize;
         let fw = fitted.width().max(1.0);
         let fh = fitted.height().max(1.0);
+        let use_area_box = fw < sw * 0.5 || fh < sh * 0.5;
 
         for cy_i in box_px.y0..box_px.y1 {
             let cy = cy_i as u32;
             let v = (((cy as f32) + 0.5 - fitted.min_y) / fh).clamp(0.0, 1.0);
             let src_y = sy0 + v * (sh - 1.0);
+            let v0 = (((cy as f32) - fitted.min_y) / fh).clamp(0.0, 1.0);
+            let v1 = ((((cy + 1) as f32) - fitted.min_y) / fh).clamp(0.0, 1.0);
+            let box_sy0 = sy0 + v0 * sh;
+            let box_sy1 = sy0 + v1 * sh;
             let dst_row = (cy as usize) * canvas_w * 4;
 
             for cx_i in box_px.x0..box_px.x1 {
@@ -1130,9 +1547,15 @@ impl RasterCanvas {
                 if cov == 0 {
                     continue;
                 }
-                let u = (((cx as f32) + 0.5 - fitted.min_x) / fw).clamp(0.0, 1.0);
-                let src_x = sx0 + u * (sw - 1.0);
-                let tex = sample_bilinear_rgba(img, src_x, src_y);
+                let tex = if use_area_box {
+                    let u0 = (((cx as f32) - fitted.min_x) / fw).clamp(0.0, 1.0);
+                    let u1 = ((((cx + 1) as f32) - fitted.min_x) / fw).clamp(0.0, 1.0);
+                    sample_area_box_rgba(img, sx0 + u0 * sw, box_sy0, sx0 + u1 * sw, box_sy1)
+                } else {
+                    let u = (((cx as f32) + 0.5 - fitted.min_x) / fw).clamp(0.0, 1.0);
+                    let src_x = sx0 + u * (sw - 1.0);
+                    sample_bilinear_rgba(img, src_x, src_y)
+                };
                 let dst_idx = dst_row + (cx as usize) * 4;
                 blend_pixel_rgba8(
                     &mut self.rgba[dst_idx..dst_idx + 4],
@@ -1166,12 +1589,24 @@ impl RasterCanvas {
                     }
                     let v_mirror = (1.0 - t_fade * refl.fade_height_ratio).clamp(0.0, 1.0);
                     let src_y = sy0 + v_mirror * (sh - 1.0);
+                    let t0 = (((cy as f32) - refl_rect.min_y) / refl_h).clamp(0.0, 1.0);
+                    let t1 = ((((cy + 1) as f32) - refl_rect.min_y) / refl_h).clamp(0.0, 1.0);
+                    let vm0 = (1.0 - t1 * refl.fade_height_ratio).clamp(0.0, 1.0);
+                    let vm1 = (1.0 - t0 * refl.fade_height_ratio).clamp(0.0, 1.0);
+                    let r_sy0 = sy0 + vm0 * sh;
+                    let r_sy1 = sy0 + vm1 * sh;
                     let dst_row = (cy as usize) * canvas_w * 4;
                     for cx_i in rbox.x0..rbox.x1 {
                         let cx = cx_i as u32;
-                        let u = (((cx as f32) + 0.5 - refl_rect.min_x) / fw).clamp(0.0, 1.0);
-                        let src_x = sx0 + u * (sw - 1.0);
-                        let tex = sample_bilinear_rgba(img, src_x, src_y);
+                        let tex = if use_area_box {
+                            let u0 = (((cx as f32) - refl_rect.min_x) / fw).clamp(0.0, 1.0);
+                            let u1 = ((((cx + 1) as f32) - refl_rect.min_x) / fw).clamp(0.0, 1.0);
+                            sample_area_box_rgba(img, sx0 + u0 * sw, r_sy0, sx0 + u1 * sw, r_sy1)
+                        } else {
+                            let u = (((cx as f32) + 0.5 - refl_rect.min_x) / fw).clamp(0.0, 1.0);
+                            let src_x = sx0 + u * (sw - 1.0);
+                            sample_bilinear_rgba(img, src_x, src_y)
+                        };
                         let dst_idx = dst_row + (cx as usize) * 4;
                         blend_pixel_rgba8(
                             &mut self.rgba[dst_idx..dst_idx + 4],
@@ -1238,4 +1673,71 @@ fn sample_bilinear_rgba(img: &RasterImage, sx: f32, sy: f32) -> [u8; 4] {
         out[c] = (top + (bot - top) * fy).round().clamp(0.0, 255.0) as u8;
     }
     out
+}
+
+/// Integrates exact premultiplied-alpha box area over `[x0, x1] x [y0, y1]` for aliasing-free downsampling.
+#[inline]
+fn sample_area_box_rgba(img: &RasterImage, x0: f32, y0: f32, x1: f32, y1: f32) -> [u8; 4] {
+    let max_x = img.width as f32;
+    let max_y = img.height as f32;
+    let rx0 = x0.clamp(0.0, max_x);
+    let ry0 = y0.clamp(0.0, max_y);
+    let rx1 = x1.clamp(rx0, max_x);
+    let ry1 = y1.clamp(ry0, max_y);
+    if rx1 <= rx0 + 1.0e-5 || ry1 <= ry0 + 1.0e-5 {
+        return sample_bilinear_rgba(img, 0.5 * (rx0 + rx1), 0.5 * (ry0 + ry1));
+    }
+
+    let ix0 = (rx0.floor() as u32).min(img.width.saturating_sub(1));
+    let iy0 = (ry0.floor() as u32).min(img.height.saturating_sub(1));
+    let ix1 = (rx1.ceil() as u32).clamp(ix0 + 1, img.width);
+    let iy1 = (ry1.ceil() as u32).clamp(iy0 + 1, img.height);
+    let w_stride = img.width as usize;
+
+    let mut sum_w = 0.0f32;
+    let mut sum_a = 0.0f32;
+    let mut sum_r = 0.0f32;
+    let mut sum_g = 0.0f32;
+    let mut sum_b = 0.0f32;
+
+    for sy in iy0..iy1 {
+        let fy0 = (sy as f32).max(ry0);
+        let fy1 = ((sy + 1) as f32).min(ry1);
+        let wy = fy1 - fy0;
+        if wy <= 0.0 {
+            continue;
+        }
+        let row_off = (sy as usize) * w_stride * 4;
+        for sx in ix0..ix1 {
+            let fx0 = (sx as f32).max(rx0);
+            let fx1 = ((sx + 1) as f32).min(rx1);
+            let w = wy * (fx1 - fx0);
+            if w <= 0.0 {
+                continue;
+            }
+            let idx = row_off + (sx as usize) * 4;
+            let a = img.rgba[idx + 3] as f32;
+            let wa = w * a;
+            sum_w += w;
+            sum_a += wa;
+            sum_r += wa * (img.rgba[idx] as f32);
+            sum_g += wa * (img.rgba[idx + 1] as f32);
+            sum_b += wa * (img.rgba[idx + 2] as f32);
+        }
+    }
+
+    if sum_w <= 1.0e-6 {
+        return [0, 0, 0, 0];
+    }
+    let out_a = (sum_a / sum_w).round().clamp(0.0, 255.0) as u8;
+    if sum_a <= 1.0e-5 {
+        return [0, 0, 0, 0];
+    }
+    let inv_a = 1.0 / sum_a;
+    [
+        (sum_r * inv_a).round().clamp(0.0, 255.0) as u8,
+        (sum_g * inv_a).round().clamp(0.0, 255.0) as u8,
+        (sum_b * inv_a).round().clamp(0.0, 255.0) as u8,
+        out_a,
+    ]
 }

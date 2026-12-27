@@ -6,9 +6,10 @@ use crate::paint_blend::{BlendMode, PaintShader, RasterCanvas, StrokeStylePx};
 use crate::subpixel_edge::{IntRectPx, RasterError, RasterPath2D};
 use pgx2_contracts::{PointQ26, Q26Pt, SecurityBudget};
 use pgx2_drawable::{ColorRgba8, FillRule, ImageFillTechnique, LineCap, LineJoin, RectF32};
-use pgx2_font::{substitute_font_metrics, FontFace, FontRegistry};
+use pgx2_font::{substitute_font_metrics, FontFace, FontRegistry, SfntTag};
 use pgx2_layout::{InlineSegment, PageScene, PositionedLine};
 use pgx2_model::TextAlignment;
+use pgx2_shaping::{apply_gsub_table, ArabicPositionalForm, ShapingSlot};
 
 use super::fallback_glyphs::synthesize_fallback_glyph_paths_px;
 use super::primitives::draw_line_px;
@@ -86,7 +87,7 @@ pub(super) fn render_positioned_line(
     }
 
     if !cfg.force_procedural_glyphs {
-        let has_emoji_or_special = line.text.chars().any(|c| (c as u32) >= 0x2300);
+        let has_emoji_or_special = line.text.chars().any(|c| (c as u32) >= 0x2300 || c == '\t');
         let has_rich_seg = has_emoji_or_special
             || line.segments.len() > 1
             || line.segments.iter().any(|s| {
@@ -165,10 +166,11 @@ pub(super) fn render_positioned_line(
     let max_right_px = ((page.width.0 - page.right_margin.0) as f32) * q26_px;
     let avail_w_px = (max_right_px - lx).max(0.0);
     let mut est_total_w = 0.0f32;
-    if segs.len() > 1
-        || segs
-            .iter()
-            .any(|s| s.monospace || s.background_hex.is_some())
+    if extra_space_px > 0.0
+        && (segs.len() > 1
+            || segs
+                .iter()
+                .any(|s| s.monospace || s.background_hex.is_some()))
     {
         for seg in segs {
             let base_seg_fsz = seg
@@ -181,9 +183,17 @@ pub(super) fn render_positioned_line(
                 base_seg_fsz
             };
             let eff_family = seg.font_family.as_deref().unwrap_or(&line.font_family);
+            if seg
+                .background_hex
+                .as_deref()
+                .is_some_and(|hex| parse_css_color(hex, ColorRgba8::TRANSPARENT).a > 0)
+            {
+                est_total_w += 3.0 * pt_px;
+            }
             est_total_w += measure_text_run_styled_px(
                 page,
                 &seg.text,
+                lx + est_total_w,
                 eff_fsz,
                 eff_family,
                 seg.bold,
@@ -195,11 +205,10 @@ pub(super) fn render_positioned_line(
             );
         }
     }
-    let (fit_scale, eff_extra_space_px) = if avail_w_px > 24.0 && est_total_w > avail_w_px {
-        let target_w = (avail_w_px - 2.0 * pt_px).max(16.0);
-        ((target_w / est_total_w).clamp(0.72, 1.0), 0.0)
+    let eff_extra_space_px = if avail_w_px > 24.0 && est_total_w > avail_w_px {
+        0.0
     } else {
-        (1.0, extra_space_px)
+        extra_space_px
     };
 
     let mut pen_x = lx;
@@ -209,8 +218,7 @@ pub(super) fn render_positioned_line(
         let base_seg_fsz = seg
             .font_size_override
             .map(|fp| ((fp.0 as f32) * q26_px).max(4.0))
-            .unwrap_or(fsz_px)
-            * fit_scale;
+            .unwrap_or(fsz_px);
         let (eff_fsz, eff_baseline) = if seg.superscript {
             (base_seg_fsz * 0.65, baseline - base_seg_fsz * 0.34)
         } else if seg.subscript {
@@ -221,13 +229,16 @@ pub(super) fn render_positioned_line(
         let eff_family = seg.font_family.as_deref().unwrap_or(&line.font_family);
         let eff_bold = seg.bold;
         let eff_italic = seg.italic;
+        let mut chip_pad_x = 0.0f32;
 
         if let Some(bg_hex) = &seg.background_hex {
             let bg_col = parse_css_color(bg_hex, ColorRgba8::TRANSPARENT);
             if bg_col.a > 0 {
+                let pad_x = 0.75 * pt_px;
                 let seg_w = measure_text_run_styled_px(
                     page,
                     &seg.text,
+                    seg_start_x + pad_x,
                     eff_fsz,
                     eff_family,
                     eff_bold,
@@ -238,16 +249,15 @@ pub(super) fn render_positioned_line(
                     cfg.force_procedural_glyphs,
                 );
                 if seg_w > 0.5 {
-                    let pad_x = 1.5 * pt_px;
-                    let rect_y = eff_baseline - eff_fsz * 0.88;
-                    let rect_h = eff_fsz * 1.18;
+                    let rect_y = eff_baseline - eff_fsz * 0.86;
+                    let rect_h = eff_fsz * 1.15;
                     let max_bg_w = if avail_w_px > 24.0 {
-                        (max_right_px - (seg_start_x - pad_x)).max(0.0)
+                        (max_right_px - seg_start_x).max(0.0)
                     } else {
                         seg_w + 2.0 * pad_x
                     };
                     let bg_rect = RasterPath2D::rect_px(
-                        seg_start_x - pad_x,
+                        seg_start_x,
                         rect_y,
                         (seg_w + 2.0 * pad_x).min(max_bg_w),
                         rect_h,
@@ -259,10 +269,13 @@ pub(super) fn render_positioned_line(
                         BlendMode::SrcOver,
                         budget,
                     )?;
+                    chip_pad_x = pad_x;
+                    pen_x = seg_start_x + chip_pad_x;
                 }
             }
         }
 
+        let text_start_x = pen_x;
         pen_x = render_text_run_styled(
             canvas,
             page,
@@ -279,12 +292,15 @@ pub(super) fn render_positioned_line(
             cfg.force_procedural_glyphs,
             budget,
         )?;
+        let text_end_x = pen_x;
+        pen_x += chip_pad_x;
+
         if seg.underline || line.underline {
             draw_line_px(
                 canvas,
-                seg_start_x,
+                text_start_x,
                 eff_baseline + 1.8 * pt_px,
-                pen_x,
+                text_end_x,
                 eff_baseline + 1.8 * pt_px,
                 (eff_fsz * 0.065).max(0.8),
                 col,
@@ -294,9 +310,9 @@ pub(super) fn render_positioned_line(
         if seg.strikethrough {
             draw_line_px(
                 canvas,
-                seg_start_x,
+                text_start_x,
                 eff_baseline - eff_fsz * 0.30,
-                pen_x,
+                text_end_x,
                 eff_baseline - eff_fsz * 0.30,
                 (eff_fsz * 0.075).max(0.85),
                 col,
@@ -377,11 +393,17 @@ fn render_shaped_line_from_font(
             if let Some(sbix_img) =
                 decode_sbix_png_cached(active_face, g.glyph_id, target_ppem, budget)
             {
+                let adv_px = ((g.x_advance.0 as f32) * q26_px).max(fsz_px);
+                let em_box = (fsz_px * 1.08).min(adv_px);
+                let x_off = 0.5 * (adv_px - em_box);
+                let asc_ratio = ((active_face.typographic_ascender() as f32)
+                    / (active_face.head.units_per_em.max(1) as f32))
+                    .clamp(0.78, 0.92);
                 let dst = RectF32::from_xywh(
-                    (gx.0 as f32) * q26_px,
-                    (gy.0 as f32) * q26_px - fsz_px * 0.84,
-                    fsz_px,
-                    fsz_px,
+                    (gx.0 as f32) * q26_px + x_off,
+                    (gy.0 as f32) * q26_px - em_box * asc_ratio,
+                    em_box,
+                    em_box,
                 );
                 canvas.blit_rgba_image(
                     &sbix_img,
@@ -404,16 +426,23 @@ fn render_shaped_line_from_font(
                 substitute_font_metrics(&line.font_family, active_face, font_size_pt, line_mono)
                     .map(|sub| sub.optical_font_size_q26(q_size))
                     .unwrap_or(q_size);
+            let fsz_px = ((eff_q_size.0 as f32) * q26_px).max(4.0);
+            let synth_bold_px = if line.bold && !active_face.is_bold() {
+                (fsz_px * 0.045).clamp(0.45, 2.0)
+            } else {
+                0.0
+            };
             if let Ok(outline) =
                 active_face.extract_scaled_outline(g.glyph_id, eff_q_size, origin, italic)
             {
                 if !outline.commands.is_empty() {
                     let gp = RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, 0.0);
-                    canvas.fill_path(
+                    canvas.fill_text_path(
                         &gp,
                         FillRule::NonZero,
                         &PaintShader::Solid(col),
                         BlendMode::SrcOver,
+                        synth_bold_px,
                         budget,
                     )?;
                     rendered_any = true;
@@ -506,10 +535,81 @@ pub(super) fn resolve_char_face_and_gid<'a>(
     None
 }
 
+/// Advances `pen_x` to the next 36pt (0.5 in) horizontal tab stop relative to `margin_left_px`.
+#[inline]
+fn next_tab_stop_px(pen_x: f32, margin_left_px: f32, pt_px: f32, font_size_px: f32) -> f32 {
+    let tab_step_px = (36.0 * pt_px).max(font_size_px * 1.5);
+    let rel = (pen_x - margin_left_px).max(0.0);
+    let next_stop = (((rel / tab_step_px).floor() + 1.0) * tab_step_px) + margin_left_px;
+    next_stop.max(pen_x + font_size_px * 0.30)
+}
+
+/// Computes horizontal advance in pixels for an `sbix` bitmap emoji glyph.
+#[inline]
+fn sbix_emoji_advance_px(
+    face: &FontFace,
+    gid: u16,
+    q_size: Q26Pt,
+    q26_px: f32,
+    font_size_px: f32,
+) -> f32 {
+    let raw_px = (face.glyph_advance_q26(gid, q_size).0 as f32) * q26_px;
+    let min_emoji_adv = font_size_px * 1.34;
+    if raw_px > min_emoji_adv && raw_px < font_size_px * 2.2 {
+        raw_px
+    } else {
+        min_emoji_adv
+    }
+}
+
+/// Attempts OpenType GSUB ligature/composition substitution on a ZWJ cluster for a given face.
+fn resolve_zwj_cluster_gsub(face: &FontFace, cluster_chars: &[char]) -> Option<Vec<u16>> {
+    let gsub_raw = face.raw_table(SfntTag::GSUB)?;
+    let mut slots = Vec::with_capacity(cluster_chars.len());
+    for (i, &c) in cluster_chars.iter().enumerate() {
+        if c == '\u{FE0F}' || c == '\u{FE0E}' {
+            continue;
+        }
+        let gid = face.glyph_id(c);
+        if gid == 0 {
+            return None;
+        }
+        slots.push(ShapingSlot::new(
+            gid,
+            i as u32,
+            c.len_utf16() as u16,
+            ArabicPositionalForm::Isolated,
+        ));
+    }
+    if slots.len() < 2 {
+        return None;
+    }
+    let orig_len = slots.len();
+    let feats = [
+        SfntTag::from_bytes(*b"ccmp"),
+        SfntTag::from_bytes(*b"rlig"),
+        SfntTag::from_bytes(*b"liga"),
+    ];
+    apply_gsub_table(
+        gsub_raw,
+        None,
+        SfntTag::from_bytes(*b"DFLT"),
+        None,
+        &feats,
+        &mut slots,
+    );
+    if slots.len() < orig_len {
+        Some(slots.into_iter().map(|s| s.gid).collect())
+    } else {
+        None
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn measure_text_run_styled_px(
     page: &PageScene,
     text: &str,
+    start_x_px: f32,
     font_size_px: f32,
     font_family: &str,
     bold: bool,
@@ -521,88 +621,19 @@ pub(super) fn measure_text_run_styled_px(
 ) -> f32 {
     let q_size = Q26Pt(((font_size_px / q26_px).round() as i32).max(64));
     let font_size_pt = (q_size.0 as f32) / 64.0;
-    let mut w = 0.0f32;
-    for ch in text.chars() {
-        if ch == '\u{2007}' {
-            w += font_size_px * 0.55;
-            continue;
-        }
-        if (ch as u32) < 0x20 {
-            continue;
-        }
-        if ch == ' ' || ch == '\u{00A0}' {
-            if !force_procedural {
-                if let Some((face, gid)) =
-                    resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ' ')
-                {
-                    let raw_adv = face.glyph_advance_q26(gid, q_size);
-                    let eff_adv =
-                        substitute_font_metrics(font_family, face, font_size_pt, monospace)
-                            .map(|sub| sub.scale_char_advance_q26(' ', raw_adv, q_size))
-                            .unwrap_or(raw_adv);
-                    w += (eff_adv.0 as f32) * q26_px + extra_space_px;
-                    continue;
-                }
-            }
-            w += font_size_px * 0.30 + extra_space_px;
-            continue;
-        }
-        if !force_procedural {
-            if let Some((face, gid)) =
-                resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ch)
-            {
-                let adv = if face.sbix.is_some()
-                    && !face.table_mask().has_truetype_outlines()
-                    && !face.table_mask().has_cff_outlines()
-                {
-                    font_size_px * 1.15
-                } else {
-                    let raw_adv = face.glyph_advance_q26(gid, q_size);
-                    let eff_adv = if (ch as u32) < 0x0250 {
-                        substitute_font_metrics(font_family, face, font_size_pt, monospace)
-                            .map(|sub| sub.scale_char_advance_q26(ch, raw_adv, q_size))
-                            .unwrap_or(raw_adv)
-                    } else {
-                        raw_adv
-                    };
-                    (eff_adv.0 as f32) * q26_px
-                };
-                w += adv;
-                continue;
-            }
-        }
-        w += char_advance_fallback_px(ch, font_size_px);
-    }
-    w
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn render_text_run_styled(
-    canvas: &mut RasterCanvas,
-    page: &PageScene,
-    text: &str,
-    start_x_px: f32,
-    baseline_y_px: f32,
-    font_size_px: f32,
-    font_family: &str,
-    bold: bool,
-    italic: bool,
-    monospace: bool,
-    extra_space_px: f32,
-    color: ColorRgba8,
-    force_procedural: bool,
-    budget: &SecurityBudget,
-) -> Result<f32, RasterError> {
+    let pt_px = q26_px * 64.0;
+    let margin_left_px = (page.left_margin.0 as f32) * q26_px;
     let mut pen_x = start_x_px;
-    let q26_px = canvas.q26_to_px();
-    let q_size = Q26Pt(((font_size_px / q26_px).round() as i32).max(64));
-    let font_size_pt = (q_size.0 as f32) / 64.0;
-    let shader = PaintShader::Solid(color);
-    let target_ppem = (font_size_px.ceil() as u16).clamp(16, 160);
     let mut prev_face_fp: u64 = 0;
     let mut prev_gid: u16 = 0;
 
-    for ch in text.chars() {
+    let chars: Vec<char> = text.chars().collect();
+    for &ch in &chars {
+        if ch == '\t' {
+            pen_x = next_tab_stop_px(pen_x, margin_left_px, pt_px, font_size_px);
+            prev_gid = 0;
+            continue;
+        }
         if ch == '\u{2007}' {
             pen_x += font_size_px * 0.55;
             prev_gid = 0;
@@ -630,6 +661,214 @@ pub(super) fn render_text_run_styled(
             prev_gid = 0;
             continue;
         }
+        if !force_procedural {
+            if let Some((face, gid)) =
+                resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ch)
+            {
+                let sub_opt = if (ch as u32) < 0x0250 {
+                    substitute_font_metrics(font_family, face, font_size_pt, monospace)
+                } else {
+                    None
+                };
+                if sub_opt.is_none() && prev_gid != 0 && prev_face_fp == face.fingerprint {
+                    let kern_units = face.pair_kerning_units(prev_gid, gid);
+                    if kern_units != 0 {
+                        pen_x +=
+                            (face.design_units_to_q26(kern_units as i32, q_size).0 as f32) * q26_px;
+                    }
+                }
+                let adv = if face.sbix.is_some()
+                    && !face.table_mask().has_truetype_outlines()
+                    && !face.table_mask().has_cff_outlines()
+                {
+                    sbix_emoji_advance_px(face, gid, q_size, q26_px, font_size_px)
+                } else {
+                    let raw_adv = face.glyph_advance_q26(gid, q_size);
+                    let eff_adv = sub_opt
+                        .map(|sub| sub.scale_char_advance_q26(ch, raw_adv, q_size))
+                        .unwrap_or(raw_adv);
+                    (eff_adv.0 as f32) * q26_px
+                };
+                pen_x += adv;
+                prev_face_fp = face.fingerprint;
+                prev_gid = gid;
+                continue;
+            }
+        }
+        pen_x += char_advance_fallback_px(ch, font_size_px);
+        prev_gid = 0;
+    }
+    pen_x - start_x_px
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_text_run_styled(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    text: &str,
+    start_x_px: f32,
+    baseline_y_px: f32,
+    font_size_px: f32,
+    font_family: &str,
+    bold: bool,
+    italic: bool,
+    monospace: bool,
+    extra_space_px: f32,
+    color: ColorRgba8,
+    force_procedural: bool,
+    budget: &SecurityBudget,
+) -> Result<f32, RasterError> {
+    let mut pen_x = start_x_px;
+    let q26_px = canvas.q26_to_px();
+    let pt_px = canvas.pt_to_px();
+    let margin_left_px = (page.left_margin.0 as f32) * q26_px;
+    let q_size = Q26Pt(((font_size_px / q26_px).round() as i32).max(64));
+    let font_size_pt = (q_size.0 as f32) / 64.0;
+    let shader = PaintShader::Solid(color);
+    let target_ppem = (font_size_px.ceil() as u16).clamp(16, 160);
+    let mut prev_face_fp: u64 = 0;
+    let mut prev_gid: u16 = 0;
+
+    let chars: Vec<char> = text.chars().collect();
+    let mut idx = 0usize;
+    while idx < chars.len() {
+        let ch = chars[idx];
+        if ch == '\t' {
+            pen_x = next_tab_stop_px(pen_x, margin_left_px, pt_px, font_size_px);
+            prev_gid = 0;
+            idx += 1;
+            continue;
+        }
+        if ch == '\u{2007}' {
+            pen_x += font_size_px * 0.55;
+            prev_gid = 0;
+            idx += 1;
+            continue;
+        }
+        if (ch as u32) < 0x20 || ch == '\u{FE0F}' || ch == '\u{FE0E}' {
+            idx += 1;
+            continue;
+        }
+        if ch == '\u{200D}' {
+            idx += 1;
+            continue;
+        }
+        if ch == ' ' || ch == '\u{00A0}' {
+            if !force_procedural {
+                if let Some((face, gid)) =
+                    resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ' ')
+                {
+                    let raw_adv = face.glyph_advance_q26(gid, q_size);
+                    let eff_adv =
+                        substitute_font_metrics(font_family, face, font_size_pt, monospace)
+                            .map(|sub| sub.scale_char_advance_q26(' ', raw_adv, q_size))
+                            .unwrap_or(raw_adv);
+                    pen_x += (eff_adv.0 as f32) * q26_px + extra_space_px;
+                    prev_gid = 0;
+                    idx += 1;
+                    continue;
+                }
+            }
+            pen_x += font_size_px * 0.30 + extra_space_px;
+            prev_gid = 0;
+            idx += 1;
+            continue;
+        }
+
+        if !force_procedural && idx + 2 < chars.len() && chars[idx + 1] == '\u{200D}' {
+            let mut end = idx + 1;
+            while end + 1 < chars.len() && chars[end] == '\u{200D}' {
+                end += 2;
+                while end < chars.len() && (chars[end] == '\u{FE0F}' || chars[end] == '\u{FE0E}') {
+                    end += 1;
+                }
+            }
+            if let Some((face, _)) =
+                resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ch)
+            {
+                if let Some(lig_gids) = resolve_zwj_cluster_gsub(face, &chars[idx..end]) {
+                    let mut drew_lig = false;
+                    for gid in lig_gids {
+                        let adv_px = if face.sbix.is_some()
+                            && !face.table_mask().has_truetype_outlines()
+                            && !face.table_mask().has_cff_outlines()
+                        {
+                            sbix_emoji_advance_px(face, gid, q_size, q26_px, font_size_px)
+                        } else {
+                            (face.glyph_advance_q26(gid, q_size).0 as f32) * q26_px
+                        };
+                        if let Some(sbix_img) =
+                            decode_sbix_png_cached(face, gid, target_ppem, budget)
+                        {
+                            let em_box = (font_size_px * 1.08).min(adv_px);
+                            let x_off = 0.5 * (adv_px - em_box);
+                            let asc_ratio = ((face.typographic_ascender() as f32)
+                                / (face.head.units_per_em.max(1) as f32))
+                                .clamp(0.78, 0.92);
+                            let dst = RectF32::from_xywh(
+                                pen_x + x_off,
+                                baseline_y_px - em_box * asc_ratio,
+                                em_box,
+                                em_box,
+                            );
+                            canvas.blit_rgba_image(
+                                &sbix_img,
+                                dst,
+                                None,
+                                ImageFillTechnique::ScaleToFit,
+                                1.0,
+                                None,
+                            );
+                            pen_x += adv_px;
+                            drew_lig = true;
+                        } else {
+                            let origin = PointQ26::new(
+                                Q26Pt((pen_x / q26_px).round() as i32),
+                                Q26Pt((baseline_y_px / q26_px).round() as i32),
+                            );
+                            if let Ok(Some(layers)) = face.extract_colored_outline_layers(
+                                gid,
+                                0,
+                                [color.r, color.g, color.b, color.a],
+                                q_size,
+                                origin,
+                            ) {
+                                for layer in layers {
+                                    if !layer.outline.commands.is_empty() {
+                                        let gp = RasterPath2D::from_glyph_outline_px(
+                                            &layer.outline,
+                                            q26_px,
+                                            0.0,
+                                            0.0,
+                                        );
+                                        let lc = ColorRgba8::rgba(
+                                            layer.rgba[0],
+                                            layer.rgba[1],
+                                            layer.rgba[2],
+                                            layer.rgba[3],
+                                        );
+                                        canvas.fill_path(
+                                            &gp,
+                                            FillRule::NonZero,
+                                            &PaintShader::Solid(lc),
+                                            BlendMode::SrcOver,
+                                            budget,
+                                        )?;
+                                        drew_lig = true;
+                                    }
+                                }
+                                pen_x += adv_px;
+                            }
+                        }
+                    }
+                    if drew_lig {
+                        prev_gid = 0;
+                        idx = end;
+                        continue;
+                    }
+                }
+            }
+        }
 
         let mut drawn_by_font = false;
         if !force_procedural {
@@ -651,7 +890,7 @@ pub(super) fn render_text_run_styled(
                 let x_center_delta_q26 = sub_opt
                     .map(|sub| sub.outline_x_offset_q26(raw_adv, eff_adv))
                     .unwrap_or(0);
-                if prev_gid != 0 && prev_face_fp == face.fingerprint {
+                if sub_opt.is_none() && prev_gid != 0 && prev_face_fp == face.fingerprint {
                     let kern_units = face.pair_kerning_units(prev_gid, gid);
                     if kern_units != 0 {
                         pen_x +=
@@ -696,10 +935,11 @@ pub(super) fn render_text_run_styled(
                 }
                 if !drawn_by_font {
                     if let Some(sbix_img) = decode_sbix_png_cached(face, gid, target_ppem, budget) {
-                        let em_box = font_size_px * 1.05;
+                        let adv_px = sbix_emoji_advance_px(face, gid, q_size, q26_px, font_size_px);
+                        let em_box = (font_size_px * 1.12).min(adv_px);
                         let dst = RectF32::from_xywh(
                             pen_x,
-                            baseline_y_px - font_size_px * 0.86,
+                            baseline_y_px - font_size_px * 0.80,
                             em_box,
                             em_box,
                         );
@@ -711,24 +951,31 @@ pub(super) fn render_text_run_styled(
                             1.0,
                             None,
                         );
-                        pen_x += font_size_px * 1.16;
+                        pen_x += adv_px;
                         prev_face_fp = face.fingerprint;
                         prev_gid = gid;
+                        idx += 1;
                         continue;
                     }
                 }
                 if !drawn_by_font {
+                    let synth_bold_px = if bold && !face.is_bold() {
+                        (font_size_px * 0.045).clamp(0.45, 2.0)
+                    } else {
+                        0.0
+                    };
                     if let Ok(outline) =
                         face.extract_scaled_outline(gid, eff_q_size, origin, italic)
                     {
                         if !outline.commands.is_empty() {
                             let gp =
                                 RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, 0.0);
-                            canvas.fill_path(
+                            canvas.fill_text_path(
                                 &gp,
                                 FillRule::NonZero,
                                 &shader,
                                 BlendMode::SrcOver,
+                                synth_bold_px,
                                 budget,
                             )?;
                             drawn_by_font = true;
@@ -739,6 +986,7 @@ pub(super) fn render_text_run_styled(
                 prev_face_fp = face.fingerprint;
                 prev_gid = gid;
                 if drawn_by_font || ch.is_whitespace() {
+                    idx += 1;
                     continue;
                 }
             }
@@ -755,11 +1003,12 @@ pub(super) fn render_text_run_styled(
                 italic,
             );
             if !fill_path.is_empty() {
-                canvas.fill_path(
+                canvas.fill_text_path(
                     &fill_path,
                     FillRule::NonZero,
                     &shader,
                     BlendMode::SrcOver,
+                    0.0,
                     budget,
                 )?;
             }
@@ -773,6 +1022,7 @@ pub(super) fn render_text_run_styled(
             pen_x += adv;
             prev_gid = 0;
         }
+        idx += 1;
     }
 
     Ok(pen_x)
