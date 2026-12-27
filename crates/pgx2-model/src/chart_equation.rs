@@ -2,8 +2,14 @@
 
 use crate::{ModelError, ShapeAnchor, MSG_DRAWABLE_ATTACHMENT};
 use pgx2_chart::{
-    AxisConfig, ChartAxisRole, ChartKind, ChartPalette, ChartSeries, ChartSpec, ComboSeriesGlyph,
-    CurveInterpolation, ErrorBarSpec, LegendPlacement, MarkerSymbol, SheetCellSpan, TrendlineKind,
+    tsch_wire::{
+        decode_chart_archive_5021, TschStyleObjectStore, MSG_TSCH_AXIS_STYLE, MSG_TSCH_CHART_GRID,
+        MSG_TSCH_CHART_STYLE, MSG_TSCH_LEGEND_STYLE, MSG_TSCH_REFERENCE_LINE_STYLE,
+        MSG_TSCH_SERIES_STYLE,
+    },
+    AxisConfig, ChartAxisRole, ChartKind, ChartPalette, ChartSeries, ChartSpec,
+    ChartStyleOverrides, ComboSeriesGlyph, CurveInterpolation, ErrorBarSpec, LegendPlacement,
+    MarkerSymbol, SheetCellSpan, TrendlineKind,
 };
 use pgx2_contracts::SecurityBudget;
 use pgx2_equation::{
@@ -404,10 +410,51 @@ pub fn encode_chart_archive_objects(chart: &PagesChart) -> Vec<ArchiveObject> {
     }
 }
 
+fn build_tsch_style_store(all_objs: &BTreeMap<ObjectId, &ArchiveObject>) -> TschStyleObjectStore {
+    let mut store = TschStyleObjectStore::new();
+    for (&oid, &obj) in all_objs {
+        if let Some(tid) = obj.primary_type() {
+            if matches!(
+                tid,
+                MSG_TSCH_CHART_GRID
+                    | MSG_TSCH_CHART_STYLE
+                    | MSG_TSCH_LEGEND_STYLE
+                    | MSG_TSCH_AXIS_STYLE
+                    | MSG_TSCH_SERIES_STYLE
+                    | MSG_TSCH_REFERENCE_LINE_STYLE
+            ) {
+                if let Some(msg) = obj.primary_message() {
+                    store.insert(oid.0, tid, msg.encode());
+                }
+            }
+        }
+    }
+    store
+}
+
+fn is_pgx2_synthetic_chart_msg(m: &RawMessage) -> bool {
+    m.get_f64(6).is_some()
+        || m.get_f64(7).is_some()
+        || !m.get_all_bytes(22).is_empty()
+        || m.get_bytes(23).is_some()
+        || m.get_bytes(24).is_some()
+}
+
 pub fn decode_all_charts(
     attachment_anchors: &BTreeMap<ObjectId, u32>,
     all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
 ) -> Result<Vec<PagesChart>, ModelError> {
+    let (charts, _) = decode_all_charts_with_overrides(attachment_anchors, all_objs)?;
+    Ok(charts)
+}
+
+/// Decodes all charts (both pgx2-synthetic and native `TSCH` `5021..5030`) together with any
+/// resolved per-chart `ChartStyleOverrides` sidecar entries.
+#[doc(hidden)]
+pub fn decode_all_charts_with_overrides(
+    attachment_anchors: &BTreeMap<ObjectId, u32>,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Result<(Vec<PagesChart>, BTreeMap<ObjectId, ChartStyleOverrides>), ModelError> {
     let mut reverse_attach: BTreeMap<ObjectId, (ObjectId, u32)> = BTreeMap::new();
     for (&att_id, &u16_pos) in attachment_anchors {
         if let Some(att_obj) = all_objs.get(&att_id) {
@@ -421,8 +468,11 @@ pub fn decode_all_charts(
         }
     }
 
+    let mut tsch_store_opt: Option<TschStyleObjectStore> = None;
+    let budget = SecurityBudget::strict_default();
     let mut claimed_grids = BTreeSet::new();
     let mut out = Vec::new();
+    let mut overrides_map: BTreeMap<ObjectId, ChartStyleOverrides> = BTreeMap::new();
 
     for (&oid, &obj) in all_objs {
         if !matches!(
@@ -434,6 +484,43 @@ pub fn decode_all_charts(
         let Some(m) = obj.primary_message() else {
             continue;
         };
+
+        if obj.primary_type() == Some(MSG_CHART_ARCHIVE)
+            && !is_pgx2_synthetic_chart_msg(m)
+            && (m.get_bytes(3).is_some() || m.get_bytes(4).is_some() || m.get_varint(2).is_some())
+        {
+            let store = tsch_store_opt.get_or_insert_with(|| build_tsch_style_store(all_objs));
+            let raw_bytes = m.encode();
+            if let Ok(decoded) = decode_chart_archive_5021(&raw_bytes, store, &budget) {
+                if let Some(model_b) = m.get_bytes(3) {
+                    if let Ok(model_m) = RawMessage::decode(model_b) {
+                        if let Some(grid_ref_b) = model_m.get_bytes(4) {
+                            if let Ok(gid) = decode_reference(grid_ref_b) {
+                                claimed_grids.insert(gid);
+                            }
+                        }
+                    }
+                }
+                let anchor = if let Some(&(att_id, u16_pos)) = reverse_attach.get(&oid) {
+                    ShapeAnchor::TextAnchored {
+                        attachment_id: att_id,
+                        anchor_utf16: u16_pos,
+                    }
+                } else {
+                    ShapeAnchor::PageFloating { page_index: 0 }
+                };
+                overrides_map.insert(oid, decoded.overrides);
+                out.push(PagesChart {
+                    chart_id: oid,
+                    anchor,
+                    x_pt: decoded.x_pt,
+                    y_pt: decoded.y_pt,
+                    z_order: 1,
+                    spec: decoded.spec,
+                });
+                continue;
+            }
+        }
 
         let title = match m.get_str(1) {
             Ok(Some(s)) => s.to_string(),
@@ -622,7 +709,7 @@ pub fn decode_all_charts(
         }
     }
 
-    Ok(out)
+    Ok((out, overrides_map))
 }
 
 pub fn encode_equation_archive_objects(eq: &PagesEquation) -> Vec<ArchiveObject> {

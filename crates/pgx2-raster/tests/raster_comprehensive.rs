@@ -266,3 +266,175 @@ fn isolated_font_registry_blocks_host_system_emoji_leakage() {
         (dec_sys.width, dec_sys.height)
     );
 }
+
+#[test]
+fn table_cell_visual_style_renders_custom_fills_borders_spans_and_cjk_fallback() {
+    use pgx2_layout::{
+        BncVertAlign, BorderLineStyle, FpPt, PagePrimitive, PageScene, RenderedTableCell,
+        RenderedTableRow, TableCellBorderEdge, TableCellVisualStyle,
+    };
+    use pgx2_model::{CellAlign, PagesTable, TableCell, TableRichMetadata};
+    use pgx2_wire::ObjectId;
+
+    let budget = SecurityBudget::strict_default();
+    let mut doc = PagesDocument::new_blank_korean_a4("한글 ひらがな カタカナ 漢字").unwrap();
+    let isolated_reg = pgx2_font::FontRegistry::new();
+    let lcfg = LayoutConfig {
+        font_registry: Some(isolated_reg),
+        ..LayoutConfig::default()
+    };
+    let mut scene = paginate_document(&mut doc, &lcfg).unwrap();
+
+    let mut tbl = PagesTable {
+        attachment_id: ObjectId(8101),
+        table_info_id: ObjectId(8102),
+        table_model_id: ObjectId(8103),
+        tile_id: ObjectId(8104),
+        string_table_id: ObjectId(8105),
+        anchor_utf16: 0,
+        name: "VisualSidecar".to_string(),
+        rows: 2,
+        cols: 2,
+        header_rows: 1,
+        repeat_header_rows: false,
+        col_widths_pt: vec![140.0, 140.0],
+        default_row_height_pt: 26.0,
+        cells: std::collections::BTreeMap::new(),
+        ext: TableRichMetadata::default(),
+    };
+    let mut hdr_cell = TableCell::text("Merged Banner");
+    hdr_cell.col_span = 2;
+    hdr_cell.bold = true;
+    tbl.set_cell(0, 0, hdr_cell);
+    tbl.set_cell(1, 0, TableCell::text("Left"));
+    tbl.set_cell(1, 1, TableCell::number(42.0));
+
+    let mut vis_hdr = tbl.resolved_cell_visual(0, 0);
+    vis_hdr.bg_rgba = Some(0x2563_EBFF);
+    vis_hdr.fg_rgba = Some(0xFFFF_FFFF);
+    vis_hdr.font_size_pt = 12.0;
+    vis_hdr.bold = true;
+    vis_hdr.col_span = 2;
+    vis_hdr.padding_pt = [4.0, 4.0, 4.0, 4.0];
+
+    let mut vis_body = tbl.resolved_cell_visual(1, 0);
+    vis_body.bg_rgba = Some(0xDCFC_E7FF);
+    vis_body.fg_rgba = Some(0x1453_2DFF);
+    vis_body.font_size_pt = 11.0;
+    vis_body.vert_align = BncVertAlign::Top;
+    vis_body.padding_pt = [4.0, 4.0, 4.0, 4.0];
+
+    let mut hdr_sidecar = TableCellVisualStyle::from_resolved(vis_hdr);
+    let mut edge_double = TableCellBorderEdge::from_stroke(
+        pgx2_model::decode_tsd_stroke_archive(&pgx2_wire::RawMessage::default().encode())
+            .expect("default stroke"),
+    );
+    edge_double.style = BorderLineStyle::Double;
+    edge_double.width = FpPt::from_f32(1.5);
+    edge_double.rgba = 0x0F17_2AFF;
+    hdr_sidecar.borders[2] = Some(edge_double);
+
+    let mut body_sidecar = TableCellVisualStyle::from_resolved(vis_body);
+    let mut edge_hairline = edge_double;
+    edge_hairline.style = BorderLineStyle::Hairline;
+    edge_hairline.width = FpPt::from_f32(0.35);
+    edge_hairline.rgba = 0x0000_00FF;
+    let mut edge_dashed = edge_double;
+    edge_dashed.style = BorderLineStyle::Dashed;
+    edge_dashed.width = FpPt::from_f32(1.0);
+    edge_dashed.rgba = 0x1E29_3BFF;
+    body_sidecar.borders[0] = Some(edge_hairline);
+    body_sidecar.borders[1] = Some(edge_dashed);
+
+    let rows = vec![
+        RenderedTableRow {
+            height: FpPt::from_f32(28.0),
+            cells: vec![
+                RenderedTableCell {
+                    display: "Merged Banner".to_string(),
+                    align: CellAlign::Center,
+                    bold: true,
+                    shaded: true,
+                    is_header: true,
+                    legacy_style: false,
+                },
+                RenderedTableCell {
+                    display: String::new(),
+                    align: CellAlign::Auto,
+                    bold: false,
+                    shaded: false,
+                    is_header: true,
+                    legacy_style: false,
+                },
+            ],
+            cell_visuals: vec![hdr_sidecar, body_sidecar.clone()],
+        },
+        RenderedTableRow {
+            height: FpPt::from_f32(26.0),
+            cells: vec![
+                RenderedTableCell {
+                    display: "Left".to_string(),
+                    align: CellAlign::Auto,
+                    bold: false,
+                    shaded: false,
+                    is_header: false,
+                    legacy_style: false,
+                },
+                RenderedTableCell {
+                    display: "42".to_string(),
+                    align: CellAlign::Right,
+                    bold: false,
+                    shaded: false,
+                    is_header: false,
+                    legacy_style: false,
+                },
+            ],
+            cell_visuals: vec![body_sidecar.clone(), body_sidecar],
+        },
+    ];
+
+    let page: &mut PageScene = &mut scene.pages[0];
+    page.primitives.push(PagePrimitive::TableSlice {
+        x: FpPt::from_f32(60.0),
+        y: FpPt::from_f32(160.0),
+        col_widths: vec![FpPt::from_f32(140.0), FpPt::from_f32(140.0)],
+        rows,
+    });
+
+    let pngs = render_scene_pages_png_parallel(&scene, &RasterConfig::default(), &budget).unwrap();
+    let img = decode_png(&pngs[0].0, &budget).unwrap();
+
+    let mut blue_px = 0usize;
+    let mut green_px = 0usize;
+    let mut cjk_top_ink = 0usize;
+    for y in 0..img.height {
+        for x in 0..img.width {
+            let idx = ((y * img.width + x) * 4) as usize;
+            let (r, g, b) = (img.rgba[idx], img.rgba[idx + 1], img.rgba[idx + 2]);
+            if b > 200 && r < 80 {
+                blue_px += 1;
+            }
+            if g > 235 && r < 235 && b < 240 {
+                green_px += 1;
+            }
+            if y < 140 && (r < 220 || g < 220 || b < 220) {
+                cjk_top_ink += 1;
+            }
+        }
+    }
+    assert!(
+        blue_px > 4_000,
+        "merged header cell must paint across both columns (blue_px={})",
+        blue_px
+    );
+    assert!(
+        green_px > 4_000,
+        "body cells must paint custom TableCellVisualStyle bg fill (green_px={})",
+        green_px
+    );
+    assert!(
+        cjk_top_ink > 200,
+        "isolated fallback design outlines must render Hangul/Kana/Hanzi ink (ink={})",
+        cjk_top_ink
+    );
+}

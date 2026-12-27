@@ -796,19 +796,83 @@ impl PagesDocument {
     }
 
     pub fn toc_definitions(&mut self) -> Result<Vec<TocDefinition>, ModelError> {
-        let doc_objs = self
-            .package
-            .iwa_components
-            .get_mut("Index/Document.iwa")
-            .ok_or(ModelError::NotPagesDocument)?
-            .ensure_decoded()?;
         let mut out = Vec::new();
-        for obj in doc_objs {
-            if let Some(t) = decode_toc_definition_object(obj)? {
-                out.push(t);
+        let mut native_toc_refs: Vec<(ObjectId, Option<ObjectId>)> = Vec::new();
+        {
+            let doc_objs = self
+                .package
+                .iwa_components
+                .get_mut("Index/Document.iwa")
+                .ok_or(ModelError::NotPagesDocument)?
+                .ensure_decoded()?;
+            for obj in doc_objs {
+                if let Some(t) = decode_toc_definition_object(obj)? {
+                    out.push(t);
+                } else if obj.primary_type() == Some(2050) {
+                    let settings_ref = obj.primary_message().and_then(|m| {
+                        m.get_bytes(2)
+                            .or_else(|| m.get_bytes(1))
+                            .and_then(|b| decode_reference(b).ok())
+                    });
+                    native_toc_refs.push((obj.id, settings_ref));
+                }
+            }
+        }
+        if out.is_empty() && !native_toc_refs.is_empty() {
+            let native_settings = self.native_toc_settings()?;
+            let entry_styles = self.native_toc_entry_styles()?;
+            let para_styles = self.paragraph_styles()?;
+            for (toc_oid, settings_ref) in native_toc_refs {
+                let matched = settings_ref
+                    .and_then(|sid| native_settings.iter().find(|ns| ns.id == sid))
+                    .or_else(|| native_settings.first());
+                if let Some(ns) = matched {
+                    let mut def =
+                        build_toc_definition_from_native_2051(ns, &entry_styles, &para_styles);
+                    def.toc_id = toc_oid;
+                    out.push(def);
+                }
             }
         }
         out.sort_by_key(|t| (t.anchor_utf16, t.toc_id.0));
+        Ok(out)
+    }
+
+    /// Decodes native `2051` (`TSWP.TOCSettingsArchive`) objects across document and stylesheet components.
+    #[doc(hidden)]
+    pub fn native_toc_settings(&mut self) -> Result<Vec<NativeTocSettings>, ModelError> {
+        let mut out = Vec::new();
+        for comp in ["Index/Document.iwa", "Index/DocumentStylesheet.iwa"] {
+            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+                for obj in slot.ensure_decoded()? {
+                    if let Some(ns) = decode_toc_settings_2051(obj)? {
+                        if !out.iter().any(|x: &NativeTocSettings| x.id == ns.id) {
+                            out.push(ns);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Decodes native `2026` (`TSWP.TOCEntryStyleArchive`) objects with parent inheritance resolved.
+    #[doc(hidden)]
+    pub fn native_toc_entry_styles(
+        &mut self,
+    ) -> Result<BTreeMap<ObjectId, NativeTocEntryStyle>, ModelError> {
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+                let _ = slot.ensure_decoded()?;
+            }
+        }
+        let all_objs = self.decoded_object_map();
+        let mut out = BTreeMap::new();
+        for (&oid, &obj) in &all_objs {
+            if let Some(es) = decode_toc_entry_style_2026(obj, &all_objs)? {
+                out.insert(oid, es);
+            }
+        }
         Ok(out)
     }
 
@@ -1300,9 +1364,17 @@ impl PagesDocument {
             }
         }
 
+        let raw_w = msg.get_f32(30).unwrap_or(def.page_width_pt);
+        let raw_h = msg.get_f32(31).unwrap_or(def.page_height_pt);
+        let (page_width_pt, page_height_pt) =
+            if (raw_w - 595.0).abs() < 0.05 && (raw_h - 842.0).abs() < 0.05 {
+                (595.28, 841.89)
+            } else {
+                (raw_w, raw_h)
+            };
         Ok(PageSetup {
-            page_width_pt: msg.get_f32(30).unwrap_or(def.page_width_pt),
-            page_height_pt: msg.get_f32(31).unwrap_or(def.page_height_pt),
+            page_width_pt,
+            page_height_pt,
             left_margin_pt: msg.get_f32(32).unwrap_or(def.left_margin_pt),
             right_margin_pt: msg.get_f32(33).unwrap_or(def.right_margin_pt),
             top_margin_pt: msg.get_f32(34).unwrap_or(def.top_margin_pt),

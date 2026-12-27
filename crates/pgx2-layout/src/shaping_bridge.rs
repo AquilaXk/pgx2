@@ -2,7 +2,7 @@
 
 use crate::{Dpi, FpPt, KoreanWrapMode};
 use pgx2_contracts::{PointQ26, Q26Pt};
-use pgx2_font::{FontFace, FontRegistry, SubstituteFontMetrics};
+use pgx2_font::{fallback_glyph_metrics, FontFace, FontRegistry, SubstituteFontMetrics};
 use pgx2_shaping::{
     analyze_line_break_opportunities, layout_vertical_paragraph, render_vertical_layout_svg,
     solve_knuth_plass_breaks, BreakKind, CjkLineWrapPolicy, OpenTypeFeatureSet, ParagraphDirection,
@@ -189,7 +189,17 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
     }
     for (i, &ch) in chars.iter().enumerate() {
         if per_char_adv[i] == 0 && !is_zero_width_char(ch) {
-            per_char_adv[i] = face.char_advance_q26(ch, q_size).0;
+            let gid = face.glyph_id(ch);
+            if gid != 0 {
+                per_char_adv[i] = face.glyph_advance_q26(gid, q_size).0;
+            } else {
+                let fb = fallback_glyph_metrics(ch);
+                per_char_adv[i] = if fb.is_fullwidth {
+                    fb.advance_q26(q_size).0
+                } else {
+                    face.char_advance_q26(ch, q_size).0
+                };
+            }
         }
     }
 

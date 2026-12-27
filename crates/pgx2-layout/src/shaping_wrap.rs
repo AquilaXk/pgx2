@@ -8,7 +8,7 @@ use crate::shaping_bridge::{
 use crate::*;
 use pgx2_contracts::{Q26Pt, SecurityBudget};
 use pgx2_drawable::{DrawableContent, DrawableNode, WrapFitMode};
-use pgx2_font::substitute_font_metrics;
+use pgx2_font::{fallback_glyph_metrics, substitute_font_metrics};
 use pgx2_image::{decode_image, raw_bytes_to_svg_data_uri_fast, RasterImage};
 use pgx2_model::{
     decode_section_object, BodyStorageSnapshot, CellAlign, CellValue, CharacterStyleSummary,
@@ -45,8 +45,25 @@ pub(crate) fn measure_char_q26(ch: char, font_size: FpPt, bold: bool, cfg: &Layo
     if ch == '\u{0005}' || ch == '\u{2028}' || ch == SECTION_BREAK_CHAR {
         return 0;
     }
+    let q_size = Q26Pt(font_size.0);
     if let Some(face) = cfg.active_shaping_face(bold) {
-        return face.char_advance_q26(ch, Q26Pt(font_size.0)).0;
+        let gid = face.glyph_id(ch);
+        if gid != 0 {
+            if face.sbix.is_some()
+                && !face.table_mask().has_truetype_outlines()
+                && !face.table_mask().has_cff_outlines()
+            {
+                return face.color_glyph_advance_q26(gid, q_size).0;
+            }
+            return face.glyph_advance_q26(gid, q_size).0;
+        }
+        if (ch as u32) >= 0x1F300 {
+            return ((font_size.0 as i64 * 134) / 100) as i32;
+        }
+        let fb = fallback_glyph_metrics(ch);
+        if fb.is_fullwidth {
+            return fb.advance_q26(q_size).0;
+        }
     }
     if bold {
         if let Some(bf) = &cfg.bold_font {
@@ -58,8 +75,10 @@ pub(crate) fn measure_char_q26(ch: char, font_size: FpPt, bold: bool, cfg: &Layo
     }
     if ch == ' ' || ch == '\u{00A0}' {
         (font_size.0 * 31) / 100
+    } else if (ch as u32) >= 0x1F300 {
+        ((font_size.0 as i64 * 134) / 100) as i32
     } else if is_cjk_or_fullwidth(ch) {
-        font_size.0
+        fallback_glyph_metrics(ch).advance_q26(q_size).0
     } else {
         (font_size.0 * 55) / 100
     }
@@ -155,7 +174,11 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 {
                     59
                 } else if helv_no_gap {
-                    75
+                    if style.font_size_pt >= 13.5 {
+                        78
+                    } else {
+                        75
+                    }
                 } else if face.names.family.contains("Helvetica")
                     || style.font_family.contains("Helvetica")
                     || face.typographic_line_gap() > 0
@@ -168,10 +191,19 @@ pub(crate) fn compute_line_metrics_for_style_ext(
             } else {
                 (font_size.0 * cfg.line_height_ratio_x64) >> 6
             };
-            let bo = face
-                .baseline_offset_q26(Q26Pt(font_size.0))
-                .0
-                .min(lh - (font_size.0 >> 3));
+            let bo = if helv_no_gap && style.font_size_pt >= 13.5 {
+                ((font_size.0 * 102) / 100).min(lh - (font_size.0 >> 3))
+            } else if style.bold_heading
+                && style.font_size_pt > 12.5
+                && (style.font_family.contains("HelveticaNeue")
+                    || style.font_family.contains("Helvetica Neue"))
+            {
+                ((font_size.0 * 103) / 100).min(lh - (font_size.0 >> 3))
+            } else {
+                face.baseline_offset_q26(Q26Pt(font_size.0))
+                    .0
+                    .min(lh - (font_size.0 >> 3))
+            };
             (lh.max(font_size.0), bo.max((font_size.0 * 78) / 100))
         }
     } else {
@@ -419,9 +451,9 @@ pub(crate) fn shape_paragraph_with_runs(
     let (mut line_h, mut baseline_off) =
         compute_line_metrics_for_style_ext(font_fp, style, ext_style, cfg);
     if display_text.chars().any(|c| (c as u32) >= 0x1F300) {
-        let emoji_h = ((font_fp.0 as f32) * 1.82).round() as i32;
+        let emoji_h = ((font_fp.0 as f32) * 1.70).round() as i32;
         if emoji_h > line_h {
-            baseline_off += (emoji_h - line_h) / 2;
+            baseline_off += ((emoji_h - line_h) * 3) / 8;
             line_h = emoji_h;
         }
     }
@@ -476,7 +508,14 @@ pub(crate) fn shape_paragraph_with_runs(
             let lookup_ch = if ch == '\u{00A0}' { ' ' } else { ch };
             let gid = face.glyph_id(lookup_ch);
             if gid != 0 {
-                let raw_adv = face.glyph_advance_q26(gid, Q26Pt(seg_fp.0));
+                let raw_adv = if face.sbix.is_some()
+                    && !face.table_mask().has_truetype_outlines()
+                    && !face.table_mask().has_cff_outlines()
+                {
+                    face.color_glyph_advance_q26(gid, Q26Pt(seg_fp.0))
+                } else {
+                    face.glyph_advance_q26(gid, Q26Pt(seg_fp.0))
+                };
                 if (lookup_ch as u32) < 0x0250 {
                     if let Some(sub) = substitute_font_metrics(seg_fam, face, seg_size_pt, seg_mono)
                     {
@@ -500,7 +539,7 @@ pub(crate) fn shape_paragraph_with_runs(
             )
         };
         if has_bg && !prev_has_bg {
-            adv += FpPt::from_f32(3.0).0;
+            adv += FpPt::from_f32(0.5).0;
         }
         prev_has_bg = has_bg;
         per_char_adv.push(adv);
@@ -596,9 +635,9 @@ pub(crate) fn shape_paragraph_unmemoized_ext(
     let (mut line_h, mut baseline_off) =
         compute_line_metrics_for_style_ext(font_fp, style, ext_style, cfg);
     if display_text.chars().any(|c| (c as u32) >= 0x1F300) {
-        let emoji_h = ((font_fp.0 as f32) * 1.82).round() as i32;
+        let emoji_h = ((font_fp.0 as f32) * 1.70).round() as i32;
         if emoji_h > line_h {
-            baseline_off += (emoji_h - line_h) / 2;
+            baseline_off += ((emoji_h - line_h) * 3) / 8;
             line_h = emoji_h;
         }
     }

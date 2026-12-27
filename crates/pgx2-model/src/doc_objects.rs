@@ -689,13 +689,34 @@ impl PagesDocument {
     }
 
     pub fn charts(&mut self) -> Result<Vec<PagesChart>, ModelError> {
+        let (charts, _) = self.charts_with_style_overrides()?;
+        Ok(charts)
+    }
+
+    /// Decodes all charts together with resolved native `TSCH` (`5022..5030`) style overrides.
+    #[doc(hidden)]
+    pub fn charts_with_style_overrides(
+        &mut self,
+    ) -> Result<
+        (
+            Vec<PagesChart>,
+            BTreeMap<ObjectId, pgx2_chart::ChartStyleOverrides>,
+        ),
+        ModelError,
+    > {
         let snap = self.read_body_snapshot()?;
-        let _ = self
+        for comp in ["Index/Document.iwa", "Index/DocumentStylesheet.iwa"] {
+            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+                let _ = slot.ensure_decoded()?;
+            }
+        }
+        if !self
             .package
             .iwa_components
-            .get_mut("Index/Document.iwa")
-            .ok_or(ModelError::NotPagesDocument)?
-            .ensure_decoded()?;
+            .contains_key("Index/Document.iwa")
+        {
+            return Err(ModelError::NotPagesDocument);
+        }
         let mut att_anchors = BTreeMap::new();
         for run in &snap.attachment_runs {
             if let Some(att_id) = run.style_id {
@@ -703,7 +724,7 @@ impl PagesDocument {
             }
         }
         let map = self.decoded_object_map();
-        decode_all_charts(&att_anchors, &map)
+        decode_all_charts_with_overrides(&att_anchors, &map)
     }
 
     pub fn upsert_chart(&mut self, chart: &PagesChart) -> Result<(), ModelError> {

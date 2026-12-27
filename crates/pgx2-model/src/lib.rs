@@ -15,8 +15,9 @@ mod toc_endnote;
 
 #[doc(hidden)]
 pub use chart_equation::{
-    decode_all_charts, decode_all_equations, encode_chart_archive_objects,
-    encode_equation_archive_objects, MSG_CHART_ARCHIVE, MSG_EQUATION_ARCHIVE,
+    decode_all_charts, decode_all_charts_with_overrides, decode_all_equations,
+    encode_chart_archive_objects, encode_equation_archive_objects, MSG_CHART_ARCHIVE,
+    MSG_EQUATION_ARCHIVE,
 };
 pub use chart_equation::{PagesChart, PagesEquation};
 #[doc(hidden)]
@@ -77,13 +78,15 @@ pub use table::{CellAlign, CellValue, PagesTable, TableCell};
 pub use toc_endnote::FootnotePlacementKind;
 #[doc(hidden)]
 pub use toc_endnote::{
-    assign_hierarchical_prefixes, decode_footnote_policy_object, decode_toc_definition_object,
-    encode_footnote_policy_object, encode_toc_definition_object, filter_candidates_for_toc,
-    harvest_toc_candidates, infer_style_heading_level, write_footnote_policy_into_settings_msg,
-    FootnoteLayoutPolicy, FootnoteMarkFormat, FootnoteNumberingRestart, HeadingSourceOrigin,
-    TocCandidateHeading, TocDefinition, TocLeaderKind, TocLevelRule, TocNumberPosition,
-    TocResolvedEntry, TocScope, MSG_ENDNOTE_CONFIG, MSG_ENDNOTE_CONFIG_LEGACY, MSG_TOC_ENTRY,
-    MSG_TOC_INFO,
+    assign_hierarchical_prefixes, build_toc_definition_from_native_2051,
+    decode_footnote_policy_object, decode_toc_definition_object, decode_toc_entry_style_2026,
+    decode_toc_settings_2051, encode_footnote_policy_object, encode_toc_definition_object,
+    filter_candidates_for_toc, harvest_toc_candidates, infer_style_heading_level,
+    write_footnote_policy_into_settings_msg, FootnoteLayoutPolicy, FootnoteMarkFormat,
+    FootnoteNumberingRestart, HeadingSourceOrigin, NativeTocEntryStyle, NativeTocSettings,
+    NativeTocSettingsEntry, TocCandidateHeading, TocDefinition, TocLeaderKind, TocLevelRule,
+    TocNumberPosition, TocResolvedEntry, TocScope, MSG_ENDNOTE_CONFIG, MSG_ENDNOTE_CONFIG_LEGACY,
+    MSG_TOC_ENTRY, MSG_TOC_ENTRY_STYLE, MSG_TOC_INFO, MSG_TOC_SETTINGS,
 };
 
 mod doc_core;
@@ -98,8 +101,9 @@ pub use doc_objects::{
 };
 #[doc(hidden)]
 pub use doc_styles::{
-    build_paragraph_style_full, build_paragraph_style_rich, ExtendedCharacterStyle,
-    ExtendedParagraphStyle, LineSpacingMode, TabStopAlignment, TabStopSpec, TextCapitalization,
+    build_paragraph_style_full, build_paragraph_style_rich, DropCapStyleSummary,
+    ExtendedCharacterStyle, ExtendedParagraphStyle, LineSpacingMode, TabStopAlignment, TabStopSpec,
+    TextCapitalization,
 };
 pub(crate) use doc_types::ParaBorderSpec;
 #[doc(hidden)]

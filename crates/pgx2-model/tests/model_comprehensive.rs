@@ -823,3 +823,228 @@ fn extended_styles_number_attachments_and_table_visual_decode() {
     assert!(vis.explicit_left);
     assert_eq!(vis.align, CellAlign::Auto);
 }
+
+#[test]
+fn native_toc_2051_2026_and_drop_cap_10024_decode_and_inherit() {
+    use pgx2_wire::{encode_reference, ArchiveObject, RawMessage};
+
+    let mut doc = PagesDocument::new_blank_korean_a4("Chapter 1\nBody paragraph").unwrap();
+
+    let h1_id = doc.allocate_object_id().unwrap();
+    let mut h1_sup = RawMessage::default();
+    h1_sup.set_str(1, "Heading 1");
+    h1_sup.set_str(2, "paragraph-style-heading-1");
+    h1_sup.set_bytes(5, encode_reference(doc.stylesheet_id));
+    let mut h1_pp = RawMessage::default();
+    h1_pp.set_varint(27, 0);
+    let mut h1_msg = RawMessage::default();
+    h1_msg.set_bytes(1, h1_sup.encode());
+    h1_msg.set_bytes(12, h1_pp.encode());
+    doc.upsert_stylesheet_style(ArchiveObject::new_single(
+        h1_id,
+        MSG_PARA_STYLE,
+        vec![1, 0, 5],
+        h1_msg,
+    ))
+    .unwrap();
+
+    let es_parent_id = doc.allocate_object_id().unwrap();
+    let mut esp_sup = RawMessage::default();
+    esp_sup.set_str(1, "TOC Base");
+    esp_sup.set_str(2, "toc-entry-base");
+    let mut esp_ch = RawMessage::default();
+    esp_ch.set_f32(3, 13.0);
+    esp_ch.set_str(5, "HelveticaNeue-Bold");
+    esp_ch.set_bool(1, true);
+    let mut esp_tab = RawMessage::default();
+    esp_tab.set_f32(1, 450.0);
+    esp_tab.set_varint(2, 2);
+    esp_tab.set_str(3, "·");
+    let mut esp_tabs = RawMessage::default();
+    esp_tabs.replace_repeated_bytes(1, vec![esp_tab.encode()]);
+    let mut esp_pp = RawMessage::default();
+    esp_pp.set_f32(11, 14.0);
+    esp_pp.set_bytes(25, esp_tabs.encode());
+    let mut esp_inner = RawMessage::default();
+    esp_inner.set_bytes(1, esp_sup.encode());
+    esp_inner.set_bytes(11, esp_ch.encode());
+    esp_inner.set_bytes(12, esp_pp.encode());
+    let mut esp_msg = RawMessage::default();
+    esp_msg.set_bytes(1, esp_inner.encode());
+    doc.upsert_stylesheet_style(ArchiveObject::new_single(
+        es_parent_id,
+        MSG_TOC_ENTRY_STYLE,
+        vec![1, 0, 5],
+        esp_msg,
+    ))
+    .unwrap();
+
+    let es_child_id = doc.allocate_object_id().unwrap();
+    let mut esc_sup = RawMessage::default();
+    esc_sup.set_str(1, "TOC Heading 1");
+    esc_sup.set_str(2, "toc-entry-h1");
+    esc_sup.set_bytes(3, encode_reference(es_parent_id));
+    let mut esc_inner = RawMessage::default();
+    esc_inner.set_bytes(1, esc_sup.encode());
+    let mut esc_props = RawMessage::default();
+    esc_props.set_bool(2, true);
+    let mut esc_msg = RawMessage::default();
+    esc_msg.set_bytes(1, esc_inner.encode());
+    esc_msg.set_bytes(11, esc_props.encode());
+    doc.upsert_stylesheet_style(ArchiveObject::new_single(
+        es_child_id,
+        MSG_TOC_ENTRY_STYLE,
+        vec![1, 0, 5],
+        esc_msg,
+    ))
+    .unwrap();
+
+    let settings_id = doc.allocate_object_id().unwrap();
+    let mut entry_m = RawMessage::default();
+    entry_m.set_bytes(1, encode_reference(h1_id));
+    entry_m.set_bool(2, true);
+    entry_m.set_bool(3, true);
+    entry_m.set_bytes(4, encode_reference(es_child_id));
+    let mut set_m = RawMessage::default();
+    set_m.set_str(1, "Contents");
+    set_m.set_varint(2, 1);
+    set_m.replace_repeated_bytes(3, vec![entry_m.encode()]);
+    let set_obj = ArchiveObject::new_single(settings_id, MSG_TOC_SETTINGS, vec![1, 0, 5], set_m);
+
+    let toc_info_id = doc.allocate_object_id().unwrap();
+    let mut info_m = RawMessage::default();
+    info_m.set_bytes(2, encode_reference(settings_id));
+    let info_obj = ArchiveObject::new_single(toc_info_id, 2050, vec![1, 0, 5], info_m);
+    doc.upsert_document_objects(vec![set_obj, info_obj])
+        .unwrap();
+
+    let native_settings = doc.native_toc_settings().unwrap();
+    assert_eq!(native_settings.len(), 1);
+    assert_eq!(native_settings[0].display_name, "Contents");
+    assert_eq!(native_settings[0].scope, TocScope::CurrentSection);
+
+    let entry_styles = doc.native_toc_entry_styles().unwrap();
+    let resolved_es = entry_styles
+        .get(&es_child_id)
+        .expect("resolved child 2026 entry style");
+    assert_eq!(resolved_es.font_size_pt, Some(13.0));
+    assert!(resolved_es.bold);
+    assert_eq!(resolved_es.indent_pt, Some(14.0));
+    assert_eq!(resolved_es.leader, TocLeaderKind::MidDots);
+
+    let tocs = doc.toc_definitions().unwrap();
+    assert_eq!(tocs.len(), 1);
+    assert_eq!(tocs[0].toc_id, toc_info_id);
+    assert_eq!(tocs[0].title, "Contents");
+    assert_eq!(tocs[0].level_rules[0].leader, TocLeaderKind::MidDots);
+    assert!((tocs[0].level_rules[0].font_size_pt - 13.0).abs() < 1e-4);
+
+    let dc_id = doc.allocate_object_id().unwrap();
+    let mut dc_sup = RawMessage::default();
+    dc_sup.set_str(1, "Lead DropCap");
+    dc_sup.set_str(2, "drop-cap-lead");
+    let mut dc_props = RawMessage::default();
+    dc_props.set_varint(1, 2);
+    dc_props.set_varint(2, 3);
+    dc_props.set_varint(3, 1);
+    dc_props.set_f32(6, 4.0);
+    dc_props.set_f32(7, 1.15);
+    dc_props.set_bool(8, true);
+    let mut dc_msg = RawMessage::default();
+    dc_msg.set_bytes(1, dc_sup.encode());
+    dc_msg.set_bytes(11, dc_props.encode());
+    doc.upsert_stylesheet_style(ArchiveObject::new_single(
+        dc_id,
+        10_024,
+        vec![1, 0, 5],
+        dc_msg,
+    ))
+    .unwrap();
+
+    let para_dc_id = doc.allocate_object_id().unwrap();
+    let mut pd_sup = RawMessage::default();
+    pd_sup.set_str(1, "Body DropCap");
+    let mut pd_pp = RawMessage::default();
+    pd_pp.set_bytes(43, encode_reference(dc_id));
+    let mut pd_msg = RawMessage::default();
+    pd_msg.set_bytes(1, pd_sup.encode());
+    pd_msg.set_bytes(12, pd_pp.encode());
+    doc.upsert_stylesheet_style(ArchiveObject::new_single(
+        para_dc_id,
+        MSG_PARA_STYLE,
+        vec![1, 0, 5],
+        pd_msg,
+    ))
+    .unwrap();
+
+    let dcs = doc.drop_cap_styles().unwrap();
+    let dc = dcs.get(&dc_id).expect("decoded 10024 drop cap");
+    assert_eq!(dc.name, "Lead DropCap");
+    assert_eq!(dc.number_of_lines, Some(3));
+    assert_eq!(dc.number_of_characters, Some(1));
+    assert_eq!(dc.outdent, Some(true));
+
+    let ext_paras = doc.extended_paragraph_styles().unwrap();
+    assert_eq!(
+        ext_paras.get(&para_dc_id).and_then(|e| e.drop_cap_lines),
+        Some(3)
+    );
+}
+
+#[test]
+fn native_tsch_5021_chart_and_tsp_color_grayscale_cmyk_decode() {
+    use pgx2_wire::{encode_reference, ArchiveObject, RawMessage};
+
+    let mut gray_msg = RawMessage::default();
+    gray_msg.set_varint(1, 3);
+    gray_msg.set_f32(6, 1.0);
+    gray_msg.set_f32(11, 0.5);
+    let gray = RgbaColor::from_tsp_color_bytes(&gray_msg.encode()).unwrap();
+    assert_eq!((gray.r, gray.g, gray.b, gray.a), (128, 128, 128, 255));
+
+    let mut cmyk_msg = RawMessage::default();
+    cmyk_msg.set_varint(1, 2);
+    cmyk_msg.set_f32(6, 1.0);
+    cmyk_msg.set_f32(7, 0.0);
+    cmyk_msg.set_f32(8, 1.0);
+    cmyk_msg.set_f32(9, 1.0);
+    cmyk_msg.set_f32(10, 0.0);
+    let cmyk_red = RgbaColor::from_tsp_color_bytes(&cmyk_msg.encode()).unwrap();
+    assert_eq!((cmyk_red.r, cmyk_red.g, cmyk_red.b), (255, 0, 0));
+
+    let grid_id = ObjectId(7010);
+    let mut row_val_1 = RawMessage::default();
+    row_val_1.set_f64(1, 12.5);
+    let mut row_val_2 = RawMessage::default();
+    row_val_2.set_f64(1, 28.0);
+    let mut grid_row_1 = RawMessage::default();
+    grid_row_1.replace_repeated_bytes(1, vec![row_val_1.encode()]);
+    let mut grid_row_2 = RawMessage::default();
+    grid_row_2.replace_repeated_bytes(1, vec![row_val_2.encode()]);
+    let mut grid_msg = RawMessage::default();
+    grid_msg.replace_repeated_bytes(1, vec![b"Q1".to_vec(), b"Q2".to_vec()]);
+    grid_msg.replace_repeated_bytes(2, vec![b"Revenue".to_vec()]);
+    grid_msg.replace_repeated_bytes(3, vec![grid_row_1.encode(), grid_row_2.encode()]);
+    let grid_obj = ArchiveObject::new_single(grid_id, 5002, vec![1, 0, 5], grid_msg);
+
+    let chart_id = ObjectId(7011);
+    let mut model_msg = RawMessage::default();
+    model_msg.set_bytes(4, encode_reference(grid_id));
+    let mut chart_msg = RawMessage::default();
+    chart_msg.set_varint(2, 0);
+    chart_msg.set_bytes(3, model_msg.encode());
+    let chart_obj =
+        ArchiveObject::new_single(chart_id, MSG_CHART_ARCHIVE, vec![1, 0, 5], chart_msg);
+
+    let mut all_objs: BTreeMap<ObjectId, &ArchiveObject> = BTreeMap::new();
+    all_objs.insert(grid_id, &grid_obj);
+    all_objs.insert(chart_id, &chart_obj);
+    let (charts, overrides) =
+        decode_all_charts_with_overrides(&BTreeMap::new(), &all_objs).unwrap();
+    assert_eq!(charts.len(), 1);
+    assert_eq!(charts[0].chart_id, chart_id);
+    assert!(overrides.contains_key(&chart_id));
+    assert_eq!(charts[0].spec.categories, vec!["Q1", "Q2"]);
+    assert_eq!(charts[0].spec.series.len(), 1);
+    assert_eq!(charts[0].spec.series[0].values, vec![12.5, 28.0]);
+}

@@ -75,6 +75,8 @@ pub use fast_relayout::{paginate_document_cached, try_fast_single_block_relayout
 #[doc(hidden)]
 pub use paginator::paginate_snapshot_cached;
 #[doc(hidden)]
+pub use pgx2_table::{BncVertAlign, BorderLineStyle};
+#[doc(hidden)]
 pub use scene_types::{
     BlockLayoutMetric, CachedDocMetadata, CachedShapedParagraph, FloatingHitRect,
     FloatingLayoutMetric, FpPt, HitRect, InlineSegment, LayoutMemoCache, PositionedLine,

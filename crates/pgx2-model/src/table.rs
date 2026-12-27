@@ -8,10 +8,16 @@ use pgx2_calc::{CalcValue, CellCoord};
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_table::bnc_v5::decode_bnc_v1_cell_record;
 use pgx2_table::{
-    BncHorizAlign, BncV5Cursor, BncVertAlign, BorderLineStyle, BorderStroke, CellBorderBox,
-    CellDataFormat, ConditionalFormatRuleSet, MergeCellRole, MergeRegion, PackedTableBncArchive,
-    TableDataInterner, TableSheetModel, BNC_EMPTY_SLOT_SENTINEL, BNC_TILE_MAX_ROWS,
-    BNC_TILE_OFFSET_BYTES,
+    combine_row_visibility, decode_conditional_style_datalist_f12, decode_custom_format_list_601,
+    decode_format_datalist_f11, decode_formula_datalist_f6, decode_header_name_mgr_6366,
+    decode_hidden_state_6204, decode_merge_region_map_f13, decode_table_filter_set_6220,
+    decode_table_uid_map_6267, BncHorizAlign, BncV5Cursor, BncVertAlign, BorderLineStyle,
+    BorderStroke, CellBorderBox, CellDataFormat, ConditionalFormatRuleSet, CustomFormatList,
+    FormulaDecompileContext, HeaderNameLookup, MergeCellRole, MergeRegion, PackedTableBncArchive,
+    RowVisibilityBitset, TableDataInterner, TableSheetModel, TableUidMap, BNC_EMPTY_SLOT_SENTINEL,
+    BNC_TILE_MAX_ROWS, BNC_TILE_OFFSET_BYTES, MSG_TSK_CUSTOM_FORMAT_LIST, MSG_TST_HEADER_NAME_MGR,
+    MSG_TST_HEADER_NAME_MGR_TILE, MSG_TST_HIDDEN_STATE_FORMULA_OWNER, MSG_TST_TABLE_FILTER_SET,
+    MSG_TST_TABLE_UID_MAP,
 };
 use pgx2_wire::{
     decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage, WireError,
@@ -585,6 +591,57 @@ pub struct TableStyleNetwork {
     pub header_col_cell: Option<CellStyleProperties>,
     pub footer_row_cell: Option<CellStyleProperties>,
     pub table_style: Option<TableStyleProperties>,
+    pub body_cell_padding: Option<[f32; 4]>,
+    pub header_row_cell_padding: Option<[f32; 4]>,
+    pub header_col_cell_padding: Option<[f32; 4]>,
+    pub footer_row_cell_padding: Option<[f32; 4]>,
+}
+
+fn decode_cell_style_padding_archive(
+    style_id: ObjectId,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Option<[f32; 4]> {
+    let mut visited: Vec<ObjectId> = Vec::new();
+    let mut cur_id = style_id;
+    for _ in 0..MAX_CELL_STYLE_INHERITANCE_DEPTH {
+        if visited.contains(&cur_id) {
+            break;
+        }
+        visited.push(cur_id);
+        let Some(msg) = all_objs.get(&cur_id).and_then(|o| o.primary_message()) else {
+            break;
+        };
+        if let Some(props_bytes) = msg.get_bytes(11) {
+            if let Ok(props_msg) = RawMessage::decode(props_bytes) {
+                if let Some(pad_bytes) = props_msg.get_bytes(9) {
+                    if let Ok(pm) = RawMessage::decode(pad_bytes) {
+                        let l = pm.get_f32(1).filter(|v| v.is_finite() && *v >= 0.0);
+                        let t = pm.get_f32(2).filter(|v| v.is_finite() && *v >= 0.0);
+                        let r = pm.get_f32(3).filter(|v| v.is_finite() && *v >= 0.0);
+                        let b = pm.get_f32(4).filter(|v| v.is_finite() && *v >= 0.0);
+                        if l.is_some() || t.is_some() || r.is_some() || b.is_some() {
+                            return Some([
+                                l.unwrap_or(4.0).min(36.0),
+                                t.unwrap_or(4.0).min(36.0),
+                                r.unwrap_or(4.0).min(36.0),
+                                b.unwrap_or(4.0).min(36.0),
+                            ]);
+                        }
+                    }
+                }
+            }
+        }
+        let next_parent = msg
+            .get_bytes(1)
+            .and_then(|b| RawMessage::decode(b).ok())
+            .and_then(|sup| sup.get_bytes(3).map(|x| x.to_vec()))
+            .and_then(|pb| decode_reference(&pb).ok());
+        match next_parent {
+            Some(pid) => cur_id = pid,
+            None => break,
+        }
+    }
+    None
 }
 
 /// Complete resolved visual styling for a single table cell.
@@ -729,8 +786,8 @@ fn decode_table_style_props_6003(
                     }
                 }
                 layer.body_h_stroke = props
-                    .get_bytes(46)
-                    .or_else(|| props.get_bytes(47))
+                    .get_bytes(47)
+                    .or_else(|| props.get_bytes(46))
                     .and_then(decode_tsd_stroke_archive);
                 layer.body_v_stroke = props
                     .get_bytes(48)
@@ -745,8 +802,8 @@ fn decode_table_style_props_6003(
                     .or_else(|| props.get_bytes(53))
                     .and_then(decode_tsd_stroke_archive);
                 layer.header_col_h_stroke = props
-                    .get_bytes(54)
-                    .or_else(|| props.get_bytes(55))
+                    .get_bytes(55)
+                    .or_else(|| props.get_bytes(54))
                     .and_then(decode_tsd_stroke_archive);
                 layer.header_col_v_stroke = props
                     .get_bytes(56)
@@ -815,6 +872,12 @@ pub fn decode_table_style_network(
             .and_then(|b| decode_reference(b).ok())?;
         decode_cell_style_properties_archive(sid, all_objs)
     };
+    let read_cell_pad = |f: u32| -> Option<[f32; 4]> {
+        let sid = net_msg
+            .get_bytes(f)
+            .and_then(|b| decode_reference(b).ok())?;
+        decode_cell_style_padding_archive(sid, all_objs)
+    };
     let table_style = net_msg
         .get_bytes(9)
         .and_then(|b| decode_reference(b).ok())
@@ -829,6 +892,10 @@ pub fn decode_table_style_network(
         header_col_cell: read_cell(7),
         footer_row_cell: read_cell(8),
         table_style,
+        body_cell_padding: read_cell_pad(5),
+        header_row_cell_padding: read_cell_pad(6),
+        header_col_cell_padding: read_cell_pad(7),
+        footer_row_cell_padding: read_cell_pad(8),
     })
 }
 
@@ -1084,7 +1151,6 @@ impl PagesTable {
             .clamp(6.0, 96.0);
         let mut bold = cell.bold
             || is_header_row
-            || is_header_col
             || is_footer_row
             || region_text.and_then(|t| t.bold).unwrap_or(false);
         let mut italic = rich.map(|r| r.italic).unwrap_or(false)
@@ -1179,6 +1245,18 @@ impl PagesTable {
             merge_border_box_missing(&mut borders, &ts_box);
         }
 
+        let region_padding = if is_header_row {
+            net.and_then(|n| n.header_row_cell_padding)
+        } else if is_footer_row {
+            net.and_then(|n| n.footer_row_cell_padding)
+        } else if is_header_col {
+            net.and_then(|n| n.header_col_cell_padding)
+        } else {
+            net.and_then(|n| n.body_cell_padding)
+        }
+        .or_else(|| net.and_then(|n| n.body_cell_padding))
+        .unwrap_or([6.0, 4.0, 6.0, 4.0]);
+
         ResolvedTableCellVisual {
             bg_rgba,
             fg_rgba,
@@ -1192,7 +1270,7 @@ impl PagesTable {
             borders,
             row_span: cell.row_span.max(1),
             col_span: cell.col_span.max(1),
-            padding_pt: [6.0, 4.0, 6.0, 4.0],
+            padding_pt: region_padding,
             is_header_row,
             is_header_col,
             is_footer_row,
@@ -2002,7 +2080,9 @@ fn apply_decoded_bnc_record(
     rec: &pgx2_table::BncV5CellRecord,
     formula_map: &BTreeMap<u32, String>,
     format_map: &BTreeMap<u32, String>,
+    native_format_map: &BTreeMap<u32, CellDataFormat>,
     cond_map: &BTreeMap<u32, String>,
+    native_cond_map: &BTreeMap<u32, ConditionalFormatRuleSet>,
     border_map: &BTreeMap<u32, String>,
     cell_style_map: &BTreeMap<u32, CellStyleProperties>,
     text_style_map_f7: &BTreeMap<u32, TableTextStyleSpec>,
@@ -2024,6 +2104,10 @@ fn apply_decoded_bnc_record(
             out_ext
                 .formats
                 .insert((row_idx, col_u32), CellDataFormat::decode_spec_string(spec));
+        } else if let Some(native_fmt) = native_format_map.get(&fmk) {
+            out_ext
+                .formats
+                .insert((row_idx, col_u32), native_fmt.clone());
         }
     }
     if let Some(ck) = rec.cond_rule_key {
@@ -2032,6 +2116,10 @@ fn apply_decoded_bnc_record(
                 (row_idx, col_u32),
                 ConditionalFormatRuleSet::decode_spec_string(spec),
             );
+        } else if let Some(native_rules) = native_cond_map.get(&ck) {
+            out_ext
+                .cond_rules
+                .insert((row_idx, col_u32), native_rules.clone());
         }
     }
     let style_props = rec.style_key.and_then(|sk| cell_style_map.get(&sk));
@@ -2115,7 +2203,9 @@ fn decode_tile_row_into_table(
     rich_texts: &BTreeMap<u32, String>,
     formula_map: &BTreeMap<u32, String>,
     format_map: &BTreeMap<u32, String>,
+    native_format_map: &BTreeMap<u32, CellDataFormat>,
     cond_map: &BTreeMap<u32, String>,
+    native_cond_map: &BTreeMap<u32, ConditionalFormatRuleSet>,
     border_map: &BTreeMap<u32, String>,
     cell_style_map: &BTreeMap<u32, CellStyleProperties>,
     text_style_map_f7: &BTreeMap<u32, TableTextStyleSpec>,
@@ -2159,7 +2249,9 @@ fn decode_tile_row_into_table(
                     &rec,
                     formula_map,
                     format_map,
+                    native_format_map,
                     cond_map,
+                    native_cond_map,
                     border_map,
                     cell_style_map,
                     text_style_map_f7,
@@ -2190,7 +2282,9 @@ fn decode_tile_row_into_table(
                     &rec,
                     formula_map,
                     format_map,
+                    native_format_map,
                     cond_map,
+                    native_cond_map,
                     border_map,
                     cell_style_map,
                     text_style_map_f7,
@@ -2258,6 +2352,85 @@ fn decode_rich_text_datalist(
         }
     }
     Ok(out)
+}
+
+fn resolve_referenced_or_inline_payload(
+    parent_msg: &RawMessage,
+    field_no: u32,
+    expected_types: &[u32],
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Option<Vec<u8>> {
+    let raw = parent_msg.get_bytes(field_no)?;
+    if let Ok(oid) = decode_reference(raw) {
+        if let Some(obj) = all_objs.get(&oid) {
+            if expected_types.is_empty()
+                || obj
+                    .primary_type()
+                    .is_some_and(|t| expected_types.contains(&t))
+            {
+                if let Some(m) = obj.primary_message() {
+                    return Some(m.encode());
+                }
+            }
+        }
+    }
+    Some(raw.to_vec())
+}
+
+fn find_table_referenced_object<'a>(
+    model_msg: &RawMessage,
+    target_type: u32,
+    all_objs: &'a BTreeMap<ObjectId, &'a ArchiveObject>,
+) -> Option<&'a ArchiveObject> {
+    for f in &model_msg.fields {
+        if let pgx2_wire::FieldValue::LengthDelimited(b) = &f.value {
+            if let Ok(oid) = decode_reference(b) {
+                if let Some(&obj) = all_objs.get(&oid) {
+                    if obj.primary_type() == Some(target_type) {
+                        return Some(obj);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn decode_native_table_aux_context(
+    model_msg: &RawMessage,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+    budget: &SecurityBudget,
+) -> (
+    Option<TableUidMap>,
+    Option<HeaderNameLookup>,
+    Option<CustomFormatList>,
+) {
+    let uid_map = find_table_referenced_object(model_msg, MSG_TST_TABLE_UID_MAP, all_objs)
+        .and_then(|o| o.primary_message())
+        .and_then(|m| decode_table_uid_map_6267(&m.encode(), budget).ok());
+
+    let mut tile_bytes_owned: Vec<Vec<u8>> = Vec::new();
+    for obj in all_objs.values() {
+        if obj.primary_type() == Some(MSG_TST_HEADER_NAME_MGR_TILE) {
+            if let Some(tm) = obj.primary_message() {
+                tile_bytes_owned.push(tm.encode());
+            }
+        }
+    }
+    let tile_slices: Vec<&[u8]> = tile_bytes_owned.iter().map(|v| v.as_slice()).collect();
+    let header_names = all_objs
+        .values()
+        .find(|o| o.primary_type() == Some(MSG_TST_HEADER_NAME_MGR))
+        .and_then(|o| o.primary_message())
+        .and_then(|m| decode_header_name_mgr_6366(&m.encode(), &tile_slices, budget).ok());
+
+    let custom_formats = all_objs
+        .values()
+        .find(|o| o.primary_type() == Some(MSG_TSK_CUSTOM_FORMAT_LIST))
+        .and_then(|o| o.primary_message())
+        .and_then(|m| decode_custom_format_list_601(&m.encode(), budget).ok());
+
+    (uid_map, header_names, custom_formats)
 }
 
 fn decode_referenced_or_inline_datalist(
@@ -2449,9 +2622,51 @@ pub fn decode_table_from_info_object(
         decode_reference(ds_msg.get_bytes(4).ok_or(ModelError::CorruptTableGraph)?)?;
     let rich_text_table_id = ds_msg.get_bytes(17).and_then(|b| decode_reference(b).ok());
 
-    let formula_map = decode_referenced_or_inline_datalist(&ds_msg, 6, 91, all_objs)?;
+    let native_budget = SecurityBudget::strict_default();
+    let (uid_map, header_names, custom_formats) =
+        decode_native_table_aux_context(model_msg, all_objs, &native_budget);
+
+    let mut formula_map = decode_referenced_or_inline_datalist(&ds_msg, 6, 91, all_objs)?;
+    if let Some(f6_bytes) =
+        resolve_referenced_or_inline_payload(&ds_msg, 6, &[MSG_TABLE_DATA_LIST], all_objs)
+    {
+        let mut fctx = FormulaDecompileContext::at(0, 0);
+        fctx.uid_map = uid_map.as_ref();
+        fctx.header_names = header_names.as_ref();
+        if let Ok(native_formulas) = decode_formula_datalist_f6(&f6_bytes, &fctx, &native_budget) {
+            for (k, v) in native_formulas {
+                formula_map.entry(k).or_insert(v);
+            }
+        }
+    }
+
     let format_map = decode_referenced_or_inline_datalist(&ds_msg, 11, 92, all_objs)?;
+    let mut native_format_map: BTreeMap<u32, CellDataFormat> = BTreeMap::new();
+    if let Some(f11_bytes) =
+        resolve_referenced_or_inline_payload(&ds_msg, 11, &[MSG_TABLE_DATA_LIST], all_objs)
+    {
+        if let Ok(decoded_fmts) =
+            decode_format_datalist_f11(&f11_bytes, custom_formats.as_ref(), &native_budget)
+        {
+            for (k, spec) in decoded_fmts {
+                native_format_map.insert(k, spec.to_cell_data_format());
+            }
+        }
+    }
+
     let cond_map = decode_referenced_or_inline_datalist(&ds_msg, 12, 93, all_objs)?;
+    let mut native_cond_map: BTreeMap<u32, ConditionalFormatRuleSet> = BTreeMap::new();
+    if let Some(f12_bytes) =
+        resolve_referenced_or_inline_payload(&ds_msg, 12, &[MSG_TABLE_DATA_LIST], all_objs)
+    {
+        if let Ok(decoded_conds) = decode_conditional_style_datalist_f12(&f12_bytes, &native_budget)
+        {
+            for (k, set) in decoded_conds {
+                native_cond_map.insert(k, set.to_conditional_format_rule_set());
+            }
+        }
+    }
+
     let border_map = decode_referenced_or_inline_datalist(&ds_msg, 16, 94, all_objs)?;
     let cell_style_map = decode_style_table_cell_props(&ds_msg, all_objs);
     let text_style_map_f7 = decode_text_style_table_f7(&ds_msg, all_objs);
@@ -2551,6 +2766,12 @@ pub fn decode_table_from_info_object(
             .and_then(|n| n.footer_row_text.clone())
     });
     let header_row_align = header_row_text_style.as_ref().and_then(|t| t.align);
+    let decode_region_cell_padding = |field_no: u32| -> Option<[f32; 4]> {
+        model_msg
+            .get_bytes(field_no)
+            .and_then(|b| decode_reference(b).ok())
+            .and_then(|sid| decode_cell_style_padding_archive(sid, all_objs))
+    };
     let style_network = TableStyleNetwork {
         body_text: body_text_style,
         header_row_text: header_row_text_style,
@@ -2561,6 +2782,23 @@ pub fn decode_table_from_info_object(
         header_col_cell: header_col_cell_style.clone(),
         footer_row_cell: footer_row_cell_style.clone(),
         table_style: table_style_props.clone(),
+        body_cell_padding: decode_region_cell_padding(18)
+            .or_else(|| fallback_network.as_ref().and_then(|n| n.body_cell_padding)),
+        header_row_cell_padding: decode_region_cell_padding(19).or_else(|| {
+            fallback_network
+                .as_ref()
+                .and_then(|n| n.header_row_cell_padding)
+        }),
+        header_col_cell_padding: decode_region_cell_padding(20).or_else(|| {
+            fallback_network
+                .as_ref()
+                .and_then(|n| n.header_col_cell_padding)
+        }),
+        footer_row_cell_padding: decode_region_cell_padding(21).or_else(|| {
+            fallback_network
+                .as_ref()
+                .and_then(|n| n.footer_row_cell_padding)
+        }),
     };
     let table_style_grid_stroke: Option<(u32, f32)> = model_msg
         .get_bytes(3)
@@ -2636,7 +2874,9 @@ pub fn decode_table_from_info_object(
                         &rich_texts,
                         &formula_map,
                         &format_map,
+                        &native_format_map,
                         &cond_map,
+                        &native_cond_map,
                         &border_map,
                         &cell_style_map,
                         &text_style_map_f7,
@@ -2689,7 +2929,8 @@ pub fn decode_table_from_info_object(
     }
     if header_cols > 0 {
         if let Some(ref sp) = header_col_cell_style {
-            for r in header_rows.min(rows)..rows {
+            let body_end = rows.saturating_sub(footer_rows);
+            for r in header_rows.min(rows)..body_end {
                 for c in 0..header_cols.min(cols) {
                     apply_region_style(r, c, sp, &mut cells, &mut ext);
                 }
@@ -2753,6 +2994,72 @@ pub fn decode_table_from_info_object(
                 ext.borders.entry((r, c)).or_insert(bbox);
             }
         }
+    }
+
+    if let Some(f13_bytes) = resolve_referenced_or_inline_payload(&ds_msg, 13, &[], all_objs) {
+        if let Ok(merge_map) =
+            decode_merge_region_map_f13(&f13_bytes, rows, cols, uid_map.as_ref(), &native_budget)
+        {
+            for region in merge_map.regions {
+                let entry = cells
+                    .entry((region.start_row, region.start_col))
+                    .or_default();
+                entry.row_span = region.row_span.max(1);
+                entry.col_span = region.col_span.max(1);
+            }
+        }
+    }
+
+    let mut native_row_vis = RowVisibilityBitset::new_all_visible(rows);
+    let mut has_native_vis = false;
+    if let Some(hs_obj) =
+        find_table_referenced_object(model_msg, MSG_TST_HIDDEN_STATE_FORMULA_OWNER, all_objs)
+    {
+        if let Some(hs_msg) = hs_obj.primary_message() {
+            if let Ok(hs) = decode_hidden_state_6204(
+                &hs_msg.encode(),
+                rows,
+                cols,
+                uid_map.as_ref(),
+                &native_budget,
+            ) {
+                native_row_vis = combine_row_visibility(&native_row_vis, &hs.row_visibility);
+                has_native_vis = true;
+            }
+        }
+    }
+    if let Some(fs_obj) =
+        find_table_referenced_object(model_msg, MSG_TST_TABLE_FILTER_SET, all_objs)
+    {
+        if let Some(fs_msg) = fs_obj.primary_message() {
+            if let Ok(fs) =
+                decode_table_filter_set_6220(&fs_msg.encode(), uid_map.as_ref(), &native_budget)
+            {
+                if fs.is_enabled && !fs.rules.is_empty() {
+                    let body_start = header_rows.min(rows);
+                    let body_end = rows.saturating_sub(ext.footer_rows).max(body_start);
+                    let filter_vis =
+                        fs.evaluate_row_visibility(rows, body_start, body_end, |r, c| {
+                            ext.typed_values
+                                .get(&(r, c))
+                                .cloned()
+                                .or_else(|| cells.get(&(r, c)).map(|tc| tc.value.to_calc_value()))
+                                .unwrap_or(CalcValue::Empty)
+                        });
+                    native_row_vis = combine_row_visibility(&native_row_vis, &filter_vis);
+                    has_native_vis = true;
+                }
+            }
+        }
+    }
+    if has_native_vis {
+        for r in 0..rows {
+            if !native_row_vis.is_visible(r) && !ext.hidden_rows.contains(&r) {
+                ext.hidden_rows.push(r);
+            }
+        }
+        ext.hidden_rows.sort_unstable();
+        ext.hidden_rows.dedup();
     }
 
     Ok(Some(PagesTable {

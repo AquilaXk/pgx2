@@ -6,7 +6,10 @@ use crate::paint_blend::{BlendMode, PaintShader, RasterCanvas, StrokeStylePx};
 use crate::subpixel_edge::{IntRectPx, RasterError, RasterPath2D};
 use pgx2_contracts::{PointQ26, Q26Pt, SecurityBudget};
 use pgx2_drawable::{ColorRgba8, FillRule, ImageFillTechnique, LineCap, LineJoin, RectF32};
-use pgx2_font::{substitute_font_metrics, FontFace, FontRegistry, SfntTag};
+use pgx2_font::{
+    fallback_glyph_metrics, substitute_font_metrics, synthesize_fallback_design_outline, FontFace,
+    FontRegistry, SfntTag,
+};
 use pgx2_layout::{InlineSegment, PageScene, PositionedLine};
 use pgx2_model::TextAlignment;
 use pgx2_shaping::{apply_gsub_table, ArabicPositionalForm, ShapingSlot};
@@ -188,7 +191,7 @@ pub(super) fn render_positioned_line(
                 .as_deref()
                 .is_some_and(|hex| parse_css_color(hex, ColorRgba8::TRANSPARENT).a > 0)
             {
-                est_total_w += 3.0 * pt_px;
+                est_total_w += 0.5 * pt_px;
             }
             est_total_w += measure_text_run_styled_px(
                 page,
@@ -393,12 +396,17 @@ fn render_shaped_line_from_font(
             if let Some(sbix_img) =
                 decode_sbix_png_cached(active_face, g.glyph_id, target_ppem, budget)
             {
-                let adv_px = ((g.x_advance.0 as f32) * q26_px).max(fsz_px);
+                let cm = active_face.color_glyph_metrics_q26(g.glyph_id, q_size);
+                let adv_px = ((g.x_advance.0.max(cm.x_advance.0) as f32) * q26_px).max(fsz_px);
                 let em_box = (fsz_px * 1.08).min(adv_px);
                 let x_off = 0.5 * (adv_px - em_box);
-                let asc_ratio = ((active_face.typographic_ascender() as f32)
-                    / (active_face.head.units_per_em.max(1) as f32))
-                    .clamp(0.78, 0.92);
+                let asc_ratio = if cm.line_height.0 > 0 {
+                    ((cm.ascent.0 as f32) / (cm.line_height.0 as f32)).clamp(0.76, 0.92)
+                } else {
+                    ((active_face.typographic_ascender() as f32)
+                        / (active_face.head.units_per_em.max(1) as f32))
+                        .clamp(0.78, 0.92)
+                };
                 let dst = RectF32::from_xywh(
                     (gx.0 as f32) * q26_px + x_off,
                     (gy.0 as f32) * q26_px - em_box * asc_ratio,
@@ -422,10 +430,11 @@ fn render_shaped_line_from_font(
                 || line.font_family.contains("Mono")
                 || line.font_family.contains("Courier");
             let font_size_pt = (q_size.0 as f32) / 64.0;
-            let eff_q_size =
-                substitute_font_metrics(&line.font_family, active_face, font_size_pt, line_mono)
-                    .map(|sub| sub.optical_font_size_q26(q_size))
-                    .unwrap_or(q_size);
+            let sub_opt =
+                substitute_font_metrics(&line.font_family, active_face, font_size_pt, line_mono);
+            let eff_q_size = sub_opt
+                .map(|sub| sub.optical_font_size_q26(q_size))
+                .unwrap_or(q_size);
             let fsz_px = ((eff_q_size.0 as f32) * q26_px).max(4.0);
             let synth_bold_px = if line.bold && !active_face.is_bold() {
                 (fsz_px * 0.045).clamp(0.45, 2.0)
@@ -456,6 +465,68 @@ fn render_shaped_line_from_font(
     Ok(rendered_any || line.text.trim().is_empty())
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn wrap_cell_text_measured_px(
+    page: &PageScene,
+    text: &str,
+    font_size_px: f32,
+    font_family: &str,
+    bold: bool,
+    italic: bool,
+    max_width_px: f32,
+    q26_px: f32,
+    force_procedural: bool,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let space_w = measure_text_run_styled_px(
+        page,
+        " ",
+        0.0,
+        font_size_px,
+        font_family,
+        bold,
+        italic,
+        false,
+        0.0,
+        q26_px,
+        force_procedural,
+    )
+    .max(font_size_px * 0.25);
+    let mut cur = String::new();
+    let mut cur_w = 0.0f32;
+    for word in text.split_whitespace() {
+        let ww = measure_text_run_styled_px(
+            page,
+            word,
+            0.0,
+            font_size_px,
+            font_family,
+            bold,
+            italic,
+            false,
+            0.0,
+            q26_px,
+            force_procedural,
+        );
+        let sp = if cur.is_empty() { 0.0 } else { space_w };
+        if !cur.is_empty() && cur_w + sp + ww > max_width_px {
+            lines.push(std::mem::take(&mut cur));
+            cur_w = 0.0;
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+            cur_w += sp;
+        }
+        cur.push_str(word);
+        cur_w += ww;
+    }
+    if !cur.is_empty() || lines.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+#[allow(dead_code)]
 pub(super) fn wrap_cell_text_px(text: &str, font_size_px: f32, max_width_px: f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut cur = String::new();
@@ -544,7 +615,7 @@ fn next_tab_stop_px(pen_x: f32, margin_left_px: f32, pt_px: f32, font_size_px: f
     next_stop.max(pen_x + font_size_px * 0.30)
 }
 
-/// Computes horizontal advance in pixels for an `sbix` bitmap emoji glyph.
+/// Computes horizontal advance in pixels for an `sbix` bitmap emoji glyph using `hmtx`.
 #[inline]
 fn sbix_emoji_advance_px(
     face: &FontFace,
@@ -553,7 +624,7 @@ fn sbix_emoji_advance_px(
     q26_px: f32,
     font_size_px: f32,
 ) -> f32 {
-    let raw_px = (face.glyph_advance_q26(gid, q_size).0 as f32) * q26_px;
+    let raw_px = (face.color_glyph_advance_q26(gid, q_size).0 as f32) * q26_px;
     let min_emoji_adv = font_size_px * 1.34;
     if raw_px > min_emoji_adv && raw_px < font_size_px * 2.2 {
         raw_px
@@ -994,30 +1065,58 @@ pub(super) fn render_text_run_styled(
 
         if !drawn_by_font {
             let adv = char_advance_fallback_px(ch, font_size_px);
-            let (stroke_path, fill_path) = synthesize_fallback_glyph_paths_px(
-                ch,
-                pen_x,
-                baseline_y_px,
-                adv,
-                font_size_px,
-                italic,
-            );
-            if !fill_path.is_empty() {
-                canvas.fill_text_path(
-                    &fill_path,
-                    FillRule::NonZero,
-                    &shader,
-                    BlendMode::SrcOver,
-                    0.0,
-                    budget,
-                )?;
+            let mut drew_design_fallback = false;
+            if let Some(design) = synthesize_fallback_design_outline(ch) {
+                if !design.commands.is_empty() {
+                    let origin = PointQ26::new(
+                        Q26Pt((pen_x / q26_px).round() as i32),
+                        Q26Pt((baseline_y_px / q26_px).round() as i32),
+                    );
+                    let shear_q16 = if italic { 13_926 } else { 0 };
+                    let scaled = design.scale_to_page_q26(1000, q_size, origin, shear_q16);
+                    let gp = RasterPath2D::from_glyph_outline_px(&scaled, q26_px, 0.0, 0.0);
+                    let synth_bold_px = if bold {
+                        (font_size_px * 0.045).clamp(0.45, 2.0)
+                    } else {
+                        0.0
+                    };
+                    canvas.fill_text_path(
+                        &gp,
+                        FillRule::NonZero,
+                        &shader,
+                        BlendMode::SrcOver,
+                        synth_bold_px,
+                        budget,
+                    )?;
+                    drew_design_fallback = true;
+                }
             }
-            if !stroke_path.is_empty() {
-                let base_sw = (font_size_px * if bold { 0.125 } else { 0.088 }).max(0.85);
-                let mut st = StrokeStylePx::solid(base_sw);
-                st.cap = LineCap::Round;
-                st.join = LineJoin::Round;
-                canvas.stroke_path(&stroke_path, &st, &shader, BlendMode::SrcOver, budget)?;
+            if !drew_design_fallback {
+                let (stroke_path, fill_path) = synthesize_fallback_glyph_paths_px(
+                    ch,
+                    pen_x,
+                    baseline_y_px,
+                    adv,
+                    font_size_px,
+                    italic,
+                );
+                if !fill_path.is_empty() {
+                    canvas.fill_text_path(
+                        &fill_path,
+                        FillRule::NonZero,
+                        &shader,
+                        BlendMode::SrcOver,
+                        0.0,
+                        budget,
+                    )?;
+                }
+                if !stroke_path.is_empty() {
+                    let base_sw = (font_size_px * if bold { 0.125 } else { 0.088 }).max(0.85);
+                    let mut st = StrokeStylePx::solid(base_sw);
+                    st.cap = LineCap::Round;
+                    st.join = LineJoin::Round;
+                    canvas.stroke_path(&stroke_path, &st, &shader, BlendMode::SrcOver, budget)?;
+                }
             }
             pen_x += adv;
             prev_gid = 0;
@@ -1070,16 +1169,15 @@ pub fn estimate_text_width_px(text: &str, font_size_px: f32) -> f32 {
 
 #[inline]
 fn char_advance_fallback_px(ch: char, font_size_px: f32) -> f32 {
-    let u = ch as u32;
     if ch == ' ' || ch == '\u{00A0}' {
-        font_size_px * 0.30
-    } else if (0xAC00..=0xD7A3).contains(&u)
-        || (0x1100..=0x11FF).contains(&u)
-        || (0x3130..=0x318F).contains(&u)
-    {
-        font_size_px * 0.87
-    } else if (0x4E00..=0x9FFF).contains(&u) || (0x3040..=0x30FF).contains(&u) || u >= 0x1F300 {
-        font_size_px * 0.94
+        return font_size_px * 0.30;
+    }
+    if (ch as u32) >= 0x1F300 {
+        return font_size_px * 1.34;
+    }
+    let m = fallback_glyph_metrics(ch);
+    if m.is_fullwidth {
+        font_size_px * ((m.advance_units_1000 as f32) / 1000.0)
     } else {
         font_size_px * 0.55
     }

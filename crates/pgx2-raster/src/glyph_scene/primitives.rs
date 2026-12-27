@@ -11,14 +11,18 @@ use pgx2_drawable::{
     LineCap, RectF32,
 };
 use pgx2_image::{decode_base64, RasterImage};
-use pgx2_layout::{PagePrimitive, PageScene};
+use pgx2_layout::{
+    BncVertAlign, BorderLineStyle, PagePrimitive, PageScene, RenderedTableCell, RenderedTableRow,
+    TableCellBorderEdge, TableCellVisualStyle,
+};
 use pgx2_model::{CellAlign, MasterBorderOrnament, TocLeaderKind};
 use pgx2_shaping::{layout_vertical_paragraph, VerticalLayoutParams};
 use std::collections::BTreeMap;
 
 use super::svg_parity::rasterize_svg_group_fragment;
 use super::text_render::{
-    estimate_text_width_px, render_plain_text_run, render_positioned_line, wrap_cell_text_px,
+    estimate_text_width_px, measure_text_run_styled_px, render_plain_text_run,
+    render_positioned_line, render_text_run_styled, wrap_cell_text_measured_px,
 };
 use super::tiles::{parse_css_color, RasterConfig, SpatialPageTileBuckets};
 
@@ -227,102 +231,7 @@ fn render_page_filtered_into_canvas(
                 col_widths,
                 rows,
             } => {
-                let tx = (x.0 as f32) * q26_px;
-                let mut cur_ry = (y.0 as f32) * q26_px;
-                let col_px: Vec<f32> = col_widths.iter().map(|w| (w.0 as f32) * q26_px).collect();
-                let fsz = 10.0 * pt_px;
-
-                for r in rows {
-                    let rh = (r.height.0 as f32) * q26_px;
-                    let mut cur_cx = tx;
-                    for (ci, cell) in r.cells.iter().enumerate() {
-                        let cw = col_px.get(ci).copied().unwrap_or(96.0);
-                        let bg_c = if cell.legacy_style {
-                            if cell.is_header {
-                                ColorRgba8::rgb(188, 188, 188)
-                            } else {
-                                ColorRgba8::WHITE
-                            }
-                        } else if cell.is_header {
-                            if cell.shaded {
-                                ColorRgba8::rgb(186, 188, 188)
-                            } else {
-                                ColorRgba8::rgb(235, 238, 242)
-                            }
-                        } else if cell.shaded {
-                            ColorRgba8::rgb(248, 249, 251)
-                        } else {
-                            ColorRgba8::WHITE
-                        };
-                        let border_c = if cell.legacy_style {
-                            ColorRgba8::rgb(0, 0, 0)
-                        } else if cell.is_header && cell.shaded {
-                            ColorRgba8::rgb(120, 124, 128)
-                        } else {
-                            ColorRgba8::rgb(203, 213, 225)
-                        };
-                        let border_w = if cell.legacy_style {
-                            1.0 * pt_px
-                        } else {
-                            0.75 * pt_px
-                        };
-                        let cell_rect = RasterPath2D::rect_px(cur_cx, cur_ry, cw, rh);
-                        canvas.fill_path(
-                            &cell_rect,
-                            FillRule::NonZero,
-                            &PaintShader::Solid(bg_c),
-                            BlendMode::SrcOver,
-                            budget,
-                        )?;
-                        canvas.stroke_path(
-                            &cell_rect,
-                            &StrokeStylePx::solid(border_w),
-                            &PaintShader::Solid(border_c),
-                            BlendMode::SrcOver,
-                            budget,
-                        )?;
-
-                        if !cell.display.is_empty() {
-                            let fg = ColorRgba8::rgb(0, 0, 0);
-                            let bold = cell.bold || cell.is_header;
-                            let pad = 6.0 * pt_px;
-                            let max_w = (cw - 2.0 * pad).max(8.0);
-                            let cell_lines = wrap_cell_text_px(&cell.display, fsz, max_w);
-                            let line_step = (fsz * 1.15).max(8.0);
-                            let max_visible = ((rh - 4.0) / line_step).floor().max(1.0) as usize;
-                            let vis_count = cell_lines.len().min(max_visible);
-                            let block_h = (vis_count as f32) * line_step;
-                            let first_base = cur_ry + 0.5 * (rh - block_h) + 0.82 * fsz;
-                            for (li, ctext) in cell_lines.iter().take(vis_count).enumerate() {
-                                let est_w = estimate_text_width_px(ctext, fsz);
-                                let tx_pos = match cell.align {
-                                    CellAlign::Right => {
-                                        (cur_cx + cw - pad - est_w).max(cur_cx + 3.0)
-                                    }
-                                    CellAlign::Center => {
-                                        (cur_cx + 0.5 * (cw - est_w)).max(cur_cx + 3.0)
-                                    }
-                                    CellAlign::Auto => cur_cx + pad,
-                                };
-                                render_plain_text_run(
-                                    canvas,
-                                    page,
-                                    ctext,
-                                    tx_pos,
-                                    first_base + (li as f32) * line_step,
-                                    fsz,
-                                    bold,
-                                    false,
-                                    fg,
-                                    cfg.force_procedural_glyphs,
-                                    budget,
-                                )?;
-                            }
-                        }
-                        cur_cx += cw;
-                    }
-                    cur_ry += rh;
-                }
+                render_table_slice(canvas, page, *x, *y, col_widths, rows, cfg, budget)?;
             }
             PagePrimitive::ImageBox {
                 x,
@@ -1241,6 +1150,460 @@ fn render_toc_leader(
             )?;
         }
         TocLeaderKind::None => {}
+    }
+    Ok(())
+}
+
+#[inline]
+fn color_from_rgba_u32(rgba: u32) -> ColorRgba8 {
+    ColorRgba8::rgba(
+        ((rgba >> 24) & 0xFF) as u8,
+        ((rgba >> 16) & 0xFF) as u8,
+        ((rgba >> 8) & 0xFF) as u8,
+        (rgba & 0xFF) as u8,
+    )
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ResolvedBorderEdge {
+    style: BorderLineStyle,
+    width_q26: i32,
+    rgba: u32,
+}
+
+impl ResolvedBorderEdge {
+    #[inline]
+    fn from_table_edge(edge: TableCellBorderEdge) -> Self {
+        Self {
+            style: edge.style,
+            width_q26: edge.width.0,
+            rgba: edge.rgba,
+        }
+    }
+
+    #[inline]
+    fn is_visible(self) -> bool {
+        self.style != BorderLineStyle::None && self.width_q26 > 0 && (self.rgba & 0xFF) > 0
+    }
+}
+
+#[inline]
+fn border_style_rank(style: BorderLineStyle) -> u8 {
+    match style {
+        BorderLineStyle::None => 0,
+        BorderLineStyle::Hairline => 1,
+        BorderLineStyle::Dotted => 2,
+        BorderLineStyle::Dashed => 3,
+        BorderLineStyle::Solid => 4,
+        BorderLineStyle::Double => 5,
+    }
+}
+
+#[inline]
+fn pick_stronger_border_edge(
+    a: Option<ResolvedBorderEdge>,
+    b: Option<ResolvedBorderEdge>,
+) -> Option<ResolvedBorderEdge> {
+    let va = a.filter(|&e| e.is_visible());
+    let vb = b.filter(|&e| e.is_visible());
+    match (va, vb) {
+        (None, None) => None,
+        (Some(x), None) => Some(x),
+        (None, Some(y)) => Some(y),
+        (Some(x), Some(y)) => {
+            if y.width_q26 > x.width_q26 {
+                Some(y)
+            } else if x.width_q26 > y.width_q26 {
+                Some(x)
+            } else if border_style_rank(y.style) > border_style_rank(x.style) {
+                Some(y)
+            } else if border_style_rank(x.style) > border_style_rank(y.style) {
+                Some(x)
+            } else {
+                let lum_x =
+                    ((x.rgba >> 24) & 0xFF) + ((x.rgba >> 16) & 0xFF) + ((x.rgba >> 8) & 0xFF);
+                let lum_y =
+                    ((y.rgba >> 24) & 0xFF) + ((y.rgba >> 16) & 0xFF) + ((y.rgba >> 8) & 0xFF);
+                if lum_y < lum_x {
+                    Some(y)
+                } else {
+                    Some(x)
+                }
+            }
+        }
+    }
+}
+
+fn default_table_border_edge(
+    cell: &RenderedTableCell,
+    vis: Option<&TableCellVisualStyle>,
+) -> ResolvedBorderEdge {
+    let legacy = vis.map(|v| v.legacy_style).unwrap_or(cell.legacy_style);
+    if legacy {
+        ResolvedBorderEdge {
+            style: BorderLineStyle::Solid,
+            width_q26: pgx2_layout::FpPt::from_f32(1.0).0,
+            rgba: 0x0000_00FF,
+        }
+    } else if cell.is_header && cell.shaded {
+        ResolvedBorderEdge {
+            style: BorderLineStyle::Solid,
+            width_q26: pgx2_layout::FpPt::from_f32(0.75).0,
+            rgba: 0x787C_80FF,
+        }
+    } else {
+        ResolvedBorderEdge {
+            style: BorderLineStyle::Solid,
+            width_q26: pgx2_layout::FpPt::from_f32(0.75).0,
+            rgba: 0xCBD5_E1FF,
+        }
+    }
+}
+
+fn resolved_cell_border_edge(
+    cell: &RenderedTableCell,
+    vis: Option<&TableCellVisualStyle>,
+    side_idx: usize,
+) -> Option<ResolvedBorderEdge> {
+    if let Some(v) = vis {
+        let has_any = v.borders.iter().any(Option::is_some);
+        if has_any {
+            return v.borders[side_idx]
+                .map(ResolvedBorderEdge::from_table_edge)
+                .filter(|&e| e.is_visible());
+        }
+    }
+    Some(default_table_border_edge(cell, vis))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_table_border_edge(
+    canvas: &mut RasterCanvas,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    edge: ResolvedBorderEdge,
+    q26_px: f32,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    if !edge.is_visible() {
+        return Ok(());
+    }
+    let col = color_from_rgba_u32(edge.rgba);
+    let w_px = ((edge.width_q26 as f32) * q26_px).max(0.30);
+    match edge.style {
+        BorderLineStyle::None => Ok(()),
+        BorderLineStyle::Solid | BorderLineStyle::Hairline => {
+            let mut p = RasterPath2D::with_capacity(2);
+            p.move_to(x0, y0).line_to(x1, y1);
+            canvas.stroke_path(
+                &p,
+                &StrokeStylePx::solid(w_px),
+                &PaintShader::Solid(col),
+                BlendMode::SrcOver,
+                budget,
+            )
+        }
+        BorderLineStyle::Dashed | BorderLineStyle::Dotted => {
+            let mut p = RasterPath2D::with_capacity(2);
+            p.move_to(x0, y0).line_to(x1, y1);
+            let mut st = StrokeStylePx::solid(w_px);
+            if edge.style == BorderLineStyle::Dotted {
+                st.cap = LineCap::Round;
+                st.dash_segments_px = vec![(w_px * 1.1).max(1.0), (w_px * 2.4).max(2.0)];
+            } else {
+                st.dash_segments_px = vec![(w_px * 4.0).max(3.0), (w_px * 2.5).max(2.0)];
+            }
+            canvas.stroke_path(
+                &p,
+                &st,
+                &PaintShader::Solid(col),
+                BlendMode::SrcOver,
+                budget,
+            )
+        }
+        BorderLineStyle::Double => {
+            let sub_w = (w_px * 0.35).max(0.5);
+            let off = (w_px * 0.35).max(1.0);
+            if (y1 - y0).abs() <= (x1 - x0).abs() {
+                draw_line_px(canvas, x0, y0 - off, x1, y1 - off, sub_w, col, budget)?;
+                draw_line_px(canvas, x0, y0 + off, x1, y1 + off, sub_w, col, budget)
+            } else {
+                draw_line_px(canvas, x0 - off, y0, x1 - off, y1, sub_w, col, budget)?;
+                draw_line_px(canvas, x0 + off, y0, x1 + off, y1, sub_w, col, budget)
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_table_slice(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    x: pgx2_layout::FpPt,
+    y: pgx2_layout::FpPt,
+    col_widths: &[pgx2_layout::FpPt],
+    rows: &[RenderedTableRow],
+    cfg: &RasterConfig,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let q26_px = canvas.q26_to_px();
+    let pt_px = canvas.pt_to_px();
+    let tx = (x.0 as f32) * q26_px;
+    let ty = (y.0 as f32) * q26_px;
+    let col_count = col_widths
+        .len()
+        .max(rows.iter().map(|r| r.cells.len()).max().unwrap_or(0));
+    if col_count == 0 {
+        return Ok(());
+    }
+    let col_px: Vec<f32> = (0..col_count)
+        .map(|ci| {
+            col_widths
+                .get(ci)
+                .map(|w| (w.0 as f32) * q26_px)
+                .unwrap_or(96.0)
+        })
+        .collect();
+    let mut col_x_px = Vec::with_capacity(col_count + 1);
+    let mut acc_x = tx;
+    for &cw in &col_px {
+        col_x_px.push(acc_x);
+        acc_x += cw;
+    }
+    col_x_px.push(acc_x);
+
+    let row_px: Vec<f32> = rows.iter().map(|r| (r.height.0 as f32) * q26_px).collect();
+    let mut row_y_px = Vec::with_capacity(rows.len() + 1);
+    let mut acc_y = ty;
+    for &rh in &row_px {
+        row_y_px.push(acc_y);
+        acc_y += rh;
+    }
+    row_y_px.push(acc_y);
+
+    let mut occupied = vec![vec![false; col_count]; rows.len()];
+    let mut cell_spans: Vec<(usize, usize, usize, usize)> = Vec::new();
+    for (ri, r) in rows.iter().enumerate() {
+        for ci in 0..r.cells.len().min(col_count) {
+            if occupied[ri][ci] {
+                continue;
+            }
+            let vis = r.cell_visuals.get(ci);
+            let rs = vis
+                .map(|v| v.row_span.max(1) as usize)
+                .unwrap_or(1)
+                .min(rows.len() - ri);
+            let cs = vis
+                .map(|v| v.col_span.max(1) as usize)
+                .unwrap_or(1)
+                .min(col_count - ci);
+            for occ_r in occupied.iter_mut().skip(ri).take(rs) {
+                for slot in occ_r.iter_mut().skip(ci).take(cs) {
+                    *slot = true;
+                }
+            }
+            cell_spans.push((ri, ci, rs, cs));
+        }
+    }
+
+    for &(ri, ci, rs, cs) in &cell_spans {
+        let cell = &rows[ri].cells[ci];
+        let vis = rows[ri].cell_visuals.get(ci);
+        let cur_cx = col_x_px[ci];
+        let cur_ry = row_y_px[ri];
+        let eff_cw = col_x_px[ci + cs] - cur_cx;
+        let eff_rh = row_y_px[ri + rs] - cur_ry;
+
+        let bg_c = if let Some(rgba) = vis.and_then(|v| v.bg_fill_rgba) {
+            color_from_rgba_u32(rgba)
+        } else if cell.legacy_style {
+            if cell.is_header || vis.is_some_and(|v| v.is_header_col) {
+                ColorRgba8::rgb(188, 188, 188)
+            } else {
+                ColorRgba8::WHITE
+            }
+        } else if cell.is_header || vis.is_some_and(|v| v.is_header_col && !v.is_footer_row) {
+            if cell.shaded {
+                ColorRgba8::rgb(186, 188, 188)
+            } else {
+                ColorRgba8::rgb(235, 238, 242)
+            }
+        } else if cell.shaded {
+            ColorRgba8::rgb(248, 249, 251)
+        } else {
+            ColorRgba8::WHITE
+        };
+        if bg_c.a > 0 {
+            let cell_rect = RasterPath2D::rect_px(cur_cx, cur_ry, eff_cw, eff_rh);
+            canvas.fill_path(
+                &cell_rect,
+                FillRule::NonZero,
+                &PaintShader::Solid(bg_c),
+                BlendMode::SrcOver,
+                budget,
+            )?;
+        }
+    }
+
+    for &(ri, ci, rs, cs) in &cell_spans {
+        let cell = &rows[ri].cells[ci];
+        let vis = rows[ri].cell_visuals.get(ci);
+        let cur_cx = col_x_px[ci];
+        let cur_ry = row_y_px[ri];
+        let end_cx = col_x_px[ci + cs];
+        let end_ry = row_y_px[ri + rs];
+
+        let top_edge = resolved_cell_border_edge(cell, vis, 0);
+        let top_winner = if ri > 0 {
+            let above_edge = rows[ri - 1]
+                .cells
+                .get(ci)
+                .and_then(|ac| resolved_cell_border_edge(ac, rows[ri - 1].cell_visuals.get(ci), 2));
+            pick_stronger_border_edge(top_edge, above_edge)
+        } else {
+            top_edge
+        };
+        if let Some(edge) = top_winner {
+            draw_table_border_edge(canvas, cur_cx, cur_ry, end_cx, cur_ry, edge, q26_px, budget)?;
+        }
+
+        if ri + rs == rows.len() {
+            if let Some(edge) = resolved_cell_border_edge(cell, vis, 2) {
+                draw_table_border_edge(
+                    canvas, cur_cx, end_ry, end_cx, end_ry, edge, q26_px, budget,
+                )?;
+            }
+        }
+
+        let left_edge = resolved_cell_border_edge(cell, vis, 3);
+        let left_winner = if ci > 0 {
+            let prev_edge = rows[ri]
+                .cells
+                .get(ci - 1)
+                .and_then(|lc| resolved_cell_border_edge(lc, rows[ri].cell_visuals.get(ci - 1), 1));
+            pick_stronger_border_edge(left_edge, prev_edge)
+        } else {
+            left_edge
+        };
+        if let Some(edge) = left_winner {
+            draw_table_border_edge(canvas, cur_cx, cur_ry, cur_cx, end_ry, edge, q26_px, budget)?;
+        }
+
+        if ci + cs == col_count {
+            if let Some(edge) = resolved_cell_border_edge(cell, vis, 1) {
+                draw_table_border_edge(
+                    canvas, end_cx, cur_ry, end_cx, end_ry, edge, q26_px, budget,
+                )?;
+            }
+        }
+    }
+
+    for &(ri, ci, rs, cs) in &cell_spans {
+        let cell = &rows[ri].cells[ci];
+        if cell.display.is_empty() {
+            continue;
+        }
+        let vis = rows[ri].cell_visuals.get(ci);
+        let cur_cx = col_x_px[ci];
+        let cur_ry = row_y_px[ri];
+        let eff_cw = col_x_px[ci + cs] - cur_cx;
+        let eff_rh = row_y_px[ri + rs] - cur_ry;
+
+        let fsz = vis
+            .map(|v| ((v.font_size.0 as f32) * q26_px).clamp(4.0, 128.0))
+            .unwrap_or(10.0 * pt_px);
+        let font_family = vis
+            .map(|v| v.font_family.as_str())
+            .filter(|f| !f.is_empty())
+            .unwrap_or("HelveticaNeue");
+        let bold = vis.map(|v| v.bold).unwrap_or(cell.bold || cell.is_header);
+        let italic = vis.is_some_and(|v| v.italic);
+        let fg = vis
+            .and_then(|v| v.fg_rgba)
+            .map(color_from_rgba_u32)
+            .unwrap_or_else(|| ColorRgba8::rgb(0, 0, 0));
+        let (pad_l, pad_t, pad_r, pad_b) = vis
+            .map(|v| {
+                (
+                    (v.padding[0].0 as f32) * q26_px,
+                    (v.padding[1].0 as f32) * q26_px,
+                    (v.padding[2].0 as f32) * q26_px,
+                    (v.padding[3].0 as f32) * q26_px,
+                )
+            })
+            .unwrap_or((6.0 * pt_px, 4.0 * pt_px, 6.0 * pt_px, 4.0 * pt_px));
+        let max_w = (eff_cw - pad_l - pad_r).max(8.0);
+        let cell_lines = wrap_cell_text_measured_px(
+            page,
+            &cell.display,
+            fsz,
+            font_family,
+            bold,
+            italic,
+            max_w,
+            q26_px,
+            cfg.force_procedural_glyphs,
+        );
+        let line_step = (fsz * 1.15).max(8.0);
+        let avail_h = (eff_rh - pad_t.min(2.0) - pad_b.min(2.0)).max(line_step);
+        let max_visible = (avail_h / line_step).floor().max(1.0) as usize;
+        let vis_count = cell_lines.len().min(max_visible);
+        let block_h = (vis_count as f32) * line_step;
+        let v_align = vis.map(|v| v.v_align).unwrap_or(BncVertAlign::Middle);
+        let first_base = match v_align {
+            BncVertAlign::Top => cur_ry + pad_t + 0.82 * fsz,
+            BncVertAlign::Bottom => {
+                (cur_ry + eff_rh - pad_b - block_h + 0.82 * fsz).max(cur_ry + 0.82 * fsz)
+            }
+            BncVertAlign::Middle => cur_ry + 0.5 * (eff_rh - block_h) + 0.82 * fsz,
+        };
+        let eff_align = if vis.is_some_and(|v| v.explicit_left) {
+            CellAlign::Auto
+        } else {
+            cell.align
+        };
+
+        for (li, ctext) in cell_lines.iter().take(vis_count).enumerate() {
+            let line_w = measure_text_run_styled_px(
+                page,
+                ctext,
+                0.0,
+                fsz,
+                font_family,
+                bold,
+                italic,
+                false,
+                0.0,
+                q26_px,
+                cfg.force_procedural_glyphs,
+            );
+            let tx_pos = match eff_align {
+                CellAlign::Right => (cur_cx + eff_cw - pad_r - line_w).max(cur_cx + 3.0),
+                CellAlign::Center => (cur_cx + 0.5 * (eff_cw - line_w)).max(cur_cx + 3.0),
+                CellAlign::Auto => cur_cx + pad_l,
+            };
+            let _ = render_text_run_styled(
+                canvas,
+                page,
+                ctext,
+                tx_pos,
+                first_base + (li as f32) * line_step,
+                fsz,
+                font_family,
+                bold,
+                italic,
+                false,
+                0.0,
+                fg,
+                cfg.force_procedural_glyphs,
+                budget,
+            )?;
+        }
     }
     Ok(())
 }

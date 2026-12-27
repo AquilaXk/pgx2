@@ -23,9 +23,15 @@ use std::collections::BTreeMap;
 
 pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, Legacy09Error> {
     let pi = &doc09.print_info;
+    let (page_width_pt, page_height_pt) =
+        if (pi.page_width_pt - 595.0).abs() < 0.05 && (pi.page_height_pt - 842.0).abs() < 0.05 {
+            (595.28, 841.89)
+        } else {
+            (pi.page_width_pt, pi.page_height_pt)
+        };
     let setup = PageSetup {
-        page_width_pt: pi.page_width_pt,
-        page_height_pt: pi.page_height_pt,
+        page_width_pt,
+        page_height_pt,
         left_margin_pt: pi.left_margin_pt,
         right_margin_pt: pi.right_margin_pt,
         top_margin_pt: pi.top_margin_pt,

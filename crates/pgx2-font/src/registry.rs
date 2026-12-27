@@ -2543,8 +2543,8 @@ pub fn substitute_font_metrics(
             ),
         },
         "helvetica" => (
-            770,
-            1172,
+            if font_size_pt >= 13.5 { 1020 } else { 770 },
+            if font_size_pt >= 13.5 { 1219 } else { 1172 },
             if bold { 520 } else { 475 },
             718,
             Some(if bold {
@@ -2598,7 +2598,7 @@ pub fn substitute_font_metrics(
             }),
         ),
         "applesdgothicneo" | "applegothic" | "nanumgothic" | "notosanscjkkr" | "malgungothic" => {
-            (900, 1200, if bold { 500 } else { 470 }, 714, None)
+            (925, 1235, if bold { 495 } else { 458 }, 714, None)
         }
         _ => return None,
     };

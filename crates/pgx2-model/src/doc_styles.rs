@@ -1054,11 +1054,155 @@ impl PagesDocument {
         Ok(new_id)
     }
 
+    /// Decodes native `10024` (`TSWP.DropCapStyleArchive`) styles with bounded parent inheritance.
+    #[doc(hidden)]
+    pub fn drop_cap_styles(
+        &mut self,
+    ) -> Result<BTreeMap<ObjectId, DropCapStyleSummary>, ModelError> {
+        let mut raw: BTreeMap<ObjectId, DropCapStyleSummary> = BTreeMap::new();
+        let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            let Some(slot) = self.package.iwa_components.get_mut(comp) else {
+                continue;
+            };
+            for obj in slot.ensure_decoded()? {
+                if obj.primary_type() != Some(10_024) || raw.contains_key(&obj.id) {
+                    continue;
+                }
+                let Some(m) = obj.primary_message() else {
+                    continue;
+                };
+                let mut summary = DropCapStyleSummary {
+                    id: obj.id,
+                    ..DropCapStyleSummary::default()
+                };
+                if let Some(sup_b) = m.get_bytes(1) {
+                    if let Ok(sup) = RawMessage::decode(sup_b) {
+                        if let Ok(Some(n)) = sup.get_str(1) {
+                            summary.name = n.to_string();
+                        }
+                        if let Ok(Some(ident)) = sup.get_str(2) {
+                            summary.identifier = ident.to_string();
+                        }
+                        if let Some(pid) = sup.get_bytes(3).and_then(|b| decode_reference(b).ok()) {
+                            summary.parent = Some(pid);
+                            parents.insert(obj.id, pid);
+                        }
+                    }
+                }
+                if let Some(props_b) = m.get_bytes(11) {
+                    if let Ok(pm) = RawMessage::decode(props_b) {
+                        if let Some(dt) = pm.get_varint(1) {
+                            summary.drop_cap_type = dt as u32;
+                        }
+                        if let Some(lines) = pm.get_varint(2) {
+                            summary.number_of_lines = Some((lines as u32).clamp(1, 12));
+                        }
+                        if let Some(chars) = pm.get_varint(3) {
+                            summary.number_of_characters = Some((chars as u32).clamp(1, 12));
+                        }
+                        if let Some(raised) = pm.get_varint(4) {
+                            summary.number_of_raised_lines = Some((raised as u32).min(12));
+                        }
+                        if let Some(wt) = pm.get_varint(5) {
+                            summary.wrap_type = wt as u32;
+                        }
+                        if let Some(pad) = pm.get_f32(6).filter(|v| v.is_finite() && *v >= 0.0) {
+                            summary.padding_pt = Some(pad);
+                        }
+                        if let Some(sc) = pm.get_f32(7).filter(|v| v.is_finite() && *v > 0.1) {
+                            summary.character_scale = Some(sc);
+                        }
+                        if let Some(outd) = pm.get_bool(8) {
+                            summary.outdent = Some(outd);
+                        }
+                        if let Some(cr) = pm.get_f32(9).filter(|v| v.is_finite() && *v >= 0.0) {
+                            summary.corner_radius_pt = Some(cr);
+                        }
+                        if let Some(bg_b) = pm.get_bytes(10) {
+                            if let Ok(bg_m) = RawMessage::decode(bg_b) {
+                                summary.background_fill_rgba = bg_m
+                                    .get_bytes(1)
+                                    .and_then(|cb| RgbaColor::from_tsp_color_bytes(cb).ok())
+                                    .or_else(|| RgbaColor::from_tsp_color_bytes(bg_b).ok());
+                            }
+                        }
+                    }
+                }
+                if let Some(char_b) = m.get_bytes(12) {
+                    if let Ok(cm) = RawMessage::decode(char_b) {
+                        if let Ok(Some(fam)) = cm.get_str(5) {
+                            if !fam.is_empty() {
+                                summary.font_family = Some(fam.to_string());
+                            }
+                        }
+                        if let Some(cb) = cm.get_bytes(7) {
+                            if let Ok(c) = RgbaColor::from_tsp_color_bytes(cb) {
+                                summary.font_color_rgba = Some(c);
+                            }
+                        }
+                    }
+                }
+                raw.insert(obj.id, summary);
+            }
+        }
+
+        let mut out = BTreeMap::new();
+        for (&id, base) in &raw {
+            let mut merged = base.clone();
+            let mut cur = parents.get(&id).copied();
+            let mut hops = 0usize;
+            while let Some(pid) = cur {
+                if pid == id || hops >= 16 {
+                    break;
+                }
+                if let Some(p) = raw.get(&pid) {
+                    if merged.number_of_lines.is_none() {
+                        merged.number_of_lines = p.number_of_lines;
+                    }
+                    if merged.number_of_characters.is_none() {
+                        merged.number_of_characters = p.number_of_characters;
+                    }
+                    if merged.number_of_raised_lines.is_none() {
+                        merged.number_of_raised_lines = p.number_of_raised_lines;
+                    }
+                    if merged.padding_pt.is_none() {
+                        merged.padding_pt = p.padding_pt;
+                    }
+                    if merged.character_scale.is_none() {
+                        merged.character_scale = p.character_scale;
+                    }
+                    if merged.outdent.is_none() {
+                        merged.outdent = p.outdent;
+                    }
+                    if merged.corner_radius_pt.is_none() {
+                        merged.corner_radius_pt = p.corner_radius_pt;
+                    }
+                    if merged.background_fill_rgba.is_none() {
+                        merged.background_fill_rgba = p.background_fill_rgba;
+                    }
+                    if merged.font_family.is_none() {
+                        merged.font_family = p.font_family.clone();
+                    }
+                    if merged.font_color_rgba.is_none() {
+                        merged.font_color_rgba = p.font_color_rgba;
+                    }
+                }
+                cur = parents.get(&pid).copied();
+                hops += 1;
+            }
+            out.insert(id, merged);
+        }
+        Ok(out)
+    }
+
     /// Decodes extended `TSWP.ParagraphStylePropertiesArchive` properties with bounded parent inheritance.
     #[doc(hidden)]
     pub fn extended_paragraph_styles(
         &mut self,
     ) -> Result<BTreeMap<ObjectId, ExtendedParagraphStyle>, ModelError> {
+        let drop_cap_styles = self.drop_cap_styles()?;
         let mut raw: BTreeMap<ObjectId, ExtendedParagraphStyle> = BTreeMap::new();
         let mut has_ls: BTreeMap<ObjectId, bool> = BTreeMap::new();
         let mut has_ri: BTreeMap<ObjectId, bool> = BTreeMap::new();
@@ -1067,7 +1211,10 @@ impl PagesDocument {
         let mut has_fill: BTreeMap<ObjectId, bool> = BTreeMap::new();
         let mut has_rtl: BTreeMap<ObjectId, bool> = BTreeMap::new();
         let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
-        let mut drop_caps: BTreeMap<ObjectId, u32> = BTreeMap::new();
+        let mut drop_caps: BTreeMap<ObjectId, u32> = drop_cap_styles
+            .iter()
+            .filter_map(|(&id, dc)| dc.number_of_lines.map(|lines| (id, lines)))
+            .collect();
 
         for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
             let Some(slot) = self.package.iwa_components.get_mut(comp) else {
@@ -1380,6 +1527,52 @@ impl PagesDocument {
             out.insert(id, merged);
         }
         Ok(out)
+    }
+}
+
+/// Decoded native `TSWP.DropCapStyleArchive` (`10024`) style summary.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct DropCapStyleSummary {
+    pub id: ObjectId,
+    pub name: String,
+    pub identifier: String,
+    pub parent: Option<ObjectId>,
+    pub drop_cap_type: u32,
+    pub number_of_lines: Option<u32>,
+    pub number_of_characters: Option<u32>,
+    pub number_of_raised_lines: Option<u32>,
+    pub wrap_type: u32,
+    pub padding_pt: Option<f32>,
+    pub character_scale: Option<f32>,
+    pub outdent: Option<bool>,
+    pub corner_radius_pt: Option<f32>,
+    pub background_fill_rgba: Option<RgbaColor>,
+    pub font_family: Option<String>,
+    pub font_color_rgba: Option<RgbaColor>,
+}
+
+impl Default for DropCapStyleSummary {
+    fn default() -> Self {
+        Self {
+            id: ObjectId(0),
+            name: String::new(),
+            identifier: String::new(),
+            parent: None,
+            drop_cap_type: 0,
+            number_of_lines: None,
+            number_of_characters: None,
+            number_of_raised_lines: None,
+            wrap_type: 0,
+            padding_pt: None,
+            character_scale: None,
+            outdent: None,
+            corner_radius_pt: None,
+            background_fill_rgba: None,
+            font_family: None,
+            font_color_rgba: None,
+        }
     }
 }
 

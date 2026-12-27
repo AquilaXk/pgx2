@@ -37,10 +37,10 @@ pub const fn fallback_glyph_metrics(ch: char) -> FallbackGlyphMetrics {
     match group {
         FallbackScriptGroup::KoreanHangul => FallbackGlyphMetrics {
             script_group: group,
-            advance_units_1000: 920,
+            advance_units_1000: 880,
             ascender_units_1000: 880,
             descender_units_1000: -120,
-            stroke_width_units_1000: 66,
+            stroke_width_units_1000: 88,
             is_fullwidth: true,
         },
         FallbackScriptGroup::JapaneseKana => {
@@ -69,19 +69,19 @@ pub const fn fallback_glyph_metrics(ch: char) -> FallbackGlyphMetrics {
             );
             FallbackGlyphMetrics {
                 script_group: group,
-                advance_units_1000: if small_kana { 840 } else { 960 },
+                advance_units_1000: if small_kana { 760 } else { 860 },
                 ascender_units_1000: 880,
                 descender_units_1000: -120,
-                stroke_width_units_1000: 62,
+                stroke_width_units_1000: 78,
                 is_fullwidth: true,
             }
         }
         FallbackScriptGroup::CjkIdeograph => FallbackGlyphMetrics {
             script_group: group,
-            advance_units_1000: 1000,
+            advance_units_1000: 880,
             ascender_units_1000: 880,
             descender_units_1000: -120,
-            stroke_width_units_1000: 58,
+            stroke_width_units_1000: 78,
             is_fullwidth: true,
         },
         FallbackScriptGroup::SymbolsEmoji => {
@@ -102,7 +102,7 @@ pub const fn fallback_glyph_metrics(ch: char) -> FallbackGlyphMetrics {
             );
             FallbackGlyphMetrics {
                 script_group: group,
-                advance_units_1000: if is_cjk_punct { 1000 } else { 560 },
+                advance_units_1000: if is_cjk_punct { 860 } else { 560 },
                 ascender_units_1000: 800,
                 descender_units_1000: -200,
                 stroke_width_units_1000: 68,
@@ -169,6 +169,8 @@ impl StrokeBuilder {
     }
 
     fn stroke(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
+        let y0 = y0 - 80;
+        let y1 = y1 - 80;
         let dx = (x1 - x0) as f32;
         let dy = (y1 - y0) as f32;
         let len = (dx * dx + dy * dy).sqrt();
@@ -223,6 +225,7 @@ impl StrokeBuilder {
     }
 
     fn dot(&mut self, cx: i32, cy: i32, r: i32) {
+        let cy = cy - 80;
         let rad = r.max(18);
         self.cmds.push(DesignOutlineCmd::MoveTo(DesignPoint::new(
             cx - rad,

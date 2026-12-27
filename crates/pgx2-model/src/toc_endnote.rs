@@ -13,8 +13,341 @@ use std::collections::BTreeMap;
 pub const MSG_TOC_INFO: u32 = 2240;
 pub const MSG_TOC_ENTRY: u32 = 2241;
 pub const MSG_TOC_INFO_LEGACY: u32 = 10_818;
+/// Native `TSWP.TOCEntryStyleArchive` message identifier (`2026`).
+#[doc(hidden)]
+pub const MSG_TOC_ENTRY_STYLE: u32 = 2026;
+/// Native `TSWP.TOCSettingsArchive` message identifier (`2051`).
+#[doc(hidden)]
+pub const MSG_TOC_SETTINGS: u32 = 2051;
 pub const MSG_ENDNOTE_CONFIG: u32 = 10_012;
 pub const MSG_ENDNOTE_CONFIG_LEGACY: u32 = 10_820;
+
+const MAX_NATIVE_TOC_ENTRIES: usize = 256;
+const MAX_NATIVE_TOC_STYLE_HOPS: usize = 16;
+
+/// Decoded native `TSWP.TOCEntryStyleArchive` (`2026`) styling metadata.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeTocEntryStyle {
+    pub id: ObjectId,
+    pub name: String,
+    pub identifier: String,
+    pub parent: Option<ObjectId>,
+    pub font_family: Option<String>,
+    pub font_size_pt: Option<f32>,
+    pub bold: bool,
+    pub italic: bool,
+    pub color: Option<RgbaColor>,
+    pub indent_pt: Option<f32>,
+    pub space_before_pt: Option<f32>,
+    pub space_after_pt: Option<f32>,
+    pub show_page_number: bool,
+    pub leader: TocLeaderKind,
+}
+
+/// Single style-mapping entry inside a native `TSWP.TOCSettingsArchive` (`2051`).
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeTocSettingsEntry {
+    pub paragraph_style_id: ObjectId,
+    pub entry_style_id: Option<ObjectId>,
+    pub show_in_toc: bool,
+    pub show_page_number: bool,
+}
+
+/// Decoded native `TSWP.TOCSettingsArchive` (`2051`) configuration.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeTocSettings {
+    pub id: ObjectId,
+    pub display_name: String,
+    pub scope: TocScope,
+    pub entries: Vec<NativeTocSettingsEntry>,
+}
+
+/// Decodes a native `TSWP.TOCEntryStyleArchive` (`2026`) object with bounded parent inheritance.
+#[doc(hidden)]
+pub fn decode_toc_entry_style_2026(
+    obj: &ArchiveObject,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Result<Option<NativeTocEntryStyle>, WireError> {
+    if obj.primary_type() != Some(MSG_TOC_ENTRY_STYLE) {
+        return Ok(None);
+    }
+    let Some(msg) = obj.primary_message() else {
+        return Ok(None);
+    };
+    let mut name = String::new();
+    let mut identifier = String::new();
+    let mut parent = None;
+    let mut font_family: Option<String> = None;
+    let mut font_size_pt: Option<f32> = None;
+    let mut bold = false;
+    let mut italic = false;
+    let mut color: Option<RgbaColor> = None;
+    let mut indent_pt: Option<f32> = None;
+    let mut space_before_pt: Option<f32> = None;
+    let mut space_after_pt: Option<f32> = None;
+    let mut show_page_number = true;
+    let mut leader = TocLeaderKind::Dots;
+
+    let mut cur_msg_opt = Some(msg);
+    let mut visited = Vec::with_capacity(MAX_NATIVE_TOC_STYLE_HOPS);
+    visited.push(obj.id);
+    for hop in 0..MAX_NATIVE_TOC_STYLE_HOPS {
+        let Some(m) = cur_msg_opt else {
+            break;
+        };
+        let para_msg = if let Some(pb) = m.get_bytes(1) {
+            RawMessage::decode(pb).ok()
+        } else {
+            None
+        };
+        let style_src = para_msg.as_ref().unwrap_or(m);
+        let mut next_parent: Option<ObjectId> = None;
+        if let Some(sup_b) = style_src.get_bytes(1) {
+            if let Ok(sup) = RawMessage::decode(sup_b) {
+                if hop == 0 {
+                    if let Ok(Some(n)) = sup.get_str(1) {
+                        name = n.to_string();
+                    }
+                    if let Ok(Some(id_s)) = sup.get_str(2) {
+                        identifier = id_s.to_string();
+                    }
+                }
+                if let Some(pid) = sup.get_bytes(3).and_then(|b| decode_reference(b).ok()) {
+                    if hop == 0 {
+                        parent = Some(pid);
+                    }
+                    next_parent = Some(pid);
+                }
+            }
+        }
+        if let Some(cb) = style_src.get_bytes(11) {
+            if let Ok(cm) = RawMessage::decode(cb) {
+                if font_size_pt.is_none() {
+                    font_size_pt = cm
+                        .get_f32(3)
+                        .filter(|v| v.is_finite() && *v > 1.0 && *v < 200.0);
+                }
+                if font_family.is_none() {
+                    if let Ok(Some(fn_s)) = cm.get_str(5) {
+                        if !fn_s.is_empty() {
+                            font_family = Some(fn_s.to_string());
+                            if fn_s.contains("Bold") {
+                                bold = true;
+                            }
+                            if fn_s.contains("Italic") || fn_s.contains("Oblique") {
+                                italic = true;
+                            }
+                        }
+                    }
+                }
+                if !bold && cm.get_bool(1) == Some(true) {
+                    bold = true;
+                }
+                if !italic && cm.get_bool(2) == Some(true) {
+                    italic = true;
+                }
+                if color.is_none() {
+                    color = cm
+                        .get_bytes(7)
+                        .filter(|b| !b.is_empty())
+                        .and_then(|b| RgbaColor::from_tsp_color_bytes(b).ok());
+                }
+            }
+        }
+        if let Some(pb) = style_src.get_bytes(12) {
+            if let Ok(pm) = RawMessage::decode(pb) {
+                if indent_pt.is_none() {
+                    indent_pt = pm.get_f32(11).filter(|v| v.is_finite() && *v >= 0.0);
+                }
+                if space_after_pt.is_none() {
+                    space_after_pt = pm.get_f32(20).filter(|v| v.is_finite() && *v >= 0.0);
+                }
+                if space_before_pt.is_none() {
+                    space_before_pt = pm.get_f32(21).filter(|v| v.is_finite() && *v >= 0.0);
+                }
+                if let Some(tabs_b) = pm.get_bytes(25).or_else(|| pm.get_bytes(22)) {
+                    if let Ok(tm) = RawMessage::decode(tabs_b) {
+                        for tb in tm.get_all_bytes(1).into_iter().take(8) {
+                            if let Ok(t) = RawMessage::decode(tb) {
+                                if let Ok(Some(ldr)) = t.get_str(3) {
+                                    if ldr.contains('·') {
+                                        leader = TocLeaderKind::MidDots;
+                                    } else if ldr.contains('-') {
+                                        leader = TocLeaderKind::Dashes;
+                                    } else if ldr.contains('_') {
+                                        leader = TocLeaderKind::SolidRule;
+                                    } else if ldr.contains('.') {
+                                        leader = TocLeaderKind::Dots;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(props_b) = m.get_bytes(11).or_else(|| m.get_bytes(2)) {
+            if let Ok(ep) = RawMessage::decode(props_b) {
+                if let Some(spn) = ep.get_bool(2) {
+                    show_page_number = spn;
+                }
+            }
+        }
+        match next_parent {
+            Some(pid) if !visited.contains(&pid) => {
+                visited.push(pid);
+                cur_msg_opt = all_objs.get(&pid).and_then(|o| o.primary_message());
+            }
+            _ => break,
+        }
+    }
+
+    Ok(Some(NativeTocEntryStyle {
+        id: obj.id,
+        name,
+        identifier,
+        parent,
+        font_family,
+        font_size_pt,
+        bold,
+        italic,
+        color,
+        indent_pt,
+        space_before_pt,
+        space_after_pt,
+        show_page_number,
+        leader,
+    }))
+}
+
+/// Decodes a native `TSWP.TOCSettingsArchive` (`2051`) archive object.
+#[doc(hidden)]
+pub fn decode_toc_settings_2051(
+    obj: &ArchiveObject,
+) -> Result<Option<NativeTocSettings>, WireError> {
+    if obj.primary_type() != Some(MSG_TOC_SETTINGS) {
+        return Ok(None);
+    }
+    let Some(m) = obj.primary_message() else {
+        return Ok(None);
+    };
+    let display_name = m.get_str(1)?.unwrap_or("").to_string();
+    let scope = TocScope::from_u64(m.get_varint(2).unwrap_or(0));
+    let mut entries = Vec::new();
+    for eb in m.get_all_bytes(3).into_iter().take(MAX_NATIVE_TOC_ENTRIES) {
+        let em = RawMessage::decode(eb)?;
+        let Some(para_sid) = em.get_bytes(1).and_then(|b| decode_reference(b).ok()) else {
+            continue;
+        };
+        let show_in_toc = em.get_bool(2).unwrap_or(true);
+        let show_page_number = em.get_bool(3).unwrap_or(true);
+        let entry_style_id = em.get_bytes(4).and_then(|b| decode_reference(b).ok());
+        entries.push(NativeTocSettingsEntry {
+            paragraph_style_id: para_sid,
+            entry_style_id,
+            show_in_toc,
+            show_page_number,
+        });
+    }
+    Ok(Some(NativeTocSettings {
+        id: obj.id,
+        display_name,
+        scope,
+        entries,
+    }))
+}
+
+/// Builds a [`TocDefinition`] from decoded native `2051` settings, `2026` entry styles, and document paragraph styles.
+#[doc(hidden)]
+pub fn build_toc_definition_from_native_2051(
+    settings: &NativeTocSettings,
+    entry_styles: &BTreeMap<ObjectId, NativeTocEntryStyle>,
+    para_styles: &[ParagraphStyleSummary],
+) -> TocDefinition {
+    let para_by_id: BTreeMap<ObjectId, &ParagraphStyleSummary> =
+        para_styles.iter().map(|s| (s.id, s)).collect();
+    let mut level_rules = Vec::new();
+    let mut max_lvl = 1u8;
+    for (idx, ent) in settings.entries.iter().enumerate() {
+        if !ent.show_in_toc {
+            continue;
+        }
+        let inferred_lvl = para_by_id
+            .get(&ent.paragraph_style_id)
+            .and_then(|ps| infer_style_heading_level(ps))
+            .unwrap_or(((idx as u8) + 1).clamp(1, 6));
+        max_lvl = max_lvl.max(inferred_lvl);
+        let mut rule = TocLevelRule::default_for_level(inferred_lvl);
+        if let Some(ps) = para_by_id.get(&ent.paragraph_style_id) {
+            if !ps.identifier.is_empty() {
+                rule.style_identifier_match = ps.identifier.clone();
+            }
+        }
+        if let Some(es) = ent.entry_style_id.and_then(|eid| entry_styles.get(&eid)) {
+            if let Some(ind) = es.indent_pt {
+                rule.indent_pt = ind;
+            }
+            if let Some(sz) = es.font_size_pt {
+                rule.font_size_pt = sz;
+            }
+            rule.bold = es.bold;
+            rule.italic = es.italic;
+            if let Some(col) = es.color {
+                rule.color = col;
+            }
+            rule.leader = es.leader;
+            if let Some(sb) = es.space_before_pt {
+                rule.space_before_pt = sb;
+            }
+            if let Some(sa) = es.space_after_pt {
+                rule.space_after_pt = sa;
+            }
+            if !es.show_page_number {
+                rule.number_position = TocNumberPosition::Hidden;
+            }
+        }
+        if !ent.show_page_number {
+            rule.number_position = TocNumberPosition::Hidden;
+        }
+        if !level_rules
+            .iter()
+            .any(|r: &TocLevelRule| r.heading_level == rule.heading_level)
+        {
+            level_rules.push(rule);
+        }
+    }
+    if level_rules.is_empty() {
+        max_lvl = 3;
+        for lvl in 1..=3u8 {
+            level_rules.push(TocLevelRule::default_for_level(lvl));
+        }
+    }
+    level_rules.sort_by_key(|r| r.heading_level);
+    TocDefinition {
+        toc_id: settings.id,
+        title: if settings.display_name.is_empty() {
+            "Table of Contents".to_string()
+        } else {
+            settings.display_name.clone()
+        },
+        title_font_size_pt: 16.0,
+        anchor_utf16: 0,
+        section_index: 0,
+        canvas_page_index: None,
+        canvas_rect_pt: None,
+        scope: settings.scope,
+        max_heading_level: max_lvl,
+        include_linked_frame_headings: true,
+        include_hyperlinks: true,
+        level_rules,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TocScope {
