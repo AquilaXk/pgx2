@@ -281,8 +281,18 @@ pub fn decode_header_name_mgr_6366(
                 continue;
             }
             let axis_kind = em.get_varint(2).unwrap_or(0);
-            let row = em.get_varint(3).map(|v| v as u32);
-            let col = em.get_varint(4).map(|v| v as u32);
+            let row = match em.get_varint(3) {
+                Some(v) => Some(u32::try_from(v).map_err(|_| {
+                    NativeTableWireError::MalformedPayload("TST.HeaderNameMgr.row_overflow")
+                })?),
+                None => None,
+            };
+            let col = match em.get_varint(4) {
+                Some(v) => Some(u32::try_from(v).map_err(|_| {
+                    NativeTableWireError::MalformedPayload("TST.HeaderNameMgr.col_overflow")
+                })?),
+                None => None,
+            };
             if let Some(ref_str) = em.get_str(5)? {
                 out.name_to_ref.insert(name.clone(), ref_str.to_string());
             }
@@ -297,18 +307,28 @@ pub fn decode_header_name_mgr_6366(
                 }
                 2 => {
                     if let Some(r) = row {
+                        let row_1based =
+                            r.checked_add(1)
+                                .ok_or(NativeTableWireError::MalformedPayload(
+                                    "TST.HeaderNameMgr.row_overflow",
+                                ))?;
                         out.row_headers.insert(r, name.clone());
                         out.name_to_ref
                             .entry(name)
-                            .or_insert_with(|| format!("{0}:{0}", r + 1));
+                            .or_insert_with(|| format!("{0}:{0}", row_1based));
                     }
                 }
                 _ => {
                     if let (Some(r), Some(c)) = (row, col) {
+                        let row_1based =
+                            r.checked_add(1)
+                                .ok_or(NativeTableWireError::MalformedPayload(
+                                    "TST.HeaderNameMgr.row_overflow",
+                                ))?;
                         out.name_to_coord.insert(name.clone(), CellCoord::new(r, c));
-                        out.name_to_ref
-                            .entry(name)
-                            .or_insert_with(|| format!("{}{}", col_index_to_letters(c), r + 1));
+                        out.name_to_ref.entry(name).or_insert_with(|| {
+                            format!("{}{}", col_index_to_letters(c), row_1based)
+                        });
                     }
                 }
             }
@@ -664,7 +684,8 @@ pub fn decompile_tsce_formula_archive(
                 });
             }
             tsce_ast_op::LIST => {
-                let count = node.get_varint(3).unwrap_or(0) as usize;
+                let count = usize::try_from(node.get_varint(3).unwrap_or(0))
+                    .map_err(|_| NativeTableWireError::FormulaStackUnderflow)?;
                 if count > stack.len() {
                     return Err(NativeTableWireError::FormulaStackUnderflow);
                 }
@@ -687,7 +708,8 @@ pub fn decompile_tsce_formula_archive(
             }
             tsce_ast_op::FUNCTION => {
                 let func_id = node.get_varint(2).unwrap_or(0) as u32;
-                let num_args = node.get_varint(3).unwrap_or(0) as usize;
+                let num_args = usize::try_from(node.get_varint(3).unwrap_or(0))
+                    .map_err(|_| NativeTableWireError::FormulaStackUnderflow)?;
                 if num_args > stack.len() {
                     return Err(NativeTableWireError::FormulaStackUnderflow);
                 }
@@ -778,8 +800,10 @@ pub fn decompile_tsce_formula_archive(
                 stack.push(StackExpr::atom(String::new()));
             }
             tsce_ast_op::ARRAY => {
-                let rows = node.get_varint(3).unwrap_or(1) as usize;
-                let cols = node.get_varint(9).unwrap_or(1) as usize;
+                let rows = usize::try_from(node.get_varint(3).unwrap_or(1))
+                    .map_err(|_| NativeTableWireError::MalformedPayload("TSCE.Array.dims"))?;
+                let cols = usize::try_from(node.get_varint(9).unwrap_or(1))
+                    .map_err(|_| NativeTableWireError::MalformedPayload("TSCE.Array.dims"))?;
                 let total = rows
                     .checked_mul(cols)
                     .ok_or(NativeTableWireError::MalformedPayload("TSCE.Array.dims"))?;
@@ -983,29 +1007,39 @@ fn format_cell_ref_node(
         let r = if is_relative && !row_abs {
             let delta = decode_zigzag_i64(raw_row);
             let sum = (ctx.origin_row as i64).saturating_add(delta);
-            if sum < 0 {
+            if sum < 0 || sum > i64::from(u32::MAX) {
                 return Err(NativeTableWireError::MalformedPayload(
-                    "TSCE.CellRef.negative_row",
+                    "TSCE.CellRef.row_out_of_range",
                 ));
             }
             sum as u32
         } else {
-            raw_row as u32
+            u32::try_from(raw_row).map_err(|_| {
+                NativeTableWireError::MalformedPayload("TSCE.CellRef.row_out_of_range")
+            })?
         };
         let c = if is_relative && !col_abs {
             let delta = decode_zigzag_i64(raw_col);
             let sum = (ctx.origin_col as i64).saturating_add(delta);
-            if sum < 0 {
+            if sum < 0 || sum > i64::from(u32::MAX) {
                 return Err(NativeTableWireError::MalformedPayload(
-                    "TSCE.CellRef.negative_col",
+                    "TSCE.CellRef.col_out_of_range",
                 ));
             }
             sum as u32
         } else {
-            raw_col as u32
+            u32::try_from(raw_col).map_err(|_| {
+                NativeTableWireError::MalformedPayload("TSCE.CellRef.col_out_of_range")
+            })?
         };
         (r, c)
     };
+
+    let row_1based = row
+        .checked_add(1)
+        .ok_or(NativeTableWireError::MalformedPayload(
+            "TSCE.CellRef.row_overflow",
+        ))?;
 
     if ctx.prefer_header_names && table_prefix.is_empty() {
         if let Some(hn) = ctx.header_names.and_then(|h| h.format_header_ref(row, col)) {
@@ -1021,7 +1055,7 @@ fn format_cell_ref_node(
         col_dollar,
         col_index_to_letters(col),
         row_dollar,
-        row + 1
+        row_1based
     ))
 }
 

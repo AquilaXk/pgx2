@@ -211,11 +211,15 @@ fn decode_zip_entry_payload(
             raw_comp.to_vec()
         }
         8 => {
-            let inflated = inflate_raw_deflate(raw_comp, uncomp_size, budget.max_entry_bytes())
-                .map_err(|detail| ContainerError::DeflateCorrupt {
-                    entry: name.to_string(),
-                    detail,
-                })?;
+            let inflated = inflate_raw_deflate(
+                raw_comp,
+                uncomp_size,
+                uncomp_size.min(budget.max_entry_bytes()),
+            )
+            .map_err(|detail| ContainerError::DeflateCorrupt {
+                entry: name.to_string(),
+                detail,
+            })?;
             if inflated.len() != uncomp_size {
                 return Err(ContainerError::DeflateCorrupt {
                     entry: name.to_string(),
@@ -775,6 +779,7 @@ pub fn read_zip_entries_with_budget(
     let mut pos = 0usize;
     let mut entries = Vec::new();
     let mut seen_names = BTreeSet::new();
+    let mut seen_entries = 0usize;
     let mut total_bytes = 0usize;
 
     while pos + 4 <= bytes.len() {
@@ -785,7 +790,8 @@ pub fn read_zip_entries_with_budget(
         if sig != [0x50, 0x4B, 0x03, 0x04] || pos + 30 > bytes.len() {
             return Err(ContainerError::InvalidZipSignature);
         }
-        budget.check_zip_entry_count(entries.len() + 1)?;
+        seen_entries = seen_entries.saturating_add(1);
+        budget.check_zip_entry_count(seen_entries)?;
 
         let gp_flags = u16::from_le_bytes([bytes[pos + 6], bytes[pos + 7]]);
         if (gp_flags & 0x0001) != 0 {

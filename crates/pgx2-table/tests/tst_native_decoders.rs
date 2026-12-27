@@ -612,3 +612,120 @@ fn test_adversarial_malformed_and_overbudget_tst_inputs() {
         ))
     ));
 }
+
+#[test]
+fn custom_text_format_caps_pattern_length_and_output_amplification() {
+    let budget = SecurityBudget::strict_default();
+    let long_pat = "@".repeat(512);
+
+    let mut fmt_msg = RawMessage::default();
+    fmt_msg.set_varint(1, 274);
+    fmt_msg.set_str(15, &long_pat);
+    assert!(matches!(
+        decode_tsk_format_struct(&fmt_msg.encode(), None, &budget),
+        Err(NativeTableWireError::MalformedPayload(
+            "TSK.FormatStruct.custom_pattern_too_long"
+        ))
+    ));
+
+    let mut cf_entry = RawMessage::default();
+    cf_entry.set_varint(2, 1);
+    cf_entry.set_varint(4, 274);
+    cf_entry.set_str(5, &long_pat);
+    let mut cf_list = RawMessage::default();
+    cf_list.replace_repeated_bytes(2, vec![cf_entry.encode()]);
+    assert!(matches!(
+        decode_custom_format_list_601(&cf_list.encode(), &budget),
+        Err(NativeTableWireError::MalformedPayload(
+            "TSK.CustomFormat.pattern_too_long"
+        ))
+    ));
+
+    let mut small_fmt = RawMessage::default();
+    small_fmt.set_varint(1, 274);
+    small_fmt.set_str(15, &"@".repeat(256));
+    let spec = decode_tsk_format_struct(&small_fmt.encode(), None, &budget).unwrap();
+    let big_cell = CalcValue::Text("X".repeat(16_384));
+    let disp = spec.format_value(&big_cell);
+    assert!(
+        disp.text.len() <= 4_096,
+        "output length {} exceeded cap",
+        disp.text.len()
+    );
+}
+
+#[test]
+fn formula_and_header_wire_decoders_reject_u32_max_row_and_overflow_coords() {
+    let budget = SecurityBudget::strict_default();
+
+    let mut hdr_entry = RawMessage::default();
+    hdr_entry.set_str(1, "MaxRow");
+    hdr_entry.set_varint(2, 2);
+    hdr_entry.set_varint(3, u64::from(u32::MAX));
+    let mut tile = RawMessage::default();
+    tile.replace_repeated_bytes(3, vec![hdr_entry.encode()]);
+    let mut mgr = RawMessage::default();
+    mgr.replace_repeated_bytes(2, vec![tile.encode()]);
+    assert!(matches!(
+        decode_header_name_mgr_6366(&mgr.encode(), &[], &budget),
+        Err(NativeTableWireError::MalformedPayload(
+            "TST.HeaderNameMgr.row_overflow"
+        ))
+    ));
+
+    let mut cell_hdr = RawMessage::default();
+    cell_hdr.set_str(1, "MaxCell");
+    cell_hdr.set_varint(2, 0);
+    cell_hdr.set_varint(3, u64::from(u32::MAX));
+    cell_hdr.set_varint(4, 0);
+    let mut cell_tile = RawMessage::default();
+    cell_tile.replace_repeated_bytes(3, vec![cell_hdr.encode()]);
+    let mut cell_mgr = RawMessage::default();
+    cell_mgr.replace_repeated_bytes(2, vec![cell_tile.encode()]);
+    assert!(matches!(
+        decode_header_name_mgr_6366(&cell_mgr.encode(), &[], &budget),
+        Err(NativeTableWireError::MalformedPayload(
+            "TST.HeaderNameMgr.row_overflow"
+        ))
+    ));
+
+    let mut abs_ref = RawMessage::default();
+    abs_ref.set_varint(1, u64::from(u32::MAX));
+    abs_ref.set_varint(2, 0);
+    let mut ref_node = RawMessage::default();
+    ref_node.set_varint(1, u64::from(tsce_ast_op::CELL_REF));
+    ref_node.set_bytes(11, abs_ref.encode());
+    let abs_formula = wrap_formula(vec![ref_node.encode()]);
+    assert!(matches!(
+        decompile_tsce_formula_archive(&abs_formula, &FormulaDecompileContext::default(), &budget),
+        Err(NativeTableWireError::MalformedPayload(
+            "TSCE.CellRef.row_overflow"
+        ))
+    ));
+
+    let mut rel_ref = RawMessage::default();
+    rel_ref.set_varint(1, encode_zigzag_i64(10));
+    rel_ref.set_varint(2, encode_zigzag_i64(0));
+    rel_ref.set_bool(9, true);
+    let mut rel_node = RawMessage::default();
+    rel_node.set_varint(1, u64::from(tsce_ast_op::CELL_REF));
+    rel_node.set_bytes(11, rel_ref.encode());
+    let rel_formula = wrap_formula(vec![rel_node.encode()]);
+    let mut ctx = FormulaDecompileContext::default();
+    ctx.origin_row = u32::MAX;
+    assert!(matches!(
+        decompile_tsce_formula_archive(&rel_formula, &ctx, &budget),
+        Err(NativeTableWireError::MalformedPayload(
+            "TSCE.CellRef.row_out_of_range"
+        ))
+    ));
+
+    let mut huge_list = RawMessage::default();
+    huge_list.set_varint(1, u64::from(tsce_ast_op::LIST));
+    huge_list.set_varint(3, u64::from(u32::MAX) + 1);
+    let list_formula = wrap_formula(vec![huge_list.encode()]);
+    assert!(matches!(
+        decompile_tsce_formula_archive(&list_formula, &FormulaDecompileContext::default(), &budget),
+        Err(NativeTableWireError::FormulaStackUnderflow)
+    ));
+}

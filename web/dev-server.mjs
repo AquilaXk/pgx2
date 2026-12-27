@@ -56,6 +56,11 @@ export function createDevServer(rootDir = __dirname) {
       res.end("Bad Request");
       return;
     }
+    if (decodedUrl.includes("\0")) {
+      res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Bad Request");
+      return;
+    }
 
     let safePath;
     if (decodedUrl.startsWith("/assets/fonts/")) {
@@ -145,6 +150,10 @@ export async function runSelfCheck(rootDir = __dirname) {
     const travResp = await fetch(`${base}/assets/fonts/..%2F..%2FCargo.toml`);
     if (travResp.status !== 403) {
       throw new Error(`Expected 403 for traversal route, got ${travResp.status}`);
+    }
+    const nulResp = await fetch(`${base}/index.html%00.js`);
+    if (nulResp.status !== 400 && nulResp.status !== 403) {
+      throw new Error(`Expected 400/403 for NUL byte route, got ${nulResp.status}`);
     }
     console.log(`DEV_SERVER_CHECK_OK routes=${routes.length} csp=strict coop=same-origin coep=require-corp`);
   } finally {

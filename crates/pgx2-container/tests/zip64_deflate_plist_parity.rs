@@ -7,8 +7,8 @@
 use pgx2_container::{
     deflate_raw_compress, inflate_raw_deflate, properties_plist_indicates_encrypted,
     read_zip_entries_with_budget, update_properties_plist_xml, write_deflated_zip_slices,
-    write_zip_slices_with_options, ContainerError, PagesPackage, PropertiesPlistUpdates,
-    ZipWriteOptions,
+    write_zip_slices_with_options, ContainerError, DeflateError, PagesPackage,
+    PropertiesPlistUpdates, ZipWriteOptions,
 };
 use pgx2_contracts::SecurityBudget;
 use std::path::PathBuf;
@@ -245,5 +245,65 @@ fn adversarial_zip64_and_zip_bomb_inputs_fail_closed() {
     assert!(matches!(
         read_zip_entries_with_budget(&sentinel_no_loc, &budget),
         Err(ContainerError::InvalidZipSignature)
+    ));
+}
+
+#[test]
+fn malformed_plist_repeated_unclosed_tags_fail_closed_linearly() {
+    let budget = SecurityBudget::strict_default();
+    let bomb = format!(
+        "<?xml version=\"1.0\"?><plist><dict><key>k</key><a {0}</dict></plist>",
+        "<a ".repeat(40_000)
+    );
+    let err = update_properties_plist_xml(
+        Some(bomb.as_bytes()),
+        &PropertiesPlistUpdates::default(),
+        &budget,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ContainerError::InvalidZipSignature));
+}
+
+#[test]
+fn lfh_fallback_counts_directory_entries_toward_max_zip_entries() {
+    let budget = SecurityBudget::strict_default().with_max_zip_entries(3);
+    let mut raw = Vec::new();
+    for i in 0..5 {
+        let name = format!("dir{}/", i);
+        let nb = name.as_bytes();
+        raw.extend_from_slice(&[0x50, 0x4B, 0x03, 0x04]);
+        raw.extend_from_slice(&20u16.to_le_bytes());
+        raw.extend_from_slice(&0u16.to_le_bytes());
+        raw.extend_from_slice(&0u16.to_le_bytes());
+        raw.extend_from_slice(&0u16.to_le_bytes());
+        raw.extend_from_slice(&0u16.to_le_bytes());
+        raw.extend_from_slice(&0u32.to_le_bytes());
+        raw.extend_from_slice(&0u32.to_le_bytes());
+        raw.extend_from_slice(&0u32.to_le_bytes());
+        raw.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+        raw.extend_from_slice(&0u16.to_le_bytes());
+        raw.extend_from_slice(nb);
+    }
+    let err = read_zip_entries_with_budget(&raw, &budget).unwrap_err();
+    assert!(matches!(err, ContainerError::Budget(_)));
+}
+
+#[test]
+fn deflated_zip_entry_lying_about_small_uncomp_size_stops_at_uncomp_size() {
+    let budget = SecurityBudget::strict_default();
+    let payload = vec![b'A'; 16_384];
+    let mut zip =
+        write_zip_slices_with_options(&[("bomb.txt", &payload)], ZipWriteOptions::deflated())
+            .unwrap();
+    let cd_off = find_sig(&zip, &[0x50, 0x4B, 0x01, 0x02]).unwrap();
+    zip[22..26].copy_from_slice(&10u32.to_le_bytes());
+    zip[cd_off + 24..cd_off + 28].copy_from_slice(&10u32.to_le_bytes());
+    let err = read_zip_entries_with_budget(&zip, &budget).unwrap_err();
+    assert!(matches!(
+        err,
+        ContainerError::DeflateCorrupt {
+            detail: DeflateError::OutputLimitExceeded,
+            ..
+        }
     ));
 }

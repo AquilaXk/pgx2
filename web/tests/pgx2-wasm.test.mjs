@@ -796,3 +796,39 @@ test("8. Encrypted .iwpv2 inspect/save/open roundtrip, canvas swap, and embed on
     s.free();
   }
 });
+
+test("9. Security hardening: seedHostEntropy fails closed without CSPRNG and non-ASCII colors do not trap", async () => {
+  const wasm = await loadPgx2Wasm();
+  const s = wasm.createSession();
+  try {
+    s.createBlank();
+    s.replaceUtf16(0, 0, "Hardening check");
+    s.applyCharacterStyle({
+      startUtf16: 0,
+      endUtf16: 5,
+      bold: true,
+      colorHex: "#가나",
+      backgroundHex: "#가나ab",
+    });
+    s.setPageSetup({ sectionBackgroundHex: "#가나" });
+
+    assert.throws(() => wasm.seedHostEntropy(new Uint8Array(16)), /32-byte/);
+
+    const origDesc = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+    Object.defineProperty(globalThis, "crypto", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      assert.throws(() => wasm.seedHostEntropy(), /CSPRNG unavailable/);
+      assert.throws(() => s.saveEncryptedPages("pw-test", "hint"), /CSPRNG unavailable/);
+    } finally {
+      if (origDesc) {
+        Object.defineProperty(globalThis, "crypto", origDesc);
+      }
+    }
+  } finally {
+    s.free();
+  }
+});

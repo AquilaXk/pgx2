@@ -1035,7 +1035,7 @@ pub fn parse_rtf_into_ir(
                     "trhdr" => cur.is_header_row = true,
                     "cellx" => {
                         if let Some(x) = param {
-                            let w_twips = (x - prev_cellx_twips).max(240);
+                            let w_twips = x.saturating_sub(prev_cellx_twips).max(240);
                             prev_cellx_twips = x;
                             if cur_row_widths_pt.len() < MAX_RTF_TABLE_COLS {
                                 cur_row_widths_pt.push((w_twips as f32) / 20.0);

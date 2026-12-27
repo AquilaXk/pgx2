@@ -14,10 +14,18 @@ use crate::xml_pull::{
     escape_xml_attr, escape_xml_text, read_opc_ocf_zip, write_opc_ocf_zip, InteropError, XmlArena,
     XmlNodeId, XmlNodeKind, XmlWriter, ZipOutEntry,
 };
-use pgx2_contracts::SecurityBudget;
+use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_equation::{parse_latex_equation, DelimiterKind, MathNode};
 use pgx2_model::{CellAlign, PagesDocument, TextAlignment};
 use std::collections::{BTreeMap, BTreeSet};
+
+fn parse_docx_hex6_color(raw: &str) -> Option<String> {
+    if raw.len() == 6 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(format!("#{}", raw))
+    } else {
+        None
+    }
+}
 
 const NS_W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -1419,8 +1427,8 @@ fn parse_docx_styles_map(arena: &XmlArena) -> BTreeMap<String, DocxStyleDef> {
                             "strike" => def.strikethru = Some(true),
                             "color" => {
                                 if let Some(val) = pn.attr("val") {
-                                    if val.len() == 6 && !val.eq_ignore_ascii_case("auto") {
-                                        def.color_hex = Some(format!("#{}", val));
+                                    if let Some(hex) = parse_docx_hex6_color(val) {
+                                        def.color_hex = Some(hex);
                                     }
                                 }
                             }
@@ -1756,7 +1764,8 @@ pub fn parse_docx_into_ir_with_extensions(
                 )?;
             } else if child.is_element_local("tbl") {
                 let block_idx = ir.blocks.len();
-                if let Some((itbl, cell_exts)) = parse_docx_table_ext(&doc_arena, child_id) {
+                if let Some((itbl, cell_exts)) = parse_docx_table_ext(&doc_arena, child_id, budget)?
+                {
                     for ((r, c), ce) in cell_exts {
                         ext.cell_ext.insert((block_idx, r, c), ce);
                     }
@@ -2210,15 +2219,15 @@ fn collect_docx_run_ext(
                     }
                     "color" => {
                         if let Some(val) = pn.attr("val") {
-                            if val.len() == 6 && !val.eq_ignore_ascii_case("auto") {
-                                sp.color_hex = Some(format!("#{}", val));
+                            if let Some(hex) = parse_docx_hex6_color(val) {
+                                sp.color_hex = Some(hex);
                             }
                         }
                     }
                     "shd" => {
                         if let Some(fill) = pn.attr("fill") {
-                            if fill.len() == 6 && !fill.eq_ignore_ascii_case("auto") {
-                                se.background_color_hex = Some(format!("#{}", fill));
+                            if let Some(hex) = parse_docx_hex6_color(fill) {
+                                se.background_color_hex = Some(hex);
                             }
                         }
                     }
@@ -2268,8 +2277,7 @@ fn collect_docx_run_ext(
                         .find_first_local(ch, "solidFill")
                         .and_then(|sf| arena.find_first_local(sf, "srgbClr"))
                         .and_then(|c| arena.node(c).attr("val"))
-                        .filter(|v| v.len() == 6)
-                        .map(|v| format!("#{}", v));
+                        .and_then(parse_docx_hex6_color);
                     floating_textboxes.push(InteropFloatingTextbox {
                         x_pt,
                         y_pt,
@@ -2367,7 +2375,11 @@ fn extract_anchor_xy_pt(arena: &XmlArena, drawing_id: XmlNodeId) -> (f32, f32) {
     (x_pt, y_pt)
 }
 
-fn parse_docx_table_ext(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<ParsedDocxTable> {
+fn parse_docx_table_ext(
+    arena: &XmlArena,
+    tbl_id: XmlNodeId,
+    budget: &SecurityBudget,
+) -> Result<Option<ParsedDocxTable>, InteropError> {
     let mut name = String::from("Table 1");
     let mut col_widths_pt = Vec::new();
     let mut cell_exts: BTreeMap<(u32, u32), InteropCellExt> = BTreeMap::new();
@@ -2385,6 +2397,15 @@ fn parse_docx_table_ext(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<ParsedDoc
         } else if cn.is_element_local("tblGrid") {
             for &gc in arena.children_of(ch) {
                 if arena.node(gc).is_element_local("gridCol") {
+                    if col_widths_pt.len() >= budget.max_table_cells() {
+                        return Err(BudgetViolation::TableCellBudgetExceeded {
+                            rows: 1,
+                            cols: u32::try_from(col_widths_pt.len().saturating_add(1))
+                                .unwrap_or(u32::MAX),
+                            limit: budget.max_table_cells(),
+                        }
+                        .into());
+                    }
                     let tw = arena
                         .node(gc)
                         .attr("w")
@@ -2403,8 +2424,20 @@ fn parse_docx_table_ext(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<ParsedDoc
         }
     }
     if tr_ids.is_empty() {
-        return None;
+        return Ok(None);
     }
+
+    let rows_len = tr_ids.len();
+    let rows_u32 =
+        u32::try_from(rows_len).map_err(|_| BudgetViolation::TableCellBudgetExceeded {
+            rows: u32::MAX,
+            cols: 1,
+            limit: budget.max_table_cells(),
+        })?;
+    budget.check_table_cells(
+        rows_u32,
+        u32::try_from(col_widths_pt.len().max(1)).unwrap_or(u32::MAX),
+    )?;
 
     let mut header_rows = 0u32;
     let mut raw_rows: Vec<Vec<(InteropTableCell, bool, Option<InteropCellExt>)>> =
@@ -2458,8 +2491,8 @@ fn parse_docx_table_ext(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<ParsedDoc
                 if let Some(shd) = arena.find_first_local(tc_pr, "shd") {
                     shaded = true;
                     if let Some(fill) = arena.node(shd).attr("fill") {
-                        if fill.len() == 6 && !fill.eq_ignore_ascii_case("auto") {
-                            ce.bg_hex = Some(format!("#{}", fill));
+                        if let Some(hex) = parse_docx_hex6_color(fill) {
+                            ce.bg_hex = Some(hex);
                             has_ce = true;
                         }
                     }
@@ -2468,8 +2501,8 @@ fn parse_docx_table_ext(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<ParsedDoc
                     for side in ["top", "bottom", "left", "right"] {
                         if let Some(sn) = arena.find_first_local(tcb, side) {
                             if let Some(col) = arena.node(sn).attr("color") {
-                                if col.len() == 6 && !col.eq_ignore_ascii_case("auto") {
-                                    ce.border_hex = Some(format!("#{}", col));
+                                if let Some(hex) = parse_docx_hex6_color(col) {
+                                    ce.border_hex = Some(hex);
                                     has_ce = true;
                                 }
                             }
@@ -2509,8 +2542,8 @@ fn parse_docx_table_ext(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<ParsedDoc
             }
             if let Some(col_n) = arena.find_first_local(tc_id, "color") {
                 if let Some(val) = arena.node(col_n).attr("val") {
-                    if val.len() == 6 && !val.eq_ignore_ascii_case("auto") {
-                        ce.fg_hex = Some(format!("#{}", val));
+                    if let Some(hex) = parse_docx_hex6_color(val) {
+                        ce.fg_hex = Some(hex);
                         has_ce = true;
                     }
                 }
@@ -2547,17 +2580,26 @@ fn parse_docx_table_ext(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<ParsedDoc
                 shaded,
             };
             row_vec.push((cell, is_vmerge_cont, if has_ce { Some(ce) } else { None }));
-            col_sum += col_span as usize;
+            col_sum = col_sum.checked_add(col_span as usize).ok_or(
+                BudgetViolation::TableCellBudgetExceeded {
+                    rows: rows_u32,
+                    cols: u32::MAX,
+                    limit: budget.max_table_cells(),
+                },
+            )?;
+            let cols_u32 = u32::try_from(col_sum).unwrap_or(u32::MAX);
+            budget.check_table_cells(rows_u32, cols_u32)?;
         }
         max_cols = max_cols.max(col_sum);
         raw_rows.push(row_vec);
     }
 
     if max_cols == 0 {
-        return None;
+        return Ok(None);
     }
 
-    let rows_len = raw_rows.len();
+    let max_cols_u32 = u32::try_from(max_cols).unwrap_or(u32::MAX);
+    budget.check_table_cells(rows_u32, max_cols_u32)?;
     let mut grid = vec![vec![InteropTableCell::default(); max_cols]; rows_len];
     let mut vmerge_origin: Vec<Option<usize>> = vec![None; max_cols];
 
@@ -2587,7 +2629,7 @@ fn parse_docx_table_ext(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<ParsedDoc
         }
     }
 
-    Some((
+    Ok(Some((
         InteropTable {
             name,
             rows: rows_len as u32,
@@ -2601,7 +2643,7 @@ fn parse_docx_table_ext(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<ParsedDoc
             cells: grid,
         },
         cell_exts,
-    ))
+    )))
 }
 
 pub fn omml_node_to_latex(arena: &XmlArena, id: XmlNodeId) -> String {

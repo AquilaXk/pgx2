@@ -233,6 +233,9 @@ pub(crate) fn rgba_u32_to_css_hex(rgba: u32) -> String {
 
 pub(crate) fn parse_css_hex_to_rgba_u32(hex: &str) -> Option<u32> {
     let h = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
+    if !h.is_ascii() {
+        return None;
+    }
     if h.len() == 6 {
         let r = u8::from_str_radix(&h[0..2], 16).ok()? as u32;
         let g = u8::from_str_radix(&h[2..4], 16).ok()? as u32;

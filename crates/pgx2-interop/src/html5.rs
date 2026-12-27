@@ -11,7 +11,7 @@ use crate::ir::{
 use crate::xml_pull::{
     escape_xml_attr, escape_xml_text, InteropError, XmlArena, XmlNodeId, XmlNodeKind,
 };
-use pgx2_contracts::SecurityBudget;
+use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_image::{decode_base64, format_data_uri};
 use pgx2_model::{CellAlign, PagesDocument, TextAlignment};
 
@@ -327,6 +327,28 @@ fn strip_xml_declaration(s: &str) -> &str {
     t
 }
 
+fn is_safe_html_href(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7F) {
+        return false;
+    }
+    if trimmed.starts_with('#') {
+        return true;
+    }
+    if trimmed.starts_with("//") {
+        return false;
+    }
+    if let Some(sep_idx) = trimmed.find([':', '/', '?', '#']) {
+        if trimmed.as_bytes()[sep_idx] == b':' {
+            let scheme = &trimmed[..sep_idx];
+            return scheme.eq_ignore_ascii_case("http")
+                || scheme.eq_ignore_ascii_case("https")
+                || scheme.eq_ignore_ascii_case("mailto");
+        }
+    }
+    true
+}
+
 fn render_spans_html_ext(
     block_idx: usize,
     spans: &[InteropSpan],
@@ -345,7 +367,12 @@ fn render_spans_html_ext(
             continue;
         }
         let se = ext.span_ext.get(&(block_idx, span_idx));
-        if let Some(ref url) = sp.link_url {
+        let safe_href = sp
+            .link_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| is_safe_html_href(url));
+        if let Some(url) = safe_href {
             out.push_str("<a href=\"");
             out.push_str(&escape_xml_attr(url));
             out.push_str("\">");
@@ -414,7 +441,7 @@ fn render_spans_html_ext(
         if !inline_css.is_empty() {
             out.push_str("</span>");
         }
-        if sp.link_url.is_some() {
+        if safe_href.is_some() {
             out.push_str("</a>");
         }
     }
@@ -831,7 +858,7 @@ where
                 collect_html_list_items(arena, cid, ordered, list_depth, budget, ir, ext)?;
             }
             "table" => {
-                if let Some(itbl) = parse_html_table(arena, cid) {
+                if let Some(itbl) = parse_html_table(arena, cid, budget)? {
                     ir.blocks.push(InteropBlock::Table(itbl));
                 }
             }
@@ -1202,7 +1229,11 @@ fn parse_css_font_size_pt(raw: &str) -> Option<f32> {
     None
 }
 
-fn parse_html_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable> {
+fn parse_html_table(
+    arena: &XmlArena,
+    tbl_id: XmlNodeId,
+    budget: &SecurityBudget,
+) -> Result<Option<InteropTable>, InteropError> {
     let mut name = arena
         .node(tbl_id)
         .attr("data-table-name")
@@ -1241,10 +1272,16 @@ fn parse_html_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable>
         }
     }
     if tr_nodes.is_empty() {
-        return None;
+        return Ok(None);
     }
 
     let rows_len = tr_nodes.len();
+    let rows_u32 =
+        u32::try_from(rows_len).map_err(|_| BudgetViolation::TableCellBudgetExceeded {
+            rows: u32::MAX,
+            cols: 1,
+            limit: budget.max_table_cells(),
+        })?;
     let mut max_cols = 0usize;
     for &(tr, _) in &tr_nodes {
         let mut csum = 0usize;
@@ -1256,15 +1293,25 @@ fn parse_html_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable>
                     .and_then(|v| v.parse::<usize>().ok())
                     .unwrap_or(1)
                     .max(1);
-                csum += cs;
+                csum = csum
+                    .checked_add(cs)
+                    .ok_or(BudgetViolation::TableCellBudgetExceeded {
+                        rows: rows_u32,
+                        cols: u32::MAX,
+                        limit: budget.max_table_cells(),
+                    })?;
+                let csum_u32 = u32::try_from(csum).unwrap_or(u32::MAX);
+                budget.check_table_cells(rows_u32, csum_u32)?;
             }
         }
         max_cols = max_cols.max(csum);
     }
     if max_cols == 0 {
-        return None;
+        return Ok(None);
     }
 
+    let max_cols_u32 = u32::try_from(max_cols).unwrap_or(u32::MAX);
+    budget.check_table_cells(rows_u32, max_cols_u32)?;
     let mut grid = vec![vec![InteropTableCell::default(); max_cols]; rows_len];
     let mut occupied = vec![vec![false; max_cols]; rows_len];
     let mut header_rows = 0u32;
@@ -1338,14 +1385,14 @@ fn parse_html_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable>
         }
     }
 
-    Some(InteropTable {
+    Ok(Some(InteropTable {
         name,
         rows: rows_len as u32,
         cols: max_cols as u32,
         header_rows,
         col_widths_pt: Vec::new(),
         cells: grid,
-    })
+    }))
 }
 
 fn extract_html_equation(

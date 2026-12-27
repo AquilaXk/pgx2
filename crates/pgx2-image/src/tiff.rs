@@ -409,7 +409,7 @@ pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
             }
             277 => {
                 samples_per_pixel =
-                    (*read_u32_array(etype, count, vp)?.first().unwrap_or(&1) as usize).max(1);
+                    *read_u32_array(etype, count, vp)?.first().unwrap_or(&1) as usize;
             }
             278 => {
                 rows_per_strip = *read_u32_array(etype, count, vp)?
@@ -466,17 +466,42 @@ pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
     if !matches!(bits_per_sample, 1 | 4 | 8 | 16) {
         return Err(ImageError::UnsupportedFeature("TIFF bits_per_sample"));
     }
+    if !(1..=8).contains(&samples_per_pixel) {
+        return Err(ImageError::UnsupportedFeature("TIFF samples_per_pixel"));
+    }
 
     let w = width as usize;
     let h = height as usize;
-    let bits_per_px = samples_per_pixel * (bits_per_sample as usize);
-    let full_row_bytes = (w * bits_per_px).div_ceil(8);
-    let mut raw_image = vec![0u8; h * full_row_bytes];
+    let bits_per_px = samples_per_pixel
+        .checked_mul(bits_per_sample as usize)
+        .ok_or(ImageError::InvalidDimensions { width, height })?;
+    let full_row_bits = w
+        .checked_mul(bits_per_px)
+        .ok_or(ImageError::InvalidDimensions { width, height })?;
+    let full_row_bytes = full_row_bits.div_ceil(8);
+    let raw_image_bytes = h
+        .checked_mul(full_row_bytes)
+        .ok_or(ImageError::InvalidDimensions { width, height })?;
+    budget.check_total_bytes(raw_image_bytes)?;
+    let mut raw_image = vec![0u8; raw_image_bytes];
 
     if !tile_offsets.is_empty() && tile_w > 0 && tile_h > 0 {
         let tw = tile_w as usize;
         let th = tile_h as usize;
-        let tile_row_bytes = (tw * bits_per_px).div_ceil(8);
+        let tile_row_bits = tw
+            .checked_mul(bits_per_px)
+            .ok_or(ImageError::InvalidDimensions {
+                width: tile_w,
+                height: tile_h,
+            })?;
+        let tile_row_bytes = tile_row_bits.div_ceil(8);
+        let expected_tile =
+            th.checked_mul(tile_row_bytes)
+                .ok_or(ImageError::InvalidDimensions {
+                    width: tile_w,
+                    height: tile_h,
+                })?;
+        budget.check_total_bytes(expected_tile)?;
         let tiles_across = w.div_ceil(tw);
         for (t_idx, &toff_u32) in tile_offsets.iter().enumerate() {
             let toff = toff_u32 as usize;
@@ -485,12 +510,14 @@ pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
                 .copied()
                 .unwrap_or((bytes.len().saturating_sub(toff)) as u32)
                 as usize;
-            if toff + tlen > bytes.len() {
+            let tend = toff
+                .checked_add(tlen)
+                .ok_or(ImageError::UnexpectedEof("TIFF tile slice"))?;
+            if tend > bytes.len() {
                 return Err(ImageError::UnexpectedEof("TIFF tile slice"));
             }
-            let expected = th * tile_row_bytes;
-            let mut tile_buf =
-                decompress_tiff_chunk(compression, &bytes[toff..toff + tlen], expected)?;
+            let expected = expected_tile;
+            let mut tile_buf = decompress_tiff_chunk(compression, &bytes[toff..tend], expected)?;
             if predictor == 2 {
                 apply_horizontal_differencing_predictor(
                     &mut tile_buf,
@@ -532,12 +559,16 @@ pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
                 .copied()
                 .unwrap_or((bytes.len().saturating_sub(soff)) as u32)
                 as usize;
-            if soff + slen > bytes.len() {
+            let send = soff
+                .checked_add(slen)
+                .ok_or(ImageError::UnexpectedEof("TIFF strip slice"))?;
+            if send > bytes.len() {
                 return Err(ImageError::UnexpectedEof("TIFF strip slice"));
             }
-            let expected = rows_here * full_row_bytes;
-            let mut strip_buf =
-                decompress_tiff_chunk(compression, &bytes[soff..soff + slen], expected)?;
+            let expected = rows_here
+                .checked_mul(full_row_bytes)
+                .ok_or(ImageError::InvalidDimensions { width, height })?;
+            let mut strip_buf = decompress_tiff_chunk(compression, &bytes[soff..send], expected)?;
             if strip_buf.len() < expected {
                 return Err(ImageError::UnexpectedEof("TIFF decompressed strip"));
             }

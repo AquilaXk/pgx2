@@ -1032,6 +1032,9 @@ fn append_spans_to_snapshot(
 
 fn parse_css_hex_to_rgba_model(hex: &str) -> Option<RgbaColor> {
     let h = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
+    if !h.is_ascii() {
+        return None;
+    }
     if h.len() == 6 {
         let r = u8::from_str_radix(&h[0..2], 16).ok()?;
         let g = u8::from_str_radix(&h[2..4], 16).ok()?;

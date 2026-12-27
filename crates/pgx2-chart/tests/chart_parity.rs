@@ -534,4 +534,21 @@ fn test_tsch_wire_rejects_malformed_cyclic_and_overbudget_inputs() {
         decode_chart_grid_5002(&big_grid, &tiny_pts),
         Err(TschWireError::Budget(_))
     ));
+
+    let ragged_budget = SecurityBudget::strict_default().with_max_chart_data_points(20);
+    let mut cell_msg = Vec::new();
+    push_f64(&mut cell_msg, 1, 1.0);
+    let mut row0 = Vec::new();
+    push_bytes(&mut row0, 1, &cell_msg);
+    let mut row1 = Vec::new();
+    for _ in 0..100 {
+        push_bytes(&mut row1, 1, &cell_msg);
+    }
+    let mut ragged_grid = Vec::new();
+    push_bytes(&mut ragged_grid, 3, &row0);
+    push_bytes(&mut ragged_grid, 3, &row1);
+    assert!(matches!(
+        decode_chart_grid_5002(&ragged_grid, &ragged_budget),
+        Err(TschWireError::Budget(_))
+    ));
 }

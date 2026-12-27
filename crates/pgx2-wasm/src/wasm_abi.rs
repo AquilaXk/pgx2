@@ -85,18 +85,26 @@ pub extern "C" fn pgx2_dealloc(ptr: *mut u8, _len: usize) {
     });
 }
 
+fn zeroize_bytes(buf: &mut [u8]) {
+    buf.fill(0);
+    core::hint::black_box(buf);
+}
+
 /// Injects a 32-byte host entropy seed for deterministic encryption on `wasm32`.
 #[no_mangle]
 pub extern "C" fn pgx2_set_entropy_seed(ptr: *const u8, len: usize) -> i32 {
-    let Some(raw) = read_staged_bytes(ptr, len) else {
+    let Some(mut raw) = read_staged_bytes(ptr, len) else {
         return -1;
     };
     if raw.len() != 32 {
+        zeroize_bytes(&mut raw);
         return -1;
     }
     let mut seed = [0u8; 32];
     seed.copy_from_slice(&raw);
+    zeroize_bytes(&mut raw);
     pgx2::pgx2_crypto::set_host_entropy_seed(seed);
+    zeroize_bytes(&mut seed);
     0
 }
 
@@ -643,19 +651,21 @@ pub extern "C" fn pgx2_open_bytes_with_password(
     let Some(bytes) = read_staged_bytes(ptr, len) else {
         return -2;
     };
-    let Some(pw_raw) = read_staged_bytes(pw_ptr, pw_len) else {
+    let Some(mut pw_raw) = read_staged_bytes(pw_ptr, pw_len) else {
         return -2;
     };
-    let Ok(pw) = core::str::from_utf8(&pw_raw) else {
-        return -2;
+    let rc = match core::str::from_utf8(&pw_raw) {
+        Ok(pw) => with_store(|s| match s.get_mut(handle) {
+            Some(sess) => match sess.open_bytes_with_password(&bytes, pw) {
+                Ok(pc) => pc as i32,
+                Err(_) => -3,
+            },
+            None => -1,
+        }),
+        Err(_) => -2,
     };
-    with_store(|s| match s.get_mut(handle) {
-        Some(sess) => match sess.open_bytes_with_password(&bytes, pw) {
-            Ok(pc) => pc as i32,
-            Err(_) => -3,
-        },
-        None => -1,
-    })
+    zeroize_bytes(&mut pw_raw);
+    rc
 }
 
 /// Opens a `.template` archive with a fresh document identifier.
@@ -682,22 +692,24 @@ pub extern "C" fn pgx2_save_encrypted_pages(
     hint_ptr: *const u8,
     hint_len: usize,
 ) -> i32 {
-    let Some(pw_raw) = read_staged_bytes(pw_ptr, pw_len) else {
-        return -2;
-    };
-    let Ok(pw) = core::str::from_utf8(&pw_raw) else {
+    let Some(mut pw_raw) = read_staged_bytes(pw_ptr, pw_len) else {
         return -2;
     };
     let hint_owned = read_staged_bytes(hint_ptr, hint_len)
         .and_then(|b| String::from_utf8(b).ok())
         .filter(|s| !s.is_empty());
-    with_store(|s| match s.get_mut(handle) {
-        Some(sess) => match sess.save_encrypted_pages(pw, hint_owned.as_deref()) {
-            Ok(len) => len as i32,
-            Err(_) => -3,
-        },
-        None => -1,
-    })
+    let rc = match core::str::from_utf8(&pw_raw) {
+        Ok(pw) => with_store(|s| match s.get_mut(handle) {
+            Some(sess) => match sess.save_encrypted_pages(pw, hint_owned.as_deref()) {
+                Ok(len) => len as i32,
+                Err(_) => -3,
+            },
+            None => -1,
+        }),
+        Err(_) => -2,
+    };
+    zeroize_bytes(&mut pw_raw);
+    rc
 }
 
 /// Exports the open document as EPUB 3 bytes into `last_out`.

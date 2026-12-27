@@ -6,16 +6,16 @@
 use pgx2_contracts::SecurityBudget;
 use pgx2_image::encode_png_rgba;
 use pgx2_interop::{
-    export_ir_with_extensions_to_docx, export_pages_to_docx, export_pages_to_epub3_with_options,
-    export_pages_to_html5, export_pages_to_rtf, import_docx_to_pages, import_epub3_to_pages,
-    import_html5_to_pages, import_markdown_to_pages, import_rtf_to_pages,
-    materialize_ir_with_extensions, parse_docx_into_ir_with_extensions, parse_markdown_into_ir,
-    parse_rtf_into_ir, read_opc_ocf_zip, verify_ocf_uncompressed_mimetype, write_opc_ocf_zip,
-    EpubExportOptions, InteropBlock, InteropBlockExt, InteropBookmark, InteropBreakKind,
-    InteropCapitalization, InteropCellExt, InteropCellVAlign, InteropComment, InteropDocumentIr,
-    InteropError, InteropFloatingTextbox, InteropFootnote, InteropImage, InteropIrExtensions,
-    InteropSectionExt, InteropSpan, InteropSpanExt, InteropTable, InteropTableCell,
-    InteropTrackedChange, ZipOutEntry,
+    export_ir_to_html5, export_ir_with_extensions_to_docx, export_pages_to_docx,
+    export_pages_to_epub3_with_options, export_pages_to_html5, export_pages_to_rtf,
+    import_docx_to_pages, import_epub3_to_pages, import_html5_to_pages, import_markdown_to_pages,
+    import_rtf_to_pages, materialize_ir_with_extensions, parse_docx_into_ir_with_extensions,
+    parse_html_or_xhtml_into_ir, parse_markdown_into_ir, parse_rtf_into_ir, read_opc_ocf_zip,
+    verify_ocf_uncompressed_mimetype, write_opc_ocf_zip, EpubExportOptions, InteropBlock,
+    InteropBlockExt, InteropBookmark, InteropBreakKind, InteropCapitalization, InteropCellExt,
+    InteropCellVAlign, InteropComment, InteropDocumentIr, InteropError, InteropFloatingTextbox,
+    InteropFootnote, InteropImage, InteropIrExtensions, InteropSectionExt, InteropSpan,
+    InteropSpanExt, InteropTable, InteropTableCell, InteropTrackedChange, ZipOutEntry,
 };
 use pgx2_model::{CellAlign, PagesDocument, TextAlignment, TrackedChangeKind};
 
@@ -590,4 +590,172 @@ fn page_layout_doc_auto_enables_fixed_layout_epub3() {
     let parts = read_opc_ocf_zip(&epub_bytes, &budget).unwrap();
     let opf = std::str::from_utf8(parts.get("OEBPS/content.opf").unwrap()).unwrap();
     assert!(opf.contains("pre-paginated"));
+}
+
+#[test]
+fn docx_multibyte_utf8_color_attributes_do_not_panic() {
+    let budget = SecurityBudget::strict_default();
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r>
+        <w:rPr>
+          <w:color w:val="가나"/>
+          <w:shd w:fill="가나"/>
+        </w:rPr>
+        <w:t>Safe UTF-8 color fallback</w:t>
+      </w:r>
+    </w:p>
+    <w:tbl>
+      <w:tr>
+        <w:tc>
+          <w:tcPr>
+            <w:shd w:fill="가나"/>
+            <w:tcBorders><w:top w:color="가나" w:sz="4"/></w:tcBorders>
+          </w:tcPr>
+          <w:p><w:r><w:rPr><w:color w:val="가나"/></w:rPr><w:t>Cell</w:t></w:r></w:p>
+        </w:tc>
+      </w:tr>
+    </w:tbl>
+  </w:body>
+</w:document>"#;
+
+    let zip_bytes = write_opc_ocf_zip(
+        &[ZipOutEntry::deflated(
+            "word/document.xml",
+            doc_xml.as_bytes().to_vec(),
+        )],
+        &budget,
+    )
+    .unwrap();
+    let mut doc = import_docx_to_pages(&zip_bytes, &budget).unwrap();
+    let md = doc.to_markdown().unwrap();
+    assert!(md.contains("Safe UTF-8 color fallback"));
+}
+
+#[test]
+fn docx_and_html_unbounded_gridspan_colspan_fail_closed_before_alloc() {
+    let budget = SecurityBudget::strict_default().with_max_table_cells(1_000);
+
+    let mut docx_rows = String::new();
+    docx_rows.push_str("<w:tr>");
+    for _ in 0..4 {
+        docx_rows.push_str(
+            r#"<w:tc><w:tcPr><w:gridSpan w:val="65535"/></w:tcPr><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc>"#,
+        );
+    }
+    docx_rows.push_str("</w:tr>");
+    for _ in 0..5 {
+        docx_rows.push_str("<w:tr><w:tc><w:p><w:r><w:t>Y</w:t></w:r></w:p></w:tc></w:tr>");
+    }
+    let docx_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body><w:tbl>{}</w:tbl></w:body>
+</w:document>"#,
+        docx_rows
+    );
+    let zip_bytes = write_opc_ocf_zip(
+        &[ZipOutEntry::deflated(
+            "word/document.xml",
+            docx_xml.as_bytes().to_vec(),
+        )],
+        &budget,
+    )
+    .unwrap();
+    let derr = parse_docx_into_ir_with_extensions(&zip_bytes, &budget).unwrap_err();
+    assert!(matches!(derr, InteropError::Budget(_)), "got {:?}", derr);
+
+    let html_huge = r#"<html><body><table><tr><td colspan="65535">A</td><td colspan="65535">B</td></tr><tr><td>C</td></tr></table></body></html>"#;
+    let herr = parse_html_or_xhtml_into_ir(html_huge, true, &budget).unwrap_err();
+    assert!(matches!(herr, InteropError::Budget(_)), "got {:?}", herr);
+
+    let html_overflow = format!(
+        r#"<html><body><table><tr><td colspan="{}">A</td><td colspan="10">B</td></tr></table></body></html>"#,
+        usize::MAX
+    );
+    let herr2 = parse_html_or_xhtml_into_ir(&html_overflow, true, &budget).unwrap_err();
+    assert!(matches!(herr2, InteropError::Budget(_)), "got {:?}", herr2);
+}
+
+#[test]
+fn rtf_extreme_cellx_values_do_not_overflow_i32() {
+    let budget = SecurityBudget::strict_default();
+    let rtf =
+        b"{\\rtf1\\ansi\\trowd\\cellx-2000000000\\cellx2000000000 Alpha\\cell Beta\\cell\\row}";
+    let (ir, _) = parse_rtf_into_ir(rtf, &budget).unwrap();
+    assert!(ir
+        .blocks
+        .iter()
+        .any(|b| matches!(b, InteropBlock::Table(_))));
+}
+
+#[test]
+fn markdown_repeated_unclosed_brackets_parse_in_linear_time() {
+    let budget = SecurityBudget::strict_default();
+    let md = format!("{}{}", "[".repeat(50_000), " tail");
+    let (ir, _) = parse_markdown_into_ir(&md, &budget).unwrap();
+    assert_eq!(ir.blocks.len(), 1);
+
+    let md2 = format!("{}]()", "[".repeat(50_000));
+    let (ir2, _) = parse_markdown_into_ir(&md2, &budget).unwrap();
+    assert_eq!(ir2.blocks.len(), 1);
+}
+
+#[test]
+fn html5_export_strips_unsafe_uri_schemes_and_keeps_safe_hrefs() {
+    let mut ir = InteropDocumentIr {
+        title: "Link Scheme Policy".to_string(),
+        ..InteropDocumentIr::default()
+    };
+    ir.blocks.push(InteropBlock::Paragraph {
+        alignment: TextAlignment::Natural,
+        spans: vec![
+            InteropSpan {
+                text: "EvilJS".to_string(),
+                link_url: Some("javascript:alert(1)".to_string()),
+                ..InteropSpan::default()
+            },
+            InteropSpan {
+                text: "EvilData".to_string(),
+                link_url: Some("data:text/html,<script>alert(1)</script>".to_string()),
+                ..InteropSpan::default()
+            },
+            InteropSpan {
+                text: "EvilVbs".to_string(),
+                link_url: Some("vbscript:msgbox(1)".to_string()),
+                ..InteropSpan::default()
+            },
+            InteropSpan {
+                text: "SafeHttps".to_string(),
+                link_url: Some("https://example.org/docs".to_string()),
+                ..InteropSpan::default()
+            },
+            InteropSpan {
+                text: "SafeMail".to_string(),
+                link_url: Some("mailto:info@example.org".to_string()),
+                ..InteropSpan::default()
+            },
+            InteropSpan {
+                text: "SafeFrag".to_string(),
+                link_url: Some("#section-1".to_string()),
+                ..InteropSpan::default()
+            },
+            InteropSpan {
+                text: "SafeRel".to_string(),
+                link_url: Some("chapter2.html".to_string()),
+                ..InteropSpan::default()
+            },
+        ],
+    });
+    let (html, _) = export_ir_to_html5(&ir);
+    assert!(!html.contains("javascript:"));
+    assert!(!html.contains("vbscript:"));
+    assert!(!html.contains("data:text/html"));
+    assert!(html.contains("EvilJS"));
+    assert!(html.contains("<a href=\"https://example.org/docs\">SafeHttps</a>"));
+    assert!(html.contains("<a href=\"mailto:info@example.org\">SafeMail</a>"));
+    assert!(html.contains("<a href=\"#section-1\">SafeFrag</a>"));
+    assert!(html.contains("<a href=\"chapter2.html\">SafeRel</a>"));
 }

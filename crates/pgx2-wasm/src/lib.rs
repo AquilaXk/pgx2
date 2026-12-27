@@ -151,6 +151,9 @@ pub struct WasmCompiledFrame {
 
 fn parse_hex_rgba_u32(hex: &str, default_rgba: u32) -> u32 {
     let clean = hex.trim().trim_start_matches('#');
+    if !clean.is_ascii() {
+        return default_rgba;
+    }
     if clean.len() == 6 {
         if let Ok(rgb) = u32::from_str_radix(clean, 16) {
             return (rgb << 8) | 0xFF;

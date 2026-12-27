@@ -509,6 +509,9 @@ fn decode_baseline_or_dc_first_scan(
                     dc_pred = [0; 4];
                 }
                 let s = er.decode_huffman(dc_tbl)? as u32;
+                if s > 15 {
+                    return Err(ImageError::EntropyDecodeFault("JPEG DC category > 15"));
+                }
                 let diff = er.receive_extend(s);
                 dc_pred[0] += diff;
                 comps[ci].coeffs[by * comps[ci].blocks_x + bx][0] = dc_pred[0] << al;

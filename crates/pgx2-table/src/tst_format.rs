@@ -17,6 +17,8 @@ use std::collections::BTreeMap;
 pub const MSG_TSK_CUSTOM_FORMAT_LIST: u32 = 601;
 
 const MAX_CUSTOM_FORMATS: usize = 8_192;
+const MAX_CUSTOM_FORMAT_PATTERN_BYTES: usize = 256;
+const MAX_CUSTOM_FORMAT_OUTPUT_BYTES: usize = 4_096;
 
 /// Native `TSK` format category decoded from `TSK.FormatStructArchive.f1`.
 #[non_exhaustive]
@@ -177,7 +179,13 @@ pub fn decode_custom_format_list_601(
         let numeric_key = em.get_varint(2).map(|v| v as u32);
         let name = em.get_str(3)?.unwrap_or("").to_string();
         let kind = NativeFormatKind::from_wire_code(em.get_varint(4).unwrap_or(272) as u32);
-        let pattern = em.get_str(5)?.unwrap_or("").to_string();
+        let pattern_raw = em.get_str(5)?.unwrap_or("");
+        if pattern_raw.len() > MAX_CUSTOM_FORMAT_PATTERN_BYTES {
+            return Err(NativeTableWireError::MalformedPayload(
+                "TSK.CustomFormat.pattern_too_long",
+            ));
+        }
+        let pattern = pattern_raw.to_string();
         let scale_factor = em
             .get_f64(6)
             .filter(|v| v.is_finite() && *v > 0.0)
@@ -191,7 +199,13 @@ pub fn decode_custom_format_list_601(
             let cm = RawMessage::decode(cb)?;
             let threshold = cm.get_f64(1).filter(|v| v.is_finite()).unwrap_or(0.0);
             let op_code = cm.get_varint(2).unwrap_or(0) as u32;
-            let cpat = cm.get_str(3)?.unwrap_or("").to_string();
+            let cpat_raw = cm.get_str(3)?.unwrap_or("");
+            if cpat_raw.len() > MAX_CUSTOM_FORMAT_PATTERN_BYTES {
+                return Err(NativeTableWireError::MalformedPayload(
+                    "TSK.CustomFormatCondition.pattern_too_long",
+                ));
+            }
+            let cpat = cpat_raw.to_string();
             let fg_rgba = cm.get_varint(4).map(|v| v as u32);
             conditions.push(CustomFormatCondition {
                 threshold,
@@ -381,13 +395,7 @@ impl NativeFormatSpec {
             NativeFormatKind::CustomText => {
                 if let Some(ref cf) = self.custom_format {
                     let raw = scalar.display_text();
-                    let text = if cf.pattern.contains('@') {
-                        cf.pattern.replace('@', &raw)
-                    } else if cf.pattern.is_empty() {
-                        raw
-                    } else {
-                        format!("{}{}", cf.pattern, raw)
-                    };
+                    let text = format_custom_text_bounded(&cf.pattern, &raw);
                     return FormattedCellDisplay {
                         text,
                         ..FormattedCellDisplay::default()
@@ -505,7 +513,13 @@ pub fn decode_tsk_format_struct(
     let fraction_max_denom = decode_fraction_max_denom(msg.get_varint(7).unwrap_or(8));
     let base_radix = msg.get_varint(8).unwrap_or(10).clamp(2, 36) as u8;
     let base_min_digits = msg.get_varint(9).unwrap_or(1).clamp(1, 64) as u8;
-    let date_time_pattern = msg.get_str(10)?.unwrap_or("").to_string();
+    let date_time_pattern_raw = msg.get_str(10)?.unwrap_or("");
+    if date_time_pattern_raw.len() > MAX_CUSTOM_FORMAT_PATTERN_BYTES {
+        return Err(NativeTableWireError::MalformedPayload(
+            "TSK.FormatStruct.date_pattern_too_long",
+        ));
+    }
+    let date_time_pattern = date_time_pattern_raw.to_string();
     let date_preset = infer_date_preset(&date_time_pattern);
     let dur_style = msg.get_varint(11).unwrap_or(0);
     let dur_largest = msg.get_varint(12).unwrap_or(8);
@@ -517,7 +531,15 @@ pub fn decode_tsk_format_struct(
         None => None,
     };
     let custom_key = msg.get_varint(16).map(|v| v as u32);
-    let inline_custom_pattern = msg.get_str(15)?.map(|s| s.to_string());
+    let inline_custom_pattern = match msg.get_str(15)? {
+        Some(s) if s.len() > MAX_CUSTOM_FORMAT_PATTERN_BYTES => {
+            return Err(NativeTableWireError::MalformedPayload(
+                "TSK.FormatStruct.custom_pattern_too_long",
+            ));
+        }
+        Some(s) => Some(s.to_string()),
+        None => None,
+    };
 
     let custom_format = custom_formats
         .and_then(|cf| cf.lookup(custom_uid, custom_key).cloned())
@@ -582,6 +604,56 @@ pub fn decode_format_datalist_f11(
         }
     }
     Ok(out)
+}
+
+fn truncate_utf8_prefix(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn push_str_bounded(out: &mut String, s: &str, max_bytes: usize) {
+    let remaining = max_bytes.saturating_sub(out.len());
+    if remaining == 0 {
+        return;
+    }
+    out.push_str(truncate_utf8_prefix(s, remaining));
+}
+
+fn format_custom_text_bounded(pattern: &str, raw: &str) -> String {
+    let capped_pat = truncate_utf8_prefix(pattern, MAX_CUSTOM_FORMAT_PATTERN_BYTES);
+    if capped_pat.is_empty() {
+        return truncate_utf8_prefix(raw, MAX_CUSTOM_FORMAT_OUTPUT_BYTES).to_string();
+    }
+    let mut out = String::with_capacity(
+        capped_pat
+            .len()
+            .saturating_add(raw.len())
+            .min(MAX_CUSTOM_FORMAT_OUTPUT_BYTES),
+    );
+    if capped_pat.contains('@') {
+        for ch in capped_pat.chars() {
+            if out.len() >= MAX_CUSTOM_FORMAT_OUTPUT_BYTES {
+                break;
+            }
+            if ch == '@' {
+                push_str_bounded(&mut out, raw, MAX_CUSTOM_FORMAT_OUTPUT_BYTES);
+            } else if out.len() + ch.len_utf8() <= MAX_CUSTOM_FORMAT_OUTPUT_BYTES {
+                out.push(ch);
+            } else {
+                break;
+            }
+        }
+    } else {
+        push_str_bounded(&mut out, capped_pat, MAX_CUSTOM_FORMAT_OUTPUT_BYTES);
+        push_str_bounded(&mut out, raw, MAX_CUSTOM_FORMAT_OUTPUT_BYTES);
+    }
+    out
 }
 
 fn format_custom_number_def(val: f64, def: &CustomFormatDefinition) -> FormattedCellDisplay {
@@ -654,7 +726,7 @@ fn format_number_pattern(val: f64, pattern: &str) -> FormattedCellDisplay {
         .filter(|&c| c == '0' || c == '#')
         .count()
         .min(12);
-    let min_int_digits = int_pat.chars().filter(|&c| c == '0').count().max(1);
+    let min_int_digits = int_pat.chars().filter(|&c| c == '0').count().clamp(1, 64);
 
     let factor = 10.0f64.powi(decimals as i32);
     let rounded = ((abs_val * factor) + 0.5 + 1e-12).floor() / factor;
@@ -715,6 +787,7 @@ fn format_number_pattern(val: f64, pattern: &str) -> FormattedCellDisplay {
 }
 
 fn format_custom_date_pattern(serial: f64, pattern: &str) -> String {
+    let pattern = truncate_utf8_prefix(pattern, MAX_CUSTOM_FORMAT_PATTERN_BYTES);
     let (y, m, d, hh, mm, ss) = serial_days_to_ymdhms(serial);
     let h12 = match hh % 12 {
         0 => 12,

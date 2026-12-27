@@ -175,19 +175,20 @@ fn consume_xml_value(src: &str) -> Result<(&str, usize), ContainerError> {
         if tail.starts_with(&open_prefix) {
             let after_name = tail.as_bytes().get(open_prefix.len()).copied();
             if matches!(after_name, Some(b'>' | b' ' | b'/' | b'\t' | b'\n' | b'\r')) {
-                if let Some(sub_gt) = tail.find('>') {
-                    let is_self_closing = tail[..sub_gt].trim_end().ends_with('/');
-                    if !is_self_closing {
-                        depth += 1;
-                        if depth > 64 {
-                            return Err(ContainerError::ZipLimitExceeded(
-                                "XML plist nesting depth limit",
-                            ));
-                        }
+                let Some(sub_gt) = tail.find('>') else {
+                    return Err(ContainerError::InvalidZipSignature);
+                };
+                let is_self_closing = tail[..sub_gt].trim_end().ends_with('/');
+                if !is_self_closing {
+                    depth += 1;
+                    if depth > 64 {
+                        return Err(ContainerError::ZipLimitExceeded(
+                            "XML plist nesting depth limit",
+                        ));
                     }
-                    scan += sub_gt + 1;
-                    continue;
                 }
+                scan += sub_gt + 1;
+                continue;
             }
         }
         let Some(ch) = tail.chars().next() else {

@@ -40,7 +40,9 @@ export async function loadPgx2Wasm(source) {
   const { instance } = await WebAssembly.instantiate(bytes, {});
   const exports = /** @type {Record<string, any>} */ (instance.exports);
   const wasm = new Pgx2WasmModule(exports);
-  wasm.seedHostEntropy();
+  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
+    wasm.seedHostEntropy();
+  }
   return wasm;
 }
 
@@ -54,17 +56,29 @@ export class Pgx2WasmModule {
 
   /** Supply 32 bytes of host CSPRNG entropy into wasm32 pgx2-crypto. */
   seedHostEntropy(seedBytes) {
-    const seed = seedBytes instanceof Uint8Array && seedBytes.length === 32 ? seedBytes : new Uint8Array(32);
-    if (!seedBytes && globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
+    let seed;
+    if (seedBytes !== undefined) {
+      if (!(seedBytes instanceof Uint8Array) || seedBytes.length !== 32) {
+        throw new Error("seedHostEntropy requires a 32-byte Uint8Array");
+      }
+      seed = seedBytes;
+    } else if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
+      seed = new Uint8Array(32);
       globalThis.crypto.getRandomValues(seed);
-    } else if (!seedBytes) {
-      for (let i = 0; i < 32; i += 1) seed[i] = (i * 37 + 17) & 0xff;
+    } else {
+      throw new Error("CSPRNG unavailable: crypto.getRandomValues is required for encryption");
     }
     const ptr = this.allocAndCopy(seed);
     try {
       this.exports.pgx2_set_entropy_seed(ptr, seed.length);
     } finally {
+      if (ptr && seed.length > 0) {
+        new Uint8Array(this.memory.buffer, ptr, seed.length).fill(0);
+      }
       this.exports.pgx2_dealloc(ptr, seed.length);
+      if (seedBytes === undefined) {
+        seed.fill(0);
+      }
     }
   }
 
@@ -287,6 +301,10 @@ export class Pgx2Session {
       this.checkRc(rc, "pgx2_open_bytes_with_password");
       return { pageCount: this.pageCount() };
     } finally {
+      if (pwPtr && pwBytes.byteLength > 0) {
+        new Uint8Array(this.mod.memory.buffer, pwPtr, pwBytes.byteLength).fill(0);
+      }
+      pwBytes.fill(0);
       this.mod.exports.pgx2_dealloc(pwPtr, pwBytes.byteLength);
       this.mod.exports.pgx2_dealloc(ptr, bytes.byteLength);
     }
@@ -512,6 +530,10 @@ export class Pgx2Session {
       );
       return this.readLastOutBytes(len);
     } finally {
+      if (pwPtr && pwBytes.byteLength > 0) {
+        new Uint8Array(this.mod.memory.buffer, pwPtr, pwBytes.byteLength).fill(0);
+      }
+      pwBytes.fill(0);
       this.mod.exports.pgx2_dealloc(hintPtr, hintBytes.byteLength);
       this.mod.exports.pgx2_dealloc(pwPtr, pwBytes.byteLength);
     }

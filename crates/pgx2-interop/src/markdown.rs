@@ -7,6 +7,7 @@ use crate::ir::{InteropBlock, InteropDocumentIr, InteropSpan, InteropTable, Inte
 use crate::xml_pull::InteropError;
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_model::{CellAlign, PagesDocument, TextAlignment};
+use std::collections::BTreeMap;
 
 const MAX_MARKDOWN_LINES: usize = 200_000;
 
@@ -418,6 +419,13 @@ fn parse_inline_markdown(
         }
     };
 
+    let link_brackets = build_markdown_link_bracket_map(input);
+    let last_close_paren = if link_brackets.is_empty() {
+        None
+    } else {
+        input.rfind(')')
+    };
+
     while i < bytes.len() {
         let rest = &input[i..];
 
@@ -446,7 +454,9 @@ fn parse_inline_markdown(
         }
 
         if bytes[i] == b'[' {
-            if let Some((label, url, total_len)) = parse_markdown_link(rest) {
+            if let Some((label, url, total_len)) =
+                parse_markdown_link_indexed(input, i, &link_brackets, last_close_paren)
+            {
                 flush_plain(&mut plain_buf, &mut out);
                 let inner_spans = parse_inline_markdown(label, depth + 1, max_depth)?;
                 for mut sp in inner_spans {
@@ -523,29 +533,44 @@ fn parse_inline_markdown(
     Ok(out)
 }
 
-fn parse_markdown_link(rest: &str) -> Option<(&str, &str, usize)> {
-    let after_open = rest.strip_prefix('[')?;
-    let mut depth = 1usize;
-    let mut close_bracket = None;
-    for (idx, ch) in after_open.char_indices() {
-        match ch {
-            '[' => depth += 1,
-            ']' => {
-                depth -= 1;
-                if depth == 0 {
-                    close_bracket = Some(idx);
-                    break;
+fn build_markdown_link_bracket_map(input: &str) -> BTreeMap<usize, usize> {
+    let bytes = input.as_bytes();
+    if !bytes.windows(2).any(|w| w == b"](") {
+        return BTreeMap::new();
+    }
+    let mut stack = Vec::new();
+    let mut pairs = BTreeMap::new();
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b == b'[' {
+            stack.push(idx);
+        } else if b == b']' {
+            if let Some(open_idx) = stack.pop() {
+                if bytes.get(idx + 1) == Some(&b'(') {
+                    pairs.insert(open_idx, idx);
                 }
             }
-            _ => {}
         }
     }
-    let cb = close_bracket?;
-    let label = &after_open[..cb];
-    let after_label = &after_open[cb + 1..];
-    let after_paren = after_label.strip_prefix('(')?;
-    let close_paren = after_paren.find(')')?;
-    let url = after_paren[..close_paren].trim();
-    let total = 1 + cb + 1 + 1 + close_paren + 1;
+    pairs
+}
+
+fn parse_markdown_link_indexed<'a>(
+    input: &'a str,
+    open_idx: usize,
+    link_brackets: &BTreeMap<usize, usize>,
+    last_close_paren: Option<usize>,
+) -> Option<(&'a str, &'a str, usize)> {
+    let close_idx = *link_brackets.get(&open_idx)?;
+    let paren_open = close_idx + 1;
+    let url_start = paren_open + 1;
+    let lcp = last_close_paren?;
+    if url_start > lcp {
+        return None;
+    }
+    let after_paren = &input[url_start..];
+    let close_paren_rel = after_paren.find(')')?;
+    let label = &input[open_idx + 1..close_idx];
+    let url = after_paren[..close_paren_rel].trim();
+    let total = (url_start + close_paren_rel + 1) - open_idx;
     Some((label, url, total))
 }

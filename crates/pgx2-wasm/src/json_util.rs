@@ -98,7 +98,7 @@ pub(crate) fn escape_json_str(s: &str) -> String {
 pub(crate) fn parse_json(raw: &str) -> Result<JsonValue, String> {
     let bytes = raw.as_bytes();
     let mut pos = 0usize;
-    let val = parse_value(bytes, &mut pos, 0)?;
+    let val = parse_value(raw, &mut pos, 0)?;
     skip_ws(bytes, &mut pos);
     if pos != bytes.len() {
         return Err("trailing characters after JSON value".to_string());
@@ -112,18 +112,19 @@ fn skip_ws(bytes: &[u8], pos: &mut usize) {
     }
 }
 
-fn parse_value(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<JsonValue, String> {
+fn parse_value(raw: &str, pos: &mut usize, depth: usize) -> Result<JsonValue, String> {
     if depth > MAX_JSON_DEPTH {
         return Err("JSON nesting depth exceeds limit".to_string());
     }
+    let bytes = raw.as_bytes();
     skip_ws(bytes, pos);
     if *pos >= bytes.len() {
         return Err("unexpected end of JSON input".to_string());
     }
     match bytes[*pos] {
-        b'{' => parse_object(bytes, pos, depth + 1),
-        b'[' => parse_array(bytes, pos, depth + 1),
-        b'"' => parse_string(bytes, pos).map(JsonValue::Str),
+        b'{' => parse_object(raw, pos, depth + 1),
+        b'[' => parse_array(raw, pos, depth + 1),
+        b'"' => parse_string(raw, pos).map(JsonValue::Str),
         b't' => {
             if bytes[*pos..].starts_with(b"true") {
                 *pos += 4;
@@ -153,7 +154,8 @@ fn parse_value(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<JsonValue,
     }
 }
 
-fn parse_object(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<JsonValue, String> {
+fn parse_object(raw: &str, pos: &mut usize, depth: usize) -> Result<JsonValue, String> {
+    let bytes = raw.as_bytes();
     *pos += 1;
     let mut map = BTreeMap::new();
     skip_ws(bytes, pos);
@@ -166,13 +168,13 @@ fn parse_object(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<JsonValue
         if *pos >= bytes.len() {
             return Err("unterminated JSON object".to_string());
         }
-        let key = parse_string(bytes, pos)?;
+        let key = parse_string(raw, pos)?;
         skip_ws(bytes, pos);
         if *pos >= bytes.len() || bytes[*pos] != b':' {
             return Err("expected ':' in JSON object".to_string());
         }
         *pos += 1;
-        let val = parse_value(bytes, pos, depth)?;
+        let val = parse_value(raw, pos, depth)?;
         map.insert(key, val);
         skip_ws(bytes, pos);
         if *pos >= bytes.len() {
@@ -192,7 +194,8 @@ fn parse_object(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<JsonValue
     Ok(JsonValue::Object(map))
 }
 
-fn parse_array(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<JsonValue, String> {
+fn parse_array(raw: &str, pos: &mut usize, depth: usize) -> Result<JsonValue, String> {
+    let bytes = raw.as_bytes();
     *pos += 1;
     let mut arr = Vec::new();
     skip_ws(bytes, pos);
@@ -201,7 +204,7 @@ fn parse_array(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<JsonValue,
         return Ok(JsonValue::Array(arr));
     }
     loop {
-        let val = parse_value(bytes, pos, depth)?;
+        let val = parse_value(raw, pos, depth)?;
         arr.push(val);
         skip_ws(bytes, pos);
         if *pos >= bytes.len() {
@@ -268,25 +271,38 @@ fn parse_hex4(bytes: &[u8], pos: &mut usize) -> Result<u16, String> {
     if *pos + 4 > bytes.len() {
         return Err("truncated \\u escape".to_string());
     }
-    let hex = std::str::from_utf8(&bytes[*pos..*pos + 4]).map_err(|_| "invalid hex".to_string())?;
+    let slice = &bytes[*pos..*pos + 4];
+    if !slice.iter().all(u8::is_ascii_hexdigit) {
+        return Err("invalid hex".to_string());
+    }
+    let hex = std::str::from_utf8(slice).map_err(|_| "invalid hex".to_string())?;
     let code = u16::from_str_radix(hex, 16).map_err(|e| e.to_string())?;
     *pos += 4;
     Ok(code)
 }
 
-fn parse_string(bytes: &[u8], pos: &mut usize) -> Result<String, String> {
+fn parse_string(raw: &str, pos: &mut usize) -> Result<String, String> {
+    let bytes = raw.as_bytes();
     if *pos >= bytes.len() || bytes[*pos] != b'"' {
         return Err("expected '\"'".to_string());
     }
     *pos += 1;
     let mut out = String::new();
+    let mut chunk_start = *pos;
     while *pos < bytes.len() {
         let b = bytes[*pos];
         if b == b'"' {
+            if out.is_empty() {
+                let s = raw[chunk_start..*pos].to_string();
+                *pos += 1;
+                return Ok(s);
+            }
+            out.push_str(&raw[chunk_start..*pos]);
             *pos += 1;
             return Ok(out);
         }
         if b == b'\\' {
+            out.push_str(&raw[chunk_start..*pos]);
             *pos += 1;
             if *pos >= bytes.len() {
                 return Err("unterminated escape".to_string());
@@ -324,14 +340,10 @@ fn parse_string(bytes: &[u8], pos: &mut usize) -> Result<String, String> {
                 }
                 _ => return Err("unknown escape sequence".to_string()),
             }
+            chunk_start = *pos;
             continue;
         }
-        let rest = std::str::from_utf8(&bytes[*pos..]).map_err(|_| "invalid utf8".to_string())?;
-        let Some(ch) = rest.chars().next() else {
-            return Err("unexpected eof".to_string());
-        };
-        out.push(ch);
-        *pos += ch.len_utf8();
+        *pos += 1;
     }
     Err("unterminated JSON string".to_string())
 }
@@ -339,6 +351,9 @@ fn parse_string(bytes: &[u8], pos: &mut usize) -> Result<String, String> {
 /// Parses a `#RRGGBB` or `#RRGGBBAA` hex color into an `RgbaColor`.
 pub(crate) fn parse_hex_color(hex: &str) -> Option<pgx2::pgx2_model::RgbaColor> {
     let clean = hex.trim().trim_start_matches('#');
+    if !clean.is_ascii() {
+        return None;
+    }
     if clean.len() == 6 {
         let r = u8::from_str_radix(&clean[0..2], 16).ok()?;
         let g = u8::from_str_radix(&clean[2..4], 16).ok()?;
@@ -352,5 +367,41 @@ pub(crate) fn parse_hex_color(hex: &str) -> Option<pgx2::pgx2_model::RgbaColor> 
         Some(pgx2::pgx2_model::RgbaColor { r, g, b, a })
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_hex_color_rejects_multibyte_utf8_without_panic() {
+        assert_eq!(parse_hex_color("#가나"), None);
+        assert_eq!(parse_hex_color("가나"), None);
+        assert_eq!(parse_hex_color("#가나ab"), None);
+        assert_eq!(
+            parse_hex_color("#aabbcc").map(|c| (c.r, c.g, c.b, c.a)),
+            Some((0xaa, 0xbb, 0xcc, 255))
+        );
+        assert_eq!(
+            parse_hex_color("#11223344").map(|c| (c.r, c.g, c.b, c.a)),
+            Some((0x11, 0x22, 0x33, 0x44))
+        );
+    }
+
+    #[test]
+    fn parse_json_large_string_is_linear_and_handles_utf8_escapes() {
+        let chunk = "한글ABC\\n";
+        let repeated = chunk.repeat(40_000);
+        let payload = format!(r#"{{"text":"{}"}}"#, repeated);
+        let parsed = parse_json(&payload).expect("large JSON string should parse cleanly");
+        let text = parsed
+            .as_object()
+            .and_then(|m| m.get("text"))
+            .and_then(JsonValue::as_str)
+            .expect("text field");
+        assert_eq!(text.len(), "한글ABC\n".len() * 40_000);
+        assert!(text.starts_with("한글ABC\n"));
+        assert!(text.ends_with("한글ABC\n"));
     }
 }

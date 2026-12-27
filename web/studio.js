@@ -1581,12 +1581,15 @@ function bindToolbarAndInspector() {
 
   document.getElementById("btn-pw-open-cancel")?.addEventListener("click", () => {
     pendingEncryptedFile = null;
+    if (pwOpenInput) pwOpenInput.value = "";
     if (modalPwOpen) modalPwOpen.hidden = true;
   });
   document.getElementById("btn-pw-open-submit")?.addEventListener("click", () => {
     if (!pendingEncryptedFile || !session) return;
+    const pw = pwOpenInput?.value || "";
+    if (pwOpenInput) pwOpenInput.value = "";
     try {
-      session.openBytesWithPassword(pendingEncryptedFile.bytes, pwOpenInput?.value || "");
+      session.openBytesWithPassword(pendingEncryptedFile.bytes, pw);
       currentFileName = pendingEncryptedFile.name;
       pendingEncryptedFile = null;
       if (modalPwOpen) modalPwOpen.hidden = true;
@@ -1604,11 +1607,13 @@ function bindToolbarAndInspector() {
   });
 
   document.getElementById("btn-pw-save-cancel")?.addEventListener("click", () => {
+    if (pwSaveInput) pwSaveInput.value = "";
     if (modalPwSave) modalPwSave.hidden = true;
   });
   document.getElementById("btn-pw-save-submit")?.addEventListener("click", () => {
     if (!session) return;
     const pw = pwSaveInput?.value || "";
+    if (pwSaveInput) pwSaveInput.value = "";
     if (!pw) {
       if (pwSaveError) {
         pwSaveError.textContent = "Password cannot be empty.";

@@ -1014,20 +1014,48 @@ pub fn decode_chart_grid_5002(
     }
 
     let grid_rows = msg.get_all_bytes(3);
+    let max_series = budget.max_chart_data_points().min(MAX_TSCH_STYLE_ENTRIES);
     let mut series_count = column_names.len();
     if let Some(first_row) = grid_rows.first() {
         let rm = WireMsg::decode(first_row, 2, budget)?;
         series_count = series_count.max(rm.get_all_bytes(1).len());
     }
+    if series_count > max_series {
+        return Err(TschWireError::Budget(
+            BudgetViolation::ChartDataPointBudgetExceeded {
+                actual: series_count,
+                limit: budget.max_chart_data_points(),
+            },
+        ));
+    }
     let total_points = grid_rows.len().saturating_mul(series_count.max(1));
     budget.check_chart_data_points(total_points)?;
 
     let mut series_values = vec![Vec::with_capacity(grid_rows.len()); series_count];
+    let mut parsed_points = 0usize;
     for row_bytes in grid_rows {
         let rm = WireMsg::decode(row_bytes, 2, budget)?;
         let cells = rm.get_all_bytes(1);
+        if cells.len() > max_series {
+            return Err(TschWireError::Budget(
+                BudgetViolation::ChartDataPointBudgetExceeded {
+                    actual: cells.len(),
+                    limit: budget.max_chart_data_points(),
+                },
+            ));
+        }
+        parsed_points = parsed_points.saturating_add(cells.len());
+        budget.check_chart_data_points(parsed_points)?;
         for (ci, cell_bytes) in cells.into_iter().enumerate() {
             if ci >= series_values.len() {
+                if series_values.len() >= max_series {
+                    return Err(TschWireError::Budget(
+                        BudgetViolation::ChartDataPointBudgetExceeded {
+                            actual: series_values.len().saturating_add(1),
+                            limit: budget.max_chart_data_points(),
+                        },
+                    ));
+                }
                 series_values.push(Vec::new());
             }
             let cm = WireMsg::decode(cell_bytes, 3, budget)?;

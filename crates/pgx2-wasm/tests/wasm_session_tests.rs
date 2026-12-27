@@ -317,3 +317,27 @@ fn wasm_session_encrypted_iwpv2_inspect_save_and_open_roundtrip() {
         "Secret Encrypted Content"
     );
 }
+
+#[test]
+fn wasm_session_non_ascii_hex_colors_and_large_copilot_json_do_not_panic_or_hang() {
+    let mut sess = WasmDocSession::new();
+    sess.create_blank().expect("blank");
+    sess.edit_replace_utf16(0, 0, "Hello World").expect("edit");
+
+    sess.apply_character_style_json(
+        r##"{"startUtf16":0,"endUtf16":5,"bold":true,"colorHex":"#가나","backgroundHex":"#가나ab"}"##,
+    )
+    .expect("non-ASCII hex color should be ignored safely without panic");
+    sess.set_page_setup_json(r##"{"sectionBackgroundHex":"#가나"}"##)
+        .expect("non-ASCII sectionBackgroundHex should be ignored safely without panic");
+
+    let big_text = "A".repeat(120_000);
+    let big_payload = format!(
+        r#"{{"edits":[{{"startUtf16":0,"endUtf16":5,"text":"{}"}}]}}"#,
+        big_text
+    );
+    let out_len = sess
+        .apply_copilot_edits(&big_payload)
+        .expect("large copilot JSON should parse in linear time");
+    assert!(out_len > 0);
+}

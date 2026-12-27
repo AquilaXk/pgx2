@@ -12,8 +12,8 @@ use pgx2_image::{
     format_data_uri, naive_alpha_row_bounds_rgba, parse_exif_tiff_block, pixel_fingerprint_fnv1a64,
     premultiply_alpha_in_place, probe_image_header, rdp_simplify_closed_polygon_q26,
     resample_rgba_image, sniff_image_format, unpremultiply_alpha_in_place, zlib_compress,
-    zlib_decompress, ExifOrientation, ImageAdjustments, ImageFormat, PhysicalDpi, RasterImage,
-    ResampleFilter, TiffCompression,
+    zlib_decompress, ExifOrientation, ImageAdjustments, ImageError, ImageFormat, PhysicalDpi,
+    RasterImage, ResampleFilter, TiffCompression,
 };
 
 fn synthetic_rgba_pattern(w: u32, h: u32) -> RasterImage {
@@ -198,4 +198,35 @@ fn adversarial_corrupt_images_and_dimension_bombs_fail_closed() {
     let img = synthetic_rgba_pattern(32, 32);
     let png = img.to_png_bytes().unwrap();
     assert!(decode_png(&png, &tiny).is_err());
+}
+
+#[test]
+fn tiff_rejects_excessive_samples_per_pixel_fail_closed() {
+    let budget = SecurityBudget::strict_default();
+    let mut tiff = Vec::new();
+    tiff.extend_from_slice(b"II");
+    tiff.extend_from_slice(&42u16.to_le_bytes());
+    tiff.extend_from_slice(&8u32.to_le_bytes());
+    let num_entries: u16 = 6;
+    tiff.extend_from_slice(&num_entries.to_le_bytes());
+    let push_entry = |buf: &mut Vec<u8>, tag: u16, etype: u16, count: u32, val: u32| {
+        buf.extend_from_slice(&tag.to_le_bytes());
+        buf.extend_from_slice(&etype.to_le_bytes());
+        buf.extend_from_slice(&count.to_le_bytes());
+        buf.extend_from_slice(&val.to_le_bytes());
+    };
+    push_entry(&mut tiff, 256, 4, 1, 16);
+    push_entry(&mut tiff, 257, 4, 1, 16);
+    push_entry(&mut tiff, 258, 3, 1, 8);
+    push_entry(&mut tiff, 273, 4, 1, 100);
+    push_entry(&mut tiff, 277, 3, 1, 1000);
+    push_entry(&mut tiff, 279, 4, 1, 16);
+    tiff.extend_from_slice(&0u32.to_le_bytes());
+    tiff.resize(128, 0);
+
+    let err = decode_tiff(&tiff, &budget).unwrap_err();
+    assert!(matches!(
+        err,
+        ImageError::UnsupportedFeature("TIFF samples_per_pixel")
+    ));
 }
