@@ -1254,8 +1254,8 @@ fn default_table_border_edge(
     } else {
         ResolvedBorderEdge {
             style: BorderLineStyle::Solid,
-            width_q26: pgx2_layout::FpPt::from_f32(0.75).0,
-            rgba: 0xCBD5_E1FF,
+            width_q26: pgx2_layout::FpPt::from_f32(0.5).0,
+            rgba: 0xC4C4_C4FF,
         }
     }
 }
@@ -1559,11 +1559,11 @@ fn render_table_slice(
         let block_h = (vis_count as f32) * line_step;
         let v_align = vis.map(|v| v.v_align).unwrap_or(BncVertAlign::Middle);
         let first_base = match v_align {
-            BncVertAlign::Top => cur_ry + pad_t + 0.82 * fsz,
+            BncVertAlign::Top => cur_ry + pad_t + 0.93 * fsz,
             BncVertAlign::Bottom => {
-                (cur_ry + eff_rh - pad_b - block_h + 0.82 * fsz).max(cur_ry + 0.82 * fsz)
+                (cur_ry + eff_rh - pad_b - block_h + 0.88 * fsz).max(cur_ry + 0.88 * fsz)
             }
-            BncVertAlign::Middle => cur_ry + 0.5 * (eff_rh - block_h) + 0.82 * fsz,
+            BncVertAlign::Middle => cur_ry + 0.5 * (eff_rh - block_h) + 0.91 * fsz,
         };
         let eff_align = if vis.is_some_and(|v| v.explicit_left) {
             CellAlign::Auto
@@ -1585,8 +1585,13 @@ fn render_table_slice(
                 q26_px,
                 cfg.force_procedural_glyphs,
             );
+            let right_inset = if cell.legacy_style {
+                pad_r
+            } else {
+                pad_r + 0.75 * pt_px
+            };
             let tx_pos = match eff_align {
-                CellAlign::Right => (cur_cx + eff_cw - pad_r - line_w).max(cur_cx + 3.0),
+                CellAlign::Right => (cur_cx + eff_cw - right_inset - line_w).max(cur_cx + 3.0),
                 CellAlign::Center => (cur_cx + 0.5 * (eff_cw - line_w)).max(cur_cx + 3.0),
                 CellAlign::Auto => cur_cx + pad_l,
             };

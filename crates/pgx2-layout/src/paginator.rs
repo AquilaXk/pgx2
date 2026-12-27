@@ -78,10 +78,10 @@ pub fn paginate_snapshot_cached(
     };
     let fn_bottom_y_init = if has_footer {
         base_max_y_raw
-            .min(footer_y.0 - FpPt::from_f32(9.2).0)
+            .min(footer_y.0 - FpPt::from_f32(8.7).0)
             .max(top_m.0 + FpPt::SCALE * 60)
     } else {
-        base_max_y_raw + FpPt::from_f32(1.6).0
+        base_max_y_raw + FpPt::from_f32(2.4).0
     };
     let page_spec = PageMetricsSpec {
         page_w,

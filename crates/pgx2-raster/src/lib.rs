@@ -258,6 +258,7 @@ mod tests {
             [0, 0, 0, 255],
             128,
             BlendMode::SrcOver,
+            255,
         );
         assert!(
             (115..=145).contains(&dark_on_white[0]),
@@ -271,6 +272,7 @@ mod tests {
             [255, 255, 255, 255],
             128,
             BlendMode::SrcOver,
+            255,
         );
         assert!(
             white_on_dark[0] > 140,

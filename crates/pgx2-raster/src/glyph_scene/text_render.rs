@@ -42,7 +42,7 @@ pub(super) fn render_positioned_line(
     }
 
     if let Some(bar_hex) = &line.tracked_change_bar_hex {
-        let bar_x = ((page.left_margin.0 as f32) * q26_px - 10.0 * pt_px).max(4.0);
+        let bar_x = ((page.left_margin.0 as f32) * q26_px - 12.0 * pt_px).max(4.0);
         let bar_y0 = (line.y.0 as f32) * q26_px;
         let bar_y1 = ((line.y.0 + line.height.0) as f32) * q26_px;
         let bar_col = parse_css_color(bar_hex, ColorRgba8::rgb(180, 140, 36));
@@ -435,12 +435,13 @@ fn render_shaped_line_from_font(
             {
                 if !outline.commands.is_empty() {
                     let gp = RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, 0.0);
-                    canvas.fill_text_path(
+                    canvas.fill_text_path_sized(
                         &gp,
                         FillRule::NonZero,
                         &PaintShader::Solid(col),
                         BlendMode::SrcOver,
                         synth_bold_px,
+                        fsz_px,
                         budget,
                     )?;
                     rendered_any = true;
@@ -1033,12 +1034,13 @@ pub(super) fn render_text_run_styled(
                         if !outline.commands.is_empty() {
                             let gp =
                                 RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, 0.0);
-                            canvas.fill_text_path(
+                            canvas.fill_text_path_sized(
                                 &gp,
                                 FillRule::NonZero,
                                 &shader,
                                 BlendMode::SrcOver,
                                 synth_bold_px,
+                                font_size_px,
                                 budget,
                             )?;
                             drawn_by_font = true;

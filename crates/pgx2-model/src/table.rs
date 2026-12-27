@@ -1264,7 +1264,7 @@ impl PagesTable {
         .unwrap_or(if self.ext.legacy_style {
             [5.0, 4.0, 5.0, 4.0]
         } else {
-            [6.0, 4.0, 6.0, 4.0]
+            [4.0, 4.0, 4.0, 4.0]
         });
 
         ResolvedTableCellVisual {

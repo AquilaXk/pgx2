@@ -238,7 +238,12 @@ pub(crate) fn flush_page_scene(
         let fn_total_h = total_fn_lines.max(1) * fn_line_h
             + ((shaped_fns.len().saturating_sub(1)) as i32) * fn_inter_gap;
         let fn_top_y = fn_bottom_y - fn_total_h;
-        let sep_y = fn_top_y - FpPt::from_f32(9.0).0;
+        let sep_gap_pt = if fn_bottom_y < page_h.0 - spec.bot_m.0 {
+            9.0
+        } else {
+            8.0
+        };
+        let sep_y = fn_top_y - FpPt::from_f32(sep_gap_pt).0;
         let sep_w = FpPt::from_f32(100.0).0.min(base_avail_w / 2);
         prims.push(PagePrimitive::FootnoteSeparator {
             x: left_m,

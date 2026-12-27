@@ -671,8 +671,36 @@ pub(crate) fn extract_prop_color(arena: &XmlArena, prop_node: NodeId) -> Option<
     None
 }
 
+/// Converts a Generic RGB (gamma 1.8) normalized channel to an sRGB byte.
+fn generic_rgb_gamma18_to_srgb_u8(v: f32) -> u8 {
+    let clamped = v.clamp(0.0, 1.0);
+    if clamped <= 0.0 {
+        return 0;
+    }
+    if clamped >= 1.0 {
+        return 255;
+    }
+    let linear = clamped.powf(1.8);
+    let srgb = if linear <= 0.003_130_8 {
+        12.92 * linear
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    };
+    (srgb.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
 fn decode_sfa_color(arena: &XmlArena, color_node: NodeId) -> Option<RgbaColor> {
-    let to_u8 = |v: f32| -> u8 { (v.clamp(0.0, 1.0) * 255.0).round() as u8 };
+    let is_calibrated = arena
+        .attr(color_node, "type")
+        .is_some_and(|t| t.contains("calibrated-rgb") || t.contains("calibrated-white"));
+    let to_u8 = |v: f32| -> u8 {
+        if is_calibrated {
+            generic_rgb_gamma18_to_srgb_u8(v)
+        } else {
+            (v.clamp(0.0, 1.0) * 255.0).round() as u8
+        }
+    };
+    let alpha_u8 = |v: f32| -> u8 { (v.clamp(0.0, 1.0) * 255.0).round() as u8 };
     let a = arena.attr_f32(color_node, "a").unwrap_or(1.0);
     if let Some(w) = arena.attr_f32(color_node, "w") {
         let gray = to_u8(w);
@@ -680,7 +708,7 @@ fn decode_sfa_color(arena: &XmlArena, color_node: NodeId) -> Option<RgbaColor> {
             r: gray,
             g: gray,
             b: gray,
-            a: to_u8(a),
+            a: alpha_u8(a),
         });
     }
     let r = arena.attr_f32(color_node, "r")?;
@@ -690,7 +718,7 @@ fn decode_sfa_color(arena: &XmlArena, color_node: NodeId) -> Option<RgbaColor> {
         r: to_u8(r),
         g: to_u8(g),
         b: to_u8(b),
-        a: to_u8(a),
+        a: alpha_u8(a),
     })
 }
 

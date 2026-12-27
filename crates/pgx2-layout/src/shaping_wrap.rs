@@ -173,7 +173,7 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 (font_size.0 * cfg.line_height_ratio_x64) >> 6
             };
             let bo = if is_ios_helv_sub {
-                ((font_size.0 * 93) / 100).min(lh - (font_size.0 >> 3))
+                ((font_size.0 * 97) / 100).min(lh - (font_size.0 >> 3))
             } else if is_helv_small_sub {
                 ((font_size.0 * 88) / 100).min(lh - (font_size.0 >> 3))
             } else if is_hn_reg_display {
@@ -247,15 +247,24 @@ pub(crate) fn compute_line_metrics_for_style_ext(
             let bo = if helv_no_gap && style.font_size_pt >= 13.5 {
                 ((font_size.0 * 102) / 100).min(lh - (font_size.0 >> 3))
             } else if is_ios_helv_sub {
-                ((font_size.0 * 93) / 100).min(lh - (font_size.0 >> 3))
+                ((font_size.0 * 97) / 100).min(lh - (font_size.0 >> 3))
             } else if helv_no_gap && style.font_size_pt < 12.5 {
                 ((font_size.0 * 88) / 100).min(lh - (font_size.0 >> 3))
             } else if is_hn_reg_display {
                 ((font_size.0 * 99) / 100).min(lh - (font_size.0 >> 3))
+            } else if is_hn_bold_display {
+                ((font_size.0 * 102) / 100).min(lh - (font_size.0 >> 3))
             } else if is_hn_bold_large {
                 ((font_size.0 * 103) / 100).min(lh - (font_size.0 >> 3))
             } else if is_hn_small {
                 ((font_size.0 * 912) / 1000).min(lh - (font_size.0 >> 3))
+            } else if face.names.family.contains("AppleSDGothic")
+                || style.font_family.contains("AppleSDGothic")
+            {
+                face.baseline_offset_q26(Q26Pt(font_size.0))
+                    .0
+                    .max((font_size.0 * 94) / 100)
+                    .min(lh - (font_size.0 >> 3))
             } else {
                 face.baseline_offset_q26(Q26Pt(font_size.0))
                     .0
@@ -297,6 +306,137 @@ pub(crate) fn compute_line_metrics_for_style_ext(
         (lh.max(FpPt::SCALE), bo)
     } else {
         (lh.max(font_size.0), bo)
+    }
+}
+
+/// Expands paragraph line height and baseline offset when CJK/Hangul characters trigger
+/// fallback font line-box union (`max(asc) + max(|desc|) + max(gap)`).
+fn apply_cjk_fallback_line_metrics(
+    display_text: &str,
+    font_fp: FpPt,
+    style: &ParagraphStyleSummary,
+    ext_style: Option<&ExtendedParagraphStyle>,
+    cfg: &LayoutConfig,
+    line_h: &mut i32,
+    baseline_off: &mut i32,
+) {
+    if matches!(
+        ext_style.and_then(|e| e.line_spacing),
+        Some(LineSpacingMode::ExactPt(_))
+    ) {
+        return;
+    }
+    let has_cjk = display_text
+        .chars()
+        .any(|c| is_cjk_or_fullwidth(c) && (c as u32) < 0x1F300);
+    if !has_cjk {
+        return;
+    }
+    let is_mono = style.font_family.contains("Menlo")
+        || style.font_family.contains("Mono")
+        || style.font_family.contains("Courier");
+    let primary_opt = cfg.resolve_face_for_style(
+        &style.font_family,
+        style.bold_heading,
+        style.italic,
+        is_mono,
+    );
+    let q_size = Q26Pt(font_fp.0);
+    let missing_cjk_char = primary_opt.and_then(|(_, face)| {
+        display_text
+            .chars()
+            .find(|&c| is_cjk_or_fullwidth(c) && (c as u32) < 0x1F300 && face.glyph_id(c) == 0)
+    });
+    let needs_fallback_union = primary_opt.is_none() || missing_cjk_char.is_some();
+    if !needs_fallback_union {
+        if let Some((_, face)) = primary_opt {
+            let asc_q26 = face
+                .design_units_to_q26(face.typographic_ascender().max(0) as i32, q_size)
+                .0;
+            let floor_ratio = if face.names.family.contains("AppleSDGothic")
+                || style.font_family.contains("AppleSDGothic")
+            {
+                94
+            } else {
+                90
+            };
+            let target_bo = asc_q26.max((font_fp.0 * floor_ratio) / 100);
+            *baseline_off = (*baseline_off)
+                .max(target_bo)
+                .min(*line_h - (font_fp.0 >> 3));
+        }
+        return;
+    }
+    let sample_cjk = missing_cjk_char.unwrap_or_else(|| {
+        display_text
+            .chars()
+            .find(|&c| is_cjk_or_fullwidth(c) && (c as u32) < 0x1F300)
+            .unwrap_or('\u{AC00}')
+    });
+    let (mut max_asc, mut max_desc, mut max_gap) = if let Some((_, face)) = primary_opt {
+        (
+            face.design_units_to_q26(face.typographic_ascender().max(0) as i32, q_size)
+                .0,
+            face.design_units_to_q26((-face.typographic_descender()).max(0) as i32, q_size)
+                .0,
+            face.design_units_to_q26(face.typographic_line_gap().max(0) as i32, q_size)
+                .0,
+        )
+    } else {
+        (
+            (font_fp.0 * 92) / 100,
+            (font_fp.0 * 22) / 100,
+            (font_fp.0 * 3) / 100,
+        )
+    };
+    let fb_face_opt = primary_opt.and_then(|(prim_id, _)| {
+        cfg.font_registry
+            .as_ref()
+            .and_then(|reg| reg.resolve_char_fallback(prim_id, sample_cjk))
+            .and_then(|(fb_id, _)| cfg.font_registry.as_ref().and_then(|r| r.face(fb_id)))
+    });
+    let Some(fb) = fb_face_opt else {
+        return;
+    };
+    let gap_cap = (font_fp.0 * 14) / 100;
+    max_asc = max_asc.max(
+        fb.design_units_to_q26(fb.typographic_ascender().max(0) as i32, q_size)
+            .0,
+    );
+    max_desc = max_desc.max(
+        fb.design_units_to_q26((-fb.typographic_descender()).max(0) as i32, q_size)
+            .0,
+    );
+    let fb_gap = fb
+        .design_units_to_q26(fb.typographic_line_gap().max(0) as i32, q_size)
+        .0
+        .min(gap_cap);
+    max_gap = max_gap.max(fb_gap);
+    let mut union_lh = max_asc + max_desc + max_gap;
+    match ext_style.and_then(|e| e.line_spacing) {
+        Some(LineSpacingMode::Multiple(mult)) if mult > 0.1 && mult < 10.0 => {
+            union_lh = ((union_lh as f32) * mult).round() as i32;
+        }
+        Some(LineSpacingMode::AtLeastPt(pt)) => {
+            union_lh = union_lh.max(FpPt::from_f32(pt.max(1.0)).0);
+        }
+        Some(LineSpacingMode::BetweenPt(pt)) => {
+            union_lh = (union_lh + FpPt::from_f32(pt).0).max(font_fp.0);
+        }
+        _ => {
+            if let Some(mult) = style.line_spacing_multiple {
+                if mult > 0.5 && mult < 5.0 {
+                    union_lh = ((union_lh as f32) * mult).round() as i32;
+                }
+            }
+        }
+    }
+    if union_lh > *line_h {
+        *line_h = union_lh;
+    }
+    let target_bo = max_asc.min(*line_h - (font_fp.0 >> 3));
+    if target_bo > *baseline_off {
+        *baseline_off = target_bo;
     }
 }
 
@@ -518,6 +658,15 @@ pub(crate) fn shape_paragraph_with_runs(
     let font_fp = FpPt::from_f32(style.font_size_pt);
     let (mut line_h, mut baseline_off) =
         compute_line_metrics_for_style_ext(font_fp, style, ext_style, cfg);
+    apply_cjk_fallback_line_metrics(
+        display_text,
+        font_fp,
+        style,
+        ext_style,
+        cfg,
+        &mut line_h,
+        &mut baseline_off,
+    );
     if display_text.chars().any(|c| (c as u32) >= 0x1F300) {
         let emoji_h = ((font_fp.0 as f32) * 1.78).round() as i32;
         if emoji_h > line_h {
@@ -718,6 +867,15 @@ pub(crate) fn shape_paragraph_unmemoized_ext(
     let font_fp = FpPt::from_f32(style.font_size_pt);
     let (mut line_h, mut baseline_off) =
         compute_line_metrics_for_style_ext(font_fp, style, ext_style, cfg);
+    apply_cjk_fallback_line_metrics(
+        display_text,
+        font_fp,
+        style,
+        ext_style,
+        cfg,
+        &mut line_h,
+        &mut baseline_off,
+    );
     if display_text.chars().any(|c| (c as u32) >= 0x1F300) {
         let emoji_h = ((font_fp.0 as f32) * 1.78).round() as i32;
         if emoji_h > line_h {
@@ -1133,9 +1291,19 @@ pub(crate) fn ensure_doc_metadata<'a>(
             .first()
             .filter(|a| (a.color.r as u16 + a.color.g as u16 + a.color.b as u16) > 120)
             .map(|a| {
-                let r = ((a.color.r as u16 * 78) / 100) as u8;
-                let g = ((a.color.g as u16 * 78) / 100) as u8;
-                let b = ((a.color.b as u16 * 78) / 100) as u8;
+                let (r, g, b) = if a.color.r > 220 && a.color.g > 200 && a.color.b < 140 {
+                    (
+                        ((a.color.r as u16 * 69) / 100) as u8,
+                        ((a.color.g as u16 * 67) / 100) as u8,
+                        ((a.color.b as u16 * 125) / 100).min(255) as u8,
+                    )
+                } else {
+                    (
+                        ((a.color.r as u16 * 78) / 100) as u8,
+                        ((a.color.g as u16 * 78) / 100) as u8,
+                        ((a.color.b as u16 * 78) / 100) as u8,
+                    )
+                };
                 format!("#{:02x}{:02x}{:02x}", r, g, b)
             })
             .unwrap_or_else(|| "#b48b20".to_string());
@@ -1698,7 +1866,12 @@ pub(crate) fn layout_floating_shape_box(
         {
             shaped.baseline_off = (shaped.baseline_off + FpPt::from_f32(0.50).0)
                 .min(shaped.line_h - (box_font_fp >> 3));
-        } else if st.font_family == "Helvetica" && st.font_size_pt < 13.5 {
+        } else if st.font_family == "Helvetica"
+            && st.font_size_pt < 13.5
+            && !st
+                .line_spacing_multiple
+                .is_some_and(|m| (m - 1.052).abs() < 0.01)
+        {
             shaped.baseline_off =
                 ((box_font_fp * 88) / 100).min(shaped.line_h - (box_font_fp >> 3));
         }
@@ -1826,7 +1999,15 @@ pub(crate) fn layout_floating_shape_box(
                 .find(|l| !l.text.trim().is_empty())
                 .map(|l| (l.y.0 + l.height.0 - inner_y0).clamp(0, inner_h))
                 .unwrap_or(used_h);
-            (inner_h - trimmed_h) / 2
+            let optical_nudge = if lines.len() == 1 {
+                lines
+                    .first()
+                    .map(|l| (l.font_size.0 * 9) / 100)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            ((inner_h - trimmed_h) / 2 + optical_nudge).min(inner_h.saturating_sub(trimmed_h))
         }
         VerticalTextAlign::Bottom => inner_h - used_h,
     };

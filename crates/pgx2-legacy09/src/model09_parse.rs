@@ -298,6 +298,39 @@ pub(crate) fn parse_tabular_attachment(
         .unwrap_or(0);
     let footer_rows = arena.attr_u32(model_node, "num-footer-rows").unwrap_or(0);
 
+    let mut banded_rows_enabled = false;
+    let mut banded_fill_rgba: Option<u32> = None;
+    if let Some(style_wrap) = arena
+        .first_child_element(node, "style")
+        .or_else(|| arena.first_child_element(model_node, "style"))
+    {
+        for sc in arena.children(style_wrap) {
+            if let Ok(ts_node) = arena.resolve_ref_node(sc, budget) {
+                if let Some(pm) = arena.first_child_element(ts_node, "property-map") {
+                    if let Some(br) = arena.first_child_element(pm, "SFTTableBandedRowsProperty") {
+                        if let Some(n) = extract_prop_number(arena, br) {
+                            banded_rows_enabled = n >= 0.5;
+                        }
+                    }
+                    if let Some(bf) =
+                        arena.first_child_element(pm, "SFTTableBandedCellFillProperty")
+                    {
+                        if let Some(col) = extract_prop_color(arena, bf) {
+                            if col.a > 0 {
+                                banded_fill_rgba = Some(
+                                    ((col.r as u32) << 24)
+                                        | ((col.g as u32) << 16)
+                                        | ((col.b as u32) << 8)
+                                        | (col.a as u32),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let grid_node = match arena.first_child_element(model_node, "grid") {
         Some(g) => g,
         None => return Ok(None),
@@ -454,10 +487,20 @@ pub(crate) fn parse_tabular_attachment(
                     .or_else(|| arena.attr_u32(cell_el, "cspan"))
                     .unwrap_or(1)
                     .clamp(1, 256) as u16;
-                let (style_bg, style_align) = arena
+                let (mut style_bg, style_align) = arena
                     .attr(cell_el, "s")
                     .map(resolve_cell_style_info)
                     .unwrap_or((None, None));
+                if style_bg.is_none()
+                    && banded_rows_enabled
+                    && !is_hdr_row
+                    && !is_hdr_col
+                    && !is_ftr_row
+                    && r >= header_rows
+                    && (r - header_rows) % 2 == 1
+                {
+                    style_bg = banded_fill_rgba;
+                }
                 let mut formula_str = None;
                 let (val, mut align, mut explicit_left) = if clocal == "n"
                     || clocal == "number-cell"

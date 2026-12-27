@@ -320,13 +320,14 @@ const TEXT_STEM_DARKEN_LUT: [u8; 256] = [
 ];
 
 /// Blends an antialiased foreground sample onto an RGBA8 pixel in gamma-calibrated linear light,
-/// applying luminance-weighted stem darkening for dark ink over bright surfaces.
+/// applying luminance-weighted stem darkening scaled by `stem_scale` (`0..=255`).
 #[inline]
 pub(crate) fn blend_pixel_gamma_rgba8(
     dst: &mut [u8],
     src: [u8; 4],
     cov_alpha: u8,
     mode: BlendMode,
+    stem_scale: u8,
 ) {
     if cov_alpha == 0 || src[3] == 0 {
         return;
@@ -337,11 +338,12 @@ pub(crate) fn blend_pixel_gamma_rgba8(
     }
     let src_luma =
         (77u32 * (src[0] as u32) + 150u32 * (src[1] as u32) + 29u32 * (src[2] as u32)) >> 8;
-    let eff_cov = if src_luma < 128 && cov_alpha < 255 {
+    let eff_cov = if stem_scale > 0 && src_luma < 128 && cov_alpha < 255 {
         let dark_cov = TEXT_STEM_DARKEN_LUT[cov_alpha as usize] as u32;
         let base_cov = cov_alpha as u32;
-        let weight = 128 - src_luma;
-        ((base_cov * src_luma + dark_cov * weight + 64) >> 7).min(255) as u8
+        let weight = ((128 - src_luma) * (stem_scale as u32) + 127) / 255;
+        let keep = 128 - weight;
+        ((base_cov * keep + dark_cov * weight + 64) >> 7).min(255) as u8
     } else {
         cov_alpha
     };
@@ -1151,7 +1153,7 @@ impl RasterCanvas {
         mode: BlendMode,
         budget: &SecurityBudget,
     ) -> Result<(), RasterError> {
-        self.fill_path_analytic_internal(path, fill_rule, shader, mode, false, 0.0, budget)
+        self.fill_path_analytic_internal(path, fill_rule, shader, mode, false, 0, 0.0, budget)
     }
 
     /// Fills a glyph outline using 256-level analytic coverage, gamma-calibrated blending,
@@ -1172,6 +1174,37 @@ impl RasterCanvas {
             shader,
             mode,
             true,
+            255,
+            bold_dilate_px,
+            budget,
+        )
+    }
+
+    /// Fills a glyph outline with pixel-size-aware stem darkening (`font_size_px` attenuates
+    /// stem darkening below 10px to avoid over-darkening tiny low-DPI glyphs).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fill_text_path_sized(
+        &mut self,
+        path: &RasterPath2D,
+        fill_rule: FillRule,
+        shader: &PaintShader,
+        mode: BlendMode,
+        bold_dilate_px: f32,
+        font_size_px: f32,
+        budget: &SecurityBudget,
+    ) -> Result<(), RasterError> {
+        let stem_scale = if font_size_px >= 8.8 {
+            255u8
+        } else {
+            (((font_size_px - 4.0) / 4.8).clamp(0.0, 1.0) * 255.0).round() as u8
+        };
+        self.fill_path_analytic_internal(
+            path,
+            fill_rule,
+            shader,
+            mode,
+            true,
+            stem_scale,
             bold_dilate_px,
             budget,
         )
@@ -1185,6 +1218,7 @@ impl RasterCanvas {
         shader: &PaintShader,
         mode: BlendMode,
         use_gamma: bool,
+        stem_scale: u8,
         bold_dilate_px: f32,
         budget: &SecurityBudget,
     ) -> Result<(), RasterError> {
@@ -1297,6 +1331,7 @@ impl RasterCanvas {
                             src_px,
                             cov,
                             mode,
+                            stem_scale,
                         );
                     } else {
                         blend_pixel_rgba8(&mut self.rgba[dst_idx..dst_idx + 4], src_px, cov, mode);
@@ -1347,6 +1382,7 @@ impl RasterCanvas {
                                 src_px,
                                 cov,
                                 mode,
+                                stem_scale,
                             );
                         } else {
                             blend_pixel_rgba8(
@@ -1377,6 +1413,7 @@ impl RasterCanvas {
                             src_px,
                             cov,
                             mode,
+                            stem_scale,
                         );
                     } else {
                         blend_pixel_rgba8(&mut self.rgba[dst_idx..dst_idx + 4], src_px, cov, mode);
@@ -1425,6 +1462,7 @@ impl RasterCanvas {
                         src_px,
                         cov,
                         mode,
+                        stem_scale,
                     );
                 } else {
                     blend_pixel_rgba8(&mut self.rgba[dst_idx..dst_idx + 4], src_px, cov, mode);

@@ -580,9 +580,14 @@ impl PagesDocument {
 
         if self.is_ios_touch_build() {
             for s in &mut styles {
-                if s.font_family.is_empty() {
+                let was_empty = s.font_family.is_empty();
+                if was_empty {
                     s.font_family = "Helvetica".to_string();
-                } else if normalize_ios_unavailable_font(&mut s.font_family) {
+                }
+                let substituted = !was_empty && normalize_ios_unavailable_font(&mut s.font_family);
+                if substituted
+                    || (s.font_family == "Helvetica" && s.line_spacing_multiple.is_none())
+                {
                     let base = s.line_spacing_multiple.unwrap_or(1.0);
                     s.line_spacing_multiple = Some(base * 1.052);
                 }
