@@ -2,6 +2,7 @@
 
 use crate::geometry::{ChartLayoutPlan, PointMarkerPrimitive};
 use crate::model::{ChartKind, MarkerSymbol};
+use crate::style_overrides::{ChartStrokeStyle, StyledChartLayoutPlan};
 use pgx2_table::snap_pt_to_ppi;
 use std::fmt::Write as _;
 
@@ -473,4 +474,534 @@ fn emit_marker_svg(out: &mut String, mk: &PointMarkerPrimitive) {
             );
         }
     }
+}
+
+fn format_stroke_attrs(stroke: &ChartStrokeStyle) -> String {
+    let (hex, alpha) = rgba_to_hex_and_alpha(stroke.color_rgba);
+    let eff_op = (alpha * stroke.opacity).clamp(0.0, 1.0);
+    let mut s = format!(
+        "stroke=\"{}\" stroke-width=\"{:.2}\"",
+        hex,
+        stroke.width_pt.max(0.0)
+    );
+    if eff_op < 0.995 {
+        let _ = write!(s, " stroke-opacity=\"{:.2}\"", eff_op);
+    }
+    if let Some(dash) = stroke.svg_dasharray() {
+        let _ = write!(s, " stroke-dasharray=\"{}\"", dash);
+    }
+    s
+}
+
+/// Renders a [`StyledChartLayoutPlan`] into a standalone SVG document.
+pub fn render_styled_chart_standalone_svg(styled: &StyledChartLayoutPlan, ppi: u32) -> String {
+    let eff_ppi = ppi.max(36);
+    let scale = (eff_ppi as f32) / 72.0;
+    let plan = &styled.base;
+    let px_w = (plan.width_pt * scale).round() as u32;
+    let px_h = (plan.height_pt * scale).round() as u32;
+    let mut svg = String::with_capacity(10_240);
+    let _ = writeln!(
+        svg,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {:.2} {:.2}\" data-dpi=\"{}\" data-chart-kind=\"{}\" data-digest=\"0x{:016X}\" data-percent-100=\"{}\">",
+        px_w,
+        px_h,
+        plan.width_pt,
+        plan.height_pt,
+        eff_ppi,
+        plan.kind.canonical_name(),
+        plan.digest.0,
+        if styled.normalized_100_percent { "1" } else { "0" }
+    );
+    svg.push_str(&render_styled_chart_group_svg(styled, 0.0, 0.0, eff_ppi));
+    svg.push_str("</svg>\n");
+    svg
+}
+
+/// Renders a [`StyledChartLayoutPlan`] into an embeddable SVG `<g>` fragment with full style overrides.
+pub fn render_styled_chart_group_svg(
+    styled: &StyledChartLayoutPlan,
+    origin_x_pt: f32,
+    origin_y_pt: f32,
+    ppi: u32,
+) -> String {
+    let plan = &styled.base;
+    let ov = &styled.overrides;
+    let eff_ppi = ppi.max(36);
+    let ox = snap_pt_to_ppi(origin_x_pt, eff_ppi);
+    let oy = snap_pt_to_ppi(origin_y_pt, eff_ppi);
+
+    let font_family = escape_xml(
+        ov.font_family
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Helvetica Neue, Apple SD Gothic Neo, sans-serif"),
+    );
+    let title_fs = ov.title_font_size_pt.unwrap_or(11.5);
+    let subtitle_fs = ov.subtitle_font_size_pt.unwrap_or(8.8);
+    let axis_fs = ov.axis_label_font_size_pt.unwrap_or(8.2);
+    let legend_fs = ov.legend_font_size_pt.unwrap_or(8.2);
+    let (title_hex, _) = rgba_to_hex_and_alpha(ov.title_color_rgba.unwrap_or(0x0F17_2AFF));
+
+    let (bg_hex, bg_alpha) = rgba_to_hex_and_alpha(ov.background_fill_rgba.unwrap_or(0xFFFF_FFFF));
+    let border_attrs = match &ov.border_stroke {
+        Some(bs) => format_stroke_attrs(bs),
+        None => "stroke=\"#E2E8F0\" stroke-width=\"0.75\"".to_string(),
+    };
+
+    let mut g = String::with_capacity(10_240);
+    let _ = writeln!(
+        g,
+        "  <g class=\"pgx2-chart\" data-kind=\"{}\" transform=\"translate({:.2},{:.2})\">",
+        plan.kind.canonical_name(),
+        ox,
+        oy
+    );
+    let _ = writeln!(
+        g,
+        "    <rect class=\"pgx2-chart-bg\" x=\"0\" y=\"0\" width=\"{:.2}\" height=\"{:.2}\" rx=\"4\" fill=\"{}\" fill-opacity=\"{:.2}\" {}/>",
+        plan.width_pt, plan.height_pt, bg_hex, bg_alpha, border_attrs
+    );
+
+    if let Some(pbg) = ov.plot_background_fill_rgba {
+        let (phex, palpha) = rgba_to_hex_and_alpha(pbg);
+        let _ = writeln!(
+            g,
+            "    <rect class=\"pgx2-chart-plot-bg\" x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{}\" fill-opacity=\"{:.2}\"/>",
+            plan.plot_box.x, plan.plot_box.y, plan.plot_box.w, plan.plot_box.h, phex, palpha
+        );
+    }
+
+    if !plan.title.is_empty() {
+        let _ = writeln!(
+            g,
+            "    <text x=\"{:.2}\" y=\"17.0\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"600\" fill=\"{}\">{}</text>",
+            plan.width_pt * 0.5,
+            font_family,
+            title_fs,
+            title_hex,
+            escape_xml(&plan.title)
+        );
+    }
+    if !plan.subtitle.is_empty() {
+        let _ = writeln!(
+            g,
+            "    <text x=\"{:.2}\" y=\"30.0\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#64748B\">{}</text>",
+            plan.width_pt * 0.5,
+            font_family,
+            subtitle_fs,
+            escape_xml(&plan.subtitle)
+        );
+    }
+
+    let axis_stroke_attrs = match &ov.axis_stroke {
+        Some(st) => format_stroke_attrs(st),
+        None => "stroke=\"#94A3B8\" stroke-width=\"0.9\"".to_string(),
+    };
+    let grid_stroke_attrs = match &ov.gridline_stroke {
+        Some(st) => format_stroke_attrs(st),
+        None => "stroke=\"#E2E8F0\" stroke-width=\"0.75\"".to_string(),
+    };
+
+    let is_radial = plan.kind.is_circular() || plan.kind.is_polar_radar();
+    if !is_radial {
+        let px0 = snap_hairline_pt(plan.plot_box.x, eff_ppi);
+        let py0 = snap_hairline_pt(plan.plot_box.y, eff_ppi);
+        let px1 = snap_hairline_pt(plan.plot_box.x + plan.plot_box.w, eff_ppi);
+        let py1 = snap_hairline_pt(plan.plot_box.y + plan.plot_box.h, eff_ppi);
+
+        let is_horiz_bar = matches!(plan.kind, ChartKind::BarHorizontal | ChartKind::BarStacked);
+        if is_horiz_bar {
+            for xt in &plan.x_ticks {
+                let gx = snap_hairline_pt(xt.pos_pt, eff_ppi);
+                let line_attrs = if xt.is_zero_axis {
+                    "stroke=\"#64748B\" stroke-width=\"0.85\""
+                } else {
+                    &grid_stroke_attrs
+                };
+                let _ = writeln!(
+                    g,
+                    "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                    gx, py0, gx, py1, line_attrs
+                );
+                let _ = writeln!(
+                    g,
+                    "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#475569\">{}</text>",
+                    gx,
+                    py1 + 12.0,
+                    font_family,
+                    axis_fs,
+                    escape_xml(&xt.label)
+                );
+            }
+            for yt in &plan.primary_y_ticks {
+                let gy = snap_pt_to_ppi(yt.pos_pt, eff_ppi);
+                let _ = writeln!(
+                    g,
+                    "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"end\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#334155\">{}</text>",
+                    px0 - 6.0,
+                    gy + 3.0,
+                    font_family,
+                    axis_fs,
+                    escape_xml(&yt.label)
+                );
+            }
+        } else {
+            for yt in &plan.primary_y_ticks {
+                let gy = snap_hairline_pt(yt.pos_pt, eff_ppi);
+                let line_attrs = if yt.is_zero_axis {
+                    "stroke=\"#64748B\" stroke-width=\"0.85\""
+                } else {
+                    &grid_stroke_attrs
+                };
+                let _ = writeln!(
+                    g,
+                    "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                    px0, gy, px1, gy, line_attrs
+                );
+                let _ = writeln!(
+                    g,
+                    "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"end\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#475569\">{}</text>",
+                    px0 - 5.0,
+                    gy + 3.0,
+                    font_family,
+                    axis_fs,
+                    escape_xml(&yt.label)
+                );
+            }
+            for syt in &plan.secondary_y_ticks {
+                let gy = snap_hairline_pt(syt.pos_pt, eff_ppi);
+                let _ = writeln!(
+                    g,
+                    "    <text class=\"pgx2-chart-secondary-tick\" x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"start\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#475569\">{}</text>",
+                    px1 + 5.0,
+                    gy + 3.0,
+                    font_family,
+                    axis_fs,
+                    escape_xml(&syt.label)
+                );
+            }
+            let rot = styled.x_tick_angle_deg;
+            for xt in &plan.x_ticks {
+                let gx = snap_pt_to_ppi(xt.pos_pt, eff_ppi);
+                let gy = py1 + 12.0;
+                if rot.abs() > 0.5 {
+                    let anchor = if rot < 0.0 { "end" } else { "start" };
+                    let _ = writeln!(
+                        g,
+                        "    <text class=\"pgx2-chart-xtick-rotated\" x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"{}\" transform=\"rotate({:.1} {:.2} {:.2})\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#334155\">{}</text>",
+                        gx,
+                        gy,
+                        anchor,
+                        rot,
+                        gx,
+                        gy,
+                        font_family,
+                        axis_fs,
+                        escape_xml(&xt.label)
+                    );
+                } else {
+                    let _ = writeln!(
+                        g,
+                        "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#334155\">{}</text>",
+                        gx,
+                        gy,
+                        font_family,
+                        axis_fs,
+                        escape_xml(&xt.label)
+                    );
+                }
+            }
+        }
+        let _ = writeln!(
+            g,
+            "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+            px0, py1, px1, py1, axis_stroke_attrs
+        );
+        let _ = writeln!(
+            g,
+            "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+            px0, py0, px0, py1, axis_stroke_attrs
+        );
+        if !plan.secondary_y_ticks.is_empty() {
+            let _ = writeln!(
+                g,
+                "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                px1, py0, px1, py1, axis_stroke_attrs
+            );
+        }
+    }
+
+    if let Some(ref web) = plan.radar_web {
+        for ring in &web.ring_polygons {
+            if !ring.is_empty() {
+                let mut pts_str = String::new();
+                for (idx, &(rx, ry)) in ring.iter().enumerate() {
+                    if idx > 0 {
+                        pts_str.push(' ');
+                    }
+                    let _ = write!(pts_str, "{:.2},{:.2}", rx, ry);
+                }
+                let _ = writeln!(
+                    g,
+                    "    <polygon points=\"{}\" fill=\"none\" {}/>",
+                    pts_str, grid_stroke_attrs
+                );
+            }
+        }
+        for &((tx, ty), ref lbl) in &web.spokes {
+            let _ = writeln!(
+                g,
+                "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                web.center.0, web.center.1, tx, ty, grid_stroke_attrs
+            );
+            let dx = tx - web.center.0;
+            let dy = ty - web.center.1;
+            let lx = web.center.0 + dx * 1.14;
+            let ly = web.center.1 + dy * 1.14 + 3.0;
+            let _ = writeln!(
+                g,
+                "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#334155\">{}</text>",
+                lx,
+                ly,
+                font_family,
+                axis_fs,
+                escape_xml(lbl)
+            );
+        }
+    }
+
+    for (bi, bar) in plan.bars.iter().enumerate() {
+        let (hex, alpha) = rgba_to_hex_and_alpha(bar.color_rgba);
+        let bx = snap_pt_to_ppi(bar.rect.x, eff_ppi);
+        let by = snap_pt_to_ppi(bar.rect.y, eff_ppi);
+        let bw = snap_pt_to_ppi(bar.rect.w, eff_ppi).max(0.75);
+        let bh = snap_pt_to_ppi(bar.rect.h, eff_ppi).max(0.75);
+        let outline = styled
+            .bar_strokes
+            .get(bi)
+            .and_then(|o| o.as_ref())
+            .map(|st| format!(" {}", format_stroke_attrs(st)))
+            .unwrap_or_default();
+        let _ = writeln!(
+            g,
+            "    <rect class=\"pgx2-chart-bar\" x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"1.2\" fill=\"{}\" fill-opacity=\"{:.2}\"{}/>",
+            bx, by, bw, bh, hex, alpha, outline
+        );
+    }
+
+    for (li, la) in plan.lines_and_areas.iter().enumerate() {
+        let (hex, alpha) = rgba_to_hex_and_alpha(la.color_rgba);
+        if let Some(ref area_d) = la.area_fill_path_d {
+            let fill_op = if plan.kind == ChartKind::Radar {
+                0.22
+            } else {
+                0.26 * alpha
+            };
+            let _ = writeln!(
+                g,
+                "    <path class=\"pgx2-chart-area\" d=\"{}\" fill=\"{}\" fill-opacity=\"{:.2}\" stroke=\"none\"/>",
+                area_d, hex, fill_op
+            );
+        }
+        if !la.stroke_path_d.is_empty() && la.stroke_width_pt > 0.0 {
+            let stroke_attrs = match styled.line_strokes.get(li).and_then(|o| o.as_ref()) {
+                Some(st) => format_stroke_attrs(st),
+                None => {
+                    let dash = if la.dashed {
+                        " stroke-dasharray=\"4 3\""
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "stroke=\"{}\" stroke-width=\"{:.2}\"{}",
+                        hex, la.stroke_width_pt, dash
+                    )
+                }
+            };
+            let _ = writeln!(
+                g,
+                "    <path class=\"pgx2-chart-line\" d=\"{}\" fill=\"none\" {} stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+                la.stroke_path_d, stroke_attrs
+            );
+        }
+        for mk in &la.markers {
+            emit_marker_svg(&mut g, mk);
+        }
+    }
+
+    for wedge in &plan.pie_wedges {
+        let (hex, alpha) = rgba_to_hex_and_alpha(wedge.color_rgba);
+        let _ = writeln!(
+            g,
+            "    <path class=\"pgx2-chart-wedge\" d=\"{}\" fill=\"{}\" fill-opacity=\"{:.2}\" stroke=\"#FFFFFF\" stroke-width=\"1.2\"/>",
+            wedge.path_d, hex, alpha
+        );
+        let _ = writeln!(
+            g,
+            "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#94A3B8\" stroke-width=\"0.75\"/>",
+            wedge.leader_start.0, wedge.leader_start.1, wedge.leader_elbow.0, wedge.leader_elbow.1
+        );
+    }
+
+    for rl in &styled.reference_lines {
+        let attrs = format_stroke_attrs(&rl.stroke);
+        let _ = writeln!(
+            g,
+            "    <line class=\"pgx2-chart-refline\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+            rl.x1, rl.y1, rl.x2, rl.y2, attrs
+        );
+        if !rl.label.is_empty() {
+            let (lhex, _) = rgba_to_hex_and_alpha(rl.stroke.color_rgba);
+            let _ = writeln!(
+                g,
+                "    <text class=\"pgx2-chart-refline-label\" x=\"{:.2}\" y=\"{:.2}\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"500\" fill=\"{}\">{}</text>",
+                rl.label_x,
+                rl.label_y,
+                font_family,
+                (axis_fs - 0.4).max(6.5),
+                lhex,
+                escape_xml(&rl.label)
+            );
+        }
+    }
+
+    for (wi, wh) in plan.whiskers.iter().enumerate() {
+        let attrs = match styled.whisker_strokes.get(wi).and_then(|o| o.as_ref()) {
+            Some(st) => format_stroke_attrs(st),
+            None => {
+                let (hex, _) = rgba_to_hex_and_alpha(wh.color_rgba);
+                format!("stroke=\"{}\" stroke-width=\"1.0\"", hex)
+            }
+        };
+        let _ = writeln!(
+            g,
+            "    <line class=\"pgx2-chart-whisker\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+            wh.x1, wh.y1, wh.x2, wh.y2, attrs
+        );
+        if wh.horizontal {
+            let _ = writeln!(
+                g,
+                "    <line class=\"pgx2-chart-whisker-cap\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                wh.x1, wh.y1 - 3.0, wh.x1, wh.y1 + 3.0, attrs
+            );
+            let _ = writeln!(
+                g,
+                "    <line class=\"pgx2-chart-whisker-cap\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                wh.x2, wh.y2 - 3.0, wh.x2, wh.y2 + 3.0, attrs
+            );
+        } else {
+            let _ = writeln!(
+                g,
+                "    <line class=\"pgx2-chart-whisker-cap\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                wh.x1 - 3.0, wh.y1, wh.x1 + 3.0, wh.y1, attrs
+            );
+            let _ = writeln!(
+                g,
+                "    <line class=\"pgx2-chart-whisker-cap\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                wh.x2 - 3.0, wh.y2, wh.x2 + 3.0, wh.y2, attrs
+            );
+        }
+    }
+
+    for (ti, (tr_line, badge)) in plan.trendlines.iter().enumerate() {
+        let (hex, _) = rgba_to_hex_and_alpha(tr_line.color_rgba);
+        let _ = writeln!(
+            g,
+            "    <path class=\"pgx2-chart-trendline\" d=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-dasharray=\"5 3\"/>",
+            tr_line.stroke_path_d, hex, tr_line.stroke_width_pt
+        );
+        if !badge.is_empty() {
+            let bx = plan.plot_box.x + 8.0;
+            let by = plan.plot_box.y + 12.0 + (ti as f32) * 12.0;
+            let _ = writeln!(
+                g,
+                "    <text class=\"pgx2-chart-trend-eq\" x=\"{:.2}\" y=\"{:.2}\" font-family=\"{}\" font-size=\"7.8\" fill=\"{}\">{}</text>",
+                bx,
+                by,
+                font_family,
+                hex,
+                escape_xml(badge)
+            );
+        }
+    }
+
+    for lbl in &plan.data_labels {
+        let (hex, _) = rgba_to_hex_and_alpha(lbl.color_rgba);
+        let weight = if lbl.bold { "600" } else { "400" };
+        let tx = lbl.box_rect.x + lbl.box_rect.w * 0.5;
+        let ty = lbl.box_rect.y + lbl.box_rect.h - 3.0;
+        let _ = writeln!(
+            g,
+            "    <text class=\"pgx2-chart-datalabel\" x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
+            tx,
+            ty,
+            font_family,
+            lbl.font_size_pt,
+            weight,
+            hex,
+            escape_xml(&lbl.text)
+        );
+    }
+
+    if !plan.x_axis_title.is_empty() {
+        let title_y = (plan.plot_box.y + plan.plot_box.h + 24.0).min(plan.height_pt - 4.0);
+        let _ = writeln!(
+            g,
+            "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"500\" fill=\"#334155\">{}</text>",
+            plan.plot_box.x + plan.plot_box.w * 0.5,
+            title_y,
+            font_family,
+            axis_fs + 0.6,
+            escape_xml(&plan.x_axis_title)
+        );
+    }
+    if !plan.primary_y_title.is_empty() {
+        let ty = plan.plot_box.y + plan.plot_box.h * 0.5;
+        let _ = writeln!(
+            g,
+            "    <text x=\"12.0\" y=\"{:.2}\" text-anchor=\"middle\" transform=\"rotate(-90 12.0 {:.2})\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"500\" fill=\"#334155\">{}</text>",
+            ty,
+            ty,
+            font_family,
+            axis_fs + 0.6,
+            escape_xml(&plan.primary_y_title)
+        );
+    }
+    if !plan.secondary_y_title.is_empty() {
+        let tx = plan.width_pt - 10.0;
+        let ty = plan.plot_box.y + plan.plot_box.h * 0.5;
+        let _ = writeln!(
+            g,
+            "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" transform=\"rotate(90 {:.2} {:.2})\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"500\" fill=\"#334155\">{}</text>",
+            tx,
+            ty,
+            tx,
+            ty,
+            font_family,
+            axis_fs + 0.6,
+            escape_xml(&plan.secondary_y_title)
+        );
+    }
+
+    for leg in &plan.legend_items {
+        let (hex, _) = rgba_to_hex_and_alpha(leg.color_rgba);
+        let _ = writeln!(
+            g,
+            "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"2.0\" fill=\"{}\"/>",
+            leg.swatch_rect.x, leg.swatch_rect.y, leg.swatch_rect.w, leg.swatch_rect.h, hex
+        );
+        let _ = writeln!(
+            g,
+            "    <text x=\"{:.2}\" y=\"{:.2}\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#334155\">{}</text>",
+            leg.label_pos.0,
+            leg.label_pos.1,
+            font_family,
+            legend_fs,
+            escape_xml(&leg.text)
+        );
+    }
+
+    g.push_str("  </g>\n");
+    g
 }

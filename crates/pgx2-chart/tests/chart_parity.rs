@@ -1,0 +1,537 @@
+#![forbid(unsafe_code)]
+
+//! Integration tests for `pgx2-chart` style overrides, upgraded SVG rendering, and native
+//! `TSCH.*` (`5002`, `5021`, `5022`, `5024`, `5026`, `5028`, `5030`) wire decoding.
+
+use pgx2_chart::tsch_wire::{
+    decode_axis_style_5026, decode_chart_archive_5021, decode_chart_grid_5002,
+    decode_chart_style_5022, decode_legend_style_5024, decode_reference_line_style_5030,
+    decode_series_style_5028, TschStyleObjectStore, TschWireError, MSG_TSCH_AXIS_STYLE,
+    MSG_TSCH_CHART_GRID, MSG_TSCH_CHART_STYLE, MSG_TSCH_LEGEND_STYLE,
+    MSG_TSCH_REFERENCE_LINE_STYLE, MSG_TSCH_SERIES_STYLE,
+};
+use pgx2_chart::{
+    render_styled_chart_standalone_svg, solve_chart_layout_with_overrides, ChartAxisRole,
+    ChartKind, ChartReferenceLine, ChartSeries, ChartSpec, ChartStrokeStyle, ChartStyleOverrides,
+    ComboSeriesGlyph, ErrorBarSpec, LegendPlacement, MarkerSymbol, SecondaryAxisOverride,
+    SeriesStyleOverride,
+};
+use pgx2_contracts::SecurityBudget;
+
+fn write_varint(mut v: u64, out: &mut Vec<u8>) {
+    while v >= 0x80 {
+        out.push(((v as u8) & 0x7F) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+fn push_varint(out: &mut Vec<u8>, field: u32, v: u64) {
+    write_varint((field as u64) << 3, out);
+    write_varint(v, out);
+}
+
+fn push_f32(out: &mut Vec<u8>, field: u32, v: f32) {
+    write_varint(((field as u64) << 3) | 5, out);
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn push_f64(out: &mut Vec<u8>, field: u32, v: f64) {
+    write_varint(((field as u64) << 3) | 1, out);
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn push_bytes(out: &mut Vec<u8>, field: u32, payload: &[u8]) {
+    write_varint(((field as u64) << 3) | 2, out);
+    write_varint(payload.len() as u64, out);
+    out.extend_from_slice(payload);
+}
+
+fn encode_ref(oid: u64) -> Vec<u8> {
+    let mut buf = Vec::new();
+    push_varint(&mut buf, 1, oid);
+    buf
+}
+
+fn encode_tsp_color(r: f32, g: f32, b: f32, a: f32) -> Vec<u8> {
+    let mut buf = Vec::new();
+    push_varint(&mut buf, 1, 1);
+    push_f32(&mut buf, 3, r);
+    push_f32(&mut buf, 4, g);
+    push_f32(&mut buf, 5, b);
+    push_f32(&mut buf, 6, a);
+    buf
+}
+
+fn encode_tsd_fill(r: f32, g: f32, b: f32, a: f32) -> Vec<u8> {
+    let mut buf = Vec::new();
+    push_bytes(&mut buf, 1, &encode_tsp_color(r, g, b, a));
+    buf
+}
+
+fn encode_tsd_stroke(r: f32, g: f32, b: f32, width_pt: f32, dashes: &[f32]) -> Vec<u8> {
+    let mut buf = Vec::new();
+    push_bytes(&mut buf, 1, &encode_tsp_color(r, g, b, 1.0));
+    push_f32(&mut buf, 2, width_pt);
+    let mut pat = Vec::new();
+    if dashes.is_empty() {
+        push_varint(&mut pat, 1, 1);
+    } else {
+        push_varint(&mut pat, 1, 2);
+        let mut raw = Vec::new();
+        for &d in dashes {
+            raw.extend_from_slice(&d.to_le_bytes());
+        }
+        push_bytes(&mut pat, 4, &raw);
+    }
+    push_bytes(&mut buf, 6, &pat);
+    buf
+}
+
+fn encode_style_header(name: &str, ident: &str, parent_id: Option<u64>) -> Vec<u8> {
+    let mut buf = Vec::new();
+    push_bytes(&mut buf, 1, name.as_bytes());
+    push_bytes(&mut buf, 2, ident.as_bytes());
+    if let Some(pid) = parent_id {
+        push_bytes(&mut buf, 3, &encode_ref(pid));
+    }
+    buf
+}
+
+#[test]
+fn test_100_percent_stacked_column_bar_and_area_rendering() {
+    let budget = SecurityBudget::strict_default();
+    let overrides = ChartStyleOverrides::new()
+        .with_percent_stacked_100(true)
+        .with_background_fill(0xF8FA_FCFF)
+        .with_plot_background_fill(0xFFFF_FFFF)
+        .with_border_stroke(ChartStrokeStyle::dashed(0x4755_69FF, 1.25, vec![4.0, 2.0]))
+        .with_font("Georgia, serif", Some(14.0), Some(9.0));
+
+    for kind in [
+        ChartKind::ColumnStacked,
+        ChartKind::BarStacked,
+        ChartKind::AreaStacked,
+    ] {
+        let mut spec = ChartSpec::new("Share Mix", kind, 460.0, 280.0);
+        spec.categories = vec!["Q1".to_string(), "Q2".to_string(), "Q3".to_string()];
+        spec.series = vec![
+            ChartSeries::new("Alpha", vec![20.0, 50.0, 10.0]),
+            ChartSeries::new("Beta", vec![80.0, 50.0, 30.0]),
+        ];
+        let styled = solve_chart_layout_with_overrides(&spec, &overrides, &budget).unwrap();
+        assert!(styled.normalized_100_percent);
+        let svg = render_styled_chart_standalone_svg(&styled, 96);
+        assert!(svg.contains("data-percent-100=\"1\""));
+        assert!(svg.contains("100%"));
+        assert!(svg.contains("Georgia, serif"));
+        assert!(svg.contains("pgx2-chart-plot-bg"));
+        assert!(svg.contains("stroke-dasharray=\"4.00 2.00\""));
+        if kind != ChartKind::AreaStacked {
+            assert_eq!(styled.base.bars.len(), 6);
+            let q3_sum: f64 = styled
+                .base
+                .bars
+                .iter()
+                .filter(|b| b.category_idx == 2)
+                .map(|b| b.value)
+                .sum();
+            assert!((q3_sum - 100.0).abs() < 1e-6);
+        } else {
+            assert_eq!(styled.base.lines_and_areas.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn test_combo_dual_axis_reference_lines_error_bars_and_rotated_ticks() {
+    let budget = SecurityBudget::strict_default();
+    let mut spec = ChartSpec::new("Revenue vs Margin", ChartKind::DualAxisCombo, 500.0, 320.0);
+    spec.categories = vec![
+        "January 2026".to_string(),
+        "February 2026".to_string(),
+        "March 2026".to_string(),
+        "April 2026".to_string(),
+    ];
+    spec.primary_y_axis.title = "Revenue".to_string();
+    spec.primary_y_axis.value_prefix = "$".to_string();
+
+    let s1 = ChartSeries::new("Revenue", vec![100.0, 140.0, 180.0, 220.0]);
+    let s2 = ChartSeries::new("Margin", vec![12.5, 15.0, 18.2, 21.4])
+        .on_secondary_axis(ComboSeriesGlyph::Line)
+        .with_smooth_curve();
+    spec.series = vec![s1, s2];
+
+    let overrides = ChartStyleOverrides::new()
+        .with_x_tick_label_angle(-45.0)
+        .with_secondary_axis(
+            SecondaryAxisOverride::new()
+                .with_title("Operating Margin")
+                .with_bounds(0.0, 30.0)
+                .with_format("", "%", 1),
+        )
+        .with_series_override(
+            SeriesStyleOverride::for_series(0)
+                .with_fill(0x1D4E_D8FF)
+                .with_stroke(ChartStrokeStyle::solid(0x1E3A_8AFF, 1.0))
+                .with_error_bars(
+                    ErrorBarSpec::FixedValue(15.0),
+                    Some(ChartStrokeStyle::solid(0x0F17_2AFF, 1.2)),
+                ),
+        )
+        .with_series_override(
+            SeriesStyleOverride::for_series(1)
+                .with_stroke(ChartStrokeStyle::dashed(0xEA58_0CFF, 2.4, vec![6.0, 3.0]))
+                .with_marker(MarkerSymbol::Diamond, 4.5)
+                .with_error_bars(ErrorBarSpec::StdDev(1.0), None),
+        )
+        .with_reference_line(
+            ChartReferenceLine::new(150.0, "Revenue Target", ChartAxisRole::PrimaryY)
+                .with_stroke(ChartStrokeStyle::dashed(0x16A3_4AFF, 1.5, vec![5.0, 3.0])),
+        )
+        .with_reference_line(
+            ChartReferenceLine::new(20.0, "Margin Goal", ChartAxisRole::SecondaryY)
+                .with_stroke(ChartStrokeStyle::dashed(0xDC26_26FF, 1.2, vec![3.0, 2.0])),
+        );
+
+    let styled = solve_chart_layout_with_overrides(&spec, &overrides, &budget).unwrap();
+    assert_eq!(styled.reference_lines.len(), 2);
+    assert_eq!(styled.base.whiskers.len(), 8);
+    assert_eq!(styled.base.secondary_y_title, "Operating Margin");
+    assert!(styled
+        .base
+        .secondary_y_ticks
+        .iter()
+        .any(|t| t.label.ends_with('%')));
+
+    let svg = render_styled_chart_standalone_svg(&styled, 144);
+    assert!(svg.contains("pgx2-chart-xtick-rotated"));
+    assert!(svg.contains("transform=\"rotate(-45.0"));
+    assert!(svg.contains("pgx2-chart-refline"));
+    assert!(svg.contains("Revenue Target"));
+    assert!(svg.contains("Margin Goal"));
+    assert!(svg.contains("pgx2-chart-whisker"));
+    assert!(svg.contains("pgx2-chart-whisker-cap"));
+    assert!(svg.contains("pgx2-chart-secondary-tick"));
+    assert!(svg.contains("Operating Margin"));
+}
+
+#[test]
+fn test_horizontal_bar_and_scatter_error_bars_and_reflines() {
+    let budget = SecurityBudget::strict_default();
+    let mut hspec = ChartSpec::new("Horizontal", ChartKind::BarHorizontal, 420.0, 240.0);
+    hspec.categories = vec!["North".to_string(), "South".to_string()];
+    hspec.series = vec![ChartSeries::new("Units", vec![40.0, 75.0])];
+    let hov = ChartStyleOverrides::new()
+        .with_series_override(
+            SeriesStyleOverride::for_series(0)
+                .with_error_bars(ErrorBarSpec::Percentage(10.0), None),
+        )
+        .with_reference_line(ChartReferenceLine::new(
+            60.0,
+            "Quota",
+            ChartAxisRole::PrimaryY,
+        ));
+    let hstyled = solve_chart_layout_with_overrides(&hspec, &hov, &budget).unwrap();
+    assert_eq!(hstyled.base.whiskers.len(), 2);
+    assert!(hstyled.base.whiskers.iter().all(|w| w.horizontal));
+    assert_eq!(hstyled.reference_lines.len(), 1);
+    let hsvg = render_styled_chart_standalone_svg(&hstyled, 96);
+    assert!(hsvg.contains("Quota"));
+    assert!(hsvg.contains("pgx2-chart-whisker-cap"));
+
+    let mut sspec = ChartSpec::new("Scatter", ChartKind::Scatter, 420.0, 240.0);
+    let mut ser = ChartSeries::new("Samples", vec![10.0, 25.0, 18.0]);
+    ser.x_values = vec![1.0, 2.0, 3.0];
+    sspec.series = vec![ser];
+    let sov = ChartStyleOverrides::new().with_series_override(
+        SeriesStyleOverride::for_series(0).with_error_bars(ErrorBarSpec::FixedValue(2.5), None),
+    );
+    let sstyled = solve_chart_layout_with_overrides(&sspec, &sov, &budget).unwrap();
+    assert_eq!(sstyled.base.whiskers.len(), 3);
+}
+
+#[test]
+fn test_native_tsch_wire_archive_and_style_inheritance_decoding() {
+    let budget = SecurityBudget::strict_default();
+    let mut store = TschStyleObjectStore::new();
+
+    let mut parent_chart_props = Vec::new();
+    push_bytes(
+        &mut parent_chart_props,
+        1,
+        &encode_tsd_fill(0.95, 0.96, 0.98, 1.0),
+    );
+    push_bytes(&mut parent_chart_props, 4, b"Avenir Next");
+    push_f32(&mut parent_chart_props, 5, 13.0);
+    let mut parent_chart_style = Vec::new();
+    push_bytes(
+        &mut parent_chart_style,
+        1,
+        &encode_style_header("Base Chart", "chart-base-chart", None),
+    );
+    push_bytes(&mut parent_chart_style, 10_000, &parent_chart_props);
+    store.insert(100, MSG_TSCH_CHART_STYLE, parent_chart_style);
+
+    let mut child_chart_props = Vec::new();
+    push_bytes(
+        &mut child_chart_props,
+        2,
+        &encode_tsd_stroke(0.2, 0.3, 0.4, 1.5, &[]),
+    );
+    let mut child_chart_style = Vec::new();
+    push_bytes(
+        &mut child_chart_style,
+        1,
+        &encode_style_header("Child Chart", "chart-1-chart", Some(100)),
+    );
+    push_bytes(&mut child_chart_style, 10_000, &child_chart_props);
+    store.insert(101, MSG_TSCH_CHART_STYLE, child_chart_style.clone());
+    assert!(decode_chart_style_5022(&child_chart_style, &budget)
+        .unwrap()
+        .border_stroke
+        .is_some());
+
+    let mut legend_props = Vec::new();
+    push_f32(&mut legend_props, 4, 9.5);
+    push_varint(&mut legend_props, 5, 2);
+    let mut legend_style = Vec::new();
+    push_bytes(
+        &mut legend_style,
+        1,
+        &encode_style_header("Legend", "chart-1-legend", None),
+    );
+    push_bytes(&mut legend_style, 10_000, &legend_props);
+    store.insert(102, MSG_TSCH_LEGEND_STYLE, legend_style.clone());
+    assert_eq!(
+        decode_legend_style_5024(&legend_style, &budget)
+            .unwrap()
+            .placement,
+        Some(LegendPlacement::Right)
+    );
+
+    let mut cat_axis_props = Vec::new();
+    push_varint(&mut cat_axis_props, 2, 1);
+    push_f32(&mut cat_axis_props, 7, -30.0);
+    let mut cat_axis_style = Vec::new();
+    push_bytes(
+        &mut cat_axis_style,
+        1,
+        &encode_style_header("CatAxis", "chart-1-categoryaxis_0", None),
+    );
+    push_bytes(&mut cat_axis_style, 10_000, &cat_axis_props);
+    store.insert(103, MSG_TSCH_AXIS_STYLE, cat_axis_style.clone());
+    assert_eq!(
+        decode_axis_style_5026(&cat_axis_style, &budget)
+            .unwrap()
+            .tick_label_angle_deg,
+        Some(-30.0)
+    );
+
+    let mut sec_axis_props = Vec::new();
+    push_varint(&mut sec_axis_props, 1, 1);
+    push_bytes(&mut sec_axis_props, 3, b"Rate");
+    push_f64(&mut sec_axis_props, 8, 0.0);
+    push_f64(&mut sec_axis_props, 9, 100.0);
+    push_bytes(&mut sec_axis_props, 14, b"%");
+    push_varint(&mut sec_axis_props, 15, 1);
+    let mut sec_axis_style = Vec::new();
+    push_bytes(
+        &mut sec_axis_style,
+        1,
+        &encode_style_header("RightAxis", "chart-1-valueaxis_1", None),
+    );
+    push_bytes(&mut sec_axis_style, 10_000, &sec_axis_props);
+    store.insert(104, MSG_TSCH_AXIS_STYLE, sec_axis_style);
+
+    let mut ser_props = Vec::new();
+    push_bytes(&mut ser_props, 1, &encode_tsd_fill(0.1, 0.5, 0.9, 1.0));
+    push_bytes(
+        &mut ser_props,
+        2,
+        &encode_tsd_stroke(0.05, 0.25, 0.7, 2.0, &[4.0, 2.0]),
+    );
+    push_varint(&mut ser_props, 3, 3);
+    push_f32(&mut ser_props, 4, 4.0);
+    push_varint(&mut ser_props, 5, 2);
+    push_f64(&mut ser_props, 6, 5.0);
+    let mut ser_style = Vec::new();
+    push_bytes(
+        &mut ser_style,
+        1,
+        &encode_style_header("Series 0", "chart-1-series_0", None),
+    );
+    push_bytes(&mut ser_style, 10_000, &ser_props);
+    store.insert(105, MSG_TSCH_SERIES_STYLE, ser_style.clone());
+    assert_eq!(
+        decode_series_style_5028(&ser_style, &budget)
+            .unwrap()
+            .marker,
+        Some(MarkerSymbol::Diamond)
+    );
+
+    let mut ref_props = Vec::new();
+    push_f64(&mut ref_props, 1, 75.0);
+    push_bytes(&mut ref_props, 2, b"Benchmark");
+    push_bytes(
+        &mut ref_props,
+        3,
+        &encode_tsd_stroke(0.85, 0.15, 0.15, 1.2, &[5.0, 3.0]),
+    );
+    push_varint(&mut ref_props, 4, 0);
+    push_varint(&mut ref_props, 5, 1);
+    let mut ref_style = Vec::new();
+    push_bytes(
+        &mut ref_style,
+        1,
+        &encode_style_header("RefLine", "chart-1-referenceLine_0", None),
+    );
+    push_bytes(&mut ref_style, 10_000, &ref_props);
+    store.insert(106, MSG_TSCH_REFERENCE_LINE_STYLE, ref_style.clone());
+    assert_eq!(
+        decode_reference_line_style_5030(&ref_style, &budget)
+            .unwrap()
+            .label,
+        "Benchmark"
+    );
+
+    let mut grid = Vec::new();
+    push_bytes(&mut grid, 1, b"Q1");
+    push_bytes(&mut grid, 1, b"Q2");
+    push_bytes(&mut grid, 2, b"Sales");
+    push_bytes(&mut grid, 2, b"Growth");
+    for (a, b) in [(60.0, 12.0), (90.0, 18.5)] {
+        let mut rmsg = Vec::new();
+        let mut c1 = Vec::new();
+        push_f64(&mut c1, 1, a);
+        let mut c2 = Vec::new();
+        push_f64(&mut c2, 1, b);
+        push_bytes(&mut rmsg, 1, &c1);
+        push_bytes(&mut rmsg, 1, &c2);
+        push_bytes(&mut grid, 3, &rmsg);
+    }
+    assert_eq!(
+        decode_chart_grid_5002(&grid, &budget)
+            .unwrap()
+            .series_values
+            .len(),
+        2
+    );
+    store.insert(200, MSG_TSCH_CHART_GRID, grid);
+
+    let mut model = Vec::new();
+    push_bytes(&mut model, 1, b"Native Combo");
+    push_bytes(&mut model, 2, b"FY2026");
+    push_bytes(&mut model, 4, &encode_ref(200));
+    let mut sm0 = Vec::new();
+    push_varint(&mut sm0, 1, 0);
+    push_varint(&mut sm0, 2, 0);
+    let mut sm1 = Vec::new();
+    push_varint(&mut sm1, 1, 1);
+    push_varint(&mut sm1, 2, 1);
+    push_bytes(&mut model, 5, &sm0);
+    push_bytes(&mut model, 5, &sm1);
+
+    let mut pos = Vec::new();
+    push_f32(&mut pos, 1, 36.0);
+    push_f32(&mut pos, 2, 72.0);
+    let mut sz = Vec::new();
+    push_f32(&mut sz, 1, 480.0);
+    push_f32(&mut sz, 2, 300.0);
+    let mut geom = Vec::new();
+    push_bytes(&mut geom, 1, &pos);
+    push_bytes(&mut geom, 2, &sz);
+    let mut drawable = Vec::new();
+    push_bytes(&mut drawable, 1, &geom);
+
+    let mut chart_archive = Vec::new();
+    push_bytes(&mut chart_archive, 1, &drawable);
+    push_varint(&mut chart_archive, 2, 15);
+    push_bytes(&mut chart_archive, 3, &model);
+    push_bytes(&mut chart_archive, 4, &encode_ref(101));
+    push_bytes(&mut chart_archive, 5, &encode_ref(102));
+    push_bytes(&mut chart_archive, 6, &encode_ref(103));
+    push_bytes(&mut chart_archive, 6, &encode_ref(104));
+    push_bytes(&mut chart_archive, 7, &encode_ref(105));
+    push_bytes(&mut chart_archive, 8, &encode_ref(106));
+
+    let decoded = decode_chart_archive_5021(&chart_archive, &store, &budget).unwrap();
+    assert_eq!(decoded.spec.kind, ChartKind::DualAxisCombo);
+    assert_eq!(decoded.spec.title, "Native Combo");
+    assert_eq!(decoded.spec.legend, LegendPlacement::Right);
+    assert_eq!(decoded.x_pt, 36.0);
+    assert_eq!(decoded.y_pt, 72.0);
+    assert_eq!(
+        decoded.overrides.font_family.as_deref(),
+        Some("Avenir Next")
+    );
+    assert!(decoded.overrides.background_fill_rgba.is_some());
+    assert!(decoded.overrides.border_stroke.is_some());
+    assert_eq!(decoded.overrides.x_tick_label_angle_deg, -30.0);
+    assert_eq!(decoded.overrides.reference_lines.len(), 1);
+    assert_eq!(decoded.spec.series.len(), 2);
+    assert_eq!(decoded.spec.series[1].axis_role, ChartAxisRole::SecondaryY);
+    assert_eq!(decoded.spec.series[1].combo_glyph, ComboSeriesGlyph::Line);
+
+    let plan =
+        solve_chart_layout_with_overrides(&decoded.spec, &decoded.overrides, &budget).unwrap();
+    let svg = render_styled_chart_standalone_svg(&plan, 96);
+    assert!(svg.contains("Native Combo"));
+    assert!(svg.contains("Benchmark"));
+    assert!(svg.contains("Avenir Next"));
+}
+
+#[test]
+fn test_tsch_wire_rejects_malformed_cyclic_and_overbudget_inputs() {
+    let budget = SecurityBudget::strict_default();
+
+    assert!(matches!(
+        decode_chart_style_5022(&[0x08, 0xFF, 0xFF], &budget),
+        Err(TschWireError::UnexpectedEof)
+    ));
+    assert!(matches!(
+        decode_chart_style_5022(&[0x00, 0x01], &budget),
+        Err(TschWireError::ZeroFieldNumber)
+    ));
+    assert!(matches!(
+        decode_chart_style_5022(&[0x0E], &budget),
+        Err(TschWireError::InvalidWireType(6))
+    ));
+
+    let mut bad_utf8 = Vec::new();
+    push_bytes(&mut bad_utf8, 1, &[0xFF, 0xFE, 0xFD]);
+    assert!(matches!(
+        decode_chart_grid_5002(&bad_utf8, &budget),
+        Err(TschWireError::InvalidUtf8)
+    ));
+
+    let mut store = TschStyleObjectStore::new();
+    let mut s_a = Vec::new();
+    push_bytes(&mut s_a, 1, &encode_style_header("A", "a", Some(2)));
+    let mut s_b = Vec::new();
+    push_bytes(&mut s_b, 1, &encode_style_header("B", "b", Some(1)));
+    store.insert(1, MSG_TSCH_CHART_STYLE, s_a);
+    store.insert(2, MSG_TSCH_CHART_STYLE, s_b);
+    let mut cyc_chart = Vec::new();
+    push_bytes(&mut cyc_chart, 4, &encode_ref(1));
+    assert!(matches!(
+        decode_chart_archive_5021(&cyc_chart, &store, &budget),
+        Err(TschWireError::StyleInheritanceCycle { .. })
+    ));
+
+    let tiny = SecurityBudget::strict_default().with_max_entry_bytes(8);
+    assert!(matches!(
+        decode_chart_style_5022(&[0x08; 32], &tiny),
+        Err(TschWireError::Budget(_))
+    ));
+
+    let tiny_pts = SecurityBudget::strict_default().with_max_chart_data_points(2);
+    let mut big_grid = Vec::new();
+    for i in 0..5 {
+        push_bytes(&mut big_grid, 1, format!("R{}", i).as_bytes());
+    }
+    assert!(matches!(
+        decode_chart_grid_5002(&big_grid, &tiny_pts),
+        Err(TschWireError::Budget(_))
+    ));
+}

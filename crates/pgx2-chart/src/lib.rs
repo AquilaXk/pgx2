@@ -6,13 +6,16 @@ mod geometry;
 mod model;
 mod scale_ticks;
 mod stats_trend;
+mod style_overrides;
 mod svg_emitter;
+#[doc(hidden)]
+pub mod tsch_wire;
 
 #[doc(hidden)]
 pub use geometry::{
-    naive_pairwise_place_labels, BarPrimitive, ChartBoxF32, ErrorWhiskerPrimitive, GridTickLine,
-    LabelOccupancyBitGrid, LegendItemPrimitive, LineAreaPrimitive, PieWedgePrimitive,
-    PlacedTextLabel, PointMarkerPrimitive, RadarWebPrimitive,
+    naive_pairwise_place_labels, solve_chart_layout_with_overrides, BarPrimitive, ChartBoxF32,
+    ErrorWhiskerPrimitive, GridTickLine, LabelOccupancyBitGrid, LegendItemPrimitive,
+    LineAreaPrimitive, PieWedgePrimitive, PlacedTextLabel, PointMarkerPrimitive, RadarWebPrimitive,
 };
 pub use geometry::{solve_chart_layout, ChartLayoutPlan};
 #[doc(hidden)]
@@ -30,9 +33,17 @@ pub use scale_ticks::{
 pub use stats_trend::{
     build_curve_svg_path, compute_error_bar_intervals, solve_series_trendline, ComputedTrendline,
 };
+#[doc(hidden)]
+pub use style_overrides::{
+    ChartReferenceLine, ChartStrokeStyle, ChartStyleOverrides, ReferenceLinePrimitive,
+    SecondaryAxisOverride, SeriesStyleOverride, StyledChartLayoutPlan,
+};
 pub use svg_emitter::render_chart_standalone_svg;
 #[doc(hidden)]
-pub use svg_emitter::{render_chart_group_svg, rgba_to_hex_and_alpha};
+pub use svg_emitter::{
+    render_chart_group_svg, render_styled_chart_group_svg, render_styled_chart_standalone_svg,
+    rgba_to_hex_and_alpha,
+};
 
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_table::TableSheetModel;

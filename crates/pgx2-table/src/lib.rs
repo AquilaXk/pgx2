@@ -8,6 +8,18 @@ mod format_cond;
 mod merge_border;
 mod page_slicer;
 mod sort_filter;
+#[doc(hidden)]
+pub mod tst_cond;
+#[doc(hidden)]
+pub mod tst_format;
+#[doc(hidden)]
+pub mod tst_formula;
+#[doc(hidden)]
+pub mod tst_merge;
+#[doc(hidden)]
+pub mod tst_visibility;
+#[doc(hidden)]
+pub mod tst_wire_common;
 
 #[doc(hidden)]
 pub use bnc_v5::{
@@ -43,6 +55,37 @@ pub use sort_filter::{
     build_category_subtotals, compute_body_row_sort_permutation, CategoryBucketSummary,
     CategorySummaryOp, FilterCombineMode, RowVisibilityBitset, SortColumnKey, TableFilterClause,
     TableFilterSpec,
+};
+#[doc(hidden)]
+pub use tst_cond::{
+    decode_conditional_style_datalist_f12, decode_conditional_style_set_f12_entry,
+    NativeConditionalPredicate, NativeConditionalRule, NativeConditionalStyle,
+    NativeConditionalStyleSet,
+};
+#[doc(hidden)]
+pub use tst_format::{
+    currency_code_to_symbol, decode_custom_format_list_601, decode_format_datalist_f11,
+    decode_tsk_format_struct, CustomFormatCondition, CustomFormatDefinition, CustomFormatList,
+    NativeFormatKind, NativeFormatSpec, MSG_TSK_CUSTOM_FORMAT_LIST,
+};
+#[doc(hidden)]
+pub use tst_formula::{
+    decode_formula_datalist_f6, decode_header_name_mgr_6366, decode_table_uid_map_6267,
+    decompile_tsce_formula_archive, tsce_ast_op, tsce_function_name, FormulaDecompileContext,
+    HeaderNameLookup, TableUidMap, MSG_TST_HEADER_NAME_MGR, MSG_TST_HEADER_NAME_MGR_TILE,
+    MSG_TST_TABLE_UID_MAP,
+};
+#[doc(hidden)]
+pub use tst_merge::{decode_merge_region_map_f13, DecodedMergeRegionMap};
+#[doc(hidden)]
+pub use tst_visibility::{
+    combine_row_visibility, decode_hidden_state_6204, decode_table_filter_set_6220,
+    DecodedHiddenStates, DecodedTableFilterSet, NativeFilterPredicate, NativeFilterRule,
+    MSG_TST_HIDDEN_STATE_FORMULA_OWNER, MSG_TST_TABLE_FILTER_SET,
+};
+#[doc(hidden)]
+pub use tst_wire_common::{
+    col_index_to_letters, decode_tsp_color_rgba, NativeTableWireError, Uuid128,
 };
 
 #[cfg(test)]
