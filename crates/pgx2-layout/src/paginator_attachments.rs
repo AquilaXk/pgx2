@@ -147,12 +147,18 @@ pub(crate) fn try_paginate_inline_attachment(
                 .collect();
             let table_w_q26: i32 = col_widths.iter().map(|w| w.0).sum::<i32>().max(col_w);
             let table_h_q26: i32 = (0..tbl.rows).map(|r| row_height_for(r).0).sum();
-            let cleared_y = cur_wrap_grid.clear_y_below_obstacles(
+            let base_table_y = *cur_y + FpPt::from_f32(4.0).0;
+            let raw_cleared_y = cur_wrap_grid.clear_y_below_obstacles(
                 col_x.0,
                 table_w_q26,
-                *cur_y + FpPt::from_f32(4.0).0,
+                base_table_y,
                 table_h_q26,
             );
+            let cleared_y = if !tbl.ext.legacy_style && raw_cleared_y > base_table_y {
+                raw_cleared_y + FpPt::from_f32(3.0).0
+            } else {
+                raw_cleared_y
+            };
             let mut slice_rows: Vec<RenderedTableRow> = Vec::new();
             let mut slice_y = cleared_y;
             *cur_y = slice_y;
@@ -216,7 +222,8 @@ pub(crate) fn try_paginate_inline_attachment(
                     rows: slice_rows,
                 });
             }
-            *cur_y += FpPt::from_f32(8.0).0;
+            let post_table_gap = if tbl.ext.legacy_style { 8.0 } else { 3.0 };
+            *cur_y += FpPt::from_f32(post_table_gap).0;
             *col_max_y = (*col_max_y).max(*cur_y);
             block_metrics.push(BlockLayoutMetric {
                 block_index: b_idx,

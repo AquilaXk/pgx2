@@ -130,6 +130,7 @@ pub(crate) fn compute_line_metrics_for_style(
                 .min(lh - (font_size.0 >> 3));
             (lh.max(font_size.0), bo.max((font_size.0 * 75) / 100))
         } else {
+            let helv_no_gap = style.font_family == "Helvetica" && face.typographic_line_gap() == 0;
             let lh = if cfg.line_height_ratio_x64 == 78 {
                 let lead_x64 = if face.names.family.contains("Lucida")
                     || style.font_family.contains("Lucida")
@@ -140,7 +141,7 @@ pub(crate) fn compute_line_metrics_for_style(
                     && style.font_size_pt <= 12.5
                 {
                     59
-                } else if style.font_family == "Helvetica" && face.typographic_line_gap() == 0 {
+                } else if helv_no_gap {
                     75
                 } else if face.names.family.contains("Helvetica")
                     || style.font_family.contains("Helvetica")
@@ -746,9 +747,22 @@ pub(crate) fn build_rendered_table_row(tbl: &PagesTable, r: u32, row_h: FpPt) ->
         } else {
             format_cell_value(&tc.value, cw)
         };
+        let has_dark_grid_border = tbl
+            .ext
+            .borders
+            .get(&(r, c))
+            .and_then(|b| b.top.or(b.bottom).or(b.left).or(b.right))
+            .is_some_and(|st| {
+                let red = (st.rgba >> 24) & 0xFF;
+                let green = (st.rgba >> 16) & 0xFF;
+                let blue = (st.rgba >> 8) & 0xFF;
+                let alpha = st.rgba & 0xFF;
+                st.width_pt >= 0.9 && alpha >= 200 && red <= 40 && green <= 40 && blue <= 40
+            });
+        let use_classic_grid = tbl.ext.legacy_style || has_dark_grid_border;
         cells.push(RenderedTableCell {
             display,
-            align: if tbl.ext.legacy_style && is_hdr && tc.align == CellAlign::Auto {
+            align: if use_classic_grid && is_hdr && tc.align == CellAlign::Auto {
                 CellAlign::Center
             } else {
                 tc.align
@@ -764,7 +778,7 @@ pub(crate) fn build_rendered_table_row(tbl: &PagesTable, r: u32, row_h: FpPt) ->
                 tc.shaded || (r >= tbl.header_rows && (r - tbl.header_rows) % 2 == 1)
             },
             is_header: is_hdr,
-            legacy_style: tbl.ext.legacy_style,
+            legacy_style: use_classic_grid,
         });
     }
     RenderedTableRow {

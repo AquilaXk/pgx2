@@ -822,13 +822,13 @@ pub fn estimate_text_width_px(text: &str, font_size_px: f32) -> f32 {
 fn char_advance_fallback_px(ch: char, font_size_px: f32) -> f32 {
     let u = ch as u32;
     if ch == ' ' || ch == '\u{00A0}' {
-        font_size_px * 0.31
+        font_size_px * 0.30
     } else if (0xAC00..=0xD7A3).contains(&u)
         || (0x1100..=0x11FF).contains(&u)
         || (0x3130..=0x318F).contains(&u)
-        || (0x4E00..=0x9FFF).contains(&u)
-        || u >= 0x1F300
     {
+        font_size_px * 0.87
+    } else if (0x4E00..=0x9FFF).contains(&u) || (0x3040..=0x30FF).contains(&u) || u >= 0x1F300 {
         font_size_px * 0.94
     } else {
         font_size_px * 0.55

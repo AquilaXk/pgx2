@@ -424,7 +424,7 @@ impl PagesDocument {
                 deps.push(mid);
                 if let Some(mobj) = obj_map.get(&mid) {
                     if let Some(mmsg) = mobj.primary_message() {
-                        for stag in [19u32, 25] {
+                        for stag in [3u32, 18, 19, 20, 21, 25] {
                             if let Some(sid) =
                                 mmsg.get_bytes(stag).and_then(|b| decode_reference(b).ok())
                             {
@@ -671,7 +671,7 @@ impl PagesDocument {
     ) -> Result<(Vec<PagesTable>, pgx2_calc::RecalcStats), ModelError> {
         budget.validate()?;
         let mut tables = self.tables()?;
-        if tables.is_empty() {
+        if tables.is_empty() || tables.iter().all(|t| t.ext.formulas.is_empty()) {
             return Ok((tables, pgx2_calc::RecalcStats::default()));
         }
         let mut sheet_models = Vec::with_capacity(tables.len());
@@ -680,8 +680,10 @@ impl PagesDocument {
         }
         let stats = pgx2_table::evaluate_tables_with_calc_dag(&mut sheet_models, budget)?;
         for (tbl, sh) in tables.iter_mut().zip(&sheet_models) {
-            tbl.sync_from_sheet_model(sh);
-            self.upsert_table(tbl)?;
+            if !tbl.ext.formulas.is_empty() {
+                tbl.sync_from_sheet_model(sh);
+                self.upsert_table(tbl)?;
+            }
         }
         Ok((tables, stats))
     }
@@ -714,11 +716,11 @@ impl PagesDocument {
         budget: &pgx2_contracts::SecurityBudget,
     ) -> Result<(Vec<PagesChart>, pgx2_calc::RecalcStats), ModelError> {
         budget.validate()?;
-        let (tables, stats) = self.evaluate_all_tables(budget)?;
         let mut charts = self.charts()?;
         if charts.is_empty() {
-            return Ok((charts, stats));
+            return Ok((charts, pgx2_calc::RecalcStats::default()));
         }
+        let (tables, stats) = self.evaluate_all_tables(budget)?;
         let mut sheets = Vec::with_capacity(tables.len());
         for tbl in &tables {
             sheets.push(tbl.to_sheet_model(budget)?);

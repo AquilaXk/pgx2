@@ -655,6 +655,20 @@ fn list_style_metrics_decode_indents_and_table_header_styles_on_real_fixtures() 
         .get(&(0, 0))
         .expect("cell (0,0) decoded grid border");
     assert!(b00.top.is_some_and(|s| s.width_pt >= 0.9));
+    assert_eq!(tables[0].get_cell(0, 0).align, CellAlign::Center);
+
+    let budget = SecurityBudget::strict_default();
+    let _ = doc_2013.evaluate_all_charts(&budget).unwrap();
+    let tables_after = doc_2013.tables().unwrap();
+    assert!(
+        !tables_after[0].ext.borders.is_empty(),
+        "read-only chart/table evaluation must not clobber formula-free table grid borders"
+    );
+    assert_eq!(
+        tables_after[0].get_cell(0, 0).align,
+        CellAlign::Center,
+        "read-only chart/table evaluation must preserve header alignment"
+    );
 
     let p_nat =
         repo_root().join("fixtures/samples/native_pages/native_wp_korean_table_image.pages");

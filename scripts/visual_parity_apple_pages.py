@@ -953,6 +953,7 @@ def main() -> int:
     dim_failures: List[str] = []
     page_size_failures: List[str] = []
     page_count_failures: List[str] = []
+    uncompared_page_failures: List[str] = []
     single_image_plist_checked = 0
     single_image_plist_matches = 0
     physical_size_checked = 0
@@ -1222,6 +1223,54 @@ def main() -> int:
                 continue
 
             p0 = page_metrics_list[0]
+            p0_gw, p0_gh = p0["gen_dims"]
+            uncompared_page_checks: List[Dict[str, Any]] = []
+            for pidx in range(compared_count, len(gen_pages)):
+                up_bytes = gen_pages[pidx].read_bytes()
+                uw, uh, urgb = decode_png_rgb(up_bytes)
+                u_n = uw * uh
+                u_ink = 0
+                u_luma_sum = 0.0
+                for px_i in range(u_n):
+                    po = px_i * 3
+                    y_u = 0.299 * urgb[po] + 0.587 * urgb[po + 1] + 0.114 * urgb[po + 2]
+                    u_luma_sum += y_u
+                    if y_u < 240.0:
+                        u_ink += 1
+                u_mean_luma = u_luma_sum / float(max(1, u_n))
+                u_w_pt = round(uw * 72.0 / float(render_dpi_used), 2)
+                u_h_pt = round(uh * 72.0 / float(render_dpi_used), 2)
+                dims_match_p1 = uw == p0_gw and uh == p0_gh
+                phys_match_ref = True
+                if ref_phys is not None:
+                    if (
+                        abs(u_w_pt - ref_phys[0]) > args.max_page_size_delta_pt
+                        or abs(u_h_pt - ref_phys[1]) > args.max_page_size_delta_pt
+                    ):
+                        phys_match_ref = False
+                u_finite = math.isfinite(u_mean_luma) and 0.0 <= u_mean_luma <= 255.0
+                u_non_blank = u_ink > 0
+                u_ok = dims_match_p1 and phys_match_ref and u_finite and u_non_blank
+                if not u_ok:
+                    uncompared_page_failures.append(
+                        f"{rel_path} p{pidx + 1}: uncompared page integrity failed "
+                        f"(dims={uw}x{uh} vs p1={p0_gw}x{p0_gh}, pt={u_w_pt}x{u_h_pt}, "
+                        f"ink_px={u_ink}, finite={u_finite})"
+                    )
+                uncompared_page_checks.append(
+                    {
+                        "page": pidx + 1,
+                        "gen_dims": [uw, uh],
+                        "matches_p1_dims": dims_match_p1,
+                        "gen_pt": [u_w_pt, u_h_pt],
+                        "ink_px": u_ink,
+                        "mean_luma": round(u_mean_luma, 3),
+                        "gen_sha256_16": hashlib.sha256(up_bytes).hexdigest()[:16],
+                        "integrity_ok": u_ok,
+                    }
+                )
+            doc_uncompared_verified = sum(1 for u in uncompared_page_checks if u["integrity_ok"])
+
             doc_mean_ssim = round(
                 sum(p["window_ssim_8x8"] for p in page_metrics_list) / compared_count, 4
             )
@@ -1278,6 +1327,8 @@ def main() -> int:
                 "ref_page_count": len(ref_pages),
                 "pages_compared": len(page_metrics_list),
                 "uncompared_pages": doc_uncompared_pages,
+                "uncompared_pages_verified": doc_uncompared_verified,
+                "uncompared_page_checks": uncompared_page_checks,
                 "page_count_match": (len(gen_pages) == len(ref_pages))
                 if oracle_multipage
                 else None,
@@ -1335,6 +1386,7 @@ def main() -> int:
     )
     total_pages_generated = sum(r["gen_page_count"] for r in ok_items)
     uncompared_pages = sum(r["uncompared_pages"] for r in ok_items)
+    uncompared_pages_verified = sum(r["uncompared_pages_verified"] for r in ok_items)
     exact_dim_matches = sum(1 for p in all_page_entries if p["dim_delta_px"] == 0)
     exact_dim_match_pct = round(
         exact_dim_matches * 100.0 / max(1, len(all_page_entries)), 2
@@ -1355,6 +1407,8 @@ def main() -> int:
         "total_pages_generated": total_pages_generated,
         "total_pages_compared": len(all_page_entries),
         "uncompared_pages": uncompared_pages,
+        "uncompared_pages_verified": uncompared_pages_verified,
+        "uncompared_page_failures": uncompared_page_failures,
         "exact_dim_matches": exact_dim_matches,
         "exact_dim_match_pct": exact_dim_match_pct,
         "physical_page_size_checked": physical_size_checked,
@@ -1436,7 +1490,8 @@ def main() -> int:
     print(
         f"\nSUMMARY platform={platform} discovered={summary['fixtures_discovered']} "
         f"fixtures={summary['fixtures_checked']} (unique={summary['unique_fixtures_checked']}, dups={len(duplicate_fixtures)}) "
-        f"pages_compared={summary['total_pages_compared']}/{total_pages_generated} (uncompared={uncompared_pages}) "
+        f"pages_compared={summary['total_pages_compared']}/{total_pages_generated} "
+        f"(uncompared={uncompared_pages}, integrity_ok={uncompared_pages_verified}/{uncompared_pages}) "
         f"exact_dims={exact_dim_matches}/{len(all_page_entries)} ({exact_dim_match_pct:.1f}%) "
         f"phys_size={physical_size_passed}/{physical_size_checked} (<= {args.max_page_size_delta_pt:.1f}pt) "
         f"pdf_multipage={multipage_matches}/{len(multipage_items)} ({page_count_match_pct:.1f}%) "
@@ -1467,6 +1522,7 @@ def main() -> int:
                 "ref_page_count": r["ref_page_count"],
                 "pages_compared": r["pages_compared"],
                 "uncompared_pages": r["uncompared_pages"],
+                "uncompared_pages_verified": r["uncompared_pages_verified"],
                 "exact_dim_pages": r["exact_dim_pages"],
                 "exact_pct": r["exact_pct"],
                 "fg_exact_pct": r["fg_exact_pct"],
@@ -1503,6 +1559,7 @@ def main() -> int:
                 "total_pages_generated": summary["total_pages_generated"],
                 "total_pages_compared": summary["total_pages_compared"],
                 "uncompared_pages": summary["uncompared_pages"],
+                "uncompared_pages_verified": summary["uncompared_pages_verified"],
                 "exact_dim_matches": summary["exact_dim_matches"],
                 "exact_dim_match_pct": summary["exact_dim_match_pct"],
                 "physical_page_size_checked": summary["physical_page_size_checked"],
@@ -1594,6 +1651,10 @@ def main() -> int:
     if page_count_failures and not args.allow_page_count_mismatch:
         for pf_err in page_count_failures:
             print(f"FAIL: PAGE_COUNT_MISMATCH: {pf_err}", file=sys.stderr)
+        failed = True
+    if uncompared_page_failures:
+        for uf in uncompared_page_failures:
+            print(f"FAIL: UNCOMPARED_PAGE_INTEGRITY: {uf}", file=sys.stderr)
         failed = True
     if aspect_failures:
         for af in aspect_failures:

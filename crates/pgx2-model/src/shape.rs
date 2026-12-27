@@ -173,7 +173,7 @@ impl Default for DecodedShapeStyle {
             }),
             stroke_width_pt: 1.0,
             has_shadow: false,
-            padding_pt: [10.0, 8.0, 10.0, 8.0],
+            padding_pt: [4.0, 4.0, 4.0, 4.0],
             has_explicit_padding: false,
             vertical_align: VerticalTextAlign::Top,
             has_explicit_vertical_align: false,

@@ -130,3 +130,32 @@ fn courier_aliases_prefer_native_courier_over_menlo_when_installed() {
         .expect("resolve Courier New bold face");
     assert!(bold_face.glyph_id('A') != 0);
 }
+
+#[test]
+fn substitute_font_metrics_applies_bounded_optical_cap_height_scale_for_carlito() {
+    let budget = SecurityBudget::strict_default();
+    let root = repo_root();
+    let mut reg = FontRegistry::new();
+    let loaded = reg.load_font_dir(&root.join("assets").join("fonts"), &budget);
+    assert_eq!(loaded, 4);
+
+    let (_, bold_face) = reg
+        .resolve_font_style("HelveticaNeue", true, false, false)
+        .expect("resolve bundled Carlito Bold for HelveticaNeue-Bold");
+    let sub_display = pgx2_font::substitute_font_metrics("HelveticaNeue", bold_face, 18.0, false)
+        .expect("substitute metrics for Carlito Bold");
+    assert!(
+        sub_display.optical_scale_x1000 > 1000 && sub_display.optical_scale_x1000 <= 1065,
+        "unexpected optical_scale_x1000: {}",
+        sub_display.optical_scale_x1000
+    );
+    assert_eq!(sub_display.asc_ratio_x1000, 1004);
+
+    let (_, reg_face) = reg
+        .resolve_font_style("HelveticaNeue", false, false, false)
+        .expect("resolve bundled Carlito Regular");
+    let sub_body = pgx2_font::substitute_font_metrics("HelveticaNeue", reg_face, 12.0, false)
+        .expect("substitute metrics for Carlito Regular");
+    assert_eq!(sub_body.asc_ratio_x1000, 952);
+    assert!(sub_body.optical_scale_x1000 > 1000 && sub_body.optical_scale_x1000 <= 1065);
+}

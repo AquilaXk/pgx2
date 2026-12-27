@@ -420,3 +420,26 @@ fn writing_mode_predicates_match_horizontal_and_vertical_variants() {
     assert!(WritingMode::VerticalLr.is_vertical());
     let _ = SecurityBudget::strict_default();
 }
+
+#[test]
+fn uax14_lb29_forbids_break_between_infix_numeric_separator_and_alphabetic() {
+    assert_eq!(
+        query_pair_break(BreakClass::IS, BreakClass::AL),
+        PairBreakRule::IndirectOnly
+    );
+    let text = "formats:\u{00A0}.md,\u{00A0}.pptx,\u{00A0}.html,\u{00A0}.eml.";
+    let chars: Vec<char> = text.chars().collect();
+    let brks = analyze_line_break_opportunities(text, CjkLineWrapPolicy::KoreanKeepAllWord);
+    assert_eq!(brks.len(), chars.len());
+    for idx in 0..chars.len().saturating_sub(1) {
+        if chars[idx] == '.' && chars[idx + 1].is_ascii_alphabetic() {
+            assert_ne!(
+                brks[idx],
+                BreakKind::Allowed,
+                "UAX #14 LB29 forbids breaking between '.' and '{}' at char {}",
+                chars[idx + 1],
+                idx
+            );
+        }
+    }
+}

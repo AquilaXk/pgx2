@@ -1807,13 +1807,28 @@ pub fn substitute_font_metrics(
         (((target_em as i64) * 1000 + (face_em as i64) / 2) / (face_em as i64)).clamp(850, 1450)
             as i32
     };
+    let face_cap_x1000 = resolved_face
+        .os2
+        .as_ref()
+        .and_then(|o| o.cap_height)
+        .filter(|&c| c > 0)
+        .map(|c| ((c as i64) * 1000 / (resolved_face.units_per_em().max(1) as i64)) as i32)
+        .unwrap_or(700);
+    let compute_optical = |target_cap: i32| -> i32 {
+        if face_cap_x1000 > 350 && face_cap_x1000 < target_cap {
+            (((target_cap as i64) * 1000 + (face_cap_x1000 as i64) / 2) / (face_cap_x1000 as i64))
+                .clamp(1000, 1065) as i32
+        } else {
+            1000
+        }
+    };
 
     if monospace || matches!(base, "menlo" | "monaco" | "consolas") {
         return Some(SubstituteFontMetrics {
             asc_ratio_x1000: 928,
             line_height_x1000: 1164,
             advance_scale_x1000: 1000,
-            optical_scale_x1000: 1000,
+            optical_scale_x1000: compute_optical(729),
             fixed_mono_em_x1000: Some(600),
             ascii_widths: None,
         });
@@ -1830,9 +1845,21 @@ pub fn substitute_font_metrics(
     }
 
     let bold = resolved_face.is_bold();
-    let (asc, lh, target_em, ascii_tbl): (i32, i32, i32, Option<&'static [u16; 95]>) = match base {
+    let (asc, lh, target_em, target_cap, ascii_tbl): (
+        i32,
+        i32,
+        i32,
+        i32,
+        Option<&'static [u16; 95]>,
+    ) = match base {
         "helveticaneue" => (
-            if bold { 975 } else { 952 },
+            if bold && font_size_pt > 12.5 {
+                1004
+            } else if bold {
+                975
+            } else {
+                952
+            },
             if font_size_pt <= 12.5 {
                 if bold {
                     1126
@@ -1845,6 +1872,7 @@ pub fn substitute_font_metrics(
                 1193
             },
             if bold { 519 } else { 485 },
+            714,
             Some(if bold {
                 &HELVETICA_NEUE_BOLD_ASCII_W1000
             } else {
@@ -1855,6 +1883,7 @@ pub fn substitute_font_metrics(
             770,
             1172,
             if bold { 520 } else { 475 },
+            718,
             Some(if bold {
                 &HELVETICA_BOLD_ASCII_W1000
             } else {
@@ -1865,6 +1894,7 @@ pub fn substitute_font_metrics(
             967,
             1233,
             if bold { 555 } else { 529 },
+            723,
             Some(if bold {
                 &LUCIDA_GRANDE_BOLD_ASCII_W1000
             } else {
@@ -1875,15 +1905,16 @@ pub fn substitute_font_metrics(
             891,
             1150,
             if bold { 450 } else { 432 },
+            662,
             Some(if bold {
                 &TIMES_BOLD_ASCII_W1000
             } else {
                 &TIMES_REG_ASCII_W1000
             }),
         ),
-        "georgia" => (917, 1136, if bold { 515 } else { 485 }, None),
+        "georgia" => (917, 1136, if bold { 515 } else { 485 }, 693, None),
         "applesdgothicneo" | "applegothic" | "nanumgothic" | "notosanscjkkr" | "malgungothic" => {
-            (900, 1200, if bold { 500 } else { 470 }, None)
+            (900, 1200, if bold { 500 } else { 470 }, 714, None)
         }
         _ => return None,
     };
@@ -1892,7 +1923,7 @@ pub fn substitute_font_metrics(
         asc_ratio_x1000: asc,
         line_height_x1000: lh,
         advance_scale_x1000: compute_scale(target_em),
-        optical_scale_x1000: 1000,
+        optical_scale_x1000: compute_optical(target_cap),
         fixed_mono_em_x1000: None,
         ascii_widths: ascii_tbl,
     })

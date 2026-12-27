@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-27
+
+### Added
+- Explicit fail-closed uncompared-page integrity gate in `scripts/visual_parity_apple_pages.py` verifying every generated page beyond single-page embedded previews (`15/15`) for exact page-1 pixel dimension match, archive physical `pt` match (`<= 2.0pt`), non-blank finite ink content, and deterministic SHA-256 pixel digest.
+- Standalone `scripts/compare_real_app_oracle.py` (`--self-test` verified) for 1:1 fixed-DPI (`FG Exact` / `fgSSIM8` / `InkIoU` / `SSIM8`) comparisons against desktop-app-exported PDF oracles with physical page-size verification and triptych diffs.
+
+### Fixed
+- Prevented read-only `evaluate_all_tables` and `evaluate_all_charts` passes in `pgx2-model` from overwriting formula-free `TST.TableModelArchive` objects via `upsert_table`, preserving original `TST.TableStyleArchive` dark 1pt grid borders and header row alignment, and loaded all table style dependency tags (`[3, 18, 19, 20, 21, 25]`) during lazy IWA table decoding.
+- Propagated decoded dark 1pt `TST.TableStyleArchive` grid borders into `RenderedTableCell` classic grid styling in `pgx2-layout`, calibrated IWA inline table wrap-clearance and post-table spacing, and aligned default text-box padding to `4.0pt` — lifting the worst-case `testPages2013.pages` fixture `fgSSIM8` from `0.0783 -> 0.2020` (`+158%`) on macOS and `0.0865 -> 0.2037` (`+135%`) on Linux.
+- Implemented UAX #14 LB29 (`IS × AL`) in `pgx2-shaping` so infix numeric/punctuation separators inside NBSP-joined tokens (such as `.pptx`, `.html`, `.eml`) never break mid-token.
+- Added bounded dynamic optical cap-height scaling (`optical_scale_x1000`, `1000..=1065`) and `HelveticaNeue-Bold` display baseline calibration (`asc_ratio_x1000 = 1004`) to `SubstituteFontMetrics` in `pgx2-font`, alongside proportional Regular/Bold/Italic/BoldItalic bundled-font aliasing in `FontRegistry::load_font_dir` and Hangul procedural fallback advance calibration (`0.87 * em`) in `pgx2-raster`.
+- Fixed 1D horizontal/vertical line shapes (`width <= 1.5pt` or `height <= 1.5pt`) in `pgx2-raster` to stroke open line paths instead of hollow 4px rectangles, lifting `native_page_layout.pages` `fgSSIM8` from `0.4688 -> 0.5386` on macOS and `0.3661 -> 0.4994` on Linux.
+
+### Changed
+- Raised `.github/workflows/regression.yml` visual parity floors on both Linux CI (`SSIM8 >= 0.875`, `fgSSIM8 >= 0.425`, `InkIoU >= 0.515`, `min_doc_SSIM >= 0.660`, `min_doc_fgSSIM >= 0.075`, `min_doc_InkIoU >= 0.260`) and macOS CI (`SSIM8 >= 0.895`, `fgSSIM8 >= 0.560`, `InkIoU >= 0.625`, `min_doc_SSIM >= 0.665`, `min_doc_fgSSIM >= 0.185`, `min_doc_InkIoU >= 0.270`) and refreshed dual-platform `docs/visual-baseline.json`.
+- Documented honest macOS desktop TCC/Automation constraints for non-interactive AppleEvents reopen, `compare_real_app_oracle.py` usage, and the `2.0.0` API surface consolidation roadmap (`2,653` public items across 22 published `1.1.x` crates on crates.io).
+
 ## [1.1.2] - 2026-12-26
 
 ### Fixed

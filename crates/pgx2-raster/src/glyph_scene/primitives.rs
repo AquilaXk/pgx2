@@ -543,14 +543,34 @@ fn render_page_filtered_into_canvas(
             } => {
                 let fx = (x.0 as f32) * q26_px;
                 let fy = (y.0 as f32) * q26_px;
-                let fw = ((width.0 as f32) * q26_px).max(4.0);
-                let fh = ((height.0 as f32) * q26_px).max(4.0);
+                let raw_fw = (width.0 as f32) * q26_px;
+                let raw_fh = (height.0 as f32) * q26_px;
+                let fw = raw_fw.max(4.0);
+                let fh = raw_fh.max(4.0);
                 let rx = ((corner_radius.0 as f32) * q26_px).max(0.0);
                 let parsed_custom = bezier_path
                     .as_deref()
                     .and_then(|bp| parse_pages_bezier_to_raster_path(bp, fx, fy, pt_px));
+                let is_horiz_rule = parsed_custom.is_none()
+                    && lines.is_empty()
+                    && height.0 <= pgx2_layout::FpPt::from_f32(1.5).0
+                    && width.0 > pgx2_layout::FpPt::from_f32(4.0).0;
+                let is_vert_rule = parsed_custom.is_none()
+                    && lines.is_empty()
+                    && width.0 <= pgx2_layout::FpPt::from_f32(1.5).0
+                    && height.0 > pgx2_layout::FpPt::from_f32(4.0).0;
                 let (shape_path, is_open_path, tail_seg) = match parsed_custom {
                     Some((p, open, seg)) => (p, open, seg),
+                    None if is_horiz_rule => {
+                        let mut lp = RasterPath2D::new();
+                        lp.move_to(fx, fy).line_to(fx + raw_fw, fy);
+                        (lp, true, None)
+                    }
+                    None if is_vert_rule => {
+                        let mut lp = RasterPath2D::new();
+                        lp.move_to(fx, fy).line_to(fx, fy + raw_fh);
+                        (lp, true, None)
+                    }
                     None => (
                         RasterPath2D::rounded_rect_px(fx, fy, fw, fh, rx),
                         false,

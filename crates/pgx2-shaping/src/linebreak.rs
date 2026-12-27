@@ -248,6 +248,9 @@ const fn compute_pair_rule(before: u8, after: u8) -> PairBreakRule {
     {
         return PairBreakRule::IndirectOnly;
     }
+    if before == (BreakClass::IS as u8) && after_al {
+        return PairBreakRule::IndirectOnly;
+    }
     if (before_al
         || before == (BreakClass::NU as u8)
         || before == (BreakClass::ID as u8)
