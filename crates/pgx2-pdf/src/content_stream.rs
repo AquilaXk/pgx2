@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use crate::font_cmap::{PdfEncodedSpan, PdfFontTable, SYNTHETIC_BOLD_STROKE_EM};
+use crate::font_cmap::{
+    PdfEncodedSpan, PdfFontTable, PdfTjItem, StyledPdfSpan, SYNTHETIC_BOLD_STROKE_EM,
+};
 use pgx2_drawable::{
     BezierPath, ColorRgba8, DashPattern, FillRule, LineCap, LineJoin, PathVerb, KAPPA_CIRCLE_CUBIC,
 };
@@ -42,6 +44,15 @@ impl PdfContentStream {
 
     pub fn set_ext_gstate(&mut self, gs_name: &str) {
         let _ = writeln!(self.buf, "/{} gs", gs_name);
+    }
+
+    /// Concatenates a 2D affine matrix onto the current PDF graphics transformation matrix.
+    pub(crate) fn concat_matrix(&mut self, a: f32, b: f32, c: f32, d: f32, e: f32, f: f32) {
+        let _ = writeln!(
+            self.buf,
+            "{:.4} {:.4} {:.4} {:.4} {:.3} {:.3} cm",
+            a, b, c, d, e, f
+        );
     }
 
     pub fn set_fill_color(&mut self, c: ColorRgba8) {
@@ -277,6 +288,147 @@ impl PdfContentStream {
         self.restore_state();
     }
 
+    /// Emits pre-encoded [`StyledPdfSpan`] runs (CIDFontType2 `TJ`/`Tj` or Base14 fallback) at `(x_pt, baseline_y_top_pt)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_styled_spans_topdown(
+        &mut self,
+        spans: &[StyledPdfSpan],
+        x_pt: f32,
+        baseline_y_top_pt: f32,
+        font_size_pt: f32,
+        color: ColorRgba8,
+        extra_word_space_pt: f32,
+    ) -> f32 {
+        if spans.is_empty() || color.a == 0 {
+            return x_pt;
+        }
+        let pdf_y = self.map_y(baseline_y_top_pt);
+        let any_synthetic_bold = spans.iter().any(|s| {
+            matches!(
+                s,
+                StyledPdfSpan::CidTj {
+                    synthetic_bold: true,
+                    ..
+                }
+            )
+        });
+        let any_ascii = spans
+            .iter()
+            .any(|s| matches!(s, StyledPdfSpan::Ascii { .. }));
+        if any_synthetic_bold {
+            self.save_state();
+            self.set_stroke_color(color);
+            self.set_line_width(font_size_pt * SYNTHETIC_BOLD_STROKE_EM);
+        }
+        self.set_fill_color(color);
+        self.buf.push_str("BT\n");
+        if any_ascii && extra_word_space_pt.abs() > 1.0e-3 {
+            let _ = writeln!(self.buf, "{:.3} Tw", extra_word_space_pt);
+        }
+
+        let mut pen_x = x_pt;
+        for span in spans {
+            match span {
+                StyledPdfSpan::Ascii {
+                    slot,
+                    literal,
+                    advance_1000,
+                } => {
+                    let spaces = literal.chars().filter(|&c| c == ' ').count() as f32;
+                    let _ = writeln!(
+                        self.buf,
+                        "/{} {:.2} Tf 1 0 0 1 {:.3} {:.3} Tm",
+                        slot.resource_name(),
+                        font_size_pt,
+                        pen_x,
+                        pdf_y
+                    );
+                    self.buf.push('(');
+                    escape_pdf_literal_into(literal, &mut self.buf);
+                    self.buf.push_str(") Tj\n");
+                    pen_x += (*advance_1000 as f32) * font_size_pt * 0.001
+                        + spaces * extra_word_space_pt;
+                }
+                StyledPdfSpan::CidTj {
+                    resource_name,
+                    items,
+                    synthetic_bold,
+                    synthetic_italic,
+                    advance_1000,
+                } => {
+                    if *synthetic_bold {
+                        self.buf.push_str("2 Tr\n");
+                    }
+                    if *synthetic_italic {
+                        let _ = write!(
+                            self.buf,
+                            "/{} {:.2} Tf 1 0 0.18 1 {:.3} {:.3} Tm ",
+                            resource_name, font_size_pt, pen_x, pdf_y
+                        );
+                    } else {
+                        let _ = write!(
+                            self.buf,
+                            "/{} {:.2} Tf 1 0 0 1 {:.3} {:.3} Tm ",
+                            resource_name, font_size_pt, pen_x, pdf_y
+                        );
+                    }
+                    emit_tj_items_into(items, &mut self.buf);
+                    if *synthetic_bold {
+                        self.buf.push_str("0 Tr\n");
+                    }
+                    pen_x += (*advance_1000 as f32) * font_size_pt * 0.001;
+                }
+            }
+        }
+
+        if any_ascii && extra_word_space_pt.abs() > 1.0e-3 {
+            self.buf.push_str("0 Tw\n");
+        }
+        self.buf.push_str("ET\n");
+        if any_synthetic_bold {
+            self.restore_state();
+        }
+        pen_x
+    }
+
+    /// Encodes and draws a styled text run using per-family embedded TrueType fonts and GPOS kerning.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_styled_text_run_topdown(
+        &mut self,
+        fonts: &mut PdfFontTable,
+        text: &str,
+        family: &str,
+        x_pt: f32,
+        baseline_y_top_pt: f32,
+        font_size_pt: f32,
+        bold: bool,
+        italic: bool,
+        monospace: bool,
+        color: ColorRgba8,
+        extra_word_space_pt: f32,
+    ) -> f32 {
+        if text.is_empty() || color.a == 0 {
+            return x_pt;
+        }
+        let spans = fonts.encode_styled_text_with_kerning(
+            text,
+            family,
+            font_size_pt,
+            bold,
+            italic,
+            monospace,
+            extra_word_space_pt,
+        );
+        self.draw_styled_spans_topdown(
+            &spans,
+            x_pt,
+            baseline_y_top_pt,
+            font_size_pt,
+            color,
+            extra_word_space_pt,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn draw_text_run_topdown(
         &mut self,
@@ -290,6 +442,21 @@ impl PdfContentStream {
         color: ColorRgba8,
         extra_word_space_pt: f32,
     ) -> f32 {
+        if fonts.has_truetype_source() {
+            return self.draw_styled_text_run_topdown(
+                fonts,
+                text,
+                "",
+                x_pt,
+                baseline_y_top_pt,
+                font_size_pt,
+                bold,
+                italic,
+                false,
+                color,
+                extra_word_space_pt,
+            );
+        }
         if text.is_empty() || color.a == 0 {
             return x_pt;
         }
@@ -602,6 +769,48 @@ impl PdfContentStream {
             }
         }
     }
+}
+
+fn emit_tj_items_into(items: &[PdfTjItem], out: &mut String) {
+    let has_adjust = items
+        .iter()
+        .any(|it| matches!(it, PdfTjItem::Adjust(adj) if *adj != 0));
+    if !has_adjust {
+        out.push('<');
+        for it in items {
+            if let PdfTjItem::Cid(cid) = it {
+                let _ = write!(out, "{:04X}", cid);
+            }
+        }
+        out.push_str("> Tj\n");
+        return;
+    }
+
+    out.push('[');
+    let mut in_hex = false;
+    for &it in items {
+        match it {
+            PdfTjItem::Cid(cid) => {
+                if !in_hex {
+                    out.push('<');
+                    in_hex = true;
+                }
+                let _ = write!(out, "{:04X}", cid);
+            }
+            PdfTjItem::Adjust(adj) if adj != 0 => {
+                if in_hex {
+                    out.push('>');
+                    in_hex = false;
+                }
+                let _ = write!(out, " {} ", adj);
+            }
+            PdfTjItem::Adjust(_) => {}
+        }
+    }
+    if in_hex {
+        out.push('>');
+    }
+    out.push_str("] TJ\n");
 }
 
 fn escape_pdf_literal_into(s: &str, out: &mut String) {

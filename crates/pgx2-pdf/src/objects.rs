@@ -564,7 +564,10 @@ impl Pdf17Inspector {
                 {
                     has_tounicode_cmap = true;
                     parse_tounicode_bfchars(&stream_bytes, &mut cid_to_unicode);
-                } else if stream_bytes.windows(2).any(|w| w == b"BT") {
+                } else if !dict_str.contains("/Length1 ")
+                    && !dict_str.contains("/Subtype /Image")
+                    && stream_bytes.windows(2).any(|w| w == b"BT")
+                {
                     content_streams.push(stream_bytes);
                 }
             }

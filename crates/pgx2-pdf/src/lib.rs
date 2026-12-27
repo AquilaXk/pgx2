@@ -5,6 +5,8 @@
 mod content_stream;
 mod font_cmap;
 mod objects;
+mod shape_effects;
+mod table_render;
 mod writer;
 
 #[doc(hidden)]
@@ -17,6 +19,8 @@ pub use font_cmap::{
 pub use objects::{Pdf17InspectionReport, Pdf17Inspector, PdfError};
 #[doc(hidden)]
 pub use objects::{PdfDocumentBuilder, PdfObjId, PdfObjectBody, PdfValue};
+#[doc(hidden)]
+pub use writer::export_scene_to_pdf17_with_comments;
 pub use writer::{
     export_scene_to_pdf17, export_scene_to_pdf17_with_bold_font, PdfExportConfig, PdfExportStats,
 };
