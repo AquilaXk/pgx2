@@ -373,6 +373,144 @@ export class WebGpuPageRenderer {
 }
 
 /**
+ * Safely replace a `<canvas>` node with a fresh unbound clone when switching
+ * between mutually exclusive rendering contexts (`webgpu` <-> `2d`).
+ * @param {HTMLCanvasElement} canvas
+ * @returns {HTMLCanvasElement}
+ */
+export function swapCanvasElement(canvas) {
+  if (!canvas || typeof canvas.cloneNode !== "function" || !canvas.parentNode) {
+    return canvas;
+  }
+  const fresh = /** @type {HTMLCanvasElement} */ (canvas.cloneNode(false));
+  fresh.width = canvas.width;
+  fresh.height = canvas.height;
+  canvas.parentNode.replaceChild(fresh, canvas);
+  return fresh;
+}
+
+/**
+ * Draw a rounded rectangle path onto a CanvasRenderingContext2D (using native `roundRect`
+ * when available or an explicit arc path fallback).
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x
+ * @param {number} y
+ * @param {number} w
+ * @param {number} h
+ * @param {number} radius
+ */
+function fillRoundedRect(ctx, x, y, w, h, radius) {
+  const r = Math.max(0, Math.min(radius, Math.abs(w) / 2, Math.abs(h) / 2));
+  if (r <= 0.01) {
+    ctx.fillRect(x, y, w, h);
+    return;
+  }
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, w, h, r);
+  } else {
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+  ctx.fill();
+}
+
+/**
+ * Draw a sanitized inline SVG fragment onto Canvas2D without external fetches or scripts.
+ * Parses basic vector primitives synchronously and also upgrades via `Image` data URI in browsers.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x
+ * @param {number} y
+ * @param {string} svg
+ */
+function drawSvgFragment(ctx, x, y, svg) {
+  if (!svg) return;
+  ctx.save();
+  ctx.translate(x, y);
+  const rectRe = /<rect\b([^>]*)\/?>/gi;
+  let m;
+  while ((m = rectRe.exec(svg)) !== null) {
+    const attrs = m[1];
+    const rx = Number(/x="([^"]+)"/.exec(attrs)?.[1] || 0);
+    const ry = Number(/y="([^"]+)"/.exec(attrs)?.[1] || 0);
+    const rw = Number(/width="([^"]+)"/.exec(attrs)?.[1] || 0);
+    const rh = Number(/height="([^"]+)"/.exec(attrs)?.[1] || 0);
+    const fill = /fill="([^"]+)"/.exec(attrs)?.[1];
+    const stroke = /stroke="([^"]+)"/.exec(attrs)?.[1];
+    if (rw > 0 && rh > 0) {
+      if (fill && fill !== "none") {
+        ctx.fillStyle = fill;
+        ctx.fillRect(rx, ry, rw, rh);
+      }
+      if (stroke && stroke !== "none") {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = Number(/stroke-width="([^"]+)"/.exec(attrs)?.[1] || 1);
+        ctx.strokeRect(rx, ry, rw, rh);
+      }
+    }
+  }
+  const lineRe = /<line\b([^>]*)\/?>/gi;
+  while ((m = lineRe.exec(svg)) !== null) {
+    const attrs = m[1];
+    const x1 = Number(/x1="([^"]+)"/.exec(attrs)?.[1] || 0);
+    const y1 = Number(/y1="([^"]+)"/.exec(attrs)?.[1] || 0);
+    const x2 = Number(/x2="([^"]+)"/.exec(attrs)?.[1] || 0);
+    const y2 = Number(/y2="([^"]+)"/.exec(attrs)?.[1] || 0);
+    const stroke = /stroke="([^"]+)"/.exec(attrs)?.[1] || "#334155";
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = Number(/stroke-width="([^"]+)"/.exec(attrs)?.[1] || 1);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+  if (typeof Path2D === "function") {
+    const pathRe = /<path\b([^>]*)\/?>/gi;
+    while ((m = pathRe.exec(svg)) !== null) {
+      const attrs = m[1];
+      const d = /\bd="([^"]+)"/.exec(attrs)?.[1];
+      if (!d) continue;
+      const p = new Path2D(d);
+      const fill = /fill="([^"]+)"/.exec(attrs)?.[1];
+      const stroke = /stroke="([^"]+)"/.exec(attrs)?.[1];
+      if (fill && fill !== "none") {
+        ctx.fillStyle = fill;
+        ctx.fill(p);
+      }
+      if (stroke && stroke !== "none") {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = Number(/stroke-width="([^"]+)"/.exec(attrs)?.[1] || 1);
+        ctx.stroke(p);
+      }
+    }
+  }
+  ctx.restore();
+
+  if (typeof globalThis.Image === "function") {
+    const wrapped = svg.trim().startsWith("<svg")
+      ? svg
+      : `<svg xmlns="http://www.w3.org/2000/svg">${svg}</svg>`;
+    const img = new globalThis.Image();
+    img.onload = () => {
+      try {
+        ctx.drawImage(img, x, y);
+      } catch {
+        // Ignore stale canvas draws after frame swap.
+      }
+    };
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(wrapped)}`;
+  }
+}
+
+/**
  * Replay a decoded `PGXW` binary command stream directly onto a CanvasRenderingContext2D.
  * @param {HTMLCanvasElement} canvas
  * @param {Uint8Array} pgxwBytes
@@ -402,7 +540,7 @@ export function renderPgxwToCanvas2D(canvas, pgxwBytes) {
         break;
       case "FillRectRgba":
         ctx.fillStyle = rgbaToCss(cmd.rgba);
-        ctx.fillRect(cmd.x, cmd.y, cmd.w, cmd.h);
+        fillRoundedRect(ctx, cmd.x, cmd.y, cmd.w, cmd.h, cmd.radius || 0);
         break;
       case "StrokeLineRgba":
         ctx.strokeStyle = rgbaToCss(cmd.rgba);
@@ -413,12 +551,15 @@ export function renderPgxwToCanvas2D(canvas, pgxwBytes) {
         ctx.stroke();
         break;
       case "DrawTextRunUtf8": {
-        const style = `${cmd.italic ? "italic " : ""}${cmd.bold ? "700 " : "400 "}${cmd.fontPx.toFixed(1)}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
+        const style = `${cmd.italic ? "italic " : ""}${cmd.bold ? "700 " : "400 "}${cmd.fontPx.toFixed(1)}px "Carlito", "Helvetica Neue", Helvetica, Arial, sans-serif`;
         ctx.font = style;
         ctx.fillStyle = rgbaToCss(cmd.rgba);
         ctx.fillText(cmd.text, cmd.x, cmd.baselineY);
         break;
       }
+      case "DrawSvgFragmentUtf8":
+        drawSvgFragment(ctx, cmd.x, cmd.y, cmd.svg);
+        break;
       case "EndFrameChecksum64":
         if (clipped) {
           ctx.restore();

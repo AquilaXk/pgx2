@@ -23,6 +23,11 @@ const MIME = {
   ".wasm": "application/wasm",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".ttc": "font/collection",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
   ".pages": "application/octet-stream",
 };
 
@@ -38,15 +43,42 @@ const CSP = [
 ].join("; ");
 
 export function createDevServer(rootDir = __dirname) {
+  const resolvedRoot = path.resolve(rootDir);
+  const bundledFontsRoot = path.resolve(resolvedRoot, "..", "assets", "fonts");
+
   return http.createServer((req, res) => {
     const rawUrl = (req.url || "/").split("?")[0];
-    const relPath = rawUrl === "/" ? "index.html" : rawUrl.replace(/^\/+/, "");
-    const safePath = path.resolve(rootDir, relPath);
-
-    if (!safePath.startsWith(path.resolve(rootDir))) {
-      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Forbidden");
+    let decodedUrl;
+    try {
+      decodedUrl = decodeURIComponent(rawUrl);
+    } catch {
+      res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Bad Request");
       return;
+    }
+
+    let safePath;
+    if (decodedUrl.startsWith("/assets/fonts/")) {
+      const fontRel = decodedUrl.slice("/assets/fonts/".length);
+      if (!fontRel || fontRel.includes("/") || fontRel.includes("\\") || fontRel.includes("..")) {
+        res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Forbidden");
+        return;
+      }
+      safePath = path.resolve(bundledFontsRoot, fontRel);
+      if (safePath !== bundledFontsRoot && !safePath.startsWith(bundledFontsRoot + path.sep)) {
+        res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Forbidden");
+        return;
+      }
+    } else {
+      const relPath = decodedUrl === "/" ? "index.html" : decodedUrl.replace(/^\/+/, "");
+      safePath = path.resolve(resolvedRoot, relPath);
+      if (safePath !== resolvedRoot && !safePath.startsWith(resolvedRoot + path.sep)) {
+        res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Forbidden");
+        return;
+      }
     }
 
     if (!fs.existsSync(safePath) || !fs.statSync(safePath).isFile()) {
@@ -84,6 +116,7 @@ export async function runSelfCheck(rootDir = __dirname) {
       ["/src/index.js", "application/javascript"],
       ["/dist/pgx2_wasm.wasm", "application/wasm"],
       ["/PROVENANCE.json", "application/json"],
+      ["/assets/fonts/Carlito-Regular.ttf", "font/ttf"],
     ];
     for (const [route, expectedMime] of routes) {
       const resp = await fetch(`${base}${route}`);
@@ -108,6 +141,10 @@ export async function runSelfCheck(rootDir = __dirname) {
       if (body.byteLength === 0) {
         throw new Error(`Route ${route} returned empty body`);
       }
+    }
+    const travResp = await fetch(`${base}/assets/fonts/..%2F..%2FCargo.toml`);
+    if (travResp.status !== 403) {
+      throw new Error(`Expected 403 for traversal route, got ${travResp.status}`);
     }
     console.log(`DEV_SERVER_CHECK_OK routes=${routes.length} csp=strict coop=same-origin coep=require-corp`);
   } finally {

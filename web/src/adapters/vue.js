@@ -25,6 +25,7 @@ export function createPgx2VueAdapter(Vue) {
         }
         session.value = s;
         state.value = s.getState();
+        error.value = null;
       } catch (err) {
         error.value = err;
       }
@@ -37,13 +38,28 @@ export function createPgx2VueAdapter(Vue) {
       }
     });
 
-    function renderToCanvas(canvas, pageIndex = 0) {
+    function loadBytes(bytes) {
+      if (!session.value) return;
+      try {
+        if (bytes) {
+          session.value.openBytes(bytes);
+        } else {
+          session.value.createBlank();
+        }
+        state.value = session.value.getState();
+        error.value = null;
+      } catch (err) {
+        error.value = err;
+      }
+    }
+
+    function renderToCanvas(canvas, pageIndex = 0, targetDpi = dpi) {
       if (!session.value || !canvas) return;
-      const frame = session.value.renderPageRgbaZeroCopy(pageIndex, dpi);
+      const frame = session.value.renderPageRgbaZeroCopy(pageIndex, targetDpi);
       blitRgbaToCanvas2D(canvas, frame);
     }
 
-    return { session, state, error, renderToCanvas };
+    return { session, state, error, loadBytes, renderToCanvas };
   }
 
   const Pgx2Viewer = {
@@ -56,17 +72,29 @@ export function createPgx2VueAdapter(Vue) {
     },
     setup(props) {
       const canvasEl = Vue.ref(null);
-      const { session, error, renderToCanvas } = usePgx2Document({
+      const { session, state, error, loadBytes, renderToCanvas } = usePgx2Document({
         wasmSource: props.wasmSource,
         initialBytes: props.bytes,
         dpi: props.dpi,
       });
 
-      Vue.watch([session, canvasEl, () => props.pageIndex], () => {
-        if (session.value && canvasEl.value) {
-          renderToCanvas(canvasEl.value, props.pageIndex);
+      Vue.watch(
+        () => props.bytes,
+        (nextBytes) => {
+          if (session.value) {
+            loadBytes(nextBytes);
+          }
         }
-      });
+      );
+
+      Vue.watch(
+        [session, state, canvasEl, () => props.pageIndex, () => props.dpi],
+        () => {
+          if (session.value && canvasEl.value) {
+            renderToCanvas(canvasEl.value, props.pageIndex, props.dpi);
+          }
+        }
+      );
 
       return () =>
         error.value

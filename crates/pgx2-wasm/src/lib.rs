@@ -3,13 +3,15 @@
 //! WebAssembly `cdylib` C-ABI exports, multi-session document runtime, and `PGXW`
 //! incremental Canvas2D command buffer encoder/decoder for `pgx2`.
 
+mod json_util;
 pub mod session;
+mod session_ops;
 #[cfg(target_arch = "wasm32")]
 mod wasm_abi;
 
 pub use session::{
-    verify_pages_bytes, CaretRect, WasmDocSession, WasmSessionError, WasmSessionStore,
-    MAX_WASM_DOCUMENT_BYTES,
+    inspect_bytes_json, verify_pages_bytes, CaretRect, WasmDocSession, WasmSessionError,
+    WasmSessionStore, MAX_WASM_DOCUMENT_BYTES,
 };
 
 use pgx2::pgx2_contracts::{fnv1a64_fingerprint, SecurityBudget};
@@ -615,7 +617,419 @@ fn emit_page_commands_for_clip(
                     });
                 }
             }
-            _ => {}
+            PagePrimitive::TableSlice {
+                x,
+                y,
+                col_widths,
+                rows,
+            } => {
+                let tx = (x.0 as f32) * q26_to_px;
+                let mut cur_y = (y.0 as f32) * q26_to_px;
+                let total_w: f32 = col_widths.iter().map(|w| (w.0 as f32) * q26_to_px).sum();
+                let total_h: f32 = rows.iter().map(|r| (r.height.0 as f32) * q26_to_px).sum();
+                if overlaps(tx, cur_y, tx + total_w, cur_y + total_h) {
+                    let start_y = cur_y;
+                    for row in rows {
+                        let rh = ((row.height.0 as f32) * q26_to_px).max(12.0);
+                        let mut cx = tx;
+                        for (ci, cell) in row.cells.iter().enumerate() {
+                            let cw = col_widths
+                                .get(ci)
+                                .map(|w| (w.0 as f32) * q26_to_px)
+                                .unwrap_or(64.0);
+                            if cell.is_header || cell.shaded {
+                                let fill = if cell.is_header {
+                                    0xE2E8_F0FF
+                                } else {
+                                    0xF8FA_FCFF
+                                };
+                                ops.push(WasmDrawCommand::FillRectRgba {
+                                    x: cx,
+                                    y: cur_y,
+                                    w: cw,
+                                    h: rh,
+                                    radius: 0.0,
+                                    rgba: fill,
+                                });
+                            }
+                            if !cell.display.is_empty() {
+                                let font_px = (10.0 * (dpi.max(1) as f32) / 72.0).max(7.0);
+                                ops.push(WasmDrawCommand::DrawTextRunUtf8 {
+                                    x: cx + 4.0,
+                                    baseline_y: cur_y + (rh * 0.68),
+                                    font_px,
+                                    bold: cell.bold || cell.is_header,
+                                    italic: false,
+                                    rgba: 0x1F23_28FF,
+                                    text: cell.display.clone(),
+                                });
+                            }
+                            cx += cw;
+                        }
+                        ops.push(WasmDrawCommand::StrokeLineRgba {
+                            x0: tx,
+                            y0: cur_y + rh,
+                            x1: tx + total_w,
+                            y1: cur_y + rh,
+                            width: 0.75,
+                            rgba: 0xCBD5_E1FF,
+                        });
+                        cur_y += rh;
+                    }
+                    ops.push(WasmDrawCommand::StrokeLineRgba {
+                        x0: tx,
+                        y0: start_y,
+                        x1: tx + total_w,
+                        y1: start_y,
+                        width: 0.75,
+                        rgba: 0x94A3_B8FF,
+                    });
+                    let mut vx = tx;
+                    for w in col_widths {
+                        ops.push(WasmDrawCommand::StrokeLineRgba {
+                            x0: vx,
+                            y0: start_y,
+                            x1: vx,
+                            y1: cur_y,
+                            width: 0.75,
+                            rgba: 0xCBD5_E1FF,
+                        });
+                        vx += (w.0 as f32) * q26_to_px;
+                    }
+                    ops.push(WasmDrawCommand::StrokeLineRgba {
+                        x0: tx + total_w,
+                        y0: start_y,
+                        x1: tx + total_w,
+                        y1: cur_y,
+                        width: 0.75,
+                        rgba: 0xCBD5_E1FF,
+                    });
+                }
+            }
+            PagePrimitive::ImageBox {
+                x,
+                y,
+                width,
+                height,
+                label,
+                data_uri,
+            } => {
+                let ix = (x.0 as f32) * q26_to_px;
+                let iy = (y.0 as f32) * q26_to_px;
+                let iw = ((width.0 as f32) * q26_to_px).max(1.0);
+                let ih = ((height.0 as f32) * q26_to_px).max(1.0);
+                if overlaps(ix, iy, ix + iw, iy + ih) {
+                    if let Some(uri) = data_uri {
+                        let svg = format!(
+                            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{:.1}\" height=\"{:.1}\"><image href=\"{}\" width=\"{:.1}\" height=\"{:.1}\" preserveAspectRatio=\"none\"/></svg>",
+                            iw, ih, uri, iw, ih
+                        );
+                        ops.push(WasmDrawCommand::DrawSvgFragmentUtf8 { x: ix, y: iy, svg });
+                    } else {
+                        ops.push(WasmDrawCommand::FillRectRgba {
+                            x: ix,
+                            y: iy,
+                            w: iw,
+                            h: ih,
+                            radius: 2.0,
+                            rgba: 0xF1F5_F9FF,
+                        });
+                        ops.push(WasmDrawCommand::StrokeLineRgba {
+                            x0: ix,
+                            y0: iy,
+                            x1: ix + iw,
+                            y1: iy,
+                            width: 1.0,
+                            rgba: 0x94A3_B8FF,
+                        });
+                        ops.push(WasmDrawCommand::StrokeLineRgba {
+                            x0: ix,
+                            y0: iy + ih,
+                            x1: ix + iw,
+                            y1: iy + ih,
+                            width: 1.0,
+                            rgba: 0x94A3_B8FF,
+                        });
+                        if !label.is_empty() {
+                            ops.push(WasmDrawCommand::DrawTextRunUtf8 {
+                                x: ix + 6.0,
+                                baseline_y: iy + (ih * 0.5).max(12.0),
+                                font_px: 11.0,
+                                bold: false,
+                                italic: true,
+                                rgba: 0x4755_69FF,
+                                text: label.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+            PagePrimitive::FootnoteSeparator { x, y, width } => {
+                let fx = (x.0 as f32) * q26_to_px;
+                let fy = (y.0 as f32) * q26_to_px;
+                let fw = (width.0 as f32) * q26_to_px;
+                if overlaps(fx, fy - 2.0, fx + fw, fy + 2.0) {
+                    ops.push(WasmDrawCommand::StrokeLineRgba {
+                        x0: fx,
+                        y0: fy,
+                        x1: fx + fw,
+                        y1: fy,
+                        width: 0.75,
+                        rgba: 0x6474_8BFF,
+                    });
+                }
+            }
+            PagePrimitive::HorizontalRule {
+                x,
+                y,
+                width,
+                thickness,
+                color_hex,
+            } => {
+                let rx = (x.0 as f32) * q26_to_px;
+                let ry = (y.0 as f32) * q26_to_px;
+                let rw = (width.0 as f32) * q26_to_px;
+                let th = ((thickness.0 as f32) * q26_to_px).max(0.75);
+                if overlaps(rx, ry - th, rx + rw, ry + th) {
+                    ops.push(WasmDrawCommand::StrokeLineRgba {
+                        x0: rx,
+                        y0: ry,
+                        x1: rx + rw,
+                        y1: ry,
+                        width: th,
+                        rgba: parse_hex_rgba_u32(color_hex, 0xCBD5_E1FF),
+                    });
+                }
+            }
+            PagePrimitive::FloatingShapeBox {
+                x,
+                y,
+                width,
+                height,
+                corner_radius,
+                fill_hex,
+                stroke_hex,
+                stroke_width,
+                bezier_path,
+                lines,
+                ..
+            } => {
+                let sx = (x.0 as f32) * q26_to_px;
+                let sy = (y.0 as f32) * q26_to_px;
+                let sw = ((width.0 as f32) * q26_to_px).max(1.0);
+                let sh = ((height.0 as f32) * q26_to_px).max(1.0);
+                if overlaps(sx, sy, sx + sw, sy + sh) {
+                    let rad = (corner_radius.0 as f32) * q26_to_px;
+                    let fill_rgba = fill_hex
+                        .as_deref()
+                        .map(|h| parse_hex_rgba_u32(h, 0xF8FA_FCFF))
+                        .unwrap_or(0xF8FA_FCFF);
+                    if let Some(path_d) = bezier_path {
+                        let fill_css = fill_hex.as_deref().unwrap_or("#f8fafc");
+                        let stroke_css = stroke_hex.as_deref().unwrap_or("#334155");
+                        let sw_px = ((stroke_width.0 as f32) * q26_to_px).max(1.0);
+                        let svg = format!(
+                            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{:.1}\" height=\"{:.1}\"><path d=\"{}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{:.2}\"/></svg>",
+                            sw, sh, path_d, fill_css, stroke_css, sw_px
+                        );
+                        ops.push(WasmDrawCommand::DrawSvgFragmentUtf8 { x: sx, y: sy, svg });
+                    } else {
+                        ops.push(WasmDrawCommand::FillRectRgba {
+                            x: sx,
+                            y: sy,
+                            w: sw,
+                            h: sh,
+                            radius: rad,
+                            rgba: fill_rgba,
+                        });
+                        if let Some(shx) = stroke_hex.as_deref() {
+                            let sr = parse_hex_rgba_u32(shx, 0x3341_55FF);
+                            let lw = ((stroke_width.0 as f32) * q26_to_px).max(0.75);
+                            ops.push(WasmDrawCommand::StrokeLineRgba {
+                                x0: sx,
+                                y0: sy,
+                                x1: sx + sw,
+                                y1: sy,
+                                width: lw,
+                                rgba: sr,
+                            });
+                            ops.push(WasmDrawCommand::StrokeLineRgba {
+                                x0: sx + sw,
+                                y0: sy,
+                                x1: sx + sw,
+                                y1: sy + sh,
+                                width: lw,
+                                rgba: sr,
+                            });
+                            ops.push(WasmDrawCommand::StrokeLineRgba {
+                                x0: sx + sw,
+                                y0: sy + sh,
+                                x1: sx,
+                                y1: sy + sh,
+                                width: lw,
+                                rgba: sr,
+                            });
+                            ops.push(WasmDrawCommand::StrokeLineRgba {
+                                x0: sx,
+                                y0: sy + sh,
+                                x1: sx,
+                                y1: sy,
+                                width: lw,
+                                rgba: sr,
+                            });
+                        }
+                    }
+                    for ln in lines {
+                        if !ln.text.is_empty() {
+                            ops.push(WasmDrawCommand::DrawTextRunUtf8 {
+                                x: (ln.x.0 as f32) * q26_to_px,
+                                baseline_y: (ln.baseline_y.0 as f32) * q26_to_px,
+                                font_px: ((ln.font_size.0 as f32) * q26_to_px).max(6.0),
+                                bold: ln.bold,
+                                italic: ln.italic,
+                                rgba: parse_hex_rgba_u32(&ln.color_hex, 0x1F23_28FF),
+                                text: ln.text.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+            PagePrimitive::LinkedTextFrameBox(lf) => {
+                let fx = (lf.x.0 as f32) * q26_to_px;
+                let fy = (lf.y.0 as f32) * q26_to_px;
+                let fw = ((lf.width.0 as f32) * q26_to_px).max(1.0);
+                let fh = ((lf.height.0 as f32) * q26_to_px).max(1.0);
+                if overlaps(fx, fy, fx + fw, fy + fh) {
+                    let fill_rgba = lf
+                        .fill_hex
+                        .as_deref()
+                        .map(|h| parse_hex_rgba_u32(h, 0xFFFF_FFFF))
+                        .unwrap_or(0xFFFF_FFFF);
+                    ops.push(WasmDrawCommand::FillRectRgba {
+                        x: fx,
+                        y: fy,
+                        w: fw,
+                        h: fh,
+                        radius: (lf.corner_radius.0 as f32) * q26_to_px,
+                        rgba: fill_rgba,
+                    });
+                    for ln in &lf.lines {
+                        if !ln.text.is_empty() {
+                            ops.push(WasmDrawCommand::DrawTextRunUtf8 {
+                                x: (ln.x.0 as f32) * q26_to_px,
+                                baseline_y: (ln.baseline_y.0 as f32) * q26_to_px,
+                                font_px: ((ln.font_size.0 as f32) * q26_to_px).max(6.0),
+                                bold: ln.bold,
+                                italic: ln.italic,
+                                rgba: parse_hex_rgba_u32(&ln.color_hex, 0x1F23_28FF),
+                                text: ln.text.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+            PagePrimitive::TocBlockSlice(ts) => {
+                let tx = (ts.x.0 as f32) * q26_to_px;
+                let ty = (ts.y.0 as f32) * q26_to_px;
+                let tw = ((ts.width.0 as f32) * q26_to_px).max(1.0);
+                let th = ((ts.height.0 as f32) * q26_to_px).max(1.0);
+                if overlaps(tx, ty, tx + tw, ty + th) {
+                    if let Some(hl) = &ts.heading_line {
+                        if !hl.text.is_empty() {
+                            ops.push(WasmDrawCommand::DrawTextRunUtf8 {
+                                x: (hl.x.0 as f32) * q26_to_px,
+                                baseline_y: (hl.baseline_y.0 as f32) * q26_to_px,
+                                font_px: ((hl.font_size.0 as f32) * q26_to_px).max(7.0),
+                                bold: true,
+                                italic: hl.italic,
+                                rgba: parse_hex_rgba_u32(&hl.color_hex, 0x1F23_28FF),
+                                text: hl.text.clone(),
+                            });
+                        }
+                    }
+                    for ent in &ts.entries {
+                        let tl = &ent.title_line;
+                        if !tl.text.is_empty() {
+                            ops.push(WasmDrawCommand::DrawTextRunUtf8 {
+                                x: (tl.x.0 as f32) * q26_to_px,
+                                baseline_y: (tl.baseline_y.0 as f32) * q26_to_px,
+                                font_px: ((tl.font_size.0 as f32) * q26_to_px).max(7.0),
+                                bold: ent.heading_level <= 1 || tl.bold,
+                                italic: tl.italic,
+                                rgba: parse_hex_rgba_u32(&tl.color_hex, 0x0969_DAFF),
+                                text: tl.text.clone(),
+                            });
+                        }
+                        if let Some(nl) = &ent.number_line {
+                            if !nl.text.is_empty() {
+                                ops.push(WasmDrawCommand::DrawTextRunUtf8 {
+                                    x: (nl.x.0 as f32) * q26_to_px,
+                                    baseline_y: (nl.baseline_y.0 as f32) * q26_to_px,
+                                    font_px: ((nl.font_size.0 as f32) * q26_to_px).max(7.0),
+                                    bold: nl.bold,
+                                    italic: nl.italic,
+                                    rgba: parse_hex_rgba_u32(&nl.color_hex, 0x4755_69FF),
+                                    text: nl.text.clone(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            PagePrimitive::VerticalTextFlow {
+                text,
+                font_size,
+                top_margin,
+                ..
+            } => {
+                let vx = ((page.width.0 - page.right_margin.0) as f32) * q26_to_px - 18.0;
+                let vy = (top_margin.0 as f32) * q26_to_px + 14.0;
+                let fpx = ((font_size.0 as f32) * q26_to_px).max(8.0);
+                if !text.is_empty()
+                    && overlaps(0.0, vy, (page.width.0 as f32) * q26_to_px, vy + fpx)
+                {
+                    ops.push(WasmDrawCommand::DrawTextRunUtf8 {
+                        x: vx.max(8.0),
+                        baseline_y: vy,
+                        font_px: fpx,
+                        bold: false,
+                        italic: false,
+                        rgba: 0x1F23_28FF,
+                        text: text.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    if !page.header_resolved.is_empty() {
+        let hx = (page.left_margin.0 as f32) * q26_to_px;
+        let hy = (page.header_y.0 as f32) * q26_to_px;
+        if overlaps(hx, hy - 14.0, (page.width.0 as f32) * q26_to_px, hy + 4.0) {
+            ops.push(WasmDrawCommand::DrawTextRunUtf8 {
+                x: hx,
+                baseline_y: hy,
+                font_px: (9.0 * (dpi.max(1) as f32) / 72.0).max(7.0),
+                bold: false,
+                italic: false,
+                rgba: 0x6474_8BFF,
+                text: page.header_resolved.clone(),
+            });
+        }
+    }
+    if !page.footer_resolved.is_empty() {
+        let fx = (page.left_margin.0 as f32) * q26_to_px;
+        let fy = (page.footer_y.0 as f32) * q26_to_px;
+        if overlaps(fx, fy - 14.0, (page.width.0 as f32) * q26_to_px, fy + 4.0) {
+            ops.push(WasmDrawCommand::DrawTextRunUtf8 {
+                x: fx,
+                baseline_y: fy,
+                font_px: (9.0 * (dpi.max(1) as f32) / 72.0).max(7.0),
+                bold: false,
+                italic: false,
+                rgba: 0x6474_8BFF,
+                text: page.footer_resolved.clone(),
+            });
         }
     }
 

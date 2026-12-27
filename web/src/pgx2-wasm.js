@@ -113,6 +113,38 @@ export class Pgx2WasmModule {
     }
   }
 
+  /** Inspect raw archive bytes to detect container format, `.iwpv2` encryption, and password hint. */
+  inspectBytes(bytes) {
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > PGX2_MAX_DOCUMENT_BYTES) {
+      return {
+        valid: false,
+        encrypted: false,
+        formatKind: "invalid",
+        passwordHint: null,
+        iterations: 0,
+        encryptedEntryCount: 0,
+      };
+    }
+    const ptr = this.allocAndCopy(bytes);
+    try {
+      const len = this.exports.pgx2_inspect_bytes_json(ptr, bytes.byteLength);
+      if (len <= 0) {
+        return {
+          valid: false,
+          encrypted: false,
+          formatKind: "unknown",
+          passwordHint: null,
+          iterations: 0,
+          encryptedEntryCount: 0,
+        };
+      }
+      const outPtr = this.exports.pgx2_global_out_ptr();
+      return JSON.parse(textDecoder.decode(this.viewBytes(outPtr, len)));
+    } finally {
+      this.exports.pgx2_dealloc(ptr, bytes.byteLength);
+    }
+  }
+
   /** Create a new independent document session handle. */
   createSession() {
     const handle = this.exports.pgx2_session_new();
@@ -169,6 +201,36 @@ export class Pgx2Session {
     return rc;
   }
 
+  /** @param {number} len */
+  readLastOutBytes(len) {
+    const ptr = this.mod.exports.pgx2_last_out_ptr(this.handle);
+    return new Uint8Array(this.mod.viewBytes(ptr, len));
+  }
+
+  /** @param {number} len */
+  readLastOutJson(len) {
+    const ptr = this.mod.exports.pgx2_last_out_ptr(this.handle);
+    return JSON.parse(textDecoder.decode(this.mod.viewBytes(ptr, len)));
+  }
+
+  /** @param {string} str */
+  withUtf8Arg(str, fn) {
+    const utf8 = textEncoder.encode(str);
+    const ptr = this.mod.allocAndCopy(utf8);
+    try {
+      return fn(ptr, utf8.byteLength);
+    } finally {
+      this.mod.exports.pgx2_dealloc(ptr, utf8.byteLength);
+    }
+  }
+
+  /** @param {Uint8Array} bytes */
+  assertDocumentBounds(bytes, op) {
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > PGX2_MAX_DOCUMENT_BYTES) {
+      throw new Error(`${op} rejected payload of ${bytes ? bytes.byteLength : 0} bytes (max 64 MiB)`);
+    }
+  }
+
   /** Register TTF/OTF/TTC font bytes into this session's font registry (host-fonts-v1). */
   registerFontBytes(family, bytes, faceIndex = 0) {
     this.assertOpen();
@@ -194,14 +256,51 @@ export class Pgx2Session {
   /** Open a `.pages` archive (up to 64 MiB). */
   openBytes(bytes) {
     this.assertOpen();
-    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > PGX2_MAX_DOCUMENT_BYTES) {
-      throw new Error(`pgx2_open_bytes rejected payload of ${bytes ? bytes.byteLength : 0} bytes (max 64 MiB)`);
-    }
+    this.assertDocumentBounds(bytes, "pgx2_open_bytes");
     this.mod.syncHostClock();
     const ptr = this.mod.allocAndCopy(bytes);
     try {
       const rc = this.mod.exports.pgx2_open_bytes(this.handle, ptr, bytes.byteLength);
       this.checkRc(rc, "pgx2_open_bytes");
+      return { pageCount: this.pageCount() };
+    } finally {
+      this.mod.exports.pgx2_dealloc(ptr, bytes.byteLength);
+    }
+  }
+
+  /** Decrypt and open a password-protected `.iwpv2` `.pages` archive. */
+  openBytesWithPassword(bytes, password) {
+    this.assertOpen();
+    this.assertDocumentBounds(bytes, "pgx2_open_bytes_with_password");
+    this.mod.syncHostClock();
+    const ptr = this.mod.allocAndCopy(bytes);
+    const pwBytes = textEncoder.encode(String(password ?? ""));
+    const pwPtr = this.mod.allocAndCopy(pwBytes);
+    try {
+      const rc = this.mod.exports.pgx2_open_bytes_with_password(
+        this.handle,
+        ptr,
+        bytes.byteLength,
+        pwPtr,
+        pwBytes.byteLength
+      );
+      this.checkRc(rc, "pgx2_open_bytes_with_password");
+      return { pageCount: this.pageCount() };
+    } finally {
+      this.mod.exports.pgx2_dealloc(pwPtr, pwBytes.byteLength);
+      this.mod.exports.pgx2_dealloc(ptr, bytes.byteLength);
+    }
+  }
+
+  /** Open a `.template` archive with a fresh document identifier. */
+  openTemplateBytes(bytes) {
+    this.assertOpen();
+    this.assertDocumentBounds(bytes, "pgx2_open_template_bytes");
+    this.mod.syncHostClock();
+    const ptr = this.mod.allocAndCopy(bytes);
+    try {
+      const rc = this.mod.exports.pgx2_open_template_bytes(this.handle, ptr, bytes.byteLength);
+      this.checkRc(rc, "pgx2_open_template_bytes");
       return { pageCount: this.pageCount() };
     } finally {
       this.mod.exports.pgx2_dealloc(ptr, bytes.byteLength);
@@ -232,10 +331,20 @@ export class Pgx2Session {
     return this.checkRc(this.mod.exports.pgx2_page_count(this.handle), "pgx2_page_count");
   }
 
+  /** Returns per-page pt dimensions, margins, parity, and facing-spread slots. */
+  getPagesLayout() {
+    this.assertOpen();
+    this.mod.syncHostClock();
+    const len = this.checkRc(
+      this.mod.exports.pgx2_get_pages_layout_json(this.handle),
+      "pgx2_get_pages_layout_json"
+    );
+    return this.readLastOutJson(len);
+  }
+
   /**
    * Render a page to Zero-Copy RGBA8 pixels directly inside WebAssembly.Memory.
-   * Returns `{ width, height, ptr, byteLength, rgba }` where `rgba` is a zero-copy
-   * `Uint8ClampedArray` view backed by `WebAssembly.Memory`.
+   * Supports exact arbitrary DPIs (36..600) for crisp HiDPI and zoom rendering.
    */
   renderPageRgbaZeroCopy(pageIndex = 0, dpi = 96) {
     this.assertOpen();
@@ -264,29 +373,101 @@ export class Pgx2Session {
   renderPgxw(pageIndex = 0, dpi = 96) {
     this.assertOpen();
     this.mod.syncHostClock();
-    const ex = this.mod.exports;
-    const len = this.checkRc(ex.pgx2_render_pgxw(this.handle, pageIndex >>> 0, dpi >>> 0), "pgx2_render_pgxw");
-    const ptr = ex.pgx2_last_out_ptr(this.handle);
-    return new Uint8Array(this.mod.viewBytes(ptr, len));
+    const len = this.checkRc(
+      this.mod.exports.pgx2_render_pgxw(this.handle, pageIndex >>> 0, dpi >>> 0),
+      "pgx2_render_pgxw"
+    );
+    return this.readLastOutBytes(len);
+  }
+
+  /** Hit-test a page coordinate in points `(xPt, yPt)`. */
+  hitTest(pageIndex, xPt, yPt) {
+    this.assertOpen();
+    this.mod.syncHostClock();
+    const len = this.checkRc(
+      this.mod.exports.pgx2_hit_test_json(this.handle, pageIndex >>> 0, Number(xPt), Number(yPt)),
+      "pgx2_hit_test_json"
+    );
+    return this.readLastOutJson(len);
+  }
+
+  /** Compute multi-line selection highlight rectangles in CSS pixels at exact `dpi`. */
+  getSelectionRects(startUtf16, endUtf16, dpi = 96) {
+    this.assertOpen();
+    this.mod.syncHostClock();
+    const len = this.checkRc(
+      this.mod.exports.pgx2_get_selection_rects_json(
+        this.handle,
+        startUtf16 >>> 0,
+        endUtf16 >>> 0,
+        dpi >>> 0
+      ),
+      "pgx2_get_selection_rects_json"
+    );
+    return this.readLastOutJson(len);
+  }
+
+  /** Read a UTF-16 range `[start, end)` from body text as a JavaScript string. */
+  readUtf16Range(start, end) {
+    this.assertOpen();
+    const len = this.checkRc(
+      this.mod.exports.pgx2_read_utf16_range(this.handle, start >>> 0, end >>> 0),
+      "pgx2_read_utf16_range"
+    );
+    return textDecoder.decode(this.readLastOutBytes(len));
   }
 
   /** Replace a UTF-16 code-unit range `[start, end)` with `text`. */
   replaceUtf16(start, end, text) {
     this.assertOpen();
-    const utf8 = textEncoder.encode(text);
-    const ptr = this.mod.allocAndCopy(utf8);
-    try {
+    this.withUtf8Arg(text, (ptr, len) => {
       const rc = this.mod.exports.pgx2_edit_replace_utf16(
         this.handle,
         start >>> 0,
         end >>> 0,
         ptr,
-        utf8.byteLength
+        len
       );
       this.checkRc(rc, "pgx2_edit_replace_utf16");
-    } finally {
-      this.mod.exports.pgx2_dealloc(ptr, utf8.byteLength);
-    }
+    });
+  }
+
+  /** Type coalesced characters at UTF-16 `offset`. */
+  typeCoalescedUtf16(offset, text) {
+    this.assertOpen();
+    this.withUtf8Arg(text, (ptr, len) => {
+      const rc = this.mod.exports.pgx2_type_coalesced_utf16(this.handle, offset >>> 0, ptr, len);
+      this.checkRc(rc, "pgx2_type_coalesced_utf16");
+    });
+  }
+
+  /** Update (`active=true`) or commit (`active=false`) an IME composition span; returns new caret UTF-16 offset. */
+  setImeComposition(active, start, end, text) {
+    this.assertOpen();
+    return this.withUtf8Arg(text, (ptr, len) => {
+      const rc = this.mod.exports.pgx2_set_ime_composition(
+        this.handle,
+        active ? 1 : 0,
+        start >>> 0,
+        end >>> 0,
+        ptr,
+        len
+      );
+      return this.checkRc(rc, "pgx2_set_ime_composition");
+    });
+  }
+
+  /** Search body text for `query`, returning UTF-16 ranges, page indices, and bounding rects. */
+  findText(query, caseSensitive = false) {
+    this.assertOpen();
+    this.mod.syncHostClock();
+    return this.withUtf8Arg(String(query ?? ""), (ptr, len) => {
+      const outLen = this.checkRc(
+        this.mod.exports.pgx2_find_text_json(this.handle, ptr, len, caseSensitive ? 1 : 0),
+        "pgx2_find_text_json"
+      );
+      return this.readLastOutJson(outLen);
+    });
   }
 
   undo() {
@@ -301,38 +482,124 @@ export class Pgx2Session {
 
   exportPdf() {
     this.assertOpen();
-    const ex = this.mod.exports;
-    const len = this.checkRc(ex.pgx2_export_pdf(this.handle), "pgx2_export_pdf");
-    const ptr = ex.pgx2_last_out_ptr(this.handle);
-    return new Uint8Array(this.mod.viewBytes(ptr, len));
+    const len = this.checkRc(this.mod.exports.pgx2_export_pdf(this.handle), "pgx2_export_pdf");
+    return this.readLastOutBytes(len);
   }
 
   exportPages() {
     this.assertOpen();
-    const ex = this.mod.exports;
-    const len = this.checkRc(ex.pgx2_save_pages(this.handle), "pgx2_save_pages");
-    const ptr = ex.pgx2_last_out_ptr(this.handle);
-    return new Uint8Array(this.mod.viewBytes(ptr, len));
+    const len = this.checkRc(this.mod.exports.pgx2_save_pages(this.handle), "pgx2_save_pages");
+    return this.readLastOutBytes(len);
+  }
+
+  saveEncryptedPages(password, passwordHint = "") {
+    this.assertOpen();
+    this.mod.seedHostEntropy();
+    const pwBytes = textEncoder.encode(String(password ?? ""));
+    const hintBytes = textEncoder.encode(String(passwordHint ?? ""));
+    const pwPtr = this.mod.allocAndCopy(pwBytes);
+    const hintPtr = this.mod.allocAndCopy(hintBytes);
+    try {
+      const len = this.checkRc(
+        this.mod.exports.pgx2_save_encrypted_pages(
+          this.handle,
+          pwPtr,
+          pwBytes.byteLength,
+          hintPtr,
+          hintBytes.byteLength
+        ),
+        "pgx2_save_encrypted_pages"
+      );
+      return this.readLastOutBytes(len);
+    } finally {
+      this.mod.exports.pgx2_dealloc(hintPtr, hintBytes.byteLength);
+      this.mod.exports.pgx2_dealloc(pwPtr, pwBytes.byteLength);
+    }
   }
 
   exportDocx() {
     this.assertOpen();
-    const ex = this.mod.exports;
-    const len = this.checkRc(ex.pgx2_export_docx(this.handle), "pgx2_export_docx");
-    const ptr = ex.pgx2_last_out_ptr(this.handle);
-    return new Uint8Array(this.mod.viewBytes(ptr, len));
+    const len = this.checkRc(this.mod.exports.pgx2_export_docx(this.handle), "pgx2_export_docx");
+    return this.readLastOutBytes(len);
   }
 
   exportHtml() {
     this.assertOpen();
-    const ex = this.mod.exports;
-    const len = this.checkRc(ex.pgx2_export_html(this.handle), "pgx2_export_html");
-    const ptr = ex.pgx2_last_out_ptr(this.handle);
-    return new Uint8Array(this.mod.viewBytes(ptr, len));
+    const len = this.checkRc(this.mod.exports.pgx2_export_html(this.handle), "pgx2_export_html");
+    return this.readLastOutBytes(len);
+  }
+
+  exportEpub() {
+    this.assertOpen();
+    const len = this.checkRc(this.mod.exports.pgx2_export_epub(this.handle), "pgx2_export_epub");
+    return this.readLastOutBytes(len);
+  }
+
+  exportMarkdown() {
+    this.assertOpen();
+    const len = this.checkRc(
+      this.mod.exports.pgx2_export_markdown(this.handle),
+      "pgx2_export_markdown"
+    );
+    return textDecoder.decode(this.readLastOutBytes(len));
+  }
+
+  exportPng(pageIndex = 0, dpi = 96) {
+    this.assertOpen();
+    const len = this.checkRc(
+      this.mod.exports.pgx2_export_png(this.handle, pageIndex >>> 0, dpi >>> 0),
+      "pgx2_export_png"
+    );
+    return this.readLastOutBytes(len);
+  }
+
+  importDocx(bytes) {
+    this.assertOpen();
+    this.assertDocumentBounds(bytes, "pgx2_import_docx");
+    const ptr = this.mod.allocAndCopy(bytes);
+    try {
+      const pageCount = this.checkRc(
+        this.mod.exports.pgx2_import_docx(this.handle, ptr, bytes.byteLength),
+        "pgx2_import_docx"
+      );
+      return { pageCount };
+    } finally {
+      this.mod.exports.pgx2_dealloc(ptr, bytes.byteLength);
+    }
+  }
+
+  importHtml(html) {
+    this.assertOpen();
+    return this.withUtf8Arg(String(html ?? ""), (ptr, len) => {
+      const pageCount = this.checkRc(
+        this.mod.exports.pgx2_import_html(this.handle, ptr, len),
+        "pgx2_import_html"
+      );
+      return { pageCount };
+    });
+  }
+
+  importEpub(bytes) {
+    this.assertOpen();
+    this.assertDocumentBounds(bytes, "pgx2_import_epub");
+    const ptr = this.mod.allocAndCopy(bytes);
+    try {
+      const pageCount = this.checkRc(
+        this.mod.exports.pgx2_import_epub(this.handle, ptr, bytes.byteLength),
+        "pgx2_import_epub"
+      );
+      return { pageCount };
+    } finally {
+      this.mod.exports.pgx2_dealloc(ptr, bytes.byteLength);
+    }
   }
 
   verifyBytes(bytes) {
     return this.mod.verifyBytes(bytes);
+  }
+
+  inspectBytes(bytes) {
+    return this.mod.inspectBytes(bytes);
   }
 
   /** Update the session caret offset in UTF-16 code units. */
@@ -349,14 +616,12 @@ export class Pgx2Session {
   getCaretRect(utf16Offset = -1, dpi = 96) {
     this.assertOpen();
     this.mod.syncHostClock();
-    const ex = this.mod.exports;
     const offArg = typeof utf16Offset === "number" && utf16Offset >= 0 ? utf16Offset | 0 : -1;
     const len = this.checkRc(
-      ex.pgx2_get_caret_rect_json(this.handle, offArg, dpi >>> 0),
+      this.mod.exports.pgx2_get_caret_rect_json(this.handle, offArg, dpi >>> 0),
       "pgx2_get_caret_rect_json"
     );
-    const ptr = ex.pgx2_last_out_ptr(this.handle);
-    return JSON.parse(textDecoder.decode(this.mod.viewBytes(ptr, len)));
+    return this.readLastOutJson(len);
   }
 
   /**
@@ -366,13 +631,11 @@ export class Pgx2Session {
    */
   readParagraphRange(start = 0, count = 20) {
     this.assertOpen();
-    const ex = this.mod.exports;
     const len = this.checkRc(
-      ex.pgx2_read_paragraph_range_json(this.handle, start >>> 0, count >>> 0),
+      this.mod.exports.pgx2_read_paragraph_range_json(this.handle, start >>> 0, count >>> 0),
       "pgx2_read_paragraph_range_json"
     );
-    const ptr = ex.pgx2_last_out_ptr(this.handle);
-    return JSON.parse(textDecoder.decode(this.mod.viewBytes(ptr, len)));
+    return this.readLastOutJson(len);
   }
 
   /**
@@ -382,28 +645,146 @@ export class Pgx2Session {
   applyCopilotEdits(payload) {
     this.assertOpen();
     const jsonStr = typeof payload === "string" ? payload : JSON.stringify(payload);
-    const utf8 = textEncoder.encode(jsonStr);
-    const ptr = this.mod.allocAndCopy(utf8);
-    try {
-      const ex = this.mod.exports;
-      const len = this.checkRc(
-        ex.pgx2_apply_copilot_edits(this.handle, ptr, utf8.byteLength),
+    return this.withUtf8Arg(jsonStr, (ptr, len) => {
+      const outLen = this.checkRc(
+        this.mod.exports.pgx2_apply_copilot_edits(this.handle, ptr, len),
         "pgx2_apply_copilot_edits"
       );
-      const outPtr = ex.pgx2_last_out_ptr(this.handle);
-      return JSON.parse(textDecoder.decode(this.mod.viewBytes(outPtr, len)));
-    } finally {
-      this.mod.exports.pgx2_dealloc(ptr, utf8.byteLength);
-    }
+      return this.readLastOutJson(outLen);
+    });
+  }
+
+  /** Retrieve comprehensive document metadata for Format & Document inspectors. */
+  getDocumentMetadata() {
+    this.assertOpen();
+    this.mod.syncHostClock();
+    const len = this.checkRc(
+      this.mod.exports.pgx2_get_document_metadata_json(this.handle),
+      "pgx2_get_document_metadata_json"
+    );
+    return this.readLastOutJson(len);
+  }
+
+  /** Retrieve active character and paragraph style at `[startUtf16, endUtf16)`. */
+  getSelectionStyle(startUtf16 = 0, endUtf16 = startUtf16) {
+    this.assertOpen();
+    const len = this.checkRc(
+      this.mod.exports.pgx2_get_selection_style_json(
+        this.handle,
+        startUtf16 >>> 0,
+        endUtf16 >>> 0
+      ),
+      "pgx2_get_selection_style_json"
+    );
+    return this.readLastOutJson(len);
+  }
+
+  /** Apply character formatting over `[startUtf16, endUtf16)`. */
+  applyCharacterStyle(spec) {
+    this.assertOpen();
+    const jsonStr = typeof spec === "string" ? spec : JSON.stringify(spec);
+    this.withUtf8Arg(jsonStr, (ptr, len) => {
+      this.checkRc(
+        this.mod.exports.pgx2_apply_character_style_json(this.handle, ptr, len),
+        "pgx2_apply_character_style_json"
+      );
+    });
+  }
+
+  /** Apply paragraph formatting (alignment, spacing, indents, columns). */
+  setParagraphStyle(spec) {
+    this.assertOpen();
+    const jsonStr = typeof spec === "string" ? spec : JSON.stringify(spec);
+    this.withUtf8Arg(jsonStr, (ptr, len) => {
+      this.checkRc(
+        this.mod.exports.pgx2_set_paragraph_style_json(this.handle, ptr, len),
+        "pgx2_set_paragraph_style_json"
+      );
+    });
+  }
+
+  /** Update document page setup (paper size, orientation, margins, headers/footers, facing pages, mode). */
+  setPageSetup(spec) {
+    this.assertOpen();
+    const jsonStr = typeof spec === "string" ? spec : JSON.stringify(spec);
+    this.withUtf8Arg(jsonStr, (ptr, len) => {
+      this.checkRc(
+        this.mod.exports.pgx2_set_page_setup_json(this.handle, ptr, len),
+        "pgx2_set_page_setup_json"
+      );
+    });
+  }
+
+  /** Mutate a single table cell `{ tableIndex, row, col, text|number|bool, align?, bold?, shaded? }`. */
+  mutateTableCell(spec) {
+    this.assertOpen();
+    const jsonStr = typeof spec === "string" ? spec : JSON.stringify(spec);
+    this.withUtf8Arg(jsonStr, (ptr, len) => {
+      this.checkRc(
+        this.mod.exports.pgx2_mutate_table_cell_json(this.handle, ptr, len),
+        "pgx2_mutate_table_cell_json"
+      );
+    });
+  }
+
+  /** Insert a footnote at UTF-16 `offset`. */
+  insertFootnote(offset, text) {
+    this.assertOpen();
+    return this.withUtf8Arg(String(text ?? ""), (ptr, len) => {
+      return this.checkRc(
+        this.mod.exports.pgx2_insert_footnote(this.handle, offset >>> 0, ptr, len),
+        "pgx2_insert_footnote"
+      );
+    });
+  }
+
+  /** Delete a footnote anchor at UTF-16 `offset`. */
+  deleteFootnote(offset) {
+    this.assertOpen();
+    this.checkRc(
+      this.mod.exports.pgx2_delete_footnote(this.handle, offset >>> 0),
+      "pgx2_delete_footnote"
+    );
+  }
+
+  /** Insert a hyperlink over `[start, end)`. */
+  insertHyperlink(start, end, url) {
+    this.assertOpen();
+    return this.withUtf8Arg(String(url ?? ""), (ptr, len) => {
+      return this.checkRc(
+        this.mod.exports.pgx2_insert_hyperlink(this.handle, start >>> 0, end >>> 0, ptr, len),
+        "pgx2_insert_hyperlink"
+      );
+    });
+  }
+
+  /** Insert a Table of Contents block (`scope`: `0`=document, `1`=section, `2`=to next TOC). */
+  insertToc(title = "Table of Contents", scope = 0) {
+    this.assertOpen();
+    return this.withUtf8Arg(String(title ?? "Table of Contents"), (ptr, len) => {
+      return this.checkRc(
+        this.mod.exports.pgx2_insert_toc(this.handle, ptr, len, scope >>> 0),
+        "pgx2_insert_toc"
+      );
+    });
+  }
+
+  /** Accept (`accept=true`) or reject (`accept=false`) all tracked changes; returns resolved count. */
+  resolveTrackedChanges(accept = true) {
+    this.assertOpen();
+    return this.checkRc(
+      this.mod.exports.pgx2_resolve_tracked_changes(this.handle, accept ? 1 : 0),
+      "pgx2_resolve_tracked_changes"
+    );
   }
 
   getState() {
     this.assertOpen();
-    const ex = this.mod.exports;
-    const len = this.checkRc(ex.pgx2_get_state_json(this.handle), "pgx2_get_state_json");
-    const ptr = ex.pgx2_last_out_ptr(this.handle);
-    const json = textDecoder.decode(this.mod.viewBytes(ptr, len));
-    return JSON.parse(json);
+    const len = this.checkRc(
+      this.mod.exports.pgx2_get_state_json(this.handle),
+      "pgx2_get_state_json"
+    );
+    return this.readLastOutJson(len);
   }
 
   free() {

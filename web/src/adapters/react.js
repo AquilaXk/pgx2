@@ -14,6 +14,8 @@ export function createPgx2ReactAdapter(React) {
     const [session, setSession] = React.useState(null);
     const [state, setState] = React.useState(null);
     const [error, setError] = React.useState(null);
+    const initialBytesRef = React.useRef(initialBytes);
+    initialBytesRef.current = initialBytes;
 
     React.useEffect(() => {
       let alive = true;
@@ -22,13 +24,14 @@ export function createPgx2ReactAdapter(React) {
         .then((mod) => {
           if (!alive) return;
           activeSession = mod.createSession();
-          if (initialBytes) {
-            activeSession.openBytes(initialBytes);
+          if (initialBytesRef.current) {
+            activeSession.openBytes(initialBytesRef.current);
           } else {
             activeSession.createBlank();
           }
           setSession(activeSession);
           setState(activeSession.getState());
+          setError(null);
         })
         .catch((err) => {
           if (alive) setError(err);
@@ -39,10 +42,25 @@ export function createPgx2ReactAdapter(React) {
       };
     }, [wasmSource]);
 
+    React.useEffect(() => {
+      if (!session) return;
+      try {
+        if (initialBytes) {
+          session.openBytes(initialBytes);
+        } else {
+          session.createBlank();
+        }
+        setState(session.getState());
+        setError(null);
+      } catch (err) {
+        setError(err);
+      }
+    }, [session, initialBytes]);
+
     const renderToCanvas = React.useCallback(
-      (canvas, pageIndex = 0) => {
+      (canvas, pageIndex = 0, targetDpi = dpi) => {
         if (!session || !canvas) return;
-        const frame = session.renderPageRgbaZeroCopy(pageIndex, dpi);
+        const frame = session.renderPageRgbaZeroCopy(pageIndex, targetDpi);
         blitRgbaToCanvas2D(canvas, frame);
       },
       [session, dpi]
@@ -53,7 +71,7 @@ export function createPgx2ReactAdapter(React) {
 
   function Pgx2CanvasViewer({ wasmSource, bytes, pageIndex = 0, dpi = 96, className = "" }) {
     const canvasRef = React.useRef(null);
-    const { session, error, renderToCanvas } = usePgx2Document({
+    const { session, state, error, renderToCanvas } = usePgx2Document({
       wasmSource,
       initialBytes: bytes,
       dpi,
@@ -61,9 +79,9 @@ export function createPgx2ReactAdapter(React) {
 
     React.useEffect(() => {
       if (session && canvasRef.current) {
-        renderToCanvas(canvasRef.current, pageIndex);
+        renderToCanvas(canvasRef.current, pageIndex, dpi);
       }
-    }, [session, pageIndex, renderToCanvas]);
+    }, [session, state, pageIndex, dpi, renderToCanvas]);
 
     if (error) {
       return React.createElement("div", { className: `pgx2-error ${className}` }, String(error));

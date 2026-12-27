@@ -22,7 +22,11 @@ export type Pgx2EmbedCapability =
   | "export-pages"
   | "export-pdf"
   | "export-docx"
-  | "export-html";
+  | "export-html"
+  | "export-epub"
+  | "export-markdown"
+  | "export-png"
+  | "encrypted-iwpv2";
 
 export const PGX2_DEFAULT_CAPABILITIES: readonly Pgx2EmbedCapability[] = [
   "transferable-array-buffer",
@@ -36,6 +40,10 @@ export const PGX2_DEFAULT_CAPABILITIES: readonly Pgx2EmbedCapability[] = [
   "export-pdf",
   "export-docx",
   "export-html",
+  "export-epub",
+  "export-markdown",
+  "export-png",
+  "encrypted-iwpv2",
 ];
 
 /**
@@ -101,6 +109,11 @@ export type Pgx2RpcMethod =
   | "exportPdf"
   | "exportDocx"
   | "exportHtml"
+  | "exportEpub"
+  | "exportMarkdown"
+  | "exportPng"
+  | "inspectFile"
+  | "openEncryptedFile"
   | "verifyBytes"
   | "getDocumentState"
   | "notifySaved"
@@ -112,6 +125,10 @@ export type Pgx2RpcMethod =
   | "getCaretRect"
   | "readParagraphRange"
   | "applyCopilotEdits"
+  | "findText"
+  | "hitTest"
+  | "getSelectionRects"
+  | "formatSelection"
   | "enableHostFonts"
   | "hostFontsReply"
   | "shell_shortcut"
@@ -166,12 +183,17 @@ export interface PrintPageDescriptor {
 
 export interface Pgx2EmbedRuntime {
   openBytes(bytes: Uint8Array): { pageCount: number };
+  openBytesWithPassword?(bytes: Uint8Array, password: string): { pageCount: number };
   createBlank(): void;
   exportPages(): Uint8Array;
   exportPdf(): Uint8Array;
   exportDocx(): Uint8Array;
   exportHtml(): Uint8Array;
+  exportEpub?(): Uint8Array;
+  exportMarkdown?(): string;
+  exportPng?(pageIndex?: number, dpi?: number): Uint8Array;
   verifyBytes(bytes: Uint8Array): boolean;
+  inspectBytes?(bytes: Uint8Array): Record<string, unknown>;
   getState(): DocumentState;
   renderPageRgba(pageIndex: number, dpi: number): { width: number; height: number; rgba: Uint8Array };
   replaceUtf16(start: number, end: number, text: string): void;
@@ -182,6 +204,11 @@ export interface Pgx2EmbedRuntime {
   getCaretRect(utf16Offset?: number, dpi?: number): CaretRect;
   readParagraphRange(start?: number, count?: number): ParagraphRangeResult;
   applyCopilotEdits(payload: unknown): CopilotEditResult;
+  findText?(query: string, caseSensitive?: boolean): Record<string, unknown>;
+  hitTest?(pageIndex: number, xPt: number, yPt: number): Record<string, unknown>;
+  getSelectionRects?(startUtf16: number, endUtf16: number, dpi?: number): Record<string, unknown>;
+  applyCharacterStyle?(spec: Record<string, unknown> | string): void;
+  setParagraphStyle?(spec: Record<string, unknown> | string): void;
 }
 
 export interface Pgx2EmbedBridgeOptions {
@@ -191,6 +218,7 @@ export interface Pgx2EmbedBridgeOptions {
   onDragOver?: (active: boolean) => void;
   onShellCommand?: (command: string, args?: Record<string, unknown>) => unknown;
   onHostFontsChanged?: (loadedFamilies: string[]) => void;
+  onDocumentChanged?: (reason: string, state: DocumentState) => void;
 }
 
 export class Pgx2EmbedBridge {
@@ -270,10 +298,13 @@ export class Pgx2EmbedBridge {
     }
   }
 
-  emitDocumentChanged(reason: string): void {
+  emitDocumentChanged(reason: string, notifyLocal = false): void {
     this.revision += 1;
     const state = this.computeDocumentState();
     this.emitEvent("document-changed", { reason, ...state });
+    if (notifyLocal) {
+      this.opts.onDocumentChanged?.(reason, state);
+    }
   }
 
   emitShellShortcut(shortcut: string, meta?: Record<string, unknown>): void {
@@ -366,6 +397,7 @@ export class Pgx2EmbedBridge {
         this.savedRevision = this.revision;
         const state = this.computeDocumentState();
         this.emitEvent("document-changed", { reason: "loadFile", ...state });
+        this.opts.onDocumentChanged?.("loadFile", state);
         return { result: { ...state, pageCount: info.pageCount }, transfer: [] };
       }
 
@@ -376,6 +408,7 @@ export class Pgx2EmbedBridge {
         this.savedRevision = this.revision;
         const state = this.computeDocumentState();
         this.emitEvent("document-changed", { reason: "createBlankDocument", ...state });
+        this.opts.onDocumentChanged?.("createBlankDocument", state);
         return { result: state, transfer: [] };
       }
 
@@ -407,6 +440,90 @@ export class Pgx2EmbedBridge {
         const bytes = this.runtime.exportHtml();
         const copy = bytes.slice().buffer;
         return { result: { bytes: copy, mime: "text/html; charset=utf-8" }, transfer: [copy] };
+      }
+
+      case "exportEpub": {
+        if (typeof this.runtime.exportEpub !== "function") {
+          throw Object.assign(new Error("Runtime does not support exportEpub"), {
+            code: "PGX2_METHOD_NOT_FOUND",
+          });
+        }
+        const bytes = this.runtime.exportEpub();
+        const copy = bytes.slice().buffer;
+        return { result: { bytes: copy, mime: "application/epub+zip" }, transfer: [copy] };
+      }
+
+      case "exportMarkdown": {
+        if (typeof this.runtime.exportMarkdown !== "function") {
+          throw Object.assign(new Error("Runtime does not support exportMarkdown"), {
+            code: "PGX2_METHOD_NOT_FOUND",
+          });
+        }
+        const markdown = this.runtime.exportMarkdown();
+        return { result: { markdown, mime: "text/markdown; charset=utf-8" }, transfer: [] };
+      }
+
+      case "exportPng": {
+        if (typeof this.runtime.exportPng !== "function") {
+          throw Object.assign(new Error("Runtime does not support exportPng"), {
+            code: "PGX2_METHOD_NOT_FOUND",
+          });
+        }
+        const pageIndex = typeof params.pageIndex === "number" ? Math.max(0, Math.floor(params.pageIndex)) : 0;
+        const dpi = typeof params.dpi === "number" ? Math.max(36, Math.min(600, params.dpi)) : 96;
+        const bytes = this.runtime.exportPng(pageIndex, dpi);
+        const copy = bytes.slice().buffer;
+        return { result: { bytes: copy, mime: "image/png", pageIndex, dpi }, transfer: [copy] };
+      }
+
+      case "inspectFile": {
+        const rawBuf = params.bytes ?? params.buffer;
+        const view =
+          rawBuf instanceof ArrayBuffer
+            ? new Uint8Array(rawBuf)
+            : ArrayBuffer.isView(rawBuf)
+              ? new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
+              : null;
+        if (!view || view.byteLength === 0 || view.byteLength > PGX2_MAX_FILE_BYTES) {
+          return {
+            result: { valid: false, encrypted: false, formatKind: "invalid", passwordHint: null },
+            transfer: [],
+          };
+        }
+        const info =
+          typeof this.runtime.inspectBytes === "function"
+            ? this.runtime.inspectBytes(view)
+            : { valid: this.runtime.verifyBytes(view), encrypted: false, formatKind: "unknown", passwordHint: null };
+        return { result: info, transfer: [] };
+      }
+
+      case "openEncryptedFile": {
+        if (typeof this.runtime.openBytesWithPassword !== "function") {
+          throw Object.assign(new Error("Runtime does not support openBytesWithPassword"), {
+            code: "PGX2_METHOD_NOT_FOUND",
+          });
+        }
+        const rawBuf = params.bytes ?? params.buffer;
+        const view =
+          rawBuf instanceof ArrayBuffer
+            ? new Uint8Array(rawBuf)
+            : ArrayBuffer.isView(rawBuf)
+              ? new Uint8Array(rawBuf.buffer, rawBuf.byteOffset, rawBuf.byteLength)
+              : null;
+        if (!view || view.byteLength === 0 || view.byteLength > PGX2_MAX_FILE_BYTES) {
+          throw Object.assign(new Error("openEncryptedFile requires valid bytes <= 64 MiB"), {
+            code: "PGX2_FILE_TOO_LARGE",
+          });
+        }
+        const password = String(params.password ?? "");
+        const info = this.runtime.openBytesWithPassword(view, password);
+        this.fileName = typeof params.fileName === "string" ? params.fileName : "Document.pages";
+        this.revision += 1;
+        this.savedRevision = this.revision;
+        const state = this.computeDocumentState();
+        this.emitEvent("document-changed", { reason: "openEncryptedFile", ...state });
+        this.opts.onDocumentChanged?.("openEncryptedFile", state);
+        return { result: { ...state, pageCount: info.pageCount }, transfer: [] };
       }
 
       case "verifyBytes": {
@@ -463,7 +580,7 @@ export class Pgx2EmbedBridge {
             Number(params.end ?? 0),
             String(params.text ?? "")
           );
-          this.emitDocumentChanged("automation.replaceUtf16");
+          this.emitDocumentChanged("automation.replaceUtf16", true);
           return { result: { ok: true, state: this.computeDocumentState() }, transfer: [] };
         }
         if (action === "setCaretUtf16" && typeof this.runtime.setCaretUtf16 === "function") {
@@ -474,12 +591,12 @@ export class Pgx2EmbedBridge {
         }
         if (action === "undo") {
           this.runtime.undo();
-          this.emitDocumentChanged("automation.undo");
+          this.emitDocumentChanged("automation.undo", true);
           return { result: { ok: true, state: this.computeDocumentState() }, transfer: [] };
         }
         if (action === "redo") {
           this.runtime.redo();
-          this.emitDocumentChanged("automation.redo");
+          this.emitDocumentChanged("automation.redo", true);
           return { result: { ok: true, state: this.computeDocumentState() }, transfer: [] };
         }
         throw Object.assign(new Error(`Unknown automation action '${action}'`), {
@@ -517,9 +634,63 @@ export class Pgx2EmbedBridge {
         const editsPayload = Array.isArray(params.edits) ? { edits: params.edits } : params;
         const summary = this.runtime.applyCopilotEdits(editsPayload);
         if (summary.applied > 0) {
-          this.emitDocumentChanged("applyCopilotEdits");
+          this.emitDocumentChanged("applyCopilotEdits", true);
         }
         return { result: { ...summary, state: this.computeDocumentState() }, transfer: [] };
+      }
+
+      case "findText": {
+        if (typeof this.runtime.findText !== "function") {
+          throw Object.assign(new Error("Runtime does not support findText"), {
+            code: "PGX2_METHOD_NOT_FOUND",
+          });
+        }
+        const query = String(params.query ?? "");
+        const caseSensitive = params.caseSensitive === true;
+        return { result: this.runtime.findText(query, caseSensitive), transfer: [] };
+      }
+
+      case "hitTest": {
+        if (typeof this.runtime.hitTest !== "function") {
+          throw Object.assign(new Error("Runtime does not support hitTest"), {
+            code: "PGX2_METHOD_NOT_FOUND",
+          });
+        }
+        return {
+          result: this.runtime.hitTest(
+            Number(params.pageIndex ?? 0),
+            Number(params.xPt ?? 0),
+            Number(params.yPt ?? 0)
+          ),
+          transfer: [],
+        };
+      }
+
+      case "getSelectionRects": {
+        if (typeof this.runtime.getSelectionRects !== "function") {
+          throw Object.assign(new Error("Runtime does not support getSelectionRects"), {
+            code: "PGX2_METHOD_NOT_FOUND",
+          });
+        }
+        return {
+          result: this.runtime.getSelectionRects(
+            Number(params.startUtf16 ?? 0),
+            Number(params.endUtf16 ?? 0),
+            Number(params.dpi ?? 96)
+          ),
+          transfer: [],
+        };
+      }
+
+      case "formatSelection": {
+        if (params.character && typeof this.runtime.applyCharacterStyle === "function") {
+          this.runtime.applyCharacterStyle(params.character as Record<string, unknown>);
+        }
+        if (params.paragraph && typeof this.runtime.setParagraphStyle === "function") {
+          this.runtime.setParagraphStyle(params.paragraph as Record<string, unknown>);
+        }
+        this.emitDocumentChanged("formatSelection", true);
+        return { result: { ok: true, state: this.computeDocumentState() }, transfer: [] };
       }
 
       case "enableHostFonts": {

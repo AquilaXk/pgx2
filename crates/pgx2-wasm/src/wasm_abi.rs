@@ -6,12 +6,24 @@
 //! table keyed by each buffer's linear-memory address, avoiding raw pointer dereferences
 //! completely while preserving the standard `pgx2_alloc` / `pgx2_dealloc` JS contract.
 
-use crate::session::{verify_pages_bytes, WasmSessionStore, MAX_WASM_DOCUMENT_BYTES};
+use crate::session::{
+    inspect_bytes_json, verify_pages_bytes, WasmSessionStore, MAX_WASM_DOCUMENT_BYTES,
+};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
 static STORE: OnceLock<Mutex<WasmSessionStore>> = OnceLock::new();
 static ALLOCS: OnceLock<Mutex<BTreeMap<usize, Vec<u8>>>> = OnceLock::new();
+static GLOBAL_OUT: OnceLock<Mutex<Vec<u8>>> = OnceLock::new();
+
+fn with_global_out<R>(f: impl FnOnce(&mut Vec<u8>) -> R) -> R {
+    let m = GLOBAL_OUT.get_or_init(|| Mutex::new(Vec::new()));
+    let mut guard = match m.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    f(&mut guard)
+}
 
 fn with_store<R>(f: impl FnOnce(&mut WasmSessionStore) -> R) -> R {
     let m = STORE.get_or_init(|| Mutex::new(WasmSessionStore::new()));
@@ -463,5 +475,496 @@ pub extern "C" fn pgx2_last_error_ptr(handle: u32) -> *const u8 {
     with_store(|s| match s.get(handle) {
         Some(sess) if !sess.last_error_bytes().is_empty() => sess.last_error_bytes().as_ptr(),
         _ => core::ptr::null(),
+    })
+}
+
+/// Returns the linear-memory pointer to the global output buffer (used by sessionless calls).
+#[no_mangle]
+pub extern "C" fn pgx2_global_out_ptr() -> *const u8 {
+    with_global_out(|buf| {
+        if buf.is_empty() {
+            core::ptr::null()
+        } else {
+            buf.as_ptr()
+        }
+    })
+}
+
+/// Returns the byte length of the global output buffer.
+#[no_mangle]
+pub extern "C" fn pgx2_global_out_len() -> usize {
+    with_global_out(|buf| buf.len())
+}
+
+/// Inspects raw archive bytes (detecting `.iwpv2` encryption and password hint) into `global_out`.
+#[no_mangle]
+pub extern "C" fn pgx2_inspect_bytes_json(ptr: *const u8, len: usize) -> i32 {
+    let bytes = read_staged_bytes(ptr, len).unwrap_or_default();
+    let json = inspect_bytes_json(&bytes);
+    with_global_out(|buf| {
+        *buf = json.into_bytes();
+        buf.len() as i32
+    })
+}
+
+/// Writes per-page pt dimensions, margins, and facing-spread slots JSON into `last_out`.
+#[no_mangle]
+pub extern "C" fn pgx2_get_pages_layout_json(handle: u32) -> i32 {
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.get_pages_layout_json() {
+            Ok(len) => len as i32,
+            Err(_) => -2,
+        },
+        None => -1,
+    })
+}
+
+/// Hit-tests a page point `(x_pt, y_pt)` and writes resolved target JSON into `last_out`.
+#[no_mangle]
+pub extern "C" fn pgx2_hit_test_json(handle: u32, page_idx: u32, x_pt: f32, y_pt: f32) -> i32 {
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.hit_test_json(page_idx as usize, x_pt, y_pt) {
+            Ok(len) => len as i32,
+            Err(_) => -2,
+        },
+        None => -1,
+    })
+}
+
+/// Computes multi-line selection highlight rectangles JSON at exact `dpi` into `last_out`.
+#[no_mangle]
+pub extern "C" fn pgx2_get_selection_rects_json(
+    handle: u32,
+    start_u16: u32,
+    end_u16: u32,
+    dpi: u32,
+) -> i32 {
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.get_selection_rects_json(start_u16, end_u16, dpi) {
+            Ok(len) => len as i32,
+            Err(_) => -2,
+        },
+        None => -1,
+    })
+}
+
+/// Reads the UTF-16 range `[start, end)` from body text into `last_out` as UTF-8 bytes.
+#[no_mangle]
+pub extern "C" fn pgx2_read_utf16_range(handle: u32, start: u32, end: u32) -> i32 {
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.read_utf16_range(start, end) {
+            Ok(len) => len as i32,
+            Err(_) => -2,
+        },
+        None => -1,
+    })
+}
+
+/// Types coalesced UTF-8 text at `offset` in UTF-16 units.
+#[no_mangle]
+pub extern "C" fn pgx2_type_coalesced_utf16(
+    handle: u32,
+    offset: u32,
+    text_ptr: *const u8,
+    text_len: usize,
+) -> i32 {
+    let Some(raw) = read_staged_bytes(text_ptr, text_len) else {
+        return -2;
+    };
+    let Ok(text) = core::str::from_utf8(&raw) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.type_coalesced_utf16(offset, text) {
+            Ok(()) => 0,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Updates (`active != 0`) or commits (`active == 0`) an IME composition span.
+#[no_mangle]
+pub extern "C" fn pgx2_set_ime_composition(
+    handle: u32,
+    active: u32,
+    start: u32,
+    end: u32,
+    text_ptr: *const u8,
+    text_len: usize,
+) -> i32 {
+    let Some(raw) = read_staged_bytes(text_ptr, text_len) else {
+        return -2;
+    };
+    let Ok(text) = core::str::from_utf8(&raw) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.set_ime_composition(active != 0, start, end, text) {
+            Ok(caret) => caret as i32,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Searches body text for `query` and writes matches JSON into `last_out`.
+#[no_mangle]
+pub extern "C" fn pgx2_find_text_json(
+    handle: u32,
+    query_ptr: *const u8,
+    query_len: usize,
+    case_sensitive: u32,
+) -> i32 {
+    let Some(raw) = read_staged_bytes(query_ptr, query_len) else {
+        return -2;
+    };
+    let Ok(query) = core::str::from_utf8(&raw) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.find_text_json(query, case_sensitive != 0) {
+            Ok(len) => len as i32,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Decrypts and opens a password-protected `.iwpv2` `.pages` archive.
+#[no_mangle]
+pub extern "C" fn pgx2_open_bytes_with_password(
+    handle: u32,
+    ptr: *const u8,
+    len: usize,
+    pw_ptr: *const u8,
+    pw_len: usize,
+) -> i32 {
+    let Some(bytes) = read_staged_bytes(ptr, len) else {
+        return -2;
+    };
+    let Some(pw_raw) = read_staged_bytes(pw_ptr, pw_len) else {
+        return -2;
+    };
+    let Ok(pw) = core::str::from_utf8(&pw_raw) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.open_bytes_with_password(&bytes, pw) {
+            Ok(pc) => pc as i32,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Opens a `.template` archive with a fresh document identifier.
+#[no_mangle]
+pub extern "C" fn pgx2_open_template_bytes(handle: u32, ptr: *const u8, len: usize) -> i32 {
+    let Some(bytes) = read_staged_bytes(ptr, len) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.open_template_bytes(&bytes) {
+            Ok(pc) => pc as i32,
+            Err(_) => -2,
+        },
+        None => -1,
+    })
+}
+
+/// Saves the open document as an encrypted `.iwpv2` `.pages` archive into `last_out`.
+#[no_mangle]
+pub extern "C" fn pgx2_save_encrypted_pages(
+    handle: u32,
+    pw_ptr: *const u8,
+    pw_len: usize,
+    hint_ptr: *const u8,
+    hint_len: usize,
+) -> i32 {
+    let Some(pw_raw) = read_staged_bytes(pw_ptr, pw_len) else {
+        return -2;
+    };
+    let Ok(pw) = core::str::from_utf8(&pw_raw) else {
+        return -2;
+    };
+    let hint_owned = read_staged_bytes(hint_ptr, hint_len)
+        .and_then(|b| String::from_utf8(b).ok())
+        .filter(|s| !s.is_empty());
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.save_encrypted_pages(pw, hint_owned.as_deref()) {
+            Ok(len) => len as i32,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Exports the open document as EPUB 3 bytes into `last_out`.
+#[no_mangle]
+pub extern "C" fn pgx2_export_epub(handle: u32) -> i32 {
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.export_epub() {
+            Ok(len) => len as i32,
+            Err(_) => -2,
+        },
+        None => -1,
+    })
+}
+
+/// Exports the open document as UTF-8 Markdown into `last_out`.
+#[no_mangle]
+pub extern "C" fn pgx2_export_markdown(handle: u32) -> i32 {
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.export_markdown() {
+            Ok(len) => len as i32,
+            Err(_) => -2,
+        },
+        None => -1,
+    })
+}
+
+/// Exports a single page as PNG bytes at exact `dpi` into `last_out`.
+#[no_mangle]
+pub extern "C" fn pgx2_export_png(handle: u32, page_idx: u32, dpi: u32) -> i32 {
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.export_png(page_idx as usize, dpi) {
+            Ok(len) => len as i32,
+            Err(_) => -2,
+        },
+        None => -1,
+    })
+}
+
+/// Imports an OOXML `.docx` document into the session.
+#[no_mangle]
+pub extern "C" fn pgx2_import_docx(handle: u32, ptr: *const u8, len: usize) -> i32 {
+    let Some(bytes) = read_staged_bytes(ptr, len) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.import_docx(&bytes) {
+            Ok(pc) => pc as i32,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Imports an HTML5 document into the session.
+#[no_mangle]
+pub extern "C" fn pgx2_import_html(handle: u32, ptr: *const u8, len: usize) -> i32 {
+    let Some(raw) = read_staged_bytes(ptr, len) else {
+        return -2;
+    };
+    let Ok(html) = core::str::from_utf8(&raw) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.import_html(html) {
+            Ok(pc) => pc as i32,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Imports an EPUB 3 document into the session.
+#[no_mangle]
+pub extern "C" fn pgx2_import_epub(handle: u32, ptr: *const u8, len: usize) -> i32 {
+    let Some(bytes) = read_staged_bytes(ptr, len) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.import_epub(&bytes) {
+            Ok(pc) => pc as i32,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Writes comprehensive document metadata JSON into `last_out`.
+#[no_mangle]
+pub extern "C" fn pgx2_get_document_metadata_json(handle: u32) -> i32 {
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.get_document_metadata_json() {
+            Ok(len) => len as i32,
+            Err(_) => -2,
+        },
+        None => -1,
+    })
+}
+
+/// Writes active selection character/paragraph style JSON into `last_out`.
+#[no_mangle]
+pub extern "C" fn pgx2_get_selection_style_json(handle: u32, start_u16: u32, end_u16: u32) -> i32 {
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.get_selection_style_json(start_u16, end_u16) {
+            Ok(len) => len as i32,
+            Err(_) => -2,
+        },
+        None => -1,
+    })
+}
+
+/// Applies JSON-encoded character formatting over `[startUtf16, endUtf16)`.
+#[no_mangle]
+pub extern "C" fn pgx2_apply_character_style_json(handle: u32, ptr: *const u8, len: usize) -> i32 {
+    let Some(raw) = read_staged_bytes(ptr, len) else {
+        return -2;
+    };
+    let Ok(json) = core::str::from_utf8(&raw) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.apply_character_style_json(json) {
+            Ok(()) => 0,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Applies JSON-encoded paragraph formatting (alignment, spacing, indents, columns).
+#[no_mangle]
+pub extern "C" fn pgx2_set_paragraph_style_json(handle: u32, ptr: *const u8, len: usize) -> i32 {
+    let Some(raw) = read_staged_bytes(ptr, len) else {
+        return -2;
+    };
+    let Ok(json) = core::str::from_utf8(&raw) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.set_paragraph_style_json(json) {
+            Ok(()) => 0,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Updates JSON-encoded page setup (paper size, margins, headers/footers, facing pages, mode).
+#[no_mangle]
+pub extern "C" fn pgx2_set_page_setup_json(handle: u32, ptr: *const u8, len: usize) -> i32 {
+    let Some(raw) = read_staged_bytes(ptr, len) else {
+        return -2;
+    };
+    let Ok(json) = core::str::from_utf8(&raw) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.set_page_setup_json(json) {
+            Ok(()) => 0,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Mutates a table cell from JSON payload `{ tableIndex, row, col, text|number|bool, ... }`.
+#[no_mangle]
+pub extern "C" fn pgx2_mutate_table_cell_json(handle: u32, ptr: *const u8, len: usize) -> i32 {
+    let Some(raw) = read_staged_bytes(ptr, len) else {
+        return -2;
+    };
+    let Ok(json) = core::str::from_utf8(&raw) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.mutate_table_cell_json(json) {
+            Ok(()) => 0,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Inserts a footnote at `offset` with UTF-8 note text.
+#[no_mangle]
+pub extern "C" fn pgx2_insert_footnote(
+    handle: u32,
+    offset: u32,
+    ptr: *const u8,
+    len: usize,
+) -> i32 {
+    let Some(raw) = read_staged_bytes(ptr, len) else {
+        return -2;
+    };
+    let Ok(text) = core::str::from_utf8(&raw) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.insert_footnote(offset, text) {
+            Ok(oid) => oid as i32,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Deletes a footnote anchor at UTF-16 `offset`.
+#[no_mangle]
+pub extern "C" fn pgx2_delete_footnote(handle: u32, offset: u32) -> i32 {
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.delete_footnote(offset) {
+            Ok(()) => 0,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Inserts a hyperlink over `[start, end)` pointing to UTF-8 `url`.
+#[no_mangle]
+pub extern "C" fn pgx2_insert_hyperlink(
+    handle: u32,
+    start: u32,
+    end: u32,
+    ptr: *const u8,
+    len: usize,
+) -> i32 {
+    let Some(raw) = read_staged_bytes(ptr, len) else {
+        return -2;
+    };
+    let Ok(url) = core::str::from_utf8(&raw) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.insert_hyperlink(start, end, url) {
+            Ok(oid) => oid as i32,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Inserts a Table of Contents with UTF-8 `title` and `scope` (`0`=document, `1`=section, `2`=to next TOC).
+#[no_mangle]
+pub extern "C" fn pgx2_insert_toc(handle: u32, ptr: *const u8, len: usize, scope: u32) -> i32 {
+    let Some(raw) = read_staged_bytes(ptr, len) else {
+        return -2;
+    };
+    let Ok(title) = core::str::from_utf8(&raw) else {
+        return -2;
+    };
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.insert_toc(title, scope) {
+            Ok(oid) => oid as i32,
+            Err(_) => -3,
+        },
+        None => -1,
+    })
+}
+
+/// Resolves all tracked changes (`accept != 0` accepts all, `0` rejects all).
+#[no_mangle]
+pub extern "C" fn pgx2_resolve_tracked_changes(handle: u32, accept: u32) -> i32 {
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.resolve_tracked_changes(accept != 0) {
+            Ok(cnt) => cnt as i32,
+            Err(_) => -3,
+        },
+        None => -1,
     })
 }

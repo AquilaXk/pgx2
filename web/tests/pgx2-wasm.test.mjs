@@ -12,6 +12,8 @@ import {
   PGX2_WEBGPU_WGSL,
   loadPgx2Wasm,
   decodePgxwStream,
+  renderPgxwToCanvas2D,
+  swapCanvasElement,
   WebGpuPageRenderer,
   isUsableParentOrigin,
   Pgx2EmbedBridge,
@@ -560,5 +562,237 @@ test("6. WASM createSample() produces rich multi-feature .pages archive and rend
     assert.equal(Buffer.from(pdf.subarray(0, 5)).toString("ascii"), "%PDF-");
   } finally {
     session.free();
+  }
+});
+
+test("7. Exact HiDPI rendering, pages layout, hit-testing, selection rects, IME, find & inspector mutations", async () => {
+  const mod = await loadPgx2Wasm();
+  const session = mod.createSample();
+  try {
+    const f96 = session.renderPageRgba(0, 96);
+    const f192 = session.renderPageRgba(0, 192);
+    assert.ok(
+      Math.abs(f192.width - f96.width * 2) <= 2,
+      `192 DPI width (${f192.width}) must be ~2x 96 DPI width (${f96.width})`
+    );
+    assert.ok(
+      Math.abs(f192.height - f96.height * 2) <= 2,
+      `192 DPI height (${f192.height}) must be ~2x 96 DPI height (${f96.height})`
+    );
+
+    const layout = session.getPagesLayout();
+    assert.ok(layout.pageCount >= 1);
+    assert.equal(layout.pages.length, layout.pageCount);
+    assert.ok(layout.pages[0].widthPt > 400);
+    assert.ok(Array.isArray(layout.spreadSlots));
+
+    const hit = session.hitTest(0, 80, 90);
+    assert.equal(typeof hit.utf16Offset, "number");
+    assert.equal(hit.pageIndex, 0);
+
+    const sel = session.getSelectionRects(0, 10, 192);
+    assert.equal(sel.startUtf16, 0);
+    assert.equal(sel.endUtf16, 10);
+    assert.ok(sel.rects.length >= 1);
+
+    const c1 = session.setImeComposition(true, 0, 0, "하");
+    assert.equal(c1, 1);
+    const c2 = session.setImeComposition(false, 0, 1, "한글입력 ");
+    assert.equal(c2, 5);
+    assert.equal(session.readUtf16Range(0, 5), "한글입력 ");
+
+    const found = session.findText("한글입력", false);
+    assert.equal(found.total, 1);
+    assert.equal(found.matches[0].startUtf16, 0);
+    assert.equal(found.matches[0].endUtf16, 4);
+
+    session.applyCharacterStyle({
+      startUtf16: 0,
+      endUtf16: 2,
+      bold: true,
+      italic: true,
+      underline: true,
+      colorHex: "#0969da",
+    });
+    const style = session.getSelectionStyle(0, 2);
+    assert.equal(style.bold, true);
+    assert.equal(style.italic, true);
+    assert.equal(style.underline, true);
+
+    session.setParagraphStyle({ utf16Offset: 0, alignment: "center", spaceAfterPt: 10 });
+    session.setPageSetup({
+      paperId: "na-letter",
+      facingPages: true,
+      headerText: "Studio Header",
+      footerText: "Studio Footer",
+    });
+    session.mutateTableCell({ tableIndex: 0, row: 1, col: 0, text: "WasmTableCell" });
+    assert.ok(session.insertFootnote(2, "WASM Footnote") > 0);
+    assert.ok(session.insertHyperlink(0, 2, "https://example.org") > 0);
+    assert.ok(session.insertToc("Table of Contents", 0) > 0);
+    assert.equal(typeof session.resolveTrackedChanges(true), "number");
+
+    const meta = session.getDocumentMetadata();
+    assert.equal(meta.pageSetup.paperId, "na-letter");
+    assert.equal(meta.facingPages, true);
+    assert.ok(meta.counts.footnotes >= 1);
+
+    const epub = session.exportEpub();
+    assert.equal(epub[0], 0x50);
+    assert.equal(epub[1], 0x4b);
+    const md = session.exportMarkdown();
+    assert.ok(md.length > 10);
+    const png = session.exportPng(0, 96);
+    assert.equal(Buffer.from(png.subarray(0, 8)).toString("hex"), "89504e470d0a1a0a");
+
+    const imp = mod.createSession();
+    try {
+      assert.ok(imp.importEpub(epub).pageCount >= 1);
+      assert.ok(imp.importHtml("<html><body><h1>Hi</h1><p>World</p></body></html>").pageCount >= 1);
+      const docx = imp.exportDocx();
+      assert.ok(imp.importDocx(docx).pageCount >= 1);
+    } finally {
+      imp.free();
+    }
+
+    // Verify PGXW Canvas2D replay handles rounded rects and SVG fragments without throwing.
+    const pgxw = session.renderPgxw(0, 96);
+    let drawCalls = 0;
+    const mockCtx = {
+      save() {},
+      restore() {},
+      translate() {},
+      beginPath() {},
+      rect() {},
+      clip() {},
+      roundRect() { drawCalls += 1; },
+      fill() { drawCalls += 1; },
+      fillRect() { drawCalls += 1; },
+      strokeRect() { drawCalls += 1; },
+      moveTo() {},
+      lineTo() {},
+      stroke() { drawCalls += 1; },
+      fillText() { drawCalls += 1; },
+      quadraticCurveTo() {},
+      closePath() {},
+    };
+    const mockCanvas = { width: 0, height: 0, getContext: () => mockCtx };
+    const cmdCount = renderPgxwToCanvas2D(/** @type {any} */ (mockCanvas), pgxw);
+    assert.ok(cmdCount > 5);
+    assert.ok(drawCalls > 5);
+  } finally {
+    session.free();
+  }
+});
+
+test("8. Encrypted .iwpv2 inspect/save/open roundtrip, canvas swap, and embed onDocumentChanged callbacks", async () => {
+  const mod = await loadPgx2Wasm();
+  const s = mod.createSession();
+  const changedReasons = [];
+  const bridge = new Pgx2EmbedBridge({
+    runtime: s,
+    onDocumentChanged(reason) {
+      changedReasons.push(reason);
+    },
+  });
+
+  const { port1: hostPort, port2: guestPort } = new MessageChannel();
+  const pending = new Map();
+  let reqId = 1;
+  hostPort.onmessage = (ev) => {
+    if (ev.data?.type === "pgx2-response") {
+      const p = pending.get(ev.data.id);
+      if (p) {
+        pending.delete(ev.data.id);
+        p.resolve(ev.data);
+      }
+    }
+  };
+  hostPort.start();
+  const callRpc = (method, params = {}, transfer = []) => {
+    const id = `enc-${reqId++}`;
+    return new Promise((resolve) => {
+      pending.set(id, { resolve });
+      hostPort.postMessage({ type: "pgx2-request", id, method, params }, transfer);
+    });
+  };
+
+  try {
+    bridge.attachPort(guestPort, "sess-enc-1");
+    await callRpc("createBlankDocument", { fileName: "Secret.pages" });
+    await callRpc("automation.execute", {
+      action: "replaceUtf16",
+      start: 0,
+      end: 0,
+      text: "Top Secret Payload",
+    });
+    await callRpc("applyCopilotEdits", {
+      edits: [{ paragraphIndex: 0, text: "Top Secret Updated" }],
+    });
+
+    assert.ok(changedReasons.includes("createBlankDocument"));
+    assert.ok(changedReasons.includes("automation.replaceUtf16"));
+    assert.ok(changedReasons.includes("applyCopilotEdits"));
+
+    const encBytes = s.saveEncryptedPages("pw-9876", "four digits");
+    const inspRes = await callRpc("inspectFile", { bytes: encBytes });
+    assert.equal(inspRes.ok, true);
+    assert.equal(inspRes.result.encrypted, true);
+    assert.equal(inspRes.result.passwordHint, "four digits");
+
+    const wrongRes = await callRpc("openEncryptedFile", {
+      bytes: encBytes,
+      password: "wrong",
+      fileName: "Secret.pages",
+    });
+    assert.equal(wrongRes.ok, false);
+
+    const openRes = await callRpc("openEncryptedFile", {
+      bytes: encBytes,
+      password: "pw-9876",
+      fileName: "Secret.pages",
+    });
+    assert.equal(openRes.ok, true);
+    assert.ok(changedReasons.includes("openEncryptedFile"));
+    assert.equal(s.readUtf16Range(0, 18), "Top Secret Updated");
+
+    const findRes = await callRpc("findText", { query: "Secret", caseSensitive: true });
+    assert.equal(findRes.ok, true);
+    assert.equal(findRes.result.total, 1);
+
+    const mdRes = await callRpc("exportMarkdown");
+    assert.equal(mdRes.ok, true);
+    assert.ok(mdRes.result.markdown.includes("Top Secret Updated"));
+
+    const epubRes = await callRpc("exportEpub");
+    assert.equal(epubRes.ok, true);
+    assert.ok(epubRes.result.bytes instanceof ArrayBuffer);
+
+    const pngRes = await callRpc("exportPng", { pageIndex: 0, dpi: 96 });
+    assert.equal(pngRes.ok, true);
+    assert.ok(pngRes.result.bytes instanceof ArrayBuffer);
+
+    // Verify swapCanvasElement safely replaces a DOM canvas node.
+    let replacedNode = null;
+    const oldCanvas = {
+      width: 600,
+      height: 800,
+      cloneNode() {
+        return { width: 0, height: 0 };
+      },
+      parentNode: {
+        replaceChild(next) {
+          replacedNode = next;
+        },
+      },
+    };
+    const swapped = swapCanvasElement(/** @type {any} */ (oldCanvas));
+    assert.equal(swapped, replacedNode);
+    assert.equal(swapped.width, 600);
+    assert.equal(swapped.height, 800);
+  } finally {
+    hostPort.close();
+    guestPort.close();
+    s.free();
   }
 });

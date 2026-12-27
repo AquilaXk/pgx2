@@ -16,6 +16,7 @@ export interface DecodedPgxwStream {
 
 export declare const PGX2_WEBGPU_WGSL: string;
 export declare function isWebGpuSupported(): boolean;
+export declare function swapCanvasElement(canvas: HTMLCanvasElement): HTMLCanvasElement;
 
 export declare function decodePgxwStream(bytes: Uint8Array): DecodedPgxwStream;
 

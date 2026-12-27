@@ -1,6 +1,6 @@
 # `pgx2` WebAssembly Studio & Embed Bridge
 
-Node.js 24 or newer (and modern browsers with WebAssembly). Ships a zero-dependency `wasm32-unknown-unknown` `cdylib` (`33` exports, `0` imports, `64 MiB` document cap), typed ESM entrypoints, zero-copy Canvas2D/WebGPU renderers, React/Vue 3/Web Component adapters, a CSP-safe local browser studio, and a host office shell `MessagePort` embed contract.
+Node.js 24 or newer (and modern browsers with WebAssembly). Ships a zero-dependency `wasm32-unknown-unknown` `cdylib` (`65` exports [`memory` + `64` C-ABI functions], `0` imports, `64 MiB` document cap), typed ESM entrypoints, zero-copy Canvas2D/WebGPU renderers, React/Vue 3/Web Component adapters, a CSP-safe local browser studio with bundled OFL fonts, and a host office shell `MessagePort` embed contract.
 
 This directory is a private local workspace (`"private": true`); it is not published to the npm registry.
 
@@ -56,7 +56,7 @@ try {
 
 ## Host embed RPC & font bridge
 
-`web/embed/protocol.js` implements the `pgx2-connect` `MessagePort` handshake (`isUsableParentOrigin` strict origin guard) and `19/19` host shell RPCs (`ready`, `loadFile`, `createBlankDocument`, `exportPages`, `exportPdf`, `exportDocx`, `exportHtml`, `verifyBytes`, `getDocumentState`, `notifySaved`, `getPrintPages`, `chrome.set`, `automation.execute`, `setShellContext`, `setDragOver`, `getCaretRect`, `readParagraphRange`, `applyCopilotEdits`, `enableHostFonts`/`hostFontsReply`, `shell_shortcut`, `shell_command`).
+`web/embed/protocol.js` implements the `pgx2-connect` `MessagePort` handshake (`isUsableParentOrigin` strict origin guard) and `31` host shell RPCs (`ready`, `loadFile`, `createBlankDocument`, `exportPages`, `exportPdf`, `exportDocx`, `exportHtml`, `exportEpub`, `exportMarkdown`, `exportPng`, `inspectFile`, `openEncryptedFile`, `verifyBytes`, `getDocumentState`, `notifySaved`, `getPrintPages`, `chrome.set`, `automation.execute`, `setShellContext`, `setDragOver`, `getCaretRect`, `readParagraphRange`, `applyCopilotEdits`, `findText`, `hitTest`, `getSelectionRects`, `formatSelection`, `enableHostFonts`, `hostFontsReply`, `shell_shortcut`, `shell_command`).
 
 ```ts
 import {

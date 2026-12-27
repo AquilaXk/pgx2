@@ -14,7 +14,11 @@ export type Pgx2EmbedCapability =
   | "export-pages"
   | "export-pdf"
   | "export-docx"
-  | "export-html";
+  | "export-html"
+  | "export-epub"
+  | "export-markdown"
+  | "export-png"
+  | "encrypted-iwpv2";
 
 export declare const PGX2_DEFAULT_CAPABILITIES: readonly Pgx2EmbedCapability[];
 
@@ -28,6 +32,11 @@ export type Pgx2RpcMethod =
   | "exportPdf"
   | "exportDocx"
   | "exportHtml"
+  | "exportEpub"
+  | "exportMarkdown"
+  | "exportPng"
+  | "inspectFile"
+  | "openEncryptedFile"
   | "verifyBytes"
   | "getDocumentState"
   | "notifySaved"
@@ -39,6 +48,10 @@ export type Pgx2RpcMethod =
   | "getCaretRect"
   | "readParagraphRange"
   | "applyCopilotEdits"
+  | "findText"
+  | "hitTest"
+  | "getSelectionRects"
+  | "formatSelection"
   | "enableHostFonts"
   | "hostFontsReply"
   | "shell_shortcut"
@@ -90,12 +103,17 @@ export interface CopilotEditResult {
 
 export interface Pgx2EmbedRuntime {
   openBytes(bytes: Uint8Array): { pageCount: number };
+  openBytesWithPassword?(bytes: Uint8Array, password: string): { pageCount: number };
   createBlank(): void;
   exportPages(): Uint8Array;
   exportPdf(): Uint8Array;
   exportDocx(): Uint8Array;
   exportHtml(): Uint8Array;
+  exportEpub?(): Uint8Array;
+  exportMarkdown?(): string;
+  exportPng?(pageIndex?: number, dpi?: number): Uint8Array;
   verifyBytes(bytes: Uint8Array): boolean;
+  inspectBytes?(bytes: Uint8Array): Record<string, unknown>;
   getState(): DocumentState;
   renderPageRgba(pageIndex: number, dpi: number): { width: number; height: number; rgba: Uint8Array };
   replaceUtf16(start: number, end: number, text: string): void;
@@ -106,6 +124,11 @@ export interface Pgx2EmbedRuntime {
   getCaretRect(utf16Offset?: number, dpi?: number): CaretRect;
   readParagraphRange(start?: number, count?: number): ParagraphRangeResult;
   applyCopilotEdits(payload: unknown): CopilotEditResult;
+  findText?(query: string, caseSensitive?: boolean): Record<string, unknown>;
+  hitTest?(pageIndex: number, xPt: number, yPt: number): Record<string, unknown>;
+  getSelectionRects?(startUtf16: number, endUtf16: number, dpi?: number): Record<string, unknown>;
+  applyCharacterStyle?(spec: Record<string, unknown> | string): void;
+  setParagraphStyle?(spec: Record<string, unknown> | string): void;
 }
 
 export interface Pgx2EmbedBridgeOptions {
@@ -115,6 +138,7 @@ export interface Pgx2EmbedBridgeOptions {
   onDragOver?: (active: boolean) => void;
   onShellCommand?: (command: string, args?: Record<string, unknown>) => unknown;
   onHostFontsChanged?: (loadedFamilies: string[]) => void;
+  onDocumentChanged?: (reason: string, state: DocumentState) => void;
 }
 
 export declare class Pgx2EmbedBridge {
@@ -124,7 +148,7 @@ export declare class Pgx2EmbedBridge {
   attachPort(port: MessagePort, sessionId: string): void;
   syncHostFonts(requestedFamilies?: string[]): Promise<string[]>;
   emitEvent(event: Pgx2EmbedEvent["event"], payload?: Record<string, unknown>, transfer?: Transferable[]): void;
-  emitDocumentChanged(reason: string): void;
+  emitDocumentChanged(reason: string, notifyLocal?: boolean): void;
   emitShellShortcut(shortcut: string, meta?: Record<string, unknown>): void;
   emitShellCommand(command: string, args?: Record<string, unknown>): void;
   handleMessage(data: unknown): Promise<void>;

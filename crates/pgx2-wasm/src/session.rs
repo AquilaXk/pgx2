@@ -2,6 +2,7 @@
 
 //! Safe multi-session state manager for `pgx2-wasm` (both `rlib` and `wasm32` `cdylib`).
 
+use crate::json_util::{escape_json_str, parse_json, JsonValue};
 use crate::{compile_full_page_wasm_commands, WasmIncrementalViewport};
 use pgx2::pgx2_contracts::SecurityBudget;
 use pgx2::pgx2_font::FontRegistry;
@@ -82,17 +83,19 @@ pub struct CaretRect {
 
 /// A single isolated document session inside the WASM runtime.
 pub struct WasmDocSession {
-    editor: Option<Editor>,
-    font_registry: FontRegistry,
-    viewport: WasmIncrementalViewport,
-    last_rgba: Vec<u8>,
-    last_rgba_w: u32,
-    last_rgba_h: u32,
-    last_out: Vec<u8>,
-    last_error: Vec<u8>,
-    caret_utf16: u32,
-    revision: u64,
-    dirty: bool,
+    pub(crate) editor: Option<Editor>,
+    pub(crate) font_registry: FontRegistry,
+    pub(crate) registered_fonts: Vec<String>,
+    pub(crate) viewport: WasmIncrementalViewport,
+    pub(crate) last_rgba: Vec<u8>,
+    pub(crate) last_rgba_w: u32,
+    pub(crate) last_rgba_h: u32,
+    pub(crate) last_out: Vec<u8>,
+    pub(crate) last_error: Vec<u8>,
+    pub(crate) caret_utf16: u32,
+    pub(crate) ime_range: Option<(u32, u32)>,
+    pub(crate) revision: u64,
+    pub(crate) dirty: bool,
 }
 
 impl Default for WasmDocSession {
@@ -107,6 +110,7 @@ impl WasmDocSession {
         Self {
             editor: None,
             font_registry: FontRegistry::new(),
+            registered_fonts: Vec::new(),
             viewport: WasmIncrementalViewport::new(96),
             last_rgba: Vec::new(),
             last_rgba_w: 0,
@@ -114,18 +118,26 @@ impl WasmDocSession {
             last_out: Vec::new(),
             last_error: Vec::new(),
             caret_utf16: 0,
+            ime_range: None,
             revision: 0,
             dirty: false,
         }
     }
 
-    fn clear_error(&mut self) {
+    pub(crate) fn clear_error(&mut self) {
         self.last_error.clear();
     }
 
-    fn fail(&mut self, err: WasmSessionError) -> WasmSessionError {
+    pub(crate) fn fail(&mut self, err: WasmSessionError) -> WasmSessionError {
         self.last_error = err.to_string().into_bytes();
         err
+    }
+
+    pub(crate) fn invalidate_raster_cache(&mut self) {
+        if let Some(ed) = self.editor.as_mut() {
+            ed.exec_memo.page_raster_memo.clear();
+        }
+        self.viewport = WasmIncrementalViewport::new(96);
     }
 
     /// Returns the UTF-8 error message from the most recent failed call.
@@ -164,7 +176,7 @@ impl WasmDocSession {
         self.caret_utf16
     }
 
-    fn apply_font_registry(&self, ed: &mut Editor) {
+    pub(crate) fn apply_font_registry(&self, ed: &mut Editor) {
         let mut cfg = LayoutConfig::default();
         if self.font_registry.face_count() > 0 {
             let reg = self.font_registry.clone();
@@ -181,6 +193,7 @@ impl WasmDocSession {
             cfg.font_registry = Some(reg);
         }
         ed.layout_cfg = cfg;
+        ed.exec_memo.page_raster_memo.clear();
     }
 
     /// Registers an SFNT (`.ttf`/`.otf`) or TrueType Collection (`.ttc`) font into this session.
@@ -210,8 +223,12 @@ impl WasmDocSession {
                 .register_font_bytes(bytes, face_index, &budget)
                 .map_err(|e| self.fail(WasmSessionError::FontRegistration(e.to_string())))?
         };
-        if !family.trim().is_empty() {
-            self.font_registry.add_alias(family.trim(), face_id);
+        let trimmed = family.trim();
+        if !trimmed.is_empty() {
+            self.font_registry.add_alias(trimmed, face_id);
+            if !self.registered_fonts.iter().any(|f| f == trimmed) {
+                self.registered_fonts.push(trimmed.to_string());
+            }
         }
         if let Some(mut ed) = self.editor.take() {
             self.apply_font_registry(&mut ed);
@@ -294,6 +311,10 @@ impl WasmDocSession {
     }
 
     /// Rasterizes a page into the session's RGBA8 framebuffer and returns `(width, height)`.
+    ///
+    /// Supports exact arbitrary DPIs (`36..=600`) without coarse quantization and uses
+    /// incremental dirty-tile caching for viewport DPIs (`>= 72`) while preserving 0-LSB
+    /// pixel parity with native rendering.
     pub fn render_page_rgba(
         &mut self,
         page_idx: usize,
@@ -304,9 +325,38 @@ impl WasmDocSession {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
         let dpi_enum = map_dpi(dpi);
-        let (img, _) = match ed.render_page_rgba(page_idx, dpi_enum) {
-            Ok(v) => v,
-            Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
+        let exact_dpi = dpi_enum.ppi().max(36) as u32;
+        let img = if exact_dpi < 72 {
+            match ed.render_page_rgba(page_idx, dpi_enum) {
+                Ok((img, _)) => img,
+                Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
+            }
+        } else {
+            let needs_evict = match ed.exec_memo.page_raster_memo.get(&page_idx) {
+                Some(fb) => fb.canvas.dpi != exact_dpi,
+                None => false,
+            };
+            if needs_evict {
+                ed.exec_memo.page_raster_memo.remove(&page_idx);
+            }
+            let (scene, _) = match ed.layout(dpi_enum) {
+                Ok(v) => v,
+                Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
+            };
+            if let Some(page) = scene.pages.get(page_idx) {
+                let scale_q26 = (exact_dpi as f32) / (72.0 * 64.0);
+                let exp_w = (((page.width.0 as f32) * scale_q26).round() as u32).max(1);
+                let exp_h = (((page.height.0 as f32) * scale_q26).round() as u32).max(1);
+                if let Some(fb) = ed.exec_memo.page_raster_memo.get(&page_idx) {
+                    if fb.canvas.width != exp_w || fb.canvas.height != exp_h {
+                        ed.exec_memo.page_raster_memo.remove(&page_idx);
+                    }
+                }
+            }
+            match ed.render_page_incremental_rgba(page_idx, dpi_enum) {
+                Ok((img, _, _)) => img,
+                Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
+            }
         };
         self.last_rgba_w = img.width;
         self.last_rgba_h = img.height;
@@ -680,7 +730,10 @@ impl WasmDocSession {
     }
 }
 
-fn compute_line_caret_dx_pt(line: &pgx2::pgx2_layout::PositionedLine, target_u16: u32) -> f32 {
+pub(crate) fn compute_line_caret_dx_pt(
+    line: &pgx2::pgx2_layout::PositionedLine,
+    target_u16: u32,
+) -> f32 {
     let local_u16 = target_u16.saturating_sub(line.utf16_start);
     if local_u16 == 0 {
         return 0.0;
@@ -724,294 +777,55 @@ fn compute_paragraph_utf16_spans(text: &str) -> Vec<(u32, u32, &str)> {
     out
 }
 
-fn escape_json_str(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 8);
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-enum ParsedCopilotEdit {
+pub(crate) enum ParsedCopilotEdit {
     Paragraph { index: usize, text: String },
     Utf16Range { start: u32, end: u32, text: String },
 }
 
-fn parse_copilot_edits_json(raw: &str) -> Result<Vec<ParsedCopilotEdit>, String> {
-    let bytes = raw.as_bytes();
-    let mut pos = 0usize;
-    skip_ws(bytes, &mut pos);
-    if pos >= bytes.len() {
-        return Err("empty edits payload".to_string());
-    }
-    if bytes[pos] == b'{' {
-        pos += 1;
-        let mut found_edits = None;
-        loop {
-            skip_ws(bytes, &mut pos);
-            if pos >= bytes.len() {
-                return Err("unterminated root object".to_string());
-            }
-            if bytes[pos] == b'}' {
-                break;
-            }
-            let key = parse_json_string(bytes, &mut pos)?;
-            skip_ws(bytes, &mut pos);
-            if pos >= bytes.len() || bytes[pos] != b':' {
-                return Err("expected ':' in root object".to_string());
-            }
-            pos += 1;
-            skip_ws(bytes, &mut pos);
-            if key == "edits" {
-                found_edits = Some(parse_edits_array(bytes, &mut pos)?);
-            } else {
-                skip_json_value(bytes, &mut pos)?;
-            }
-            skip_ws(bytes, &mut pos);
-            if pos < bytes.len() && bytes[pos] == b',' {
-                pos += 1;
-            }
-        }
-        return found_edits.ok_or_else(|| "missing 'edits' array".to_string());
-    }
-    if bytes[pos] == b'[' {
-        return parse_edits_array(bytes, &mut pos);
-    }
-    Err("expected JSON array or object with 'edits'".to_string())
-}
-
-fn parse_edits_array(bytes: &[u8], pos: &mut usize) -> Result<Vec<ParsedCopilotEdit>, String> {
-    if *pos >= bytes.len() || bytes[*pos] != b'[' {
-        return Err("expected '[' for edits array".to_string());
-    }
-    *pos += 1;
-    let mut out = Vec::new();
-    loop {
-        skip_ws(bytes, pos);
-        if *pos >= bytes.len() {
-            return Err("unterminated edits array".to_string());
-        }
-        if bytes[*pos] == b']' {
-            *pos += 1;
-            break;
-        }
-        out.push(parse_single_edit_obj(bytes, pos)?);
-        skip_ws(bytes, pos);
-        if *pos < bytes.len() && bytes[*pos] == b',' {
-            *pos += 1;
-        }
-    }
-    Ok(out)
-}
-
-fn parse_single_edit_obj(bytes: &[u8], pos: &mut usize) -> Result<ParsedCopilotEdit, String> {
-    if *pos >= bytes.len() || bytes[*pos] != b'{' {
-        return Err("expected '{' for edit item".to_string());
-    }
-    *pos += 1;
-    let mut para_idx: Option<usize> = None;
-    let mut start_u16: Option<u32> = None;
-    let mut end_u16: Option<u32> = None;
-    let mut text: Option<String> = None;
-    loop {
-        skip_ws(bytes, pos);
-        if *pos >= bytes.len() {
-            return Err("unterminated edit object".to_string());
-        }
-        if bytes[*pos] == b'}' {
-            *pos += 1;
-            break;
-        }
-        let key = parse_json_string(bytes, pos)?;
-        skip_ws(bytes, pos);
-        if *pos >= bytes.len() || bytes[*pos] != b':' {
-            return Err("expected ':' in edit object".to_string());
-        }
-        *pos += 1;
-        skip_ws(bytes, pos);
-        match key.as_str() {
-            "paragraphIndex" | "index" => {
-                para_idx = Some(parse_json_u64(bytes, pos)? as usize);
-            }
-            "startUtf16" | "start" => {
-                start_u16 = Some(parse_json_u64(bytes, pos)? as u32);
-            }
-            "endUtf16" | "end" => {
-                end_u16 = Some(parse_json_u64(bytes, pos)? as u32);
-            }
-            "text" | "replacement" => {
-                text = Some(parse_json_string(bytes, pos)?);
-            }
-            _ => skip_json_value(bytes, pos)?,
-        }
-        skip_ws(bytes, pos);
-        if *pos < bytes.len() && bytes[*pos] == b',' {
-            *pos += 1;
-        }
-    }
-    let replacement = text.ok_or_else(|| "edit object missing 'text'".to_string())?;
-    if let Some(index) = para_idx {
-        return Ok(ParsedCopilotEdit::Paragraph {
-            index,
-            text: replacement,
-        });
-    }
-    if let (Some(start), Some(end)) = (start_u16, end_u16) {
-        return Ok(ParsedCopilotEdit::Utf16Range {
-            start,
-            end,
-            text: replacement,
-        });
-    }
-    Err("edit object requires 'paragraphIndex' or 'startUtf16'+'endUtf16'".to_string())
-}
-
-fn skip_ws(bytes: &[u8], pos: &mut usize) {
-    while *pos < bytes.len() && matches!(bytes[*pos], b' ' | b'\t' | b'\r' | b'\n') {
-        *pos += 1;
-    }
-}
-
-fn parse_json_u64(bytes: &[u8], pos: &mut usize) -> Result<u64, String> {
-    let start = *pos;
-    while *pos < bytes.len() && bytes[*pos].is_ascii_digit() {
-        *pos += 1;
-    }
-    if *pos == start {
-        return Err("expected unsigned integer".to_string());
-    }
-    std::str::from_utf8(&bytes[start..*pos])
-        .map_err(|_| "invalid utf8 number".to_string())?
-        .parse::<u64>()
-        .map_err(|e| e.to_string())
-}
-
-fn parse_json_string(bytes: &[u8], pos: &mut usize) -> Result<String, String> {
-    if *pos >= bytes.len() || bytes[*pos] != b'"' {
-        return Err("expected '\"'".to_string());
-    }
-    *pos += 1;
-    let mut out = String::new();
-    while *pos < bytes.len() {
-        let b = bytes[*pos];
-        if b == b'"' {
-            *pos += 1;
-            return Ok(out);
-        }
-        if b == b'\\' {
-            *pos += 1;
-            if *pos >= bytes.len() {
-                return Err("unterminated escape".to_string());
-            }
-            let esc = bytes[*pos];
-            *pos += 1;
-            match esc {
-                b'"' => out.push('"'),
-                b'\\' => out.push('\\'),
-                b'/' => out.push('/'),
-                b'n' => out.push('\n'),
-                b'r' => out.push('\r'),
-                b't' => out.push('\t'),
-                b'b' => out.push('\u{0008}'),
-                b'f' => out.push('\u{000C}'),
-                b'u' => {
-                    if *pos + 4 > bytes.len() {
-                        return Err("truncated \\u escape".to_string());
-                    }
-                    let hex = std::str::from_utf8(&bytes[*pos..*pos + 4])
-                        .map_err(|_| "invalid hex".to_string())?;
-                    let code = u32::from_str_radix(hex, 16).map_err(|e| e.to_string())?;
-                    *pos += 4;
-                    if let Some(ch) = char::from_u32(code) {
-                        out.push(ch);
-                    }
-                }
-                _ => return Err("unknown escape sequence".to_string()),
-            }
+pub(crate) fn parse_copilot_edits_json(raw: &str) -> Result<Vec<ParsedCopilotEdit>, String> {
+    let val = parse_json(raw)?;
+    let arr = match &val {
+        JsonValue::Array(items) => items.as_slice(),
+        JsonValue::Object(map) => map
+            .get("edits")
+            .and_then(JsonValue::as_array)
+            .ok_or_else(|| "missing 'edits' array".to_string())?,
+        _ => return Err("expected JSON array or object with 'edits'".to_string()),
+    };
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let obj = item
+            .as_object()
+            .ok_or_else(|| "expected object for edit item".to_string())?;
+        let text = obj
+            .get("text")
+            .or_else(|| obj.get("replacement"))
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| "edit object missing 'text'".to_string())?
+            .to_string();
+        if let Some(index) = obj
+            .get("paragraphIndex")
+            .or_else(|| obj.get("index"))
+            .and_then(JsonValue::as_usize)
+        {
+            out.push(ParsedCopilotEdit::Paragraph { index, text });
             continue;
         }
-        let rest = std::str::from_utf8(&bytes[*pos..]).map_err(|_| "invalid utf8".to_string())?;
-        let Some(ch) = rest.chars().next() else {
-            return Err("unexpected eof".to_string());
-        };
-        out.push(ch);
-        *pos += ch.len_utf8();
+        let start = obj
+            .get("startUtf16")
+            .or_else(|| obj.get("start"))
+            .and_then(JsonValue::as_u32);
+        let end = obj
+            .get("endUtf16")
+            .or_else(|| obj.get("end"))
+            .and_then(JsonValue::as_u32);
+        if let (Some(start), Some(end)) = (start, end) {
+            out.push(ParsedCopilotEdit::Utf16Range { start, end, text });
+            continue;
+        }
+        return Err("edit object requires 'paragraphIndex' or 'startUtf16'+'endUtf16'".to_string());
     }
-    Err("unterminated JSON string".to_string())
-}
-
-fn skip_json_value(bytes: &[u8], pos: &mut usize) -> Result<(), String> {
-    skip_ws(bytes, pos);
-    if *pos >= bytes.len() {
-        return Err("unexpected eof in json value".to_string());
-    }
-    match bytes[*pos] {
-        b'"' => {
-            let _ = parse_json_string(bytes, pos)?;
-            Ok(())
-        }
-        b'{' => {
-            *pos += 1;
-            let mut depth = 1usize;
-            while *pos < bytes.len() && depth > 0 {
-                match bytes[*pos] {
-                    b'"' => {
-                        let _ = parse_json_string(bytes, pos)?;
-                    }
-                    b'{' => {
-                        depth += 1;
-                        *pos += 1;
-                    }
-                    b'}' => {
-                        depth -= 1;
-                        *pos += 1;
-                    }
-                    _ => *pos += 1,
-                }
-            }
-            Ok(())
-        }
-        b'[' => {
-            *pos += 1;
-            let mut depth = 1usize;
-            while *pos < bytes.len() && depth > 0 {
-                match bytes[*pos] {
-                    b'"' => {
-                        let _ = parse_json_string(bytes, pos)?;
-                    }
-                    b'[' => {
-                        depth += 1;
-                        *pos += 1;
-                    }
-                    b']' => {
-                        depth -= 1;
-                        *pos += 1;
-                    }
-                    _ => *pos += 1,
-                }
-            }
-            Ok(())
-        }
-        _ => {
-            while *pos < bytes.len()
-                && !matches!(
-                    bytes[*pos],
-                    b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n'
-                )
-            {
-                *pos += 1;
-            }
-            Ok(())
-        }
-    }
+    Ok(out)
 }
 
 /// Validates whether raw bytes represent a valid `.pages` (IWA or Pages '09) container.
@@ -1023,12 +837,57 @@ pub fn verify_pages_bytes(bytes: &[u8]) -> bool {
     Editor::open_bytes_with_budget(bytes, &budget).is_ok()
 }
 
-fn map_dpi(dpi: u32) -> Dpi {
-    match dpi {
-        0..=84 => Dpi::Points72,
-        85..=120 => Dpi::Css96,
-        121..=220 => Dpi::Retina144,
-        _ => Dpi::Print300,
+/// Inspects raw archive bytes and returns JSON describing format kind and `.iwpv2` encryption state.
+pub fn inspect_bytes_json(bytes: &[u8]) -> String {
+    if bytes.is_empty() || bytes.len() > MAX_WASM_DOCUMENT_BYTES {
+        return "{\"valid\":false,\"encrypted\":false,\"formatKind\":\"invalid\",\"passwordHint\":null,\"iterations\":0,\"encryptedEntryCount\":0}".to_string();
+    }
+    let budget = SecurityBudget::strict_default();
+    let (format_kind, enc_summary) = match Editor::inspect_bytes(bytes) {
+        Ok(res) => res,
+        Err(_) => {
+            return "{\"valid\":false,\"encrypted\":false,\"formatKind\":\"unknown\",\"passwordHint\":null,\"iterations\":0,\"encryptedEntryCount\":0}".to_string();
+        }
+    };
+    let plist_encrypted =
+        Editor::detect_properties_plist_encrypted(bytes, &budget).unwrap_or(false);
+    let encrypted = format_kind.is_encrypted() || enc_summary.is_some() || plist_encrypted;
+    let valid = encrypted || verify_pages_bytes(bytes);
+    let kind_str = format!("{:?}", format_kind);
+    let hint_json = match enc_summary
+        .as_ref()
+        .and_then(|s| s.password_hint.as_deref())
+    {
+        Some(h) if !h.is_empty() => format!("\"{}\"", escape_json_str(h)),
+        _ => "null".to_string(),
+    };
+    let iterations = enc_summary
+        .as_ref()
+        .map(|s| s.pbkdf2_iterations)
+        .unwrap_or(0);
+    let enc_count = enc_summary
+        .as_ref()
+        .map(|s| s.encrypted_members.len())
+        .unwrap_or(0);
+    format!(
+        "{{\"valid\":{},\"encrypted\":{},\"formatKind\":\"{}\",\"passwordHint\":{},\"iterations\":{},\"encryptedEntryCount\":{}}}",
+        valid,
+        encrypted,
+        escape_json_str(&kind_str),
+        hint_json,
+        iterations,
+        enc_count
+    )
+}
+
+pub(crate) fn map_dpi(dpi: u32) -> Dpi {
+    let clamped = dpi.clamp(36, 600);
+    match clamped {
+        72 => Dpi::Points72,
+        96 => Dpi::Css96,
+        144 => Dpi::Retina144,
+        300 => Dpi::Print300,
+        other => Dpi::Custom(other as u16),
     }
 }
 

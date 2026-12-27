@@ -9,6 +9,7 @@ export {
   PGXW_OP,
   PGX2_WEBGPU_WGSL,
   isWebGpuSupported,
+  swapCanvasElement,
   decodePgxwStream,
   blitRgbaToCanvas2D,
   renderPgxwToCanvas2D,

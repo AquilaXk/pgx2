@@ -9,36 +9,370 @@
 </head>
 <body>
   <header class="toolbar" id="toolbar">
-    <div class="brand">PGX2 Studio</div>
-    <label class="btn" for="file-input">Open .pages</label>
-    <input id="file-input" type="file" accept=".pages,.template" hidden />
-    <button id="btn-blank" class="btn" type="button">New Blank</button>
-    <button id="btn-undo" class="btn" type="button">Undo</button>
-    <button id="btn-redo" class="btn" type="button">Redo</button>
-    <button id="btn-export-pdf" class="btn" type="button">Export PDF</button>
-    <button id="btn-export-pages" class="btn" type="button">Save .pages</button>
-    <select id="render-mode" class="select" aria-label="Renderer mode">
-      <option value="rgba8">Zero-Copy RGBA8</option>
-      <option value="webgpu">WebGPU (Canvas2D fallback)</option>
-      <option value="pgxw">PGXW Canvas2D</option>
-    </select>
-    <span id="status" class="status">Initializing WASM...</span>
+    <div class="toolbar-group brand-group">
+      <button id="btn-toggle-thumbs" class="btn icon-btn" type="button" title="Toggle Page Thumbnails" aria-label="Toggle Page Thumbnails">Pages</button>
+      <span class="brand">PGX2 Studio</span>
+      <span id="doc-title" class="doc-title">Untitled.pages</span>
+      <span id="dirty-dot" class="dirty-dot" hidden title="Unsaved changes" aria-label="Unsaved changes"></span>
+    </div>
+
+    <div class="toolbar-group file-group">
+      <label class="btn" for="file-input" title="Open .pages, .template, .docx, .html, or .epub">Open</label>
+      <input id="file-input" type="file" accept=".pages,.template,.docx,.html,.htm,.epub" hidden />
+      <button id="btn-blank" class="btn" type="button">New</button>
+      <button id="btn-sample" class="btn" type="button">Sample</button>
+      <button id="btn-save-pages" class="btn" type="button" title="Save .pages (Mod+S)">Save</button>
+      <button id="btn-save-encrypted" class="btn" type="button" title="Save Password-Protected .pages">Encrypt</button>
+      <select id="export-select" class="select" aria-label="Export document">
+        <option value="">Export...</option>
+        <option value="pdf">Export PDF (.pdf)</option>
+        <option value="docx">Export Word (.docx)</option>
+        <option value="epub">Export EPUB (.epub)</option>
+        <option value="html">Export HTML5 (.html)</option>
+        <option value="markdown">Export Markdown (.md)</option>
+        <option value="png">Export Current Page PNG (.png)</option>
+      </select>
+    </div>
+
+    <div class="toolbar-group edit-group">
+      <button id="btn-undo" class="btn" type="button" title="Undo (Mod+Z)" disabled>Undo</button>
+      <button id="btn-redo" class="btn" type="button" title="Redo (Mod+Shift+Z)" disabled>Redo</button>
+      <button id="btn-fmt-bold" class="btn fmt-btn" type="button" title="Bold (Mod+B)"><strong>B</strong></button>
+      <button id="btn-fmt-italic" class="btn fmt-btn" type="button" title="Italic (Mod+I)"><em>I</em></button>
+      <button id="btn-fmt-underline" class="btn fmt-btn" type="button" title="Underline (Mod+U)"><u>U</u></button>
+      <button id="btn-find" class="btn" type="button" title="Find &amp; Replace (Mod+F)">Find</button>
+    </div>
+
+    <div class="toolbar-group view-group">
+      <button id="btn-zoom-out" class="btn icon-btn" type="button" title="Zoom Out (Mod+-)">−</button>
+      <select id="zoom-select" class="select" aria-label="Zoom level">
+        <option value="fit-width">Fit Width</option>
+        <option value="fit-page">Fit Page</option>
+        <option value="0.5">50%</option>
+        <option value="0.75">75%</option>
+        <option value="1" selected>100%</option>
+        <option value="1.25">125%</option>
+        <option value="1.5">150%</option>
+        <option value="2">200%</option>
+        <option value="3">300%</option>
+        <option value="4">400%</option>
+      </select>
+      <button id="btn-zoom-in" class="btn icon-btn" type="button" title="Zoom In (Mod+=)">+</button>
+      <button id="btn-spread" class="btn" type="button" title="Toggle Two-Page Spread">Spread</button>
+      <button id="btn-rulers" class="btn" type="button" title="Toggle Rulers &amp; Margin Guides">Rulers</button>
+      <select id="render-mode" class="select" aria-label="Renderer mode">
+        <option value="rgba8">RGBA8</option>
+        <option value="webgpu">WebGPU</option>
+        <option value="pgxw">PGXW</option>
+      </select>
+      <button id="btn-toggle-inspector" class="btn primary" type="button" title="Toggle Format &amp; Document Inspector">Inspector</button>
+    </div>
   </header>
+
+  <div id="error-banner" class="error-banner" role="alert" hidden>
+    <span id="error-banner-text"></span>
+    <button id="btn-dismiss-error" class="btn-link" type="button" aria-label="Dismiss error">Dismiss</button>
+  </div>
+
+  <div id="find-bar" class="find-bar" hidden>
+    <input id="find-input" class="text-input" type="text" placeholder="Find in document..." aria-label="Find query" />
+    <label class="checkbox-label"><input id="find-case" type="checkbox" /> Aa</label>
+    <span id="find-count" class="find-count">0 / 0</span>
+    <button id="btn-find-prev" class="btn" type="button">Prev</button>
+    <button id="btn-find-next" class="btn" type="button">Next</button>
+    <input id="replace-input" class="text-input" type="text" placeholder="Replace with..." aria-label="Replace text" />
+    <button id="btn-replace-one" class="btn" type="button">Replace</button>
+    <button id="btn-replace-all" class="btn" type="button">All</button>
+    <button id="btn-find-close" class="btn" type="button" aria-label="Close find bar">×</button>
+  </div>
+
   <main class="workspace">
-    <aside class="editor-pane">
-      <label class="pane-label" for="edit-input">Quick Text Insert (UTF-16 @ 0)</label>
-      <textarea id="edit-input" rows="4" placeholder="Type text to insert into the document..."></textarea>
-      <button id="btn-insert" class="btn primary" type="button">Insert Text</button>
-      <div class="pager">
-        <button id="btn-prev" class="btn" type="button">Prev Page</button>
-        <span id="page-label">Page 1 / 1</span>
-        <button id="btn-next" class="btn" type="button">Next Page</button>
+    <aside id="sidebar-left" class="sidebar-left" aria-label="Page thumbnails">
+      <div class="sidebar-header">
+        <span>Thumbnails</span>
+        <span id="thumb-count" class="muted">1</span>
+      </div>
+      <div id="thumbnail-list" class="thumbnail-list"></div>
+    </aside>
+
+    <section id="viewport-shell" class="viewport-shell">
+      <div id="ruler-top-wrap" class="ruler-top-wrap" hidden>
+        <div class="ruler-corner">pt</div>
+        <canvas id="ruler-top" class="ruler-top" height="22"></canvas>
+      </div>
+      <div class="viewport-body">
+        <canvas id="ruler-left" class="ruler-left" width="22" hidden></canvas>
+        <div id="canvas-stage" class="canvas-stage" tabindex="0">
+          <div id="pages-container" class="pages-container"></div>
+          <textarea
+            id="ime-proxy"
+            class="ime-proxy"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            spellcheck="false"
+            aria-label="Document text input"
+          ></textarea>
+        </div>
+      </div>
+    </section>
+
+    <aside id="inspector-right" class="inspector-right" aria-label="Format and Document Inspector">
+      <div class="inspector-tabs" role="tablist">
+        <button class="tab-btn active" data-tab="format" type="button" role="tab" aria-selected="true">Format</button>
+        <button class="tab-btn" data-tab="document" type="button" role="tab" aria-selected="false">Document</button>
+        <button class="tab-btn" data-tab="review" type="button" role="tab" aria-selected="false">Review</button>
+      </div>
+
+      <div id="tab-format" class="inspector-pane">
+        <section class="inspector-section">
+          <h3 class="section-title">Text</h3>
+          <div class="field-row">
+            <label class="field-label" for="insp-font-family">Font</label>
+            <select id="insp-font-family" class="select full-width">
+              <option value="Carlito">Carlito (Bundled OFL)</option>
+              <option value="Helvetica Neue">Helvetica Neue</option>
+              <option value="Georgia">Georgia</option>
+              <option value="Courier New">Courier New</option>
+            </select>
+          </div>
+          <div class="field-grid-2">
+            <div>
+              <label class="field-label" for="insp-font-size">Size (pt)</label>
+              <input id="insp-font-size" class="text-input full-width" type="number" min="6" max="144" step="1" value="11" />
+            </div>
+            <div>
+              <label class="field-label">Style</label>
+              <div class="btn-row">
+                <button id="insp-bold" class="btn fmt-btn" type="button"><strong>B</strong></button>
+                <button id="insp-italic" class="btn fmt-btn" type="button"><em>I</em></button>
+                <button id="insp-underline" class="btn fmt-btn" type="button"><u>U</u></button>
+                <button id="insp-strike" class="btn fmt-btn" type="button"><s>S</s></button>
+              </div>
+            </div>
+          </div>
+          <div class="field-grid-2">
+            <div>
+              <label class="field-label" for="insp-text-color">Text Color</label>
+              <input id="insp-text-color" class="color-input" type="color" value="#1f2328" />
+            </div>
+            <div>
+              <label class="field-label" for="insp-bg-color">Highlight</label>
+              <input id="insp-bg-color" class="color-input" type="color" value="#fef08a" />
+            </div>
+          </div>
+          <button id="btn-apply-char-style" class="btn primary full-width" type="button">Apply to Selection</button>
+        </section>
+
+        <section class="inspector-section">
+          <h3 class="section-title">Paragraph &amp; Columns</h3>
+          <div class="btn-row align-row">
+            <button class="btn align-btn" data-align="left" type="button">Left</button>
+            <button class="btn align-btn" data-align="center" type="button">Center</button>
+            <button class="btn align-btn" data-align="right" type="button">Right</button>
+            <button class="btn align-btn" data-align="justified" type="button">Justify</button>
+          </div>
+          <div class="field-grid-2">
+            <div>
+              <label class="field-label" for="insp-line-spacing">Line Spacing</label>
+              <input id="insp-line-spacing" class="text-input full-width" type="number" min="0.8" max="3.0" step="0.05" value="1.15" />
+            </div>
+            <div>
+              <label class="field-label" for="insp-columns">Columns</label>
+              <input id="insp-columns" class="text-input full-width" type="number" min="1" max="4" step="1" value="1" />
+            </div>
+          </div>
+          <div class="field-grid-2">
+            <div>
+              <label class="field-label" for="insp-space-before">Before (pt)</label>
+              <input id="insp-space-before" class="text-input full-width" type="number" min="0" max="144" step="1" value="0" />
+            </div>
+            <div>
+              <label class="field-label" for="insp-space-after">After (pt)</label>
+              <input id="insp-space-after" class="text-input full-width" type="number" min="0" max="144" step="1" value="6" />
+            </div>
+          </div>
+          <div class="field-grid-2">
+            <div>
+              <label class="field-label" for="insp-left-indent">Left Indent</label>
+              <input id="insp-left-indent" class="text-input full-width" type="number" min="0" max="200" step="2" value="0" />
+            </div>
+            <div>
+              <label class="field-label" for="insp-first-indent">First Line</label>
+              <input id="insp-first-indent" class="text-input full-width" type="number" min="0" max="200" step="2" value="0" />
+            </div>
+          </div>
+          <label class="checkbox-label"><input id="insp-col-rule" type="checkbox" /> Show column divider rule</label>
+          <button id="btn-apply-para-style" class="btn full-width" type="button">Apply Paragraph Style</button>
+        </section>
+
+        <section id="insp-table-section" class="inspector-section" hidden>
+          <h3 class="section-title">Table Cell</h3>
+          <div class="field-row">
+            <label class="field-label" for="insp-table-idx">Table</label>
+            <select id="insp-table-idx" class="select full-width"></select>
+          </div>
+          <div class="field-grid-2">
+            <div>
+              <label class="field-label" for="insp-table-row">Row</label>
+              <input id="insp-table-row" class="text-input full-width" type="number" min="0" value="0" />
+            </div>
+            <div>
+              <label class="field-label" for="insp-table-col">Col</label>
+              <input id="insp-table-col" class="text-input full-width" type="number" min="0" value="0" />
+            </div>
+          </div>
+          <div class="field-row">
+            <label class="field-label" for="insp-table-val">Cell Value</label>
+            <input id="insp-table-val" class="text-input full-width" type="text" placeholder="Text or number" />
+          </div>
+          <button id="btn-apply-table-cell" class="btn full-width" type="button">Update Table Cell</button>
+        </section>
+      </div>
+
+      <div id="tab-document" class="inspector-pane" hidden>
+        <section class="inspector-section">
+          <h3 class="section-title">Page Setup</h3>
+          <div class="field-row">
+            <label class="field-label" for="doc-paper">Paper Size</label>
+            <select id="doc-paper" class="select full-width">
+              <option value="iso-a4">A4 (595 × 842 pt)</option>
+              <option value="na-letter">US Letter (612 × 792 pt)</option>
+              <option value="na-legal">US Legal (612 × 1008 pt)</option>
+              <option value="iso-a5">A5 (420 × 595 pt)</option>
+            </select>
+          </div>
+          <div class="field-grid-2">
+            <div>
+              <label class="field-label" for="doc-orientation">Orientation</label>
+              <select id="doc-orientation" class="select full-width">
+                <option value="portrait">Portrait</option>
+                <option value="landscape">Landscape</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="doc-mode">Mode</label>
+              <select id="doc-mode" class="select full-width">
+                <option value="word_processing">Word Processing</option>
+                <option value="page_layout_canvas">Page Layout</option>
+              </select>
+            </div>
+          </div>
+          <label class="checkbox-label"><input id="doc-facing" type="checkbox" /> Facing Pages (Two-Page Spread)</label>
+          <div class="field-grid-2">
+            <div>
+              <label class="field-label" for="doc-margin-top">Top (pt)</label>
+              <input id="doc-margin-top" class="text-input full-width" type="number" min="0" max="288" step="1" value="57" />
+            </div>
+            <div>
+              <label class="field-label" for="doc-margin-bottom">Bottom (pt)</label>
+              <input id="doc-margin-bottom" class="text-input full-width" type="number" min="0" max="288" step="1" value="57" />
+            </div>
+          </div>
+          <div class="field-grid-2">
+            <div>
+              <label class="field-label" for="doc-margin-left">Left (pt)</label>
+              <input id="doc-margin-left" class="text-input full-width" type="number" min="0" max="288" step="1" value="57" />
+            </div>
+            <div>
+              <label class="field-label" for="doc-margin-right">Right (pt)</label>
+              <input id="doc-margin-right" class="text-input full-width" type="number" min="0" max="288" step="1" value="57" />
+            </div>
+          </div>
+          <div class="field-row">
+            <label class="field-label" for="doc-header">Header</label>
+            <input id="doc-header" class="text-input full-width" type="text" placeholder="Left\tCenter\tRight" />
+          </div>
+          <div class="field-row">
+            <label class="field-label" for="doc-footer">Footer</label>
+            <input id="doc-footer" class="text-input full-width" type="text" placeholder="Left\tCenter\tRight" />
+          </div>
+          <div class="field-row">
+            <label class="field-label" for="doc-bg-color">Page Background</label>
+            <div class="btn-row">
+              <input id="doc-bg-color" class="color-input" type="color" value="#ffffff" />
+              <button id="btn-doc-bg-clear" class="btn" type="button">Reset White</button>
+            </div>
+          </div>
+          <button id="btn-apply-page-setup" class="btn primary full-width" type="button">Apply Page Setup</button>
+        </section>
+
+        <section class="inspector-section">
+          <h3 class="section-title">Insert</h3>
+          <div class="field-row">
+            <input id="insert-link-url" class="text-input full-width" type="url" placeholder="Enter link URL (example.org)" />
+            <button id="btn-insert-link" class="btn full-width" type="button">Insert Hyperlink on Selection</button>
+          </div>
+          <div class="field-row">
+            <input id="insert-footnote-text" class="text-input full-width" type="text" placeholder="Footnote text..." />
+            <button id="btn-insert-footnote" class="btn full-width" type="button">Insert Footnote at Caret</button>
+          </div>
+          <button id="btn-insert-toc" class="btn full-width" type="button">Insert Table of Contents</button>
+        </section>
+      </div>
+
+      <div id="tab-review" class="inspector-pane" hidden>
+        <section class="inspector-section">
+          <h3 class="section-title">Table of Contents (<span id="toc-count">0</span>)</h3>
+          <ul id="toc-list" class="review-list"></ul>
+        </section>
+        <section class="inspector-section">
+          <h3 class="section-title">Footnotes (<span id="footnote-count">0</span>)</h3>
+          <ul id="footnote-list" class="review-list"></ul>
+        </section>
+        <section class="inspector-section">
+          <h3 class="section-title">Tracked Changes (<span id="tracked-count">0</span>)</h3>
+          <div class="btn-row">
+            <button id="btn-accept-changes" class="btn" type="button">Accept All</button>
+            <button id="btn-reject-changes" class="btn" type="button">Reject All</button>
+          </div>
+          <ul id="tracked-list" class="review-list"></ul>
+        </section>
+        <section class="inspector-section">
+          <h3 class="section-title">Comments (<span id="comment-count">0</span>)</h3>
+          <ul id="comment-list" class="review-list"></ul>
+        </section>
       </div>
     </aside>
-    <section class="canvas-stage">
-      <canvas id="page-canvas" width="794" height="1123"></canvas>
-    </section>
   </main>
+
+  <footer id="statusbar" class="statusbar">
+    <span id="status-page">Page 1 / 1</span>
+    <span id="status-words">0 words · 0 chars</span>
+    <span id="status-caret">Caret 0</span>
+    <span id="status" class="status-right">Initializing WASM...</span>
+  </footer>
+
+  <div id="drop-overlay" class="drop-overlay" hidden>
+    <div class="drop-box">Drop .pages, .template, .docx, .html, or .epub to open</div>
+  </div>
+
+  <div id="modal-password-open" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pw-open-title">
+      <h2 id="pw-open-title" class="modal-title">Encrypted Document</h2>
+      <p id="pw-open-hint" class="modal-hint"></p>
+      <input id="pw-open-input" class="text-input full-width" type="password" placeholder="Enter password" />
+      <p id="pw-open-error" class="modal-error" hidden></p>
+      <div class="modal-actions">
+        <button id="btn-pw-open-cancel" class="btn" type="button">Cancel</button>
+        <button id="btn-pw-open-submit" class="btn primary" type="button">Unlock</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-password-save" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pw-save-title">
+      <h2 id="pw-save-title" class="modal-title">Save Encrypted .pages</h2>
+      <input id="pw-save-input" class="text-input full-width" type="password" placeholder="Set password" />
+      <input id="pw-save-hint" class="text-input full-width" type="text" placeholder="Optional password hint" />
+      <p id="pw-save-error" class="modal-error" hidden></p>
+      <div class="modal-actions">
+        <button id="btn-pw-save-cancel" class="btn" type="button">Cancel</button>
+        <button id="btn-pw-save-submit" class="btn primary" type="button">Encrypt &amp; Save</button>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="./studio.js"></script>
 </body>
 </html>
