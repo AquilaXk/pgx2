@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
 
+use crate::extensions::{
+    extract_ir_with_extensions, materialize_ir_with_extensions, InteropBlockExt,
+    InteropIrExtensions, InteropSpanExt,
+};
 use crate::ir::{
     InteropBlock, InteropDocumentIr, InteropEquation, InteropFootnote, InteropImage, InteropSpan,
     InteropTable, InteropTableCell,
@@ -29,11 +33,18 @@ pub fn export_pages_to_html5(
     budget: &SecurityBudget,
 ) -> Result<(String, Html5ExportStats), InteropError> {
     budget.validate()?;
-    let ir = InteropDocumentIr::extract_from_pages(doc, title_override, budget)?;
-    Ok(export_ir_to_html5(&ir))
+    let (ir, ext) = extract_ir_with_extensions(doc, title_override, budget)?;
+    Ok(export_ir_with_ext_to_html5(&ir, &ext))
 }
 
 pub fn export_ir_to_html5(ir: &InteropDocumentIr) -> (String, Html5ExportStats) {
+    export_ir_with_ext_to_html5(ir, &InteropIrExtensions::default())
+}
+
+pub(crate) fn export_ir_with_ext_to_html5(
+    ir: &InteropDocumentIr,
+    ext: &InteropIrExtensions,
+) -> (String, Html5ExportStats) {
     let mut stats = Html5ExportStats {
         footnote_count: ir.footnotes.len(),
         ..Html5ExportStats::default()
@@ -83,7 +94,15 @@ pub fn export_ir_to_html5(ir: &InteropDocumentIr) -> (String, Html5ExportStats) 
     }
 
     html.push_str("<article class=\"pgx2-article\">\n");
-    render_ir_blocks_xhtml(&ir.blocks, false, &mut html, &mut stats);
+    render_ir_blocks_xhtml_with_ext(
+        &ir.blocks,
+        0,
+        ext,
+        false,
+        &mut |_im| None,
+        &mut html,
+        &mut stats,
+    );
     html.push_str("</article>\n");
 
     if !ir.footnotes.is_empty() {
@@ -117,6 +136,29 @@ pub fn render_ir_blocks_xhtml(
     out: &mut String,
     stats: &mut Html5ExportStats,
 ) {
+    let empty_ext = InteropIrExtensions::default();
+    render_ir_blocks_xhtml_with_ext(
+        blocks,
+        0,
+        &empty_ext,
+        strict_xhtml,
+        &mut |_im| None,
+        out,
+        stats,
+    );
+}
+
+pub(crate) fn render_ir_blocks_xhtml_with_ext<F>(
+    blocks: &[InteropBlock],
+    block_offset: usize,
+    ext: &InteropIrExtensions,
+    strict_xhtml: bool,
+    externalize_image: &mut F,
+    out: &mut String,
+    stats: &mut Html5ExportStats,
+) where
+    F: FnMut(&InteropImage) -> Option<String>,
+{
     let mut active_list: Option<bool> = None;
     let mut heading_seq = 0usize;
 
@@ -130,7 +172,9 @@ pub fn render_ir_blocks_xhtml(
         }
     };
 
-    for block in blocks {
+    for (rel_idx, block) in blocks.iter().enumerate() {
+        let block_idx = block_offset + rel_idx;
+        let be = ext.block_ext.get(&block_idx);
         match block {
             InteropBlock::ListItem {
                 ordered,
@@ -152,7 +196,7 @@ pub fn render_ir_blocks_xhtml(
                 } else {
                     out.push_str("<li>");
                 }
-                render_spans_html(spans, out);
+                render_spans_html_ext(block_idx, spans, ext, out);
                 out.push_str("</li>\n");
             }
             other => {
@@ -163,20 +207,37 @@ pub fn render_ir_blocks_xhtml(
                         heading_seq += 1;
                         let lv = (*level).clamp(1, 6);
                         out.push_str(&format!("<h{} id=\"sec-{}\">", lv, heading_seq));
-                        render_spans_html(spans, out);
+                        render_spans_html_ext(block_idx, spans, ext, out);
                         out.push_str(&format!("</h{}>\n", lv));
                     }
                     InteropBlock::Paragraph { alignment, spans } => {
+                        if be.is_some_and(|b| b.is_horizontal_rule) {
+                            if strict_xhtml {
+                                out.push_str("<hr/>\n");
+                            } else {
+                                out.push_str("<hr>\n");
+                            }
+                            continue;
+                        }
                         stats.paragraph_count += 1;
+                        let is_quote = be.is_some_and(|b| b.is_blockquote || b.is_callout);
                         let cls = match alignment {
                             TextAlignment::Center => " class=\"align-center\"",
                             TextAlignment::Right => " class=\"align-right\"",
                             TextAlignment::Justified => " class=\"align-justify\"",
                             TextAlignment::Natural | TextAlignment::Left => "",
                         };
+                        if is_quote {
+                            out.push_str("<blockquote>");
+                        }
                         out.push_str(&format!("<p{}>", cls));
-                        render_spans_html(spans, out);
-                        out.push_str("</p>\n");
+                        render_spans_html_ext(block_idx, spans, ext, out);
+                        out.push_str("</p>");
+                        if is_quote {
+                            out.push_str("</blockquote>\n");
+                        } else {
+                            out.push('\n');
+                        }
                     }
                     InteropBlock::Table(tbl) => {
                         stats.table_count += 1;
@@ -226,10 +287,15 @@ pub fn render_ir_blocks_xhtml(
                         out.push_str(&format!("</{}>\n", wrap_tag));
                     }
                     InteropBlock::Image(im) => {
-                        stats.data_uri_images += 1;
-                        let uri = format_data_uri(&im.mime_type, &im.bytes);
+                        let src_url = match externalize_image(im) {
+                            Some(rel_href) => rel_href,
+                            None => {
+                                stats.data_uri_images += 1;
+                                format_data_uri(&im.mime_type, &im.bytes)
+                            }
+                        };
                         out.push_str("<figure class=\"pgx2-image-figure\"><img src=\"");
-                        out.push_str(&escape_xml_attr(&uri));
+                        out.push_str(&escape_xml_attr(&src_url));
                         out.push_str("\" alt=\"");
                         out.push_str(&escape_xml_attr(&im.file_name));
                         out.push_str(&format!(
@@ -261,8 +327,13 @@ fn strip_xml_declaration(s: &str) -> &str {
     t
 }
 
-fn render_spans_html(spans: &[InteropSpan], out: &mut String) {
-    for sp in spans {
+fn render_spans_html_ext(
+    block_idx: usize,
+    spans: &[InteropSpan],
+    ext: &InteropIrExtensions,
+    out: &mut String,
+) {
+    for (span_idx, sp) in spans.iter().enumerate() {
         if let Some(fn_num) = sp.footnote_id {
             out.push_str(&format!(
                 "<sup id=\"fnref-{}\" class=\"pgx2-fnref\"><a href=\"#fn-{}\" role=\"doc-noteref\">[{}]</a></sup>",
@@ -273,6 +344,7 @@ fn render_spans_html(spans: &[InteropSpan], out: &mut String) {
         if sp.text.is_empty() {
             continue;
         }
+        let se = ext.span_ext.get(&(block_idx, span_idx));
         if let Some(ref url) = sp.link_url {
             out.push_str("<a href=\"");
             out.push_str(&escape_xml_attr(url));
@@ -284,6 +356,12 @@ fn render_spans_html(spans: &[InteropSpan], out: &mut String) {
         }
         if let Some(sz) = sp.font_size_pt {
             inline_css.push(format!("font-size:{:.1}pt", sz));
+        }
+        if let Some(bg) = se.and_then(|e| e.background_color_hex.as_deref()) {
+            inline_css.push(format!("background-color:{}", bg));
+        }
+        if let Some(fam) = se.and_then(|e| e.font_family.as_deref()) {
+            inline_css.push(format!("font-family:{}", fam));
         }
         if !inline_css.is_empty() {
             out.push_str("<span style=\"");
@@ -498,8 +576,8 @@ pub fn import_html5_to_pages(
     budget: &SecurityBudget,
 ) -> Result<PagesDocument, InteropError> {
     budget.validate()?;
-    let ir = parse_html_or_xhtml_into_ir(html_str, true, budget)?;
-    ir.materialize_into_pages(budget)
+    let (ir, ext) = parse_html_or_xhtml_with_ext_and_assets(html_str, true, &|_| None, budget)?;
+    materialize_ir_with_extensions(&ir, &ext, budget)
 }
 
 pub fn parse_html_or_xhtml_into_ir(
@@ -507,9 +585,23 @@ pub fn parse_html_or_xhtml_into_ir(
     html_mode: bool,
     budget: &SecurityBudget,
 ) -> Result<InteropDocumentIr, InteropError> {
+    let (ir, _) = parse_html_or_xhtml_with_ext_and_assets(markup, html_mode, &|_| None, budget)?;
+    Ok(ir)
+}
+
+pub(crate) fn parse_html_or_xhtml_with_ext_and_assets<F>(
+    markup: &str,
+    html_mode: bool,
+    resolve_relative_img: &F,
+    budget: &SecurityBudget,
+) -> Result<(InteropDocumentIr, InteropIrExtensions), InteropError>
+where
+    F: Fn(&str) -> Option<(String, Vec<u8>)>,
+{
     budget.validate()?;
     let arena = XmlArena::parse_xml(markup, html_mode, budget)?;
     let mut ir = InteropDocumentIr::default();
+    let mut ext = InteropIrExtensions::default();
 
     if let Some(title_id) = arena.find_first_local(arena.root, "title") {
         let t = arena.collect_text(title_id).trim().to_string();
@@ -575,17 +667,33 @@ pub fn parse_html_or_xhtml_into_ir(
         .or_else(|| arena.find_first_local(arena.root, "body"))
         .unwrap_or(arena.root);
 
-    walk_html_blocks(&arena, start_container, 0, budget, &mut ir)?;
-    Ok(ir)
+    walk_html_blocks(
+        &arena,
+        start_container,
+        0,
+        false,
+        resolve_relative_img,
+        budget,
+        &mut ir,
+        &mut ext,
+    )?;
+    Ok((ir, ext))
 }
 
-fn walk_html_blocks(
+#[allow(clippy::too_many_arguments)]
+fn walk_html_blocks<F>(
     arena: &XmlArena,
     parent_id: XmlNodeId,
     list_depth: u8,
+    in_blockquote: bool,
+    resolve_relative_img: &F,
     budget: &SecurityBudget,
     ir: &mut InteropDocumentIr,
-) -> Result<(), InteropError> {
+    ext: &mut InteropIrExtensions,
+) -> Result<(), InteropError>
+where
+    F: Fn(&str) -> Option<(String, Vec<u8>)>,
+{
     for &cid in arena.children_of(parent_id) {
         let node = arena.node(cid);
         let local = node.local_name().to_ascii_lowercase();
@@ -611,33 +719,116 @@ fn walk_html_blocks(
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 let lv = local[1..].parse::<u8>().unwrap_or(1).clamp(1, 6);
                 let mut spans = Vec::new();
-                collect_html_inline_spans(arena, cid, &InteropSpan::default(), &mut spans);
+                let mut span_exts = Vec::new();
+                collect_html_inline_spans_ext(
+                    arena,
+                    cid,
+                    &InteropSpan::default(),
+                    &InteropSpanExt::default(),
+                    &mut spans,
+                    &mut span_exts,
+                );
                 if spans.iter().any(|s| !s.text.trim().is_empty()) {
+                    let bidx = ir.blocks.len();
+                    attach_span_exts(bidx, span_exts, ext);
                     ir.blocks.push(InteropBlock::Heading { level: lv, spans });
                 }
             }
             "p" => {
-                let alignment = if cls.contains("align-center") {
-                    TextAlignment::Center
-                } else if cls.contains("align-right") {
-                    TextAlignment::Right
-                } else if cls.contains("align-justify") {
-                    TextAlignment::Justified
-                } else {
-                    TextAlignment::Natural
-                };
+                let style_attr = node.attr("style").unwrap_or("");
+                let alignment = parse_css_text_align(style_attr).unwrap_or_else(|| {
+                    if cls.contains("align-center") {
+                        TextAlignment::Center
+                    } else if cls.contains("align-right") {
+                        TextAlignment::Right
+                    } else if cls.contains("align-justify") {
+                        TextAlignment::Justified
+                    } else {
+                        TextAlignment::Natural
+                    }
+                });
                 let mut spans = Vec::new();
-                collect_html_inline_spans(arena, cid, &InteropSpan::default(), &mut spans);
+                let mut span_exts = Vec::new();
+                collect_html_inline_spans_ext(
+                    arena,
+                    cid,
+                    &InteropSpan::default(),
+                    &InteropSpanExt::default(),
+                    &mut spans,
+                    &mut span_exts,
+                );
                 if spans
                     .iter()
                     .any(|s| s.footnote_id.is_some() || !s.text.trim().is_empty())
                 {
+                    let bidx = ir.blocks.len();
+                    attach_span_exts(bidx, span_exts, ext);
+                    if in_blockquote {
+                        ext.block_ext.entry(bidx).or_default().is_blockquote = true;
+                    }
                     ir.blocks.push(InteropBlock::Paragraph { alignment, spans });
                 }
             }
+            "blockquote" => {
+                let before_len = ir.blocks.len();
+                walk_html_blocks(
+                    arena,
+                    cid,
+                    list_depth,
+                    true,
+                    resolve_relative_img,
+                    budget,
+                    ir,
+                    ext,
+                )?;
+                if ir.blocks.len() == before_len {
+                    let mut spans = Vec::new();
+                    let mut span_exts = Vec::new();
+                    collect_html_inline_spans_ext(
+                        arena,
+                        cid,
+                        &InteropSpan::default(),
+                        &InteropSpanExt::default(),
+                        &mut spans,
+                        &mut span_exts,
+                    );
+                    if spans
+                        .iter()
+                        .any(|s| s.footnote_id.is_some() || !s.text.trim().is_empty())
+                    {
+                        let bidx = ir.blocks.len();
+                        attach_span_exts(bidx, span_exts, ext);
+                        ext.block_ext.insert(
+                            bidx,
+                            InteropBlockExt {
+                                is_blockquote: true,
+                                ..InteropBlockExt::default()
+                            },
+                        );
+                        ir.blocks.push(InteropBlock::Paragraph {
+                            alignment: TextAlignment::Natural,
+                            spans,
+                        });
+                    }
+                }
+            }
+            "hr" => {
+                let bidx = ir.blocks.len();
+                ext.block_ext.insert(
+                    bidx,
+                    InteropBlockExt {
+                        is_horizontal_rule: true,
+                        ..InteropBlockExt::default()
+                    },
+                );
+                ir.blocks.push(InteropBlock::Paragraph {
+                    alignment: TextAlignment::Center,
+                    spans: vec![InteropSpan::plain("\u{2014}\u{2014}\u{2014}")],
+                });
+            }
             "ul" | "ol" => {
                 let ordered = local == "ol";
-                collect_html_list_items(arena, cid, ordered, list_depth, budget, ir)?;
+                collect_html_list_items(arena, cid, ordered, list_depth, budget, ir, ext)?;
             }
             "table" => {
                 if let Some(itbl) = parse_html_table(arena, cid) {
@@ -662,17 +853,38 @@ fn walk_html_blocks(
                     arena.find_first_local(cid, "img")
                 };
                 if let Some(imid) = img_node_opt {
-                    if let Some(iimg) = parse_html_data_uri_img(arena, imid) {
+                    if let Some(iimg) = parse_html_img(arena, imid, resolve_relative_img) {
                         ir.blocks.push(InteropBlock::Image(iimg));
                     }
                 }
             }
             _ => {
-                walk_html_blocks(arena, cid, list_depth, budget, ir)?;
+                walk_html_blocks(
+                    arena,
+                    cid,
+                    list_depth,
+                    in_blockquote,
+                    resolve_relative_img,
+                    budget,
+                    ir,
+                    ext,
+                )?;
             }
         }
     }
     Ok(())
+}
+
+fn attach_span_exts(
+    block_idx: usize,
+    span_exts: Vec<Option<InteropSpanExt>>,
+    ext: &mut InteropIrExtensions,
+) {
+    for (si, se_opt) in span_exts.into_iter().enumerate() {
+        if let Some(se) = se_opt {
+            ext.span_ext.insert((block_idx, si), se);
+        }
+    }
 }
 
 fn collect_html_list_items(
@@ -682,16 +894,20 @@ fn collect_html_list_items(
     depth: u8,
     _budget: &SecurityBudget,
     ir: &mut InteropDocumentIr,
+    ext: &mut InteropIrExtensions,
 ) -> Result<(), InteropError> {
     for &ch in arena.children_of(list_id) {
         if !arena.node(ch).is_element_local("li") {
             continue;
         }
         let mut spans = Vec::new();
+        let mut span_exts = Vec::new();
         for &li_child in arena.children_of(ch) {
             let n = arena.node(li_child);
             if n.is_element_local("ul") {
                 if !spans.is_empty() {
+                    let bidx = ir.blocks.len();
+                    attach_span_exts(bidx, std::mem::take(&mut span_exts), ext);
                     ir.blocks.push(InteropBlock::ListItem {
                         ordered,
                         level: depth,
@@ -705,9 +921,12 @@ fn collect_html_list_items(
                     depth.saturating_add(1),
                     _budget,
                     ir,
+                    ext,
                 )?;
             } else if n.is_element_local("ol") {
                 if !spans.is_empty() {
+                    let bidx = ir.blocks.len();
+                    attach_span_exts(bidx, std::mem::take(&mut span_exts), ext);
                     ir.blocks.push(InteropBlock::ListItem {
                         ordered,
                         level: depth,
@@ -721,15 +940,25 @@ fn collect_html_list_items(
                     depth.saturating_add(1),
                     _budget,
                     ir,
+                    ext,
                 )?;
             } else {
-                collect_html_inline_spans(arena, li_child, &InteropSpan::default(), &mut spans);
+                collect_html_inline_spans_ext(
+                    arena,
+                    li_child,
+                    &InteropSpan::default(),
+                    &InteropSpanExt::default(),
+                    &mut spans,
+                    &mut span_exts,
+                );
             }
         }
         if spans
             .iter()
             .any(|s| s.footnote_id.is_some() || !s.text.trim().is_empty())
         {
+            let bidx = ir.blocks.len();
+            attach_span_exts(bidx, span_exts, ext);
             ir.blocks.push(InteropBlock::ListItem {
                 ordered,
                 level: depth,
@@ -740,11 +969,13 @@ fn collect_html_list_items(
     Ok(())
 }
 
-fn collect_html_inline_spans(
+fn collect_html_inline_spans_ext(
     arena: &XmlArena,
     id: XmlNodeId,
     inherited: &InteropSpan,
+    inherited_ext: &InteropSpanExt,
     out: &mut Vec<InteropSpan>,
+    out_ext: &mut Vec<Option<InteropSpanExt>>,
 ) {
     let n = arena.node(id);
     match &n.kind {
@@ -753,6 +984,13 @@ fn collect_html_inline_spans(
                 let mut sp = inherited.clone();
                 sp.text = t.replace('\n', " ");
                 out.push(sp);
+                let has_ext = inherited_ext.font_family.is_some()
+                    || inherited_ext.background_color_hex.is_some();
+                out_ext.push(if has_ext {
+                    Some(inherited_ext.clone())
+                } else {
+                    None
+                });
             }
         }
         XmlNodeKind::DocumentRoot => {}
@@ -766,6 +1004,7 @@ fn collect_html_inline_spans(
                                 footnote_id: Some(fn_num),
                                 ..InteropSpan::default()
                             });
+                            out_ext.push(None);
                             return;
                         }
                     }
@@ -775,9 +1014,14 @@ fn collect_html_inline_spans(
                 let mut sp = inherited.clone();
                 sp.text = " ".to_string();
                 out.push(sp);
+                out_ext.push(None);
                 return;
             }
             let mut next = inherited.clone();
+            let mut next_ext = inherited_ext.clone();
+            if let Some(style_str) = n.attr("style") {
+                apply_inline_css_to_span(style_str, &mut next, &mut next_ext);
+            }
             match low.as_str() {
                 "strong" | "b" => next.bold = true,
                 "em" | "i" => next.italic = true,
@@ -786,6 +1030,11 @@ fn collect_html_inline_spans(
                 "sup" => next.superscript = true,
                 "sub" => next.subscript = true,
                 "code" | "tt" => next.monospace = true,
+                "mark" => {
+                    if next_ext.background_color_hex.is_none() {
+                        next_ext.background_color_hex = Some("#FEF08A".to_string());
+                    }
+                }
                 "a" => {
                     if let Some(href) = n.attr("href") {
                         if !href.starts_with("#fn-") {
@@ -796,10 +1045,161 @@ fn collect_html_inline_spans(
                 _ => {}
             }
             for &ch in arena.children_of(id) {
-                collect_html_inline_spans(arena, ch, &next, out);
+                collect_html_inline_spans_ext(arena, ch, &next, &next_ext, out, out_ext);
             }
         }
     }
+}
+
+fn apply_inline_css_to_span(style: &str, sp: &mut InteropSpan, se: &mut InteropSpanExt) {
+    for decl in style.split(';') {
+        let Some((raw_k, raw_v)) = decl.split_once(':') else {
+            continue;
+        };
+        let key = raw_k.trim().to_ascii_lowercase();
+        let val = raw_v.trim();
+        match key.as_str() {
+            "color" => {
+                if let Some(hex) = parse_css_color_to_hex(val) {
+                    sp.color_hex = Some(hex);
+                }
+            }
+            "background-color" | "background" => {
+                if let Some(hex) = parse_css_color_to_hex(val) {
+                    se.background_color_hex = Some(hex);
+                }
+            }
+            "font-size" => {
+                if let Some(pt) = parse_css_font_size_pt(val) {
+                    sp.font_size_pt = Some(pt);
+                }
+            }
+            "font-family" => {
+                let first = val
+                    .split(',')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .trim_matches('\'')
+                    .trim_matches('"');
+                if !first.is_empty() {
+                    se.font_family = Some(first.to_string());
+                    let lc = first.to_ascii_lowercase();
+                    if lc.contains("mono") || lc.contains("menlo") || lc.contains("courier") {
+                        sp.monospace = true;
+                    }
+                }
+            }
+            "font-weight" => {
+                let lc = val.to_ascii_lowercase();
+                if lc == "bold" || lc == "bolder" || val.parse::<u16>().is_ok_and(|w| w >= 600) {
+                    sp.bold = true;
+                }
+            }
+            "font-style" => {
+                let lc = val.to_ascii_lowercase();
+                if lc == "italic" || lc == "oblique" {
+                    sp.italic = true;
+                }
+            }
+            "text-decoration" | "text-decoration-line" => {
+                let lc = val.to_ascii_lowercase();
+                if lc.contains("underline") {
+                    sp.underline = true;
+                }
+                if lc.contains("line-through") {
+                    sp.strikethru = true;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn parse_css_text_align(style: &str) -> Option<TextAlignment> {
+    for decl in style.split(';') {
+        let Some((raw_k, raw_v)) = decl.split_once(':') else {
+            continue;
+        };
+        if raw_k.trim().eq_ignore_ascii_case("text-align") {
+            return match raw_v.trim().to_ascii_lowercase().as_str() {
+                "center" => Some(TextAlignment::Center),
+                "right" | "end" => Some(TextAlignment::Right),
+                "justify" => Some(TextAlignment::Justified),
+                "left" | "start" => Some(TextAlignment::Left),
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
+fn parse_css_color_to_hex(raw: &str) -> Option<String> {
+    let v = raw.trim();
+    if let Some(h) = v.strip_prefix('#') {
+        if h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(format!("#{}", h.to_ascii_uppercase()));
+        }
+        if h.len() == 3 && h.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let b = h.as_bytes();
+            return Some(format!(
+                "#{}{}{}{}{}{}",
+                (b[0] as char).to_ascii_uppercase(),
+                (b[0] as char).to_ascii_uppercase(),
+                (b[1] as char).to_ascii_uppercase(),
+                (b[1] as char).to_ascii_uppercase(),
+                (b[2] as char).to_ascii_uppercase(),
+                (b[2] as char).to_ascii_uppercase()
+            ));
+        }
+        return None;
+    }
+    let low = v.to_ascii_lowercase();
+    if let Some(inner) = low
+        .strip_prefix("rgb(")
+        .or_else(|| low.strip_prefix("rgba("))
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        let nums: Vec<u8> = inner
+            .split(',')
+            .take(3)
+            .filter_map(|p| p.trim().parse::<u16>().ok().map(|n| n.min(255) as u8))
+            .collect();
+        if nums.len() == 3 {
+            return Some(format!("#{:02X}{:02X}{:02X}", nums[0], nums[1], nums[2]));
+        }
+    }
+    match low.as_str() {
+        "black" => Some("#000000".to_string()),
+        "white" => Some("#FFFFFF".to_string()),
+        "red" => Some("#FF0000".to_string()),
+        "green" => Some("#008000".to_string()),
+        "blue" => Some("#0000FF".to_string()),
+        "yellow" => Some("#FFFF00".to_string()),
+        "gray" | "grey" => Some("#808080".to_string()),
+        _ => None,
+    }
+}
+
+fn parse_css_font_size_pt(raw: &str) -> Option<f32> {
+    let low = raw.trim().to_ascii_lowercase();
+    if let Some(num) = low.strip_suffix("pt") {
+        let v = num.trim().parse::<f32>().ok()?;
+        if v.is_finite() && (4.0..=288.0).contains(&v) {
+            return Some(v);
+        }
+    } else if let Some(num) = low.strip_suffix("px") {
+        let v = num.trim().parse::<f32>().ok()? * 0.75;
+        if v.is_finite() && (4.0..=288.0).contains(&v) {
+            return Some(v);
+        }
+    } else if let Some(num) = low.strip_suffix("rem").or_else(|| low.strip_suffix("em")) {
+        let v = num.trim().parse::<f32>().ok()? * 11.0;
+        if v.is_finite() && (4.0..=288.0).contains(&v) {
+            return Some(v);
+        }
+    }
+    None
 }
 
 fn parse_html_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable> {
@@ -1023,12 +1423,16 @@ fn serialize_xml_node_into(arena: &XmlArena, id: XmlNodeId, out: &mut String) {
     }
 }
 
-fn parse_html_data_uri_img(arena: &XmlArena, img_id: XmlNodeId) -> Option<InteropImage> {
+fn parse_html_img<F>(
+    arena: &XmlArena,
+    img_id: XmlNodeId,
+    resolve_relative_img: &F,
+) -> Option<InteropImage>
+where
+    F: Fn(&str) -> Option<(String, Vec<u8>)>,
+{
     let n = arena.node(img_id);
     let src = n.attr("src")?;
-    let rest = src.strip_prefix("data:")?;
-    let (meta, b64) = rest.split_once(";base64,")?;
-    let bytes = decode_base64(b64).ok()?;
     let w_pt = n
         .attr("width")
         .and_then(|v| v.parse::<f32>().ok())
@@ -1037,10 +1441,29 @@ fn parse_html_data_uri_img(arena: &XmlArena, img_id: XmlNodeId) -> Option<Intero
         .attr("height")
         .and_then(|v| v.parse::<f32>().ok())
         .unwrap_or(120.0);
-    let alt = n.attr("alt").unwrap_or("image.png").to_string();
+
+    if let Some(rest) = src.strip_prefix("data:") {
+        let (meta, b64) = rest.split_once(";base64,")?;
+        let bytes = decode_base64(b64).ok()?;
+        let alt = n.attr("alt").unwrap_or("image.png").to_string();
+        return Some(InteropImage {
+            file_name: alt,
+            mime_type: meta.to_string(),
+            bytes,
+            width_pt: w_pt,
+            height_pt: h_pt,
+        });
+    }
+
+    let (mime, bytes) = resolve_relative_img(src)?;
+    let alt = n
+        .attr("alt")
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| src.rsplit('/').next().unwrap_or("image.png").to_string());
     Some(InteropImage {
         file_name: alt,
-        mime_type: meta.to_string(),
+        mime_type: mime,
         bytes,
         width_pt: w_pt,
         height_pt: h_pt,

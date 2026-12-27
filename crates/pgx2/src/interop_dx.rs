@@ -16,9 +16,11 @@ use pgx2_image::{
 };
 #[cfg(feature = "interop")]
 use pgx2_interop::{
-    export_pages_to_docx, export_pages_to_epub3, export_pages_to_html5, import_docx_to_pages,
-    import_epub3_to_pages, import_html5_to_pages, DocxExportStats, DocxInspectionReport,
-    DocxInspector, Epub3ExportStats, Epub3InspectionReport, Epub3Inspector, Html5ExportStats,
+    export_pages_to_docx, export_pages_to_epub3, export_pages_to_epub3_with_options,
+    export_pages_to_html5, export_pages_to_rtf, import_docx_to_pages, import_epub3_to_pages,
+    import_html5_to_pages, import_markdown_to_pages, import_rtf_to_pages, DocxExportStats,
+    DocxInspectionReport, DocxInspector, Epub3ExportStats, Epub3InspectionReport, Epub3Inspector,
+    EpubExportOptions, Html5ExportStats, RtfExportStats,
 };
 #[cfg(feature = "legacy09")]
 use pgx2_legacy09::{migrate_pages09_to_iwa, open_pages09_zip_bytes};
@@ -526,6 +528,57 @@ impl Editor {
     pub fn inspect_epub3_bytes(epub_bytes: &[u8]) -> Result<Epub3InspectionReport, Pgx2Diagnostic> {
         let budget = SecurityBudget::strict_default();
         Ok(Epub3Inspector::inspect(epub_bytes, &budget)?)
+    }
+
+    /// Exports the active document to EPUB 3.3 using custom [`EpubExportOptions`].
+    #[cfg(feature = "interop")]
+    #[doc(hidden)]
+    pub fn export_epub3_bytes_with_options(
+        &mut self,
+        options: &EpubExportOptions,
+        budget: &SecurityBudget,
+    ) -> Result<(Vec<u8>, Epub3ExportStats), Pgx2Diagnostic> {
+        budget.validate()?;
+        self.session.flush_to_document()?;
+        Ok(export_pages_to_epub3_with_options(
+            &mut self.session.doc,
+            options,
+            budget,
+        )?)
+    }
+
+    /// Exports the active document to RTF 1.9 text.
+    #[cfg(feature = "interop")]
+    #[doc(hidden)]
+    pub fn export_rtf(
+        &mut self,
+        title_override: Option<&str>,
+    ) -> Result<(String, RtfExportStats), Pgx2Diagnostic> {
+        let budget = SecurityBudget::strict_default();
+        self.session.flush_to_document()?;
+        Ok(export_pages_to_rtf(
+            &mut self.session.doc,
+            title_override,
+            &budget,
+        )?)
+    }
+
+    /// Imports RTF 1.9 bytes into an [`Editor`].
+    #[cfg(feature = "interop")]
+    #[doc(hidden)]
+    pub fn import_rtf_bytes(rtf_bytes: &[u8]) -> Result<Self, Pgx2Diagnostic> {
+        let budget = SecurityBudget::strict_default();
+        let doc = import_rtf_to_pages(rtf_bytes, &budget)?;
+        Ok(Self::from_session_default_config(EditorSession::new(doc)))
+    }
+
+    /// Imports Markdown text (CommonMark + GFM tables) into an [`Editor`].
+    #[cfg(feature = "interop")]
+    #[doc(hidden)]
+    pub fn import_markdown(markdown: &str) -> Result<Self, Pgx2Diagnostic> {
+        let budget = SecurityBudget::strict_default();
+        let doc = import_markdown_to_pages(markdown, &budget)?;
+        Ok(Self::from_session_default_config(EditorSession::new(doc)))
     }
 
     #[cfg(feature = "query")]

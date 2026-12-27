@@ -3,16 +3,20 @@
 //! Incremental UTF-16 piece-table editor, `BitRankUtfIndex`, undo/redo history, and batch TX.
 
 pub(crate) mod bit_rank;
+pub(crate) mod ops;
 
 pub use bit_rank::BitRankUtfIndex;
+#[doc(hidden)]
+pub use ops::{FindMatch, FindReplaceOptions, ParagraphSpacingIndents};
 
 use pgx2_model::{
     build_character_style_object, build_footnote_objects, build_hyperlink_object,
     encode_table_archive_objects, BodyStorageSnapshot, CharacterStyleSummary, ColumnLayoutSpec,
-    FloatingShape, ModelError, PagesDocument, ParaDataEntry, SectionStartKind, ShapeAnchor,
-    StyleRun, TableCell, TextAlignment, OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
+    FloatingShape, ModelError, PagesDocument, PagesTable, ParaDataEntry, SectionStartKind,
+    ShapeAnchor, StyleRun, TableCell, TextAlignment, MSG_CHANGE, OBJECT_REPLACEMENT_CHAR,
+    SECTION_BREAK_CHAR,
 };
-use pgx2_wire::{DirtyBitSet, ObjectId};
+use pgx2_wire::{ArchiveObject, DirtyBitSet, ObjectId, RawMessage};
 use std::fmt;
 
 /// Type alias `UtfIndex` for `pgx2-edit`.
@@ -262,7 +266,7 @@ fn shift_all_snapshot_tables(snap: &mut BodyStorageSnapshot, start: u32, end: u3
 }
 
 #[derive(Debug, Clone)]
-enum UndoAction {
+pub(crate) enum UndoAction {
     TextDelta {
         start_u16: u32,
         old_end_u16: u32,
@@ -279,10 +283,20 @@ enum UndoAction {
         old_cell: TableCell,
         new_cell: TableCell,
     },
+    TableSnapshotDelta {
+        old_table: Box<PagesTable>,
+        new_table: Box<PagesTable>,
+    },
+    IwaObjectPatch {
+        component: String,
+        object_id: ObjectId,
+        prev: Option<ArchiveObject>,
+        next: Option<ArchiveObject>,
+    },
 }
 
 #[derive(Debug, Clone)]
-struct RunTablesBackup {
+pub(crate) struct RunTablesBackup {
     para_runs: Vec<StyleRun>,
     char_runs: Vec<StyleRun>,
     list_runs: Vec<StyleRun>,
@@ -299,7 +313,7 @@ struct RunTablesBackup {
 }
 
 impl RunTablesBackup {
-    fn capture(s: &BodyStorageSnapshot) -> Box<Self> {
+    pub(crate) fn capture(s: &BodyStorageSnapshot) -> Box<Self> {
         Box::new(Self {
             para_runs: s.para_runs.clone(),
             char_runs: s.char_runs.clone(),
@@ -335,10 +349,10 @@ impl RunTablesBackup {
 }
 
 #[derive(Debug, Clone)]
-struct TransactionRecord {
-    label: String,
-    coalesce_able: bool,
-    actions: Vec<UndoAction>,
+pub(crate) struct TransactionRecord {
+    pub(crate) label: String,
+    pub(crate) coalesce_able: bool,
+    pub(crate) actions: Vec<UndoAction>,
 }
 
 pub const DEFAULT_MAX_UNDO_ENTRIES: usize = 256;
@@ -347,13 +361,16 @@ pub struct EditorSession {
     pub doc: PagesDocument,
     pub dirty_paragraphs: DirtyBitSet,
     pub ime_composing: Option<ImeComposition>,
-    live_snap: BodyStorageSnapshot,
-    snap_dirty_for_doc: bool,
-    para_spans: ParagraphSpanIndex,
-    utf_index: BitRankUtfIndex,
-    undo_stack: Vec<TransactionRecord>,
-    redo_stack: Vec<TransactionRecord>,
-    max_undo_entries: usize,
+    pub(crate) live_snap: BodyStorageSnapshot,
+    pub(crate) snap_dirty_for_doc: bool,
+    pub(crate) para_spans: ParagraphSpanIndex,
+    pub(crate) utf_index: BitRankUtfIndex,
+    pub(crate) undo_stack: Vec<TransactionRecord>,
+    pub(crate) redo_stack: Vec<TransactionRecord>,
+    pub(crate) max_undo_entries: usize,
+    pub(crate) undo_group_depth: usize,
+    pub(crate) active_undo_group: Option<TransactionRecord>,
+    pub(crate) track_changes_enabled: bool,
 }
 
 impl EditorSession {
@@ -377,6 +394,9 @@ impl EditorSession {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             max_undo_entries: DEFAULT_MAX_UNDO_ENTRIES,
+            undo_group_depth: 0,
+            active_undo_group: None,
+            track_changes_enabled: false,
         }
     }
 
@@ -393,12 +413,32 @@ impl EditorSession {
         self.max_undo_entries
     }
 
-    fn push_undo_transaction(&mut self, record: TransactionRecord) {
+    pub(crate) fn push_undo_transaction(&mut self, record: TransactionRecord) {
         if self.undo_stack.len() >= self.max_undo_entries {
             let excess = self.undo_stack.len() + 1 - self.max_undo_entries;
             self.undo_stack.drain(0..excess);
         }
         self.undo_stack.push(record);
+    }
+
+    pub(crate) fn record_transaction(&mut self, record: TransactionRecord) {
+        if record.actions.is_empty() {
+            return;
+        }
+        self.redo_stack.clear();
+        if self.undo_group_depth > 0 {
+            if let Some(group) = self.active_undo_group.as_mut() {
+                group.actions.extend(record.actions);
+                return;
+            }
+        }
+        self.push_undo_transaction(record);
+    }
+
+    pub(crate) fn mark_all_paragraphs_dirty(&mut self) {
+        for p in 0..self.para_spans.len() {
+            self.dirty_paragraphs.insert(p as u64);
+        }
     }
 
     #[inline]
@@ -451,7 +491,7 @@ impl EditorSession {
         self.dirty_paragraphs.clear();
     }
 
-    fn rebuild_indices_and_mark_dirty(&mut self, edited_u16: u32, spans_newlines: bool) {
+    pub(crate) fn rebuild_indices_and_mark_dirty(&mut self, edited_u16: u32, spans_newlines: bool) {
         self.utf_index = BitRankUtfIndex::build(&self.live_snap.text);
         let old_count = self.para_spans.len();
         self.para_spans = ParagraphSpanIndex::build(&self.live_snap.text);
@@ -501,8 +541,7 @@ impl EditorSession {
         let next_runs = RunTablesBackup::capture(&self.live_snap);
         self.snap_dirty_for_doc = true;
         self.rebuild_indices_and_mark_dirty(anchor.0, removed_text.contains('\n'));
-        self.redo_stack.clear();
-        self.push_undo_transaction(TransactionRecord {
+        self.record_transaction(TransactionRecord {
             label: "delete_footnote".to_string(),
             coalesce_able: false,
             actions: vec![UndoAction::TextDelta {
@@ -553,7 +592,12 @@ impl EditorSession {
         let ins_u16 = replacement.encode_utf16().count() as u32;
         let rem_u16 = end.0 - start.0;
 
+        if self.track_changes_enabled && (rem_u16 > 0 || ins_u16 > 0) {
+            return self.replace_text_tracked(start, end, b_end, replacement, label, spans_nl);
+        }
+
         let can_merge_in_place = coalesce
+            && self.undo_group_depth == 0
             && !spans_nl
             && start.0 == end.0
             && self
@@ -622,7 +666,7 @@ impl EditorSession {
         };
 
         self.redo_stack.clear();
-        if coalesce {
+        if coalesce && self.undo_group_depth == 0 {
             if let Some(last) = self.undo_stack.last_mut() {
                 if last.coalesce_able && !replacement.contains('\n') && last.actions.len() < 128 {
                     last.actions.push(action);
@@ -630,10 +674,101 @@ impl EditorSession {
                 }
             }
         }
-        self.push_undo_transaction(TransactionRecord {
+        self.record_transaction(TransactionRecord {
             label: label.to_string(),
-            coalesce_able: coalesce,
+            coalesce_able: coalesce && self.undo_group_depth == 0,
             actions: vec![action],
+        });
+        Ok(())
+    }
+
+    fn replace_text_tracked(
+        &mut self,
+        start: Utf16Offset,
+        end: Utf16Offset,
+        b_end: usize,
+        replacement: &str,
+        label: &str,
+        spans_nl: bool,
+    ) -> Result<(), EditError> {
+        let mut actions = Vec::new();
+        let rem_u16 = end.0 - start.0;
+        let ins_u16 = replacement.encode_utf16().count() as u32;
+        let prev_runs = RunTablesBackup::capture(&self.live_snap);
+
+        if rem_u16 > 0 {
+            let del_id = self.doc.allocate_object_id()?;
+            let mut del_msg = RawMessage::default();
+            del_msg.set_varint(1, 2);
+            let del_obj = ArchiveObject::new_single(del_id, MSG_CHANGE, vec![1, 0, 5], del_msg);
+            self.doc.upsert_document_objects(vec![del_obj.clone()])?;
+            actions.push(UndoAction::IwaObjectPatch {
+                component: "Index/Document.iwa".to_string(),
+                object_id: del_id,
+                prev: None,
+                next: Some(del_obj),
+            });
+            let total_now = self.utf_index.total_utf16().0;
+            splice_style_run(
+                &mut self.live_snap.deletion_runs,
+                start.0,
+                end.0,
+                Some(del_id),
+                total_now,
+            );
+        }
+
+        if ins_u16 > 0 {
+            let ins_id = self.doc.allocate_object_id()?;
+            let mut ins_msg = RawMessage::default();
+            ins_msg.set_varint(1, 1);
+            let ins_obj = ArchiveObject::new_single(ins_id, MSG_CHANGE, vec![1, 0, 5], ins_msg);
+            self.doc.upsert_document_objects(vec![ins_obj.clone()])?;
+            actions.push(UndoAction::IwaObjectPatch {
+                component: "Index/Document.iwa".to_string(),
+                object_id: ins_id,
+                prev: None,
+                next: Some(ins_obj),
+            });
+            self.live_snap.text.insert_str(b_end, replacement);
+            shift_all_snapshot_tables(&mut self.live_snap, end.0, end.0, ins_u16);
+            let new_total = self.utf_index.total_utf16().0 + ins_u16;
+            splice_style_run(
+                &mut self.live_snap.insertion_runs,
+                end.0,
+                end.0 + ins_u16,
+                Some(ins_id),
+                new_total,
+            );
+        }
+
+        let next_runs = RunTablesBackup::capture(&self.live_snap);
+        self.snap_dirty_for_doc = true;
+        if ins_u16 > 0 {
+            if spans_nl {
+                self.rebuild_indices_and_mark_dirty(end.0, true);
+            } else {
+                self.update_indices_single_line_delta(end.0, ins_u16 as i64);
+            }
+        } else {
+            let p_idx = self.para_spans.paragraph_at_utf16(start.0);
+            self.dirty_paragraphs.insert(p_idx as u64);
+        }
+
+        actions.push(UndoAction::TextDelta {
+            start_u16: end.0,
+            old_end_u16: end.0,
+            new_end_u16: end.0 + ins_u16,
+            removed_text: String::new(),
+            inserted_text: replacement.to_string(),
+            prev_runs,
+            next_runs,
+        });
+
+        self.record_transaction(TransactionRecord {
+            label: format!("tracked_{}", label),
+            coalesce_able: false,
+            actions,
         });
         Ok(())
     }
@@ -693,8 +828,7 @@ impl EditorSession {
                 next_runs,
             });
         }
-        self.redo_stack.clear();
-        self.push_undo_transaction(TransactionRecord {
+        self.record_transaction(TransactionRecord {
             label: label.to_string(),
             coalesce_able: false,
             actions,
@@ -747,8 +881,7 @@ impl EditorSession {
         let p_idx = self.para_spans.paragraph_at_utf16(p_start_u16);
         self.dirty_paragraphs.insert(p_idx as u64);
 
-        self.redo_stack.clear();
-        self.push_undo_transaction(TransactionRecord {
+        self.record_transaction(TransactionRecord {
             label: "set_paragraph_alignment".to_string(),
             coalesce_able: false,
             actions: vec![UndoAction::TextDelta {
@@ -806,8 +939,7 @@ impl EditorSession {
             self.dirty_paragraphs.insert(p as u64);
         }
 
-        self.redo_stack.clear();
-        self.push_undo_transaction(TransactionRecord {
+        self.record_transaction(TransactionRecord {
             label: "apply_character_style".to_string(),
             coalesce_able: false,
             actions: vec![UndoAction::TextDelta {
@@ -861,8 +993,7 @@ impl EditorSession {
         let p_idx = self.para_spans.paragraph_at_utf16(start.0);
         self.dirty_paragraphs.insert(p_idx as u64);
 
-        self.redo_stack.clear();
-        self.push_undo_transaction(TransactionRecord {
+        self.record_transaction(TransactionRecord {
             label: "insert_hyperlink".to_string(),
             coalesce_able: false,
             actions: vec![UndoAction::TextDelta {
@@ -905,8 +1036,7 @@ impl EditorSession {
         self.snap_dirty_for_doc = true;
         self.update_indices_single_line_delta(pos.0, 1);
 
-        self.redo_stack.clear();
-        self.push_undo_transaction(TransactionRecord {
+        self.record_transaction(TransactionRecord {
             label: "insert_footnote".to_string(),
             coalesce_able: false,
             actions: vec![UndoAction::TextDelta {
@@ -1004,8 +1134,7 @@ impl EditorSession {
         for p in 0..self.para_spans.len() {
             self.dirty_paragraphs.insert(p as u64);
         }
-        self.redo_stack.clear();
-        self.push_undo_transaction(TransactionRecord {
+        self.record_transaction(TransactionRecord {
             label: "accept_all_tracked_changes".to_string(),
             coalesce_able: false,
             actions,
@@ -1094,8 +1223,7 @@ impl EditorSession {
         for p in 0..self.para_spans.len() {
             self.dirty_paragraphs.insert(p as u64);
         }
-        self.redo_stack.clear();
-        self.push_undo_transaction(TransactionRecord {
+        self.record_transaction(TransactionRecord {
             label: "reject_all_tracked_changes".to_string(),
             coalesce_able: false,
             actions,
@@ -1144,8 +1272,7 @@ impl EditorSession {
         for p in 0..self.para_spans.len() {
             self.dirty_paragraphs.insert(p as u64);
         }
-        self.redo_stack.clear();
-        self.push_undo_transaction(TransactionRecord {
+        self.record_transaction(TransactionRecord {
             label: "set_column_layout_range".to_string(),
             coalesce_able: false,
             actions: vec![UndoAction::TextDelta {
@@ -1169,9 +1296,15 @@ impl EditorSession {
         columns: ColumnLayoutSpec,
         show_column_rule: bool,
     ) -> Result<(ObjectId, ObjectId), EditError> {
+        let b_pos = self.utf_index.to_utf8(pos)?.0;
+        let prev_runs = RunTablesBackup::capture(&self.live_snap);
         let brk = format!("{}\n", SECTION_BREAK_CHAR);
-        self.replace_text_utf16(pos, pos, &brk, "insert_section_break")?;
-        let after_brk = pos.0 + 2;
+        let brk_u16 = brk.encode_utf16().count() as u32;
+        self.live_snap.text.insert_str(b_pos, &brk);
+        shift_all_snapshot_tables(&mut self.live_snap, pos.0, pos.0, brk_u16);
+        self.rebuild_indices_and_mark_dirty(pos.0, true);
+
+        let after_brk = pos.0 + brk_u16;
         let sec_id = self.doc.create_section(name, start_kind)?;
         let continuous = start_kind == SectionStartKind::ContinuousSamePage;
         let col_id = self
@@ -1192,26 +1325,63 @@ impl EditorSession {
             Some(col_id),
             total,
         );
+        let next_runs = RunTablesBackup::capture(&self.live_snap);
         self.snap_dirty_for_doc = true;
-        for p in 0..self.para_spans.len() {
-            self.dirty_paragraphs.insert(p as u64);
+        self.mark_all_paragraphs_dirty();
+
+        let mut actions = Vec::with_capacity(3);
+        if let Some(sec_obj) = ops::capture_iwa_object(&mut self.doc, "Index/Document.iwa", sec_id)
+        {
+            actions.push(UndoAction::IwaObjectPatch {
+                component: "Index/Document.iwa".to_string(),
+                object_id: sec_id,
+                prev: None,
+                next: Some(sec_obj),
+            });
         }
+        if let Some(col_obj) =
+            ops::capture_iwa_object(&mut self.doc, "Index/DocumentStylesheet.iwa", col_id)
+        {
+            actions.push(UndoAction::IwaObjectPatch {
+                component: "Index/DocumentStylesheet.iwa".to_string(),
+                object_id: col_id,
+                prev: None,
+                next: Some(col_obj),
+            });
+        }
+        actions.push(UndoAction::TextDelta {
+            start_u16: pos.0,
+            old_end_u16: pos.0,
+            new_end_u16: after_brk,
+            removed_text: String::new(),
+            inserted_text: brk,
+            prev_runs,
+            next_runs,
+        });
+        self.record_transaction(TransactionRecord {
+            label: "insert_section_break".to_string(),
+            coalesce_able: false,
+            actions,
+        });
         Ok((sec_id, col_id))
     }
 
     pub fn insert_floating_shape(&mut self, shape: FloatingShape) -> Result<ObjectId, EditError> {
+        let mut actions = Vec::new();
+        let prev_doc_snapshot = ops::capture_component_objects(&mut self.doc, "Index/Document.iwa");
+        let prev_ss_snapshot =
+            ops::capture_component_objects(&mut self.doc, "Index/DocumentStylesheet.iwa");
+
         if let ShapeAnchor::TextAnchored {
             attachment_id,
             anchor_utf16,
         } = shape.anchor
         {
+            let b_pos = self.utf_index.to_utf8(Utf16Offset(anchor_utf16))?.0;
+            let prev_runs = RunTablesBackup::capture(&self.live_snap);
             let marker = OBJECT_REPLACEMENT_CHAR.to_string();
-            self.replace_text_utf16(
-                Utf16Offset(anchor_utf16),
-                Utf16Offset(anchor_utf16),
-                &marker,
-                "insert_anchored_shape",
-            )?;
+            self.live_snap.text.insert_str(b_pos, &marker);
+            shift_all_snapshot_tables(&mut self.live_snap, anchor_utf16, anchor_utf16, 1);
             self.live_snap.attachment_runs.push(StyleRun {
                 utf16_index: anchor_utf16,
                 style_id: Some(attachment_id),
@@ -1219,13 +1389,40 @@ impl EditorSession {
             self.live_snap
                 .attachment_runs
                 .sort_by_key(|r| r.utf16_index);
+            let next_runs = RunTablesBackup::capture(&self.live_snap);
             self.snap_dirty_for_doc = true;
+            self.update_indices_single_line_delta(anchor_utf16, 1);
+            actions.push(UndoAction::TextDelta {
+                start_u16: anchor_utf16,
+                old_end_u16: anchor_utf16,
+                new_end_u16: anchor_utf16 + 1,
+                removed_text: String::new(),
+                inserted_text: marker,
+                prev_runs,
+                next_runs,
+            });
         }
+
         self.doc.register_floating_shape(&shape)?;
-        for p in 0..self.para_spans.len() {
-            self.dirty_paragraphs.insert(p as u64);
-        }
+        ops::push_component_diff_patches(
+            "Index/Document.iwa",
+            &prev_doc_snapshot,
+            &ops::capture_component_objects(&mut self.doc, "Index/Document.iwa"),
+            &mut actions,
+        );
+        ops::push_component_diff_patches(
+            "Index/DocumentStylesheet.iwa",
+            &prev_ss_snapshot,
+            &ops::capture_component_objects(&mut self.doc, "Index/DocumentStylesheet.iwa"),
+            &mut actions,
+        );
+        self.mark_all_paragraphs_dirty();
         self.flush_to_document()?;
+        self.record_transaction(TransactionRecord {
+            label: "insert_floating_shape".to_string(),
+            coalesce_able: false,
+            actions,
+        });
         Ok(shape.shape_id)
     }
 
@@ -1250,8 +1447,7 @@ impl EditorSession {
         let p_idx = self.para_spans.paragraph_at_utf16(anchor);
         self.dirty_paragraphs.insert(p_idx as u64);
 
-        self.redo_stack.clear();
-        self.push_undo_transaction(TransactionRecord {
+        self.record_transaction(TransactionRecord {
             label: "mutate_table_cell".to_string(),
             coalesce_able: false,
             actions: vec![UndoAction::TableCellDelta {
@@ -1306,6 +1502,28 @@ impl EditorSession {
                     let objs = encode_table_archive_objects(tbl);
                     self.doc.upsert_document_objects(objs)?;
                 }
+                UndoAction::TableSnapshotDelta { old_table, .. } => {
+                    self.flush_to_document()?;
+                    let objs = encode_table_archive_objects(old_table);
+                    let anchor = old_table.anchor_utf16;
+                    self.doc.upsert_document_objects(objs)?;
+                    let p_idx = self.para_spans.paragraph_at_utf16(anchor);
+                    self.dirty_paragraphs.insert(p_idx as u64);
+                }
+                UndoAction::IwaObjectPatch {
+                    component,
+                    object_id,
+                    prev,
+                    ..
+                } => {
+                    ops::apply_iwa_object_patch(
+                        &mut self.doc,
+                        component,
+                        *object_id,
+                        prev.as_ref(),
+                    )?;
+                    self.mark_all_paragraphs_dirty();
+                }
             }
         }
         let label = record.label.clone();
@@ -1353,6 +1571,28 @@ impl EditorSession {
                     tbl.set_cell(*row, *col, new_cell.clone());
                     let objs = encode_table_archive_objects(tbl);
                     self.doc.upsert_document_objects(objs)?;
+                }
+                UndoAction::TableSnapshotDelta { new_table, .. } => {
+                    self.flush_to_document()?;
+                    let objs = encode_table_archive_objects(new_table);
+                    let anchor = new_table.anchor_utf16;
+                    self.doc.upsert_document_objects(objs)?;
+                    let p_idx = self.para_spans.paragraph_at_utf16(anchor);
+                    self.dirty_paragraphs.insert(p_idx as u64);
+                }
+                UndoAction::IwaObjectPatch {
+                    component,
+                    object_id,
+                    next,
+                    ..
+                } => {
+                    ops::apply_iwa_object_patch(
+                        &mut self.doc,
+                        component,
+                        *object_id,
+                        next.as_ref(),
+                    )?;
+                    self.mark_all_paragraphs_dirty();
                 }
             }
         }

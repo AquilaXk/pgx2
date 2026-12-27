@@ -500,6 +500,291 @@ impl Editor {
         Ok(self.session.doc.package.to_zip_bytes()?)
     }
 
+    /// Flushes edits, refreshes `Metadata/Properties.plist`, and saves a Deflate-compressed `.pages` ZIP archive.
+    #[doc(hidden)]
+    pub fn save_pages_bytes_compressed(&mut self) -> Result<Vec<u8>, Pgx2Diagnostic> {
+        self.session.flush_to_document()?;
+        let page_count: u32 = {
+            #[cfg(feature = "layout")]
+            {
+                self.paginate(Dpi::Points72)
+                    .map(|s| s.pages.len().max(1) as u32)
+                    .unwrap_or(1)
+            }
+            #[cfg(not(feature = "layout"))]
+            {
+                1
+            }
+        };
+        let mut updates = pgx2_container::PropertiesPlistUpdates::with_page_count(page_count);
+        updates.revision = Some(env!("CARGO_PKG_VERSION").to_string());
+        updates.build_version_history = Some(vec![format!("pgx2-{}", env!("CARGO_PKG_VERSION"))]);
+        let budget = SecurityBudget::strict_default();
+        self.session
+            .doc
+            .package
+            .sync_properties_plist(&updates, &budget)?;
+        Ok(self.session.doc.package.to_compressed_zip_bytes()?)
+    }
+
+    /// Begins a compound undo transaction group.
+    #[doc(hidden)]
+    pub fn begin_undo_group(&mut self, label: &str) {
+        self.session.begin_undo_group(label);
+    }
+
+    /// Ends the current compound undo transaction group.
+    #[doc(hidden)]
+    pub fn end_undo_group(&mut self) -> bool {
+        self.session.end_undo_group()
+    }
+
+    /// Returns whether a compound undo group is active.
+    #[doc(hidden)]
+    pub fn is_in_undo_group(&self) -> bool {
+        self.session.is_in_undo_group()
+    }
+
+    /// Finds all UTF-16 matches for `needle` under `opts`.
+    #[doc(hidden)]
+    pub fn find_matches(&self, needle: &str, opts: &FindReplaceOptions) -> Vec<FindMatch> {
+        self.session.find_matches(needle, opts)
+    }
+
+    /// Finds and replaces occurrences of `needle` with `replacement` in one undoable transaction.
+    #[doc(hidden)]
+    pub fn find_and_replace(
+        &mut self,
+        needle: &str,
+        replacement: &str,
+        opts: &FindReplaceOptions,
+    ) -> Result<usize, Pgx2Diagnostic> {
+        Ok(self.session.find_and_replace(needle, replacement, opts)?)
+    }
+
+    /// Toggles bullet or numbered list formatting on the paragraph at `paragraph_utf16_pos`.
+    #[doc(hidden)]
+    pub fn toggle_list(
+        &mut self,
+        paragraph_utf16_pos: Utf16Offset,
+        kind: ListKind,
+    ) -> Result<ListKind, Pgx2Diagnostic> {
+        Ok(self.session.toggle_list(paragraph_utf16_pos, kind)?)
+    }
+
+    /// Increases list nesting level for the paragraph at `paragraph_utf16_pos`.
+    #[doc(hidden)]
+    pub fn indent_list(&mut self, paragraph_utf16_pos: Utf16Offset) -> Result<u32, Pgx2Diagnostic> {
+        Ok(self.session.indent_list(paragraph_utf16_pos)?)
+    }
+
+    /// Decreases list nesting level for the paragraph at `paragraph_utf16_pos`.
+    #[doc(hidden)]
+    pub fn outdent_list(
+        &mut self,
+        paragraph_utf16_pos: Utf16Offset,
+    ) -> Result<u32, Pgx2Diagnostic> {
+        Ok(self.session.outdent_list(paragraph_utf16_pos)?)
+    }
+
+    /// Applies paragraph spacing and indent overrides to the paragraph at `paragraph_utf16_pos`.
+    #[doc(hidden)]
+    pub fn set_paragraph_spacing_and_indents(
+        &mut self,
+        paragraph_utf16_pos: Utf16Offset,
+        spec: &ParagraphSpacingIndents,
+    ) -> Result<ObjectId, Pgx2Diagnostic> {
+        Ok(self
+            .session
+            .set_paragraph_spacing_and_indents(paragraph_utf16_pos, spec)?)
+    }
+
+    /// Attaches a comment to `[start, end)` and returns its highlight object ID.
+    #[doc(hidden)]
+    pub fn add_comment(
+        &mut self,
+        start: Utf16Offset,
+        end: Utf16Offset,
+        author_name: Option<&str>,
+        comment_text: &str,
+    ) -> Result<ObjectId, Pgx2Diagnostic> {
+        Ok(self
+            .session
+            .add_comment(start, end, author_name, comment_text)?)
+    }
+
+    /// Deletes a comment by highlight object ID.
+    #[doc(hidden)]
+    pub fn delete_comment(&mut self, highlight_id: ObjectId) -> Result<bool, Pgx2Diagnostic> {
+        Ok(self.session.delete_comment(highlight_id)?)
+    }
+
+    /// Marks a comment as resolved or unresolved by highlight object ID.
+    #[doc(hidden)]
+    pub fn resolve_comment(
+        &mut self,
+        highlight_id: ObjectId,
+        resolved: bool,
+    ) -> Result<bool, Pgx2Diagnostic> {
+        Ok(self.session.resolve_comment(highlight_id, resolved)?)
+    }
+
+    /// Returns whether the comment referenced by `highlight_id` is resolved.
+    #[doc(hidden)]
+    pub fn is_comment_resolved(&mut self, highlight_id: ObjectId) -> Result<bool, Pgx2Diagnostic> {
+        Ok(self.session.is_comment_resolved(highlight_id)?)
+    }
+
+    /// Enables or disables tracked-changes recording on subsequent text edits.
+    #[doc(hidden)]
+    pub fn set_track_changes_enabled(&mut self, enabled: bool) {
+        self.session.set_track_changes_enabled(enabled);
+    }
+
+    /// Returns whether tracked-changes recording is currently enabled.
+    #[doc(hidden)]
+    pub fn is_track_changes_enabled(&self) -> bool {
+        self.session.is_track_changes_enabled()
+    }
+
+    /// Accepts a single tracked change by its `change_id`.
+    #[doc(hidden)]
+    pub fn accept_tracked_change_at(
+        &mut self,
+        change_id: ObjectId,
+    ) -> Result<bool, Pgx2Diagnostic> {
+        Ok(self.session.accept_tracked_change_at(change_id)?)
+    }
+
+    /// Rejects a single tracked change by its `change_id`.
+    #[doc(hidden)]
+    pub fn reject_tracked_change_at(
+        &mut self,
+        change_id: ObjectId,
+    ) -> Result<bool, Pgx2Diagnostic> {
+        Ok(self.session.reject_tracked_change_at(change_id)?)
+    }
+
+    /// Inserts a blank row at `at_row` in table `table_idx`.
+    #[doc(hidden)]
+    pub fn table_insert_row(
+        &mut self,
+        table_idx: usize,
+        at_row: u32,
+    ) -> Result<(), Pgx2Diagnostic> {
+        Ok(self.session.table_insert_row(table_idx, at_row)?)
+    }
+
+    /// Deletes row `row` from table `table_idx`.
+    #[doc(hidden)]
+    pub fn table_delete_row(&mut self, table_idx: usize, row: u32) -> Result<(), Pgx2Diagnostic> {
+        Ok(self.session.table_delete_row(table_idx, row)?)
+    }
+
+    /// Inserts a blank column at `at_col` in table `table_idx`.
+    #[doc(hidden)]
+    pub fn table_insert_column(
+        &mut self,
+        table_idx: usize,
+        at_col: u32,
+    ) -> Result<(), Pgx2Diagnostic> {
+        Ok(self.session.table_insert_column(table_idx, at_col)?)
+    }
+
+    /// Deletes column `col` from table `table_idx`.
+    #[doc(hidden)]
+    pub fn table_delete_column(
+        &mut self,
+        table_idx: usize,
+        col: u32,
+    ) -> Result<(), Pgx2Diagnostic> {
+        Ok(self.session.table_delete_column(table_idx, col)?)
+    }
+
+    /// Merges cells in `[start_row..start_row+row_span, start_col..start_col+col_span)` of table `table_idx`.
+    #[doc(hidden)]
+    pub fn table_merge_cells(
+        &mut self,
+        table_idx: usize,
+        start_row: u32,
+        start_col: u32,
+        row_span: u16,
+        col_span: u16,
+    ) -> Result<(), Pgx2Diagnostic> {
+        Ok(self
+            .session
+            .table_merge_cells(table_idx, start_row, start_col, row_span, col_span)?)
+    }
+
+    /// Sets or clears a spreadsheet formula on `(row, col)` of table `table_idx`.
+    #[doc(hidden)]
+    pub fn table_set_cell_formula(
+        &mut self,
+        table_idx: usize,
+        row: u32,
+        col: u32,
+        formula: Option<&str>,
+    ) -> Result<(), Pgx2Diagnostic> {
+        Ok(self
+            .session
+            .table_set_cell_formula(table_idx, row, col, formula)?)
+    }
+
+    /// Updates frame coordinates, dimensions, and optional rotation on a floating shape or drawable node.
+    #[doc(hidden)]
+    pub fn update_drawable_frame(
+        &mut self,
+        drawable_id: ObjectId,
+        x_pt: f32,
+        y_pt: f32,
+        width_pt: f32,
+        height_pt: f32,
+        rotation_deg: Option<f32>,
+    ) -> Result<bool, Pgx2Diagnostic> {
+        Ok(self.session.update_drawable_frame(
+            drawable_id,
+            x_pt,
+            y_pt,
+            width_pt,
+            height_pt,
+            rotation_deg,
+        )?)
+    }
+
+    /// Deletes a floating shape or drawable node.
+    #[doc(hidden)]
+    pub fn delete_drawable(&mut self, drawable_id: ObjectId) -> Result<bool, Pgx2Diagnostic> {
+        Ok(self.session.delete_drawable(drawable_id)?)
+    }
+
+    /// Sets the Z-order of a floating shape or drawable node.
+    #[doc(hidden)]
+    pub fn set_drawable_z_order(
+        &mut self,
+        drawable_id: ObjectId,
+        z_order: u32,
+    ) -> Result<bool, Pgx2Diagnostic> {
+        Ok(self.session.set_drawable_z_order(drawable_id, z_order)?)
+    }
+
+    /// Updates page setup dimensions, margins, and header/footer as an undoable edit.
+    #[doc(hidden)]
+    pub fn set_page_setup(&mut self, setup: PageSetup) -> Result<(), Pgx2Diagnostic> {
+        Ok(self.session.set_page_setup(setup)?)
+    }
+
+    /// Updates footnote text for `footnote_number` as an undoable edit.
+    #[doc(hidden)]
+    pub fn update_footnote_text(
+        &mut self,
+        footnote_number: u32,
+        new_text: &str,
+    ) -> Result<(), Pgx2Diagnostic> {
+        Ok(self
+            .session
+            .update_footnote_text(footnote_number, new_text)?)
+    }
+
     /// Flushes edits and atomically writes the document as a `.pages/` directory bundle.
     pub fn save_package_dir_atomic(&mut self, dst: &Path) -> Result<(), Pgx2Diagnostic> {
         self.save_package_dir_atomic_with_budget(dst, &SecurityBudget::strict_default())

@@ -156,6 +156,10 @@ impl Default for InteropDocumentIr {
     }
 }
 
+pub(crate) fn infer_heading_level_pub(style: &ParagraphStyleSummary) -> Option<u8> {
+    infer_heading_level(style)
+}
+
 fn infer_heading_level(style: &ParagraphStyleSummary) -> Option<u8> {
     let id_low = style.identifier.to_ascii_lowercase();
     let nm_low = style.name.to_ascii_lowercase();
@@ -1036,6 +1040,28 @@ fn parse_css_hex_to_rgba_model(hex: &str) -> Option<RgbaColor> {
     } else {
         None
     }
+}
+
+pub(crate) fn convert_pages_table_pub(tbl: &PagesTable) -> InteropTable {
+    convert_pages_table(tbl)
+}
+
+pub(crate) fn convert_pages_chart_pub(ch: &PagesChart, budget: &SecurityBudget) -> InteropChart {
+    convert_pages_chart(ch, budget)
+}
+
+pub(crate) fn convert_pages_equation_pub(
+    eq: &PagesEquation,
+    budget: &SecurityBudget,
+) -> InteropEquation {
+    convert_pages_equation(eq, budget)
+}
+
+pub(crate) fn extract_inline_image_pub(
+    doc: &PagesDocument,
+    im: &InlineImage,
+) -> Option<InteropImage> {
+    extract_inline_image(doc, im)
 }
 
 fn convert_pages_table(tbl: &PagesTable) -> InteropTable {

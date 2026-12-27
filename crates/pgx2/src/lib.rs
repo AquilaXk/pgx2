@@ -412,7 +412,10 @@ pub use pgx2_drawable::{
     MSG_TSD_CONNECTION_LINE, MSG_TSD_GROUP, MSG_TSD_IMAGE, MSG_TSD_MASK, MSG_TSD_SHAPE,
 };
 #[doc(hidden)]
-pub use pgx2_edit::{BitRankUtfIndex, FusedReplaceInterval, ParagraphSpanIndex};
+pub use pgx2_edit::{
+    BitRankUtfIndex, FindMatch, FindReplaceOptions, FusedReplaceInterval, ParagraphSpacingIndents,
+    ParagraphSpanIndex,
+};
 pub use pgx2_edit::{EditorSession, Utf16Offset, Utf8Offset};
 #[cfg(feature = "layout")]
 #[doc(hidden)]
@@ -450,11 +453,18 @@ pub use pgx2_interop;
 #[cfg(feature = "interop")]
 #[doc(hidden)]
 pub use pgx2_interop::{
-    export_ir_to_docx, export_ir_to_epub3, export_ir_to_html5, export_pages_to_docx,
-    export_pages_to_epub3, export_pages_to_html5, import_docx_to_pages, import_epub3_to_pages,
-    import_html5_to_pages, omml_node_to_latex, verify_ocf_uncompressed_mimetype,
-    DocxInspectionReport, DocxInspector, Epub3InspectionReport, Epub3Inspector, InteropBlock,
-    InteropDocumentIr, InteropSpan, InteropTable, InteropTableCell,
+    export_ir_to_docx, export_ir_to_epub3, export_ir_to_epub3_with_options, export_ir_to_html5,
+    export_ir_to_rtf, export_ir_with_extensions_to_docx, export_pages_to_docx,
+    export_pages_to_epub3, export_pages_to_epub3_with_options, export_pages_to_html5,
+    export_pages_to_rtf, extract_ir_with_extensions, import_docx_to_pages, import_epub3_to_pages,
+    import_html5_to_pages, import_markdown_to_pages, import_rtf_to_pages,
+    materialize_ir_with_extensions, omml_node_to_latex, parse_docx_into_ir_with_extensions,
+    parse_markdown_into_ir, parse_rtf_into_ir, verify_ocf_uncompressed_mimetype,
+    DocxInspectionReport, DocxInspector, Epub3InspectionReport, Epub3Inspector, EpubExportOptions,
+    InteropBlock, InteropBlockExt, InteropBookmark, InteropBreakKind, InteropCapitalization,
+    InteropCellExt, InteropCellVAlign, InteropComment, InteropDocumentIr, InteropFloatingTextbox,
+    InteropIrExtensions, InteropSectionExt, InteropSpan, InteropSpanExt, InteropTable,
+    InteropTableCell, InteropTrackedChange, RtfExportStats,
 };
 #[cfg(feature = "interop")]
 pub use pgx2_interop::{DocxExportStats, Epub3ExportStats, Html5ExportStats, InteropError};

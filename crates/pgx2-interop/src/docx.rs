@@ -1,5 +1,11 @@
 #![forbid(unsafe_code)]
 
+use crate::extensions::{
+    extract_ir_with_extensions, materialize_ir_with_extensions, InteropBlockExt, InteropBookmark,
+    InteropBreakKind, InteropCapitalization, InteropCellExt, InteropCellVAlign, InteropComment,
+    InteropFloatingTextbox, InteropIrExtensions, InteropSectionExt, InteropSpanExt,
+    InteropTrackedChange,
+};
 use crate::ir::{
     InteropBlock, InteropDocumentIr, InteropEquation, InteropFootnote, InteropImage, InteropSpan,
     InteropTable, InteropTableCell,
@@ -11,7 +17,7 @@ use crate::xml_pull::{
 use pgx2_contracts::SecurityBudget;
 use pgx2_equation::{parse_latex_equation, DelimiterKind, MathNode};
 use pgx2_model::{CellAlign, PagesDocument, TextAlignment};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const NS_W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -19,6 +25,7 @@ const NS_M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 const NS_WP: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
 const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const NS_PIC: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+const NS_WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 const NS_PKG_RELS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const NS_CT: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 
@@ -108,12 +115,22 @@ pub fn export_pages_to_docx(
     budget: &SecurityBudget,
 ) -> Result<(Vec<u8>, DocxExportStats), InteropError> {
     budget.validate()?;
-    let ir = InteropDocumentIr::extract_from_pages(doc, title_override, budget)?;
-    export_ir_to_docx(&ir, budget)
+    let (ir, ext) = extract_ir_with_extensions(doc, title_override, budget)?;
+    export_ir_with_extensions_to_docx(&ir, &ext, budget)
 }
 
 pub fn export_ir_to_docx(
     ir: &InteropDocumentIr,
+    budget: &SecurityBudget,
+) -> Result<(Vec<u8>, DocxExportStats), InteropError> {
+    export_ir_with_extensions_to_docx(ir, &InteropIrExtensions::default(), budget)
+}
+
+/// Exports [`InteropDocumentIr`] together with its [`InteropIrExtensions`] sidecar to OOXML DOCX.
+#[doc(hidden)]
+pub fn export_ir_with_extensions_to_docx(
+    ir: &InteropDocumentIr,
+    ext: &InteropIrExtensions,
     budget: &SecurityBudget,
 ) -> Result<(Vec<u8>, DocxExportStats), InteropError> {
     budget.validate()?;
@@ -149,7 +166,53 @@ pub fn export_ir_to_docx(
         next_rid += 1;
     }
 
-    let mut header_rid: Option<String> = None;
+    let has_comments = !ext.comments.is_empty();
+    if has_comments {
+        rels.push((
+            format!("rId{}", next_rid),
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments",
+            "comments.xml".to_string(),
+            false,
+        ));
+        next_rid += 1;
+    }
+
+    let primary_sec = ext.sections.first().cloned().unwrap_or_else(|| {
+        let mut s = InteropSectionExt {
+            page_width_pt: ir.page_setup.page_width_pt,
+            page_height_pt: ir.page_setup.page_height_pt,
+            margins_tblr_pt: [
+                ir.page_setup.top_margin_pt,
+                ir.page_setup.bottom_margin_pt,
+                ir.page_setup.left_margin_pt,
+                ir.page_setup.right_margin_pt,
+            ],
+            landscape: ir.page_setup.page_width_pt > ir.page_setup.page_height_pt,
+            ..InteropSectionExt::default()
+        };
+        if s.page_width_pt < 72.0 {
+            s.page_width_pt = 595.28;
+        }
+        if s.page_height_pt < 72.0 {
+            s.page_height_pt = 841.89;
+        }
+        s
+    });
+
+    let has_settings = primary_sec.even_and_odd_headers;
+    if has_settings {
+        rels.push((
+            format!("rId{}", next_rid),
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings",
+            "settings.xml".to_string(),
+            false,
+        ));
+        next_rid += 1;
+    }
+
+    let mut header_parts: Vec<(String, &'static str, String, String)> = Vec::new();
+    let mut footer_parts: Vec<(String, &'static str, String, String)> = Vec::new();
+
     if !ir.header_text.trim().is_empty() {
         let rid = format!("rId{}", next_rid);
         next_rid += 1;
@@ -159,10 +222,42 @@ pub fn export_ir_to_docx(
             "header1.xml".to_string(),
             false,
         ));
-        header_rid = Some(rid);
+        header_parts.push((
+            rid,
+            "default",
+            "header1.xml".to_string(),
+            ir.header_text.clone(),
+        ));
+    }
+    if let Some(ref fh) = primary_sec.first_header_text {
+        if !fh.trim().is_empty() {
+            let rid = format!("rId{}", next_rid);
+            next_rid += 1;
+            let fname = format!("header{}.xml", header_parts.len() + 1);
+            rels.push((
+                rid.clone(),
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header",
+                fname.clone(),
+                false,
+            ));
+            header_parts.push((rid, "first", fname, fh.clone()));
+        }
+    }
+    if let Some(ref eh) = primary_sec.even_header_text {
+        if !eh.trim().is_empty() {
+            let rid = format!("rId{}", next_rid);
+            next_rid += 1;
+            let fname = format!("header{}.xml", header_parts.len() + 1);
+            rels.push((
+                rid.clone(),
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header",
+                fname.clone(),
+                false,
+            ));
+            header_parts.push((rid, "even", fname, eh.clone()));
+        }
     }
 
-    let mut footer_rid: Option<String> = None;
     if !ir.footer_text.trim().is_empty() {
         let rid = format!("rId{}", next_rid);
         next_rid += 1;
@@ -172,10 +267,47 @@ pub fn export_ir_to_docx(
             "footer1.xml".to_string(),
             false,
         ));
-        footer_rid = Some(rid);
+        footer_parts.push((
+            rid,
+            "default",
+            "footer1.xml".to_string(),
+            ir.footer_text.clone(),
+        ));
+    }
+    if let Some(ref ff) = primary_sec.first_footer_text {
+        if !ff.trim().is_empty() {
+            let rid = format!("rId{}", next_rid);
+            next_rid += 1;
+            let fname = format!("footer{}.xml", footer_parts.len() + 1);
+            rels.push((
+                rid.clone(),
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer",
+                fname.clone(),
+                false,
+            ));
+            footer_parts.push((rid, "first", fname, ff.clone()));
+        }
+    }
+    if let Some(ref ef) = primary_sec.even_footer_text {
+        if !ef.trim().is_empty() {
+            let rid = format!("rId{}", next_rid);
+            next_rid += 1;
+            let fname = format!("footer{}.xml", footer_parts.len() + 1);
+            rels.push((
+                rid.clone(),
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer",
+                fname.clone(),
+                false,
+            ));
+            footer_parts.push((rid, "even", fname, ef.clone()));
+        }
     }
 
     let mut media_parts: Vec<(String, String, Vec<u8>)> = Vec::new();
+    let mut next_bookmark_id = 1u32;
+    let mut next_rev_id = 1u32;
+    let mut next_doc_pr_id = 100u32;
+
     let mut doc_w = XmlWriter::with_xml_declaration();
     doc_w.open_tag(
         "w:document",
@@ -186,11 +318,74 @@ pub fn export_ir_to_docx(
             ("xmlns:wp", NS_WP),
             ("xmlns:a", NS_A),
             ("xmlns:pic", NS_PIC),
+            ("xmlns:wps", NS_WPS),
         ],
     );
     doc_w.open_tag("w:body", &[]);
 
-    for block in &ir.blocks {
+    for (block_idx, block) in ir.blocks.iter().enumerate() {
+        let be = ext.block_ext.get(&block_idx);
+        if let Some(be) = be {
+            match be.break_before {
+                InteropBreakKind::SectionBreakNextPage
+                | InteropBreakKind::SectionBreakContinuous => {
+                    let sec_cfg = ext
+                        .sections
+                        .iter()
+                        .find(|s| s.block_idx == block_idx)
+                        .unwrap_or(&primary_sec);
+                    doc_w.open_tag("w:p", &[]);
+                    doc_w.open_tag("w:pPr", &[]);
+                    write_docx_sect_pr(
+                        &mut doc_w,
+                        sec_cfg,
+                        &header_parts,
+                        &footer_parts,
+                        Some(
+                            if be.break_before == InteropBreakKind::SectionBreakContinuous {
+                                "continuous"
+                            } else {
+                                "nextPage"
+                            },
+                        ),
+                    );
+                    doc_w.close_tag("w:pPr");
+                    doc_w.close_tag("w:p");
+                }
+                InteropBreakKind::PageBreak => {
+                    doc_w.open_tag("w:p", &[]);
+                    doc_w.open_tag("w:r", &[]);
+                    doc_w.empty_tag("w:br", &[("w:type", "page")]);
+                    doc_w.close_tag("w:r");
+                    doc_w.close_tag("w:p");
+                }
+                InteropBreakKind::ColumnBreak => {
+                    doc_w.open_tag("w:p", &[]);
+                    doc_w.open_tag("w:r", &[]);
+                    doc_w.empty_tag("w:br", &[("w:type", "column")]);
+                    doc_w.close_tag("w:r");
+                    doc_w.close_tag("w:p");
+                }
+                InteropBreakKind::None => {}
+            }
+        }
+
+        let mut block_bookmarks: Vec<(u32, String)> = Vec::new();
+        for bm in &ext.bookmarks {
+            if bm.block_idx == block_idx {
+                block_bookmarks.push((bm.id, bm.name.clone()));
+            }
+        }
+        if let Some(be) = be {
+            for bname in &be.bookmark_names {
+                if !block_bookmarks.iter().any(|(_, n)| n == bname) {
+                    let bid = next_bookmark_id;
+                    next_bookmark_id += 1;
+                    block_bookmarks.push((bid, bname.clone()));
+                }
+            }
+        }
+
         match block {
             InteropBlock::Heading { level, spans } => {
                 stats.paragraph_count += 1;
@@ -199,18 +394,86 @@ pub fn export_ir_to_docx(
                 doc_w.open_tag("w:pPr", &[]);
                 doc_w.empty_tag("w:pStyle", &[("w:val", &style_id)]);
                 doc_w.close_tag("w:pPr");
-                write_docx_spans(&mut doc_w, spans, &mut rels, &mut next_rid, &mut stats);
+                for (bid, bname) in &block_bookmarks {
+                    doc_w.empty_tag(
+                        "w:bookmarkStart",
+                        &[("w:id", &bid.to_string()), ("w:name", bname)],
+                    );
+                }
+                write_docx_spans_ext(
+                    &mut doc_w,
+                    block_idx,
+                    spans,
+                    ext,
+                    &mut rels,
+                    &mut next_rid,
+                    &mut next_rev_id,
+                    &mut stats,
+                );
+                for (bid, _) in &block_bookmarks {
+                    doc_w.empty_tag("w:bookmarkEnd", &[("w:id", &bid.to_string())]);
+                }
                 doc_w.close_tag("w:p");
             }
             InteropBlock::Paragraph { alignment, spans } => {
                 stats.paragraph_count += 1;
+                let is_quote = be.is_some_and(|b| b.is_blockquote || b.is_callout);
+                let is_hr = be.is_some_and(|b| b.is_horizontal_rule);
                 doc_w.open_tag("w:p", &[]);
-                if let Some(jc) = map_docx_jc(*alignment) {
+                let jc_opt = map_docx_jc(*alignment);
+                if jc_opt.is_some() || is_quote || is_hr {
                     doc_w.open_tag("w:pPr", &[]);
-                    doc_w.empty_tag("w:jc", &[("w:val", jc)]);
+                    if let Some(jc) = jc_opt {
+                        doc_w.empty_tag("w:jc", &[("w:val", jc)]);
+                    }
+                    if is_quote {
+                        doc_w.empty_tag("w:ind", &[("w:left", "720")]);
+                        doc_w.open_tag("w:pBdr", &[]);
+                        doc_w.empty_tag(
+                            "w:left",
+                            &[
+                                ("w:val", "single"),
+                                ("w:sz", "12"),
+                                ("w:space", "8"),
+                                ("w:color", "94A3B8"),
+                            ],
+                        );
+                        doc_w.close_tag("w:pBdr");
+                    }
+                    if is_hr {
+                        doc_w.open_tag("w:pBdr", &[]);
+                        doc_w.empty_tag(
+                            "w:bottom",
+                            &[
+                                ("w:val", "single"),
+                                ("w:sz", "6"),
+                                ("w:space", "1"),
+                                ("w:color", "CBD5E1"),
+                            ],
+                        );
+                        doc_w.close_tag("w:pBdr");
+                    }
                     doc_w.close_tag("w:pPr");
                 }
-                write_docx_spans(&mut doc_w, spans, &mut rels, &mut next_rid, &mut stats);
+                for (bid, bname) in &block_bookmarks {
+                    doc_w.empty_tag(
+                        "w:bookmarkStart",
+                        &[("w:id", &bid.to_string()), ("w:name", bname)],
+                    );
+                }
+                write_docx_spans_ext(
+                    &mut doc_w,
+                    block_idx,
+                    spans,
+                    ext,
+                    &mut rels,
+                    &mut next_rid,
+                    &mut next_rev_id,
+                    &mut stats,
+                );
+                for (bid, _) in &block_bookmarks {
+                    doc_w.empty_tag("w:bookmarkEnd", &[("w:id", &bid.to_string())]);
+                }
                 doc_w.close_tag("w:p");
             }
             InteropBlock::ListItem {
@@ -228,12 +491,21 @@ pub fn export_ir_to_docx(
                 doc_w.empty_tag("w:numId", &[("w:val", num_id)]);
                 doc_w.close_tag("w:numPr");
                 doc_w.close_tag("w:pPr");
-                write_docx_spans(&mut doc_w, spans, &mut rels, &mut next_rid, &mut stats);
+                write_docx_spans_ext(
+                    &mut doc_w,
+                    block_idx,
+                    spans,
+                    ext,
+                    &mut rels,
+                    &mut next_rid,
+                    &mut next_rev_id,
+                    &mut stats,
+                );
                 doc_w.close_tag("w:p");
             }
             InteropBlock::Table(tbl) => {
                 stats.table_count += 1;
-                write_docx_table(&mut doc_w, tbl, &mut stats);
+                write_docx_table_ext(&mut doc_w, block_idx, tbl, ext, &mut stats);
             }
             InteropBlock::Equation(eq) => {
                 stats.equation_count += 1;
@@ -269,14 +541,14 @@ pub fn export_ir_to_docx(
                 stats.media_count += 1;
                 stats.paragraph_count += 1;
                 let idx = media_parts.len() + 1;
-                let ext = if im.mime_type.contains("jpeg") {
+                let ext_name = if im.mime_type.contains("jpeg") {
                     "jpg"
                 } else if im.mime_type.contains("gif") {
                     "gif"
                 } else {
                     "png"
                 };
-                let rel_target = format!("media/image{}.{}", idx, ext);
+                let rel_target = format!("media/image{}.{}", idx, ext_name);
                 let zip_path = format!("word/{}", rel_target);
                 let rid = format!("rId{}", next_rid);
                 next_rid += 1;
@@ -292,47 +564,30 @@ pub fn export_ir_to_docx(
         }
     }
 
-    let pw_twips = ((ir.page_setup.page_width_pt.max(72.0) * 20.0).round() as u32).to_string();
-    let ph_twips = ((ir.page_setup.page_height_pt.max(72.0) * 20.0).round() as u32).to_string();
-    let mt_twips = ((ir.page_setup.top_margin_pt.max(0.0) * 20.0).round() as u32).to_string();
-    let mb_twips = ((ir.page_setup.bottom_margin_pt.max(0.0) * 20.0).round() as u32).to_string();
-    let ml_twips = ((ir.page_setup.left_margin_pt.max(0.0) * 20.0).round() as u32).to_string();
-    let mr_twips = ((ir.page_setup.right_margin_pt.max(0.0) * 20.0).round() as u32).to_string();
+    for tb in &ext.floating_textboxes {
+        next_doc_pr_id += 1;
+        stats.paragraph_count += 1;
+        write_docx_anchored_textbox(&mut doc_w, next_doc_pr_id, tb);
+    }
 
-    doc_w.open_tag("w:sectPr", &[]);
-    if let Some(ref hrid) = header_rid {
-        doc_w.empty_tag(
-            "w:headerReference",
-            &[("w:type", "default"), ("r:id", hrid)],
-        );
-    }
-    if let Some(ref frid) = footer_rid {
-        doc_w.empty_tag(
-            "w:footerReference",
-            &[("w:type", "default"), ("r:id", frid)],
-        );
-    }
-    doc_w.empty_tag("w:pgSz", &[("w:w", &pw_twips), ("w:h", &ph_twips)]);
-    doc_w.empty_tag(
-        "w:pgMar",
-        &[
-            ("w:top", &mt_twips),
-            ("w:right", &mr_twips),
-            ("w:bottom", &mb_twips),
-            ("w:left", &ml_twips),
-            ("w:header", "720"),
-            ("w:footer", "720"),
-            ("w:gutter", "0"),
-        ],
-    );
-    doc_w.close_tag("w:sectPr");
+    let final_sec = ext.sections.last().unwrap_or(&primary_sec);
+    write_docx_sect_pr(&mut doc_w, final_sec, &header_parts, &footer_parts, None);
     doc_w.close_tag("w:body");
     doc_w.close_tag("w:document");
+
+    let header_names: Vec<&str> = header_parts.iter().map(|(_, _, n, _)| n.as_str()).collect();
+    let footer_names: Vec<&str> = footer_parts.iter().map(|(_, _, n, _)| n.as_str()).collect();
 
     let mut zip_entries = vec![
         ZipOutEntry::deflated(
             "[Content_Types].xml",
-            build_content_types_xml(has_footnotes, header_rid.is_some(), footer_rid.is_some()),
+            build_content_types_xml(
+                has_footnotes,
+                has_comments,
+                has_settings,
+                &header_names,
+                &footer_names,
+            ),
         ),
         ZipOutEntry::deflated("_rels/.rels", build_root_rels_xml()),
         ZipOutEntry::deflated("word/document.xml", doc_w.into_bytes()),
@@ -349,16 +604,28 @@ pub fn export_ir_to_docx(
             build_footnotes_xml(&ir.footnotes),
         ));
     }
-    if header_rid.is_some() {
+    if has_comments {
         zip_entries.push(ZipOutEntry::deflated(
-            "word/header1.xml",
-            build_hdr_ftr_xml("w:hdr", &ir.header_text),
+            "word/comments.xml",
+            build_comments_xml(&ext.comments),
         ));
     }
-    if footer_rid.is_some() {
+    if has_settings {
         zip_entries.push(ZipOutEntry::deflated(
-            "word/footer1.xml",
-            build_hdr_ftr_xml("w:ftr", &ir.footer_text),
+            "word/settings.xml",
+            build_settings_xml(primary_sec.even_and_odd_headers),
+        ));
+    }
+    for (_, _, fname, txt) in &header_parts {
+        zip_entries.push(ZipOutEntry::deflated(
+            format!("word/{}", fname),
+            build_hdr_ftr_xml("w:hdr", txt),
+        ));
+    }
+    for (_, _, fname, txt) in &footer_parts {
+        zip_entries.push(ZipOutEntry::deflated(
+            format!("word/{}", fname),
+            build_hdr_ftr_xml("w:ftr", txt),
         ));
     }
     for (mpath, _mime, mbytes) in media_parts {
@@ -371,6 +638,144 @@ pub fn export_ir_to_docx(
     Ok((docx_bytes, stats))
 }
 
+fn write_docx_sect_pr(
+    w: &mut XmlWriter,
+    sec: &InteropSectionExt,
+    header_parts: &[(String, &'static str, String, String)],
+    footer_parts: &[(String, &'static str, String, String)],
+    section_type: Option<&str>,
+) {
+    let pw_twips = ((sec.page_width_pt.max(72.0) * 20.0).round() as u32).to_string();
+    let ph_twips = ((sec.page_height_pt.max(72.0) * 20.0).round() as u32).to_string();
+    let mt_twips = ((sec.margins_tblr_pt[0].max(0.0) * 20.0).round() as u32).to_string();
+    let mb_twips = ((sec.margins_tblr_pt[1].max(0.0) * 20.0).round() as u32).to_string();
+    let ml_twips = ((sec.margins_tblr_pt[2].max(0.0) * 20.0).round() as u32).to_string();
+    let mr_twips = ((sec.margins_tblr_pt[3].max(0.0) * 20.0).round() as u32).to_string();
+
+    w.open_tag("w:sectPr", &[]);
+    if let Some(st) = section_type {
+        w.empty_tag("w:type", &[("w:val", st)]);
+    }
+    for (rid, htype, _, _) in header_parts {
+        w.empty_tag("w:headerReference", &[("w:type", htype), ("r:id", rid)]);
+    }
+    for (rid, ftype, _, _) in footer_parts {
+        w.empty_tag("w:footerReference", &[("w:type", ftype), ("r:id", rid)]);
+    }
+    if sec.landscape {
+        w.empty_tag(
+            "w:pgSz",
+            &[
+                ("w:w", &pw_twips),
+                ("w:h", &ph_twips),
+                ("w:orient", "landscape"),
+            ],
+        );
+    } else {
+        w.empty_tag("w:pgSz", &[("w:w", &pw_twips), ("w:h", &ph_twips)]);
+    }
+    w.empty_tag(
+        "w:pgMar",
+        &[
+            ("w:top", &mt_twips),
+            ("w:right", &mr_twips),
+            ("w:bottom", &mb_twips),
+            ("w:left", &ml_twips),
+            ("w:header", "720"),
+            ("w:footer", "720"),
+            ("w:gutter", "0"),
+        ],
+    );
+    if sec.column_count > 1 {
+        let num_str = sec.column_count.to_string();
+        w.empty_tag("w:cols", &[("w:num", &num_str), ("w:space", "480")]);
+    }
+    if sec.title_page {
+        w.empty_tag("w:titlePg", &[]);
+    }
+    w.close_tag("w:sectPr");
+}
+
+fn write_docx_anchored_textbox(w: &mut XmlWriter, doc_pr_id: u32, tb: &InteropFloatingTextbox) {
+    let x_emu = ((tb.x_pt.max(0.0) * 12_700.0).round() as i64).to_string();
+    let y_emu = ((tb.y_pt.max(0.0) * 12_700.0).round() as i64).to_string();
+    let cx = ((tb.width_pt.max(36.0) * 12_700.0).round() as u64).to_string();
+    let cy = ((tb.height_pt.max(24.0) * 12_700.0).round() as u64).to_string();
+    let id_str = doc_pr_id.to_string();
+    let name_str = format!("TextBox {}", doc_pr_id);
+
+    w.open_tag("w:p", &[]);
+    w.open_tag("w:r", &[]);
+    w.open_tag("w:drawing", &[]);
+    w.open_tag(
+        "wp:anchor",
+        &[
+            ("distT", "0"),
+            ("distB", "0"),
+            ("distL", "114300"),
+            ("distR", "114300"),
+            ("simplePos", "0"),
+            ("relativeHeight", "251658240"),
+            ("behindDoc", "0"),
+            ("locked", "0"),
+            ("layoutInCell", "1"),
+            ("allowOverlap", "1"),
+        ],
+    );
+    w.empty_tag("wp:simplePos", &[("x", "0"), ("y", "0")]);
+    w.open_tag("wp:positionH", &[("relativeFrom", "page")]);
+    w.text_elem("wp:posOffset", &[], &x_emu);
+    w.close_tag("wp:positionH");
+    w.open_tag("wp:positionV", &[("relativeFrom", "page")]);
+    w.text_elem("wp:posOffset", &[], &y_emu);
+    w.close_tag("wp:positionV");
+    w.empty_tag("wp:extent", &[("cx", &cx), ("cy", &cy)]);
+    w.empty_tag("wp:wrapSquare", &[("wrapText", "bothSides")]);
+    w.empty_tag("wp:docPr", &[("id", &id_str), ("name", &name_str)]);
+    w.open_tag("a:graphic", &[]);
+    w.open_tag("a:graphicData", &[("uri", NS_WPS)]);
+    w.open_tag("wps:wsp", &[]);
+    w.open_tag("wps:spPr", &[]);
+    w.open_tag("a:xfrm", &[]);
+    w.empty_tag("a:off", &[("x", "0"), ("y", "0")]);
+    w.empty_tag("a:ext", &[("cx", &cx), ("cy", &cy)]);
+    w.close_tag("a:xfrm");
+    w.empty_tag("a:prstGeom", &[("prst", "rect")]);
+    if let Some(ref fill) = tb.fill_hex {
+        let clean = fill.trim_start_matches('#');
+        w.open_tag("a:solidFill", &[]);
+        w.empty_tag("a:srgbClr", &[("val", clean)]);
+        w.close_tag("a:solidFill");
+    }
+    if let Some(ref stroke) = tb.stroke_hex {
+        let clean = stroke.trim_start_matches('#');
+        w.open_tag("a:ln", &[("w", "12700")]);
+        w.open_tag("a:solidFill", &[]);
+        w.empty_tag("a:srgbClr", &[("val", clean)]);
+        w.close_tag("a:solidFill");
+        w.close_tag("a:ln");
+    }
+    w.close_tag("wps:spPr");
+    w.open_tag("wps:txbx", &[]);
+    w.open_tag("w:txbxContent", &[]);
+    for line in tb.text.split('\n') {
+        w.open_tag("w:p", &[]);
+        w.open_tag("w:r", &[]);
+        w.text_elem("w:t", &[("xml:space", "preserve")], line);
+        w.close_tag("w:r");
+        w.close_tag("w:p");
+    }
+    w.close_tag("w:txbxContent");
+    w.close_tag("wps:txbx");
+    w.close_tag("wps:wsp");
+    w.close_tag("a:graphicData");
+    w.close_tag("a:graphic");
+    w.close_tag("wp:anchor");
+    w.close_tag("w:drawing");
+    w.close_tag("w:r");
+    w.close_tag("w:p");
+}
+
 fn map_docx_jc(align: TextAlignment) -> Option<&'static str> {
     match align {
         TextAlignment::Center => Some("center"),
@@ -380,14 +785,18 @@ fn map_docx_jc(align: TextAlignment) -> Option<&'static str> {
     }
 }
 
-fn write_docx_spans(
+#[allow(clippy::too_many_arguments)]
+fn write_docx_spans_ext(
     w: &mut XmlWriter,
+    block_idx: usize,
     spans: &[InteropSpan],
+    ext: &InteropIrExtensions,
     rels: &mut Vec<(String, &'static str, String, bool)>,
     next_rid: &mut usize,
+    next_rev_id: &mut u32,
     stats: &mut DocxExportStats,
 ) {
-    for sp in spans {
+    for (span_idx, sp) in spans.iter().enumerate() {
         if let Some(fn_num) = sp.footnote_id {
             w.open_tag("w:r", &[]);
             w.open_tag("w:rPr", &[]);
@@ -400,6 +809,36 @@ fn write_docx_spans(
         if sp.text.is_empty() {
             continue;
         }
+        let se = ext.span_ext.get(&(block_idx, span_idx));
+        let comment_ids: &[u32] = se.map(|e| e.comment_ids.as_slice()).unwrap_or(&[]);
+        for &cid in comment_ids {
+            w.empty_tag("w:commentRangeStart", &[("w:id", &cid.to_string())]);
+        }
+
+        let rev_kind = se.and_then(|e| e.tracked_change.as_ref());
+        let is_deletion = matches!(rev_kind, Some(InteropTrackedChange::Deletion { .. }));
+        if let Some(tc) = rev_kind {
+            let rid_str = next_rev_id.to_string();
+            *next_rev_id += 1;
+            let (tag, author, date_opt) = match tc {
+                InteropTrackedChange::Insertion { author, date_iso } => {
+                    ("w:ins", author.as_str(), date_iso.as_deref())
+                }
+                InteropTrackedChange::Deletion { author, date_iso } => {
+                    ("w:del", author.as_str(), date_iso.as_deref())
+                }
+            };
+            let date_val = date_opt.unwrap_or("2026-12-27T00:00:00Z");
+            w.open_tag(
+                tag,
+                &[
+                    ("w:id", &rid_str),
+                    ("w:author", author),
+                    ("w:date", date_val),
+                ],
+            );
+        }
+
         let link_rid = if let Some(ref url) = sp.link_url {
             let rid = format!("rId{}", *next_rid);
             *next_rid += 1;
@@ -428,10 +867,21 @@ fn write_docx_spans(
             || sp.monospace
             || sp.font_size_pt.is_some()
             || sp.color_hex.is_some()
-            || sp.link_url.is_some();
+            || sp.link_url.is_some()
+            || se.is_some_and(|e| {
+                e.font_family.is_some()
+                    || e.background_color_hex.is_some()
+                    || e.tracking_em.is_some()
+                    || e.capitalization != InteropCapitalization::None
+            });
         if has_rpr {
             w.open_tag("w:rPr", &[]);
-            if sp.monospace {
+            if let Some(fam) = se.and_then(|e| e.font_family.as_deref()) {
+                w.empty_tag(
+                    "w:rFonts",
+                    &[("w:ascii", fam), ("w:hAnsi", fam), ("w:eastAsia", fam)],
+                );
+            } else if sp.monospace {
                 w.empty_tag(
                     "w:rFonts",
                     &[
@@ -446,6 +896,13 @@ fn write_docx_spans(
             }
             if sp.italic {
                 w.empty_tag("w:i", &[]);
+            }
+            if let Some(se) = se {
+                match se.capitalization {
+                    InteropCapitalization::AllCaps => w.empty_tag("w:caps", &[]),
+                    InteropCapitalization::SmallCaps => w.empty_tag("w:smallCaps", &[]),
+                    InteropCapitalization::None => {}
+                }
             }
             if sp.underline || sp.link_url.is_some() {
                 w.empty_tag("w:u", &[("w:val", "single")]);
@@ -464,21 +921,55 @@ fn write_docx_spans(
             } else if sp.link_url.is_some() {
                 w.empty_tag("w:color", &[("w:val", "2563EB")]);
             }
+            if let Some(bg) = se.and_then(|e| e.background_color_hex.as_deref()) {
+                let clean = bg.trim_start_matches('#');
+                w.empty_tag(
+                    "w:shd",
+                    &[("w:val", "clear"), ("w:color", "auto"), ("w:fill", clean)],
+                );
+            }
+            if let Some(tr) = se.and_then(|e| e.tracking_em) {
+                let twips = ((tr * 200.0).round() as i32).to_string();
+                w.empty_tag("w:spacing", &[("w:val", &twips)]);
+            }
             if let Some(sz_pt) = sp.font_size_pt {
                 let half_pts = ((sz_pt.max(4.0) * 2.0).round() as u32).to_string();
                 w.empty_tag("w:sz", &[("w:val", &half_pts)]);
             }
             w.close_tag("w:rPr");
         }
-        w.text_elem("w:t", &[("xml:space", "preserve")], &sp.text);
+        if is_deletion {
+            w.text_elem("w:delText", &[("xml:space", "preserve")], &sp.text);
+        } else {
+            w.text_elem("w:t", &[("xml:space", "preserve")], &sp.text);
+        }
         w.close_tag("w:r");
         if link_rid.is_some() {
             w.close_tag("w:hyperlink");
         }
+        if let Some(tc) = rev_kind {
+            match tc {
+                InteropTrackedChange::Insertion { .. } => w.close_tag("w:ins"),
+                InteropTrackedChange::Deletion { .. } => w.close_tag("w:del"),
+            }
+        }
+        for &cid in comment_ids {
+            let cid_s = cid.to_string();
+            w.empty_tag("w:commentRangeEnd", &[("w:id", &cid_s)]);
+            w.open_tag("w:r", &[]);
+            w.empty_tag("w:commentReference", &[("w:id", &cid_s)]);
+            w.close_tag("w:r");
+        }
     }
 }
 
-fn write_docx_table(w: &mut XmlWriter, tbl: &InteropTable, stats: &mut DocxExportStats) {
+fn write_docx_table_ext(
+    w: &mut XmlWriter,
+    block_idx: usize,
+    tbl: &InteropTable,
+    ext: &InteropIrExtensions,
+    stats: &mut DocxExportStats,
+) {
     w.open_tag("w:tbl", &[]);
     w.open_tag("w:tblPr", &[]);
     if !tbl.name.is_empty() {
@@ -547,6 +1038,7 @@ fn write_docx_table(w: &mut XmlWriter, tbl: &InteropTable, stats: &mut DocxExpor
                 .and_then(|rv| rv.get(c))
                 .cloned()
                 .unwrap_or_default();
+            let ce = ext.cell_ext.get(&(block_idx, r as u32, c as u32));
             w.open_tag("w:tc", &[]);
             w.open_tag("w:tcPr", &[]);
             if cell.col_span > 1 {
@@ -557,7 +1049,33 @@ fn write_docx_table(w: &mut XmlWriter, tbl: &InteropTable, stats: &mut DocxExpor
             } else if cell.row_span > 1 {
                 w.empty_tag("w:vMerge", &[("w:val", "restart")]);
             }
-            if cell.shaded {
+            if let Some(bhex) = ce.and_then(|e| e.border_hex.as_deref()) {
+                let clean = bhex.trim_start_matches('#');
+                let sz = ((ce.and_then(|e| e.border_width_pt).unwrap_or(0.75) * 8.0).round()
+                    as u32)
+                    .clamp(2, 48)
+                    .to_string();
+                w.open_tag("w:tcBorders", &[]);
+                for side in ["top", "left", "bottom", "right"] {
+                    w.empty_tag(
+                        &format!("w:{}", side),
+                        &[
+                            ("w:val", "single"),
+                            ("w:sz", &sz),
+                            ("w:space", "0"),
+                            ("w:color", clean),
+                        ],
+                    );
+                }
+                w.close_tag("w:tcBorders");
+            }
+            if let Some(bg) = ce.and_then(|e| e.bg_hex.as_deref()) {
+                let clean = bg.trim_start_matches('#');
+                w.empty_tag(
+                    "w:shd",
+                    &[("w:val", "clear"), ("w:color", "auto"), ("w:fill", clean)],
+                );
+            } else if cell.shaded {
                 w.empty_tag(
                     "w:shd",
                     &[
@@ -566,6 +1084,16 @@ fn write_docx_table(w: &mut XmlWriter, tbl: &InteropTable, stats: &mut DocxExpor
                         ("w:fill", "F1F5F9"),
                     ],
                 );
+            }
+            if let Some(ce) = ce {
+                let va = match ce.v_align {
+                    InteropCellVAlign::Top => Some("top"),
+                    InteropCellVAlign::Center => None,
+                    InteropCellVAlign::Bottom => Some("bottom"),
+                };
+                if let Some(v) = va {
+                    w.empty_tag("w:vAlign", &[("w:val", v)]);
+                }
             }
             w.close_tag("w:tcPr");
 
@@ -585,9 +1113,26 @@ fn write_docx_table(w: &mut XmlWriter, tbl: &InteropTable, stats: &mut DocxExpor
             }
             if !vmerge_cont[r][c] && !cell.text.is_empty() {
                 w.open_tag("w:r", &[]);
-                if cell.bold {
+                let has_cell_rpr = cell.bold
+                    || ce.is_some_and(|e| {
+                        e.italic || e.fg_hex.is_some() || e.font_size_pt.is_some()
+                    });
+                if has_cell_rpr {
                     w.open_tag("w:rPr", &[]);
-                    w.empty_tag("w:b", &[]);
+                    if cell.bold {
+                        w.empty_tag("w:b", &[]);
+                    }
+                    if ce.is_some_and(|e| e.italic) {
+                        w.empty_tag("w:i", &[]);
+                    }
+                    if let Some(fg) = ce.and_then(|e| e.fg_hex.as_deref()) {
+                        let clean = fg.trim_start_matches('#');
+                        w.empty_tag("w:color", &[("w:val", clean)]);
+                    }
+                    if let Some(sz) = ce.and_then(|e| e.font_size_pt) {
+                        let hp = ((sz.max(4.0) * 2.0).round() as u32).to_string();
+                        w.empty_tag("w:sz", &[("w:val", &hp)]);
+                    }
                     w.close_tag("w:rPr");
                 }
                 w.text_elem("w:t", &[("xml:space", "preserve")], &cell.text);
@@ -795,10 +1340,289 @@ fn delimiter_to_str(d: DelimiterKind) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+struct DocxStyleDef {
+    based_on: Option<String>,
+    outline_level: Option<u8>,
+    alignment: Option<TextAlignment>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    underline: Option<bool>,
+    strikethru: Option<bool>,
+    color_hex: Option<String>,
+    font_size_pt: Option<f32>,
+    font_family: Option<String>,
+}
+
+fn parse_docx_styles_map(arena: &XmlArena) -> BTreeMap<String, DocxStyleDef> {
+    let mut raw: BTreeMap<String, DocxStyleDef> = BTreeMap::new();
+    let mut snodes = Vec::new();
+    arena.find_all_local(arena.root, "style", &mut snodes);
+    for sid_node in snodes {
+        let Some(style_id) = arena.node(sid_node).attr("styleId") else {
+            continue;
+        };
+        let mut def = DocxStyleDef::default();
+        for &ch in arena.children_of(sid_node) {
+            let cn = arena.node(ch);
+            match cn.local_name() {
+                "basedOn" => {
+                    if let Some(v) = cn.attr("val") {
+                        def.based_on = Some(v.to_string());
+                    }
+                }
+                "pPr" => {
+                    if let Some(ol) = arena.find_first_local(ch, "outlineLvl") {
+                        if let Some(v) = arena
+                            .node(ol)
+                            .attr("val")
+                            .and_then(|s| s.parse::<u8>().ok())
+                        {
+                            if v < 6 {
+                                def.outline_level = Some(v + 1);
+                            }
+                        }
+                    }
+                    if let Some(jc) = arena.find_first_local(ch, "jc") {
+                        if let Some(val) = arena.node(jc).attr("val") {
+                            def.alignment = Some(match val {
+                                "center" => TextAlignment::Center,
+                                "right" | "end" => TextAlignment::Right,
+                                "both" | "distribute" => TextAlignment::Justified,
+                                _ => TextAlignment::Left,
+                            });
+                        }
+                    }
+                }
+                "rPr" => {
+                    for &pr in arena.children_of(ch) {
+                        let pn = arena.node(pr);
+                        match pn.local_name() {
+                            "b" => {
+                                def.bold = Some(
+                                    pn.attr("val")
+                                        .map(|v| v != "0" && v != "false")
+                                        .unwrap_or(true),
+                                );
+                            }
+                            "i" => {
+                                def.italic = Some(
+                                    pn.attr("val")
+                                        .map(|v| v != "0" && v != "false")
+                                        .unwrap_or(true),
+                                );
+                            }
+                            "u" => {
+                                def.underline =
+                                    Some(pn.attr("val").map(|v| v != "none").unwrap_or(true));
+                            }
+                            "strike" => def.strikethru = Some(true),
+                            "color" => {
+                                if let Some(val) = pn.attr("val") {
+                                    if val.len() == 6 && !val.eq_ignore_ascii_case("auto") {
+                                        def.color_hex = Some(format!("#{}", val));
+                                    }
+                                }
+                            }
+                            "sz" => {
+                                if let Some(v) = pn.attr("val").and_then(|s| s.parse::<f32>().ok())
+                                {
+                                    def.font_size_pt = Some((v * 0.5).max(4.0));
+                                }
+                            }
+                            "rFonts" => {
+                                if let Some(a) = pn.attr("ascii").or_else(|| pn.attr("hAnsi")) {
+                                    if !a.is_empty() {
+                                        def.font_family = Some(a.to_string());
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        raw.insert(style_id.to_string(), def);
+    }
+
+    let mut resolved = BTreeMap::new();
+    for (id, base) in &raw {
+        let mut merged = base.clone();
+        let mut cur = base.based_on.clone();
+        let mut hops = 0usize;
+        while let Some(pid) = cur {
+            if hops >= 16 || pid == *id {
+                break;
+            }
+            if let Some(p) = raw.get(&pid) {
+                if merged.outline_level.is_none() {
+                    merged.outline_level = p.outline_level;
+                }
+                if merged.alignment.is_none() {
+                    merged.alignment = p.alignment;
+                }
+                if merged.bold.is_none() {
+                    merged.bold = p.bold;
+                }
+                if merged.italic.is_none() {
+                    merged.italic = p.italic;
+                }
+                if merged.underline.is_none() {
+                    merged.underline = p.underline;
+                }
+                if merged.strikethru.is_none() {
+                    merged.strikethru = p.strikethru;
+                }
+                if merged.color_hex.is_none() {
+                    merged.color_hex = p.color_hex.clone();
+                }
+                if merged.font_size_pt.is_none() {
+                    merged.font_size_pt = p.font_size_pt;
+                }
+                if merged.font_family.is_none() {
+                    merged.font_family = p.font_family.clone();
+                }
+                cur = p.based_on.clone();
+            } else {
+                break;
+            }
+            hops += 1;
+        }
+        resolved.insert(id.clone(), merged);
+    }
+    resolved
+}
+
+type ParsedDocxTable = (InteropTable, BTreeMap<(u32, u32), InteropCellExt>);
+
+#[allow(clippy::too_many_arguments)]
+fn parse_docx_sect_pr(
+    arena: &XmlArena,
+    sect_id: XmlNodeId,
+    block_idx: usize,
+    rel_targets: &BTreeMap<String, (String, String)>,
+    parts: &BTreeMap<String, Vec<u8>>,
+    even_and_odd_headers: bool,
+    budget: &SecurityBudget,
+    ir: &mut InteropDocumentIr,
+) -> InteropSectionExt {
+    let mut sec = InteropSectionExt {
+        block_idx,
+        even_and_odd_headers,
+        ..InteropSectionExt::default()
+    };
+    if let Some(pgsz) = arena.find_first_local(sect_id, "pgSz") {
+        let n = arena.node(pgsz);
+        if let Some(w) = n.attr("w").and_then(|v| v.parse::<f32>().ok()) {
+            sec.page_width_pt = (w / 20.0).max(72.0);
+        }
+        if let Some(h) = n.attr("h").and_then(|v| v.parse::<f32>().ok()) {
+            sec.page_height_pt = (h / 20.0).max(72.0);
+        }
+        sec.landscape = n
+            .attr("orient")
+            .is_some_and(|v| v.eq_ignore_ascii_case("landscape"))
+            || sec.page_width_pt > sec.page_height_pt;
+    }
+    if let Some(pgmar) = arena.find_first_local(sect_id, "pgMar") {
+        let n = arena.node(pgmar);
+        if let Some(t) = n.attr("top").and_then(|v| v.parse::<f32>().ok()) {
+            sec.margins_tblr_pt[0] = (t / 20.0).max(0.0);
+        }
+        if let Some(b) = n.attr("bottom").and_then(|v| v.parse::<f32>().ok()) {
+            sec.margins_tblr_pt[1] = (b / 20.0).max(0.0);
+        }
+        if let Some(l) = n.attr("left").and_then(|v| v.parse::<f32>().ok()) {
+            sec.margins_tblr_pt[2] = (l / 20.0).max(0.0);
+        }
+        if let Some(r) = n.attr("right").and_then(|v| v.parse::<f32>().ok()) {
+            sec.margins_tblr_pt[3] = (r / 20.0).max(0.0);
+        }
+    }
+    if let Some(cols) = arena.find_first_local(sect_id, "cols") {
+        if let Some(num) = arena
+            .node(cols)
+            .attr("num")
+            .and_then(|v| v.parse::<u8>().ok())
+        {
+            sec.column_count = num.clamp(1, 12);
+        }
+    }
+    if arena.find_first_local(sect_id, "titlePg").is_some() {
+        sec.title_page = true;
+    }
+
+    let read_part_text = |rid: &str| -> Option<String> {
+        let (target, _) = rel_targets.get(rid)?;
+        let key = if target.starts_with("word/") {
+            target.clone()
+        } else {
+            format!("word/{}", target.trim_start_matches('/'))
+        };
+        let bytes = parts.get(&key)?;
+        let xml = std::str::from_utf8(bytes).ok()?;
+        let sub = XmlArena::parse_xml(xml, false, budget).ok()?;
+        let t = sub.collect_text(sub.root).trim().to_string();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t)
+        }
+    };
+
+    for &ch in arena.children_of(sect_id) {
+        let cn = arena.node(ch);
+        if cn.is_element_local("headerReference") {
+            let htype = cn.attr("type").unwrap_or("default");
+            if let Some(rid) = cn.attr("id") {
+                if let Some(txt) = read_part_text(rid) {
+                    match htype {
+                        "first" => sec.first_header_text = Some(txt),
+                        "even" => sec.even_header_text = Some(txt),
+                        _ => {
+                            if ir.header_text.is_empty() {
+                                ir.header_text = txt;
+                            }
+                        }
+                    }
+                }
+            }
+        } else if cn.is_element_local("footerReference") {
+            let ftype = cn.attr("type").unwrap_or("default");
+            if let Some(rid) = cn.attr("id") {
+                if let Some(txt) = read_part_text(rid) {
+                    match ftype {
+                        "first" => sec.first_footer_text = Some(txt),
+                        "even" => sec.even_footer_text = Some(txt),
+                        _ => {
+                            if ir.footer_text.is_empty() {
+                                ir.footer_text = txt;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    sec
+}
+
 pub fn import_docx_to_pages(
     docx_bytes: &[u8],
     budget: &SecurityBudget,
 ) -> Result<PagesDocument, InteropError> {
+    let (ir, ext) = parse_docx_into_ir_with_extensions(docx_bytes, budget)?;
+    materialize_ir_with_extensions(&ir, &ext, budget)
+}
+
+/// Parses a DOCX archive into [`InteropDocumentIr`] and its rich [`InteropIrExtensions`] sidecar.
+#[doc(hidden)]
+pub fn parse_docx_into_ir_with_extensions(
+    docx_bytes: &[u8],
+    budget: &SecurityBudget,
+) -> Result<(InteropDocumentIr, InteropIrExtensions), InteropError> {
     budget.validate()?;
     let parts = read_opc_ocf_zip(docx_bytes, budget)?;
     let doc_bytes = parts
@@ -824,6 +1648,26 @@ pub fn import_docx_to_pages(
             }
         }
     }
+
+    let styles_map = if let Some(st_bytes) = parts.get("word/styles.xml") {
+        if let Ok(st_str) = std::str::from_utf8(st_bytes) {
+            if let Ok(st_arena) = XmlArena::parse_xml(st_str, false, budget) {
+                parse_docx_styles_map(&st_arena)
+            } else {
+                BTreeMap::new()
+            }
+        } else {
+            BTreeMap::new()
+        }
+    } else {
+        BTreeMap::new()
+    };
+
+    let even_and_odd_headers = parts
+        .get("word/settings.xml")
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .and_then(|s| XmlArena::parse_xml(s, false, budget).ok())
+        .is_some_and(|a| a.find_first_local(a.root, "evenAndOddHeaders").is_some());
 
     let mut ordered_num_ids: BTreeMap<String, bool> = BTreeMap::new();
     ordered_num_ids.insert("1".to_string(), false);
@@ -859,10 +1703,38 @@ pub fn import_docx_to_pages(
         }
     }
 
+    let mut ext = InteropIrExtensions::default();
+    if let Some(cm_bytes) = parts.get("word/comments.xml") {
+        if let Ok(cm_str) = std::str::from_utf8(cm_bytes) {
+            if let Ok(cm_arena) = XmlArena::parse_xml(cm_str, false, budget) {
+                let mut cm_nodes = Vec::new();
+                cm_arena.find_all_local(cm_arena.root, "comment", &mut cm_nodes);
+                for cnode in cm_nodes {
+                    let cn = cm_arena.node(cnode);
+                    if let Some(id) = cn.attr("id").and_then(|v| v.parse::<u32>().ok()) {
+                        let author = cn.attr("author").unwrap_or("Reviewer").to_string();
+                        let date_iso = cn.attr("date").map(|s| s.to_string());
+                        let text = cm_arena.collect_text(cnode).trim().to_string();
+                        ext.comments.push(InteropComment {
+                            id,
+                            author,
+                            text,
+                            resolved: false,
+                            date_iso,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     let mut ir = InteropDocumentIr {
         footnotes,
         ..InteropDocumentIr::default()
     };
+
+    let mut active_comments: BTreeSet<u32> = BTreeSet::new();
+    let mut pending_break = InteropBreakKind::None;
 
     if let Some(body_id) = doc_arena.find_first_local(doc_arena.root, "body") {
         for &child_id in doc_arena.children_of(body_id) {
@@ -871,21 +1743,52 @@ pub fn import_docx_to_pages(
                 parse_docx_paragraph(
                     &doc_arena,
                     child_id,
+                    &styles_map,
                     &rel_targets,
                     &ordered_num_ids,
                     &parts,
+                    even_and_odd_headers,
                     budget,
+                    &mut active_comments,
+                    &mut pending_break,
                     &mut ir,
+                    &mut ext,
                 )?;
             } else if child.is_element_local("tbl") {
-                if let Some(itbl) = parse_docx_table(&doc_arena, child_id) {
+                let block_idx = ir.blocks.len();
+                if let Some((itbl, cell_exts)) = parse_docx_table_ext(&doc_arena, child_id) {
+                    for ((r, c), ce) in cell_exts {
+                        ext.cell_ext.insert((block_idx, r, c), ce);
+                    }
+                    if pending_break != InteropBreakKind::None {
+                        ext.block_ext.entry(block_idx).or_default().break_before = pending_break;
+                        pending_break = InteropBreakKind::None;
+                    }
                     ir.blocks.push(InteropBlock::Table(itbl));
                 }
+            } else if child.is_element_local("sectPr") {
+                let sec = parse_docx_sect_pr(
+                    &doc_arena,
+                    child_id,
+                    0,
+                    &rel_targets,
+                    &parts,
+                    even_and_odd_headers,
+                    budget,
+                    &mut ir,
+                );
+                ir.page_setup.page_width_pt = sec.page_width_pt;
+                ir.page_setup.page_height_pt = sec.page_height_pt;
+                ir.page_setup.top_margin_pt = sec.margins_tblr_pt[0];
+                ir.page_setup.bottom_margin_pt = sec.margins_tblr_pt[1];
+                ir.page_setup.left_margin_pt = sec.margins_tblr_pt[2];
+                ir.page_setup.right_margin_pt = sec.margins_tblr_pt[3];
+                ext.sections.push(sec);
             }
         }
     }
 
-    ir.materialize_into_pages(budget)
+    Ok((ir, ext))
 }
 
 fn parse_numbering_kinds(arena: &XmlArena, out: &mut BTreeMap<String, bool>) {
@@ -921,23 +1824,42 @@ fn parse_numbering_kinds(arena: &XmlArena, out: &mut BTreeMap<String, bool>) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn parse_docx_paragraph(
     arena: &XmlArena,
     p_id: XmlNodeId,
+    styles_map: &BTreeMap<String, DocxStyleDef>,
     rel_targets: &BTreeMap<String, (String, String)>,
     ordered_num_ids: &BTreeMap<String, bool>,
     parts: &BTreeMap<String, Vec<u8>>,
+    even_and_odd_headers: bool,
     budget: &SecurityBudget,
+    active_comments: &mut BTreeSet<u32>,
+    pending_break: &mut InteropBreakKind,
     ir: &mut InteropDocumentIr,
+    ext: &mut InteropIrExtensions,
 ) -> Result<(), InteropError> {
     let mut heading_level: Option<u8> = None;
     let mut list_info: Option<(bool, u8)> = None;
     let mut alignment = TextAlignment::Natural;
+    let mut style_defaults: Option<&DocxStyleDef> = None;
+    let mut is_blockquote = false;
+    let mut is_hr = false;
+    let mut para_sect_pr: Option<XmlNodeId> = None;
 
     for &ch in arena.children_of(p_id) {
         if arena.node(ch).is_element_local("pPr") {
             if let Some(ps) = arena.find_first_local(ch, "pStyle") {
                 if let Some(val) = arena.node(ps).attr("val") {
+                    if let Some(sdef) = styles_map.get(val) {
+                        style_defaults = Some(sdef);
+                        if let Some(ol) = sdef.outline_level {
+                            heading_level = Some(ol);
+                        }
+                        if let Some(al) = sdef.alignment {
+                            alignment = al;
+                        }
+                    }
                     let low = val.to_ascii_lowercase();
                     if low == "title" {
                         heading_level = Some(1);
@@ -945,6 +1867,8 @@ fn parse_docx_paragraph(
                         if let Ok(lv) = rest.trim().parse::<u8>() {
                             heading_level = Some(lv.clamp(1, 6));
                         }
+                    } else if low.contains("quote") {
+                        is_blockquote = true;
                     }
                 }
             }
@@ -956,6 +1880,16 @@ fn parse_docx_paragraph(
                         "both" | "distribute" => TextAlignment::Justified,
                         _ => TextAlignment::Left,
                     };
+                }
+            }
+            if let Some(pbdr) = arena.find_first_local(ch, "pBdr") {
+                if arena.find_first_local(pbdr, "left").is_some() {
+                    is_blockquote = true;
+                }
+                if arena.find_first_local(pbdr, "bottom").is_some()
+                    && arena.find_first_local(pbdr, "left").is_none()
+                {
+                    is_hr = true;
                 }
             }
             if let Some(np) = arena.find_first_local(ch, "numPr") {
@@ -976,24 +1910,92 @@ fn parse_docx_paragraph(
                     list_info = Some((ord, ilvl));
                 }
             }
+            if let Some(sp) = arena.find_first_local(ch, "sectPr") {
+                para_sect_pr = Some(sp);
+            }
         }
     }
 
+    let run_style_defaults = if heading_level.is_some() {
+        None
+    } else {
+        style_defaults
+    };
+
     let mut spans: Vec<InteropSpan> = Vec::new();
+    let mut span_exts: Vec<Option<InteropSpanExt>> = Vec::new();
     let mut extra_blocks: Vec<InteropBlock> = Vec::new();
+    let mut para_bookmarks: Vec<(u32, String)> = Vec::new();
+    let mut saw_page_break = false;
+    let mut saw_col_break = false;
 
     for &ch in arena.children_of(p_id) {
         let n = arena.node(ch);
-        if n.is_element_local("r") {
-            collect_docx_run(
+        if n.is_element_local("commentRangeStart") {
+            if let Some(id) = n.attr("id").and_then(|v| v.parse::<u32>().ok()) {
+                active_comments.insert(id);
+            }
+        } else if n.is_element_local("commentRangeEnd") {
+            if let Some(id) = n.attr("id").and_then(|v| v.parse::<u32>().ok()) {
+                active_comments.remove(&id);
+            }
+        } else if n.is_element_local("bookmarkStart") {
+            if let (Some(id), Some(name)) = (
+                n.attr("id").and_then(|v| v.parse::<u32>().ok()),
+                n.attr("name"),
+            ) {
+                if !name.is_empty() && !name.starts_with('_') {
+                    para_bookmarks.push((id, name.to_string()));
+                }
+            }
+        } else if n.is_element_local("r") {
+            let br_kind = collect_docx_run_ext(
                 arena,
                 ch,
                 None,
+                None,
+                run_style_defaults,
+                active_comments,
                 rel_targets,
                 parts,
                 &mut spans,
+                &mut span_exts,
                 &mut extra_blocks,
+                &mut ext.floating_textboxes,
+                ir.blocks.len(),
             );
+            match br_kind {
+                InteropBreakKind::PageBreak => saw_page_break = true,
+                InteropBreakKind::ColumnBreak => saw_col_break = true,
+                _ => {}
+            }
+        } else if n.is_element_local("ins") || n.is_element_local("del") {
+            let author = n.attr("author").unwrap_or("Author").to_string();
+            let date_iso = n.attr("date").map(|s| s.to_string());
+            let tc = if n.is_element_local("del") {
+                InteropTrackedChange::Deletion { author, date_iso }
+            } else {
+                InteropTrackedChange::Insertion { author, date_iso }
+            };
+            for &rch in arena.children_of(ch) {
+                if arena.node(rch).is_element_local("r") {
+                    let _ = collect_docx_run_ext(
+                        arena,
+                        rch,
+                        None,
+                        Some(tc.clone()),
+                        run_style_defaults,
+                        active_comments,
+                        rel_targets,
+                        parts,
+                        &mut spans,
+                        &mut span_exts,
+                        &mut extra_blocks,
+                        &mut ext.floating_textboxes,
+                        ir.blocks.len(),
+                    );
+                }
+            }
         } else if n.is_element_local("hyperlink") {
             let url = n
                 .attr("id")
@@ -1001,14 +2003,20 @@ fn parse_docx_paragraph(
                 .map(|(t, _)| t.clone());
             for &rch in arena.children_of(ch) {
                 if arena.node(rch).is_element_local("r") {
-                    collect_docx_run(
+                    let _ = collect_docx_run_ext(
                         arena,
                         rch,
                         url.clone(),
+                        None,
+                        run_style_defaults,
+                        active_comments,
                         rel_targets,
                         parts,
                         &mut spans,
+                        &mut span_exts,
                         &mut extra_blocks,
+                        &mut ext.floating_textboxes,
+                        ir.blocks.len(),
                     );
                 }
             }
@@ -1044,7 +2052,38 @@ fn parse_docx_paragraph(
     let has_spans = spans
         .iter()
         .any(|s| s.footnote_id.is_some() || !s.text.trim().is_empty());
-    if has_spans {
+    if has_spans || is_hr {
+        let block_idx = ir.blocks.len();
+        for (si, se_opt) in span_exts.into_iter().enumerate() {
+            if let Some(se) = se_opt {
+                ext.span_ext.insert((block_idx, si), se);
+            }
+        }
+        let mut be = InteropBlockExt {
+            break_before: *pending_break,
+            is_blockquote,
+            is_callout: false,
+            is_horizontal_rule: is_hr && !has_spans,
+            bookmark_names: Vec::new(),
+        };
+        *pending_break = InteropBreakKind::None;
+        for (bid, bname) in para_bookmarks {
+            be.bookmark_names.push(bname.clone());
+            ext.bookmarks.push(InteropBookmark {
+                id: bid,
+                name: bname,
+                block_idx,
+            });
+        }
+        if be.break_before != InteropBreakKind::None
+            || be.is_blockquote
+            || be.is_callout
+            || be.is_horizontal_rule
+            || !be.bookmark_names.is_empty()
+        {
+            ext.block_ext.insert(block_idx, be);
+        }
+
         if let Some(lv) = heading_level {
             if ir.title == "Pages Document" {
                 let t: String = spans.iter().map(|s| s.text.as_str()).collect();
@@ -1062,24 +2101,72 @@ fn parse_docx_paragraph(
         } else {
             ir.blocks.push(InteropBlock::Paragraph { alignment, spans });
         }
+    } else if saw_page_break {
+        *pending_break = InteropBreakKind::PageBreak;
+    } else if saw_col_break {
+        *pending_break = InteropBreakKind::ColumnBreak;
     }
+
+    if let Some(sp_id) = para_sect_pr {
+        let st = arena
+            .find_first_local(sp_id, "type")
+            .and_then(|t| arena.node(t).attr("val"))
+            .unwrap_or("nextPage");
+        *pending_break = if st.eq_ignore_ascii_case("continuous") {
+            InteropBreakKind::SectionBreakContinuous
+        } else {
+            InteropBreakKind::SectionBreakNextPage
+        };
+        let sec = parse_docx_sect_pr(
+            arena,
+            sp_id,
+            ir.blocks.len(),
+            rel_targets,
+            parts,
+            even_and_odd_headers,
+            budget,
+            ir,
+        );
+        ext.sections.push(sec);
+    }
+
     ir.blocks.extend(extra_blocks);
     Ok(())
 }
 
-fn collect_docx_run(
+#[allow(clippy::too_many_arguments)]
+fn collect_docx_run_ext(
     arena: &XmlArena,
     r_id: XmlNodeId,
     link_url: Option<String>,
+    tracked_change: Option<InteropTrackedChange>,
+    style_defaults: Option<&DocxStyleDef>,
+    active_comments: &BTreeSet<u32>,
     rel_targets: &BTreeMap<String, (String, String)>,
     parts: &BTreeMap<String, Vec<u8>>,
     spans: &mut Vec<InteropSpan>,
+    span_exts: &mut Vec<Option<InteropSpanExt>>,
     extra_blocks: &mut Vec<InteropBlock>,
-) {
+    floating_textboxes: &mut Vec<InteropFloatingTextbox>,
+    cur_block_idx: usize,
+) -> InteropBreakKind {
     let mut sp = InteropSpan {
         link_url,
+        bold: style_defaults.and_then(|d| d.bold).unwrap_or(false),
+        italic: style_defaults.and_then(|d| d.italic).unwrap_or(false),
+        underline: style_defaults.and_then(|d| d.underline).unwrap_or(false),
+        strikethru: style_defaults.and_then(|d| d.strikethru).unwrap_or(false),
+        font_size_pt: style_defaults.and_then(|d| d.font_size_pt),
+        color_hex: style_defaults.and_then(|d| d.color_hex.clone()),
         ..InteropSpan::default()
     };
+    let mut se = InteropSpanExt {
+        font_family: style_defaults.and_then(|d| d.font_family.clone()),
+        comment_ids: active_comments.iter().copied().collect(),
+        tracked_change,
+        ..InteropSpanExt::default()
+    };
+    let mut break_kind = InteropBreakKind::None;
 
     for &ch in arena.children_of(r_id) {
         let cn = arena.node(ch);
@@ -1101,18 +2188,23 @@ fn collect_docx_run(
                     }
                     "u" => sp.underline = pn.attr("val").map(|v| v != "none").unwrap_or(true),
                     "strike" => sp.strikethru = true,
+                    "caps" => se.capitalization = InteropCapitalization::AllCaps,
+                    "smallCaps" => se.capitalization = InteropCapitalization::SmallCaps,
                     "vertAlign" => match pn.attr("val") {
                         Some("superscript") => sp.superscript = true,
                         Some("subscript") => sp.subscript = true,
                         _ => {}
                     },
                     "rFonts" => {
-                        if let Some(a) = pn.attr("ascii") {
-                            if a.to_ascii_lowercase().contains("menlo")
-                                || a.to_ascii_lowercase().contains("mono")
-                                || a.to_ascii_lowercase().contains("courier")
-                            {
-                                sp.monospace = true;
+                        if let Some(a) = pn.attr("ascii").or_else(|| pn.attr("hAnsi")) {
+                            if !a.is_empty() {
+                                se.font_family = Some(a.to_string());
+                                if a.to_ascii_lowercase().contains("menlo")
+                                    || a.to_ascii_lowercase().contains("mono")
+                                    || a.to_ascii_lowercase().contains("courier")
+                                {
+                                    sp.monospace = true;
+                                }
                             }
                         }
                     }
@@ -1123,6 +2215,18 @@ fn collect_docx_run(
                             }
                         }
                     }
+                    "shd" => {
+                        if let Some(fill) = pn.attr("fill") {
+                            if fill.len() == 6 && !fill.eq_ignore_ascii_case("auto") {
+                                se.background_color_hex = Some(format!("#{}", fill));
+                            }
+                        }
+                    }
+                    "spacing" => {
+                        if let Some(v) = pn.attr("val").and_then(|s| s.parse::<f32>().ok()) {
+                            se.tracking_em = Some(v / 200.0);
+                        }
+                    }
                     "sz" => {
                         if let Some(val) = pn.attr("val").and_then(|v| v.parse::<f32>().ok()) {
                             sp.font_size_pt = Some((val * 0.5).max(4.0));
@@ -1131,25 +2235,53 @@ fn collect_docx_run(
                     _ => {}
                 }
             }
-        } else if cn.is_element_local("t") {
+        } else if cn.is_element_local("t") || cn.is_element_local("delText") {
             sp.text.push_str(&arena.collect_text(ch));
         } else if cn.is_element_local("tab") {
             sp.text.push('\t');
         } else if cn.is_element_local("br") {
-            sp.text.push(' ');
+            match cn.attr("type") {
+                Some("page") => break_kind = InteropBreakKind::PageBreak,
+                Some("column") => break_kind = InteropBreakKind::ColumnBreak,
+                _ => sp.text.push(' '),
+            }
         } else if cn.is_element_local("footnoteReference") {
             if let Some(fid) = cn.attr("id").and_then(|v| v.parse::<u32>().ok()) {
                 if !sp.text.is_empty() {
                     spans.push(sp.clone());
+                    span_exts.push(wrap_non_empty_span_ext(&se));
                     sp.text.clear();
                 }
                 spans.push(InteropSpan {
                     footnote_id: Some(fid),
                     ..InteropSpan::default()
                 });
+                span_exts.push(None);
             }
         } else if cn.is_element_local("drawing") {
-            if let Some(blip) = arena.find_first_local(ch, "blip") {
+            if let Some(txbx_id) = arena.find_first_local(ch, "txbxContent") {
+                let tb_text = arena.collect_text(txbx_id).trim().to_string();
+                if !tb_text.is_empty() {
+                    let (x_pt, y_pt) = extract_anchor_xy_pt(arena, ch);
+                    let (w_pt, h_pt) = extract_drawing_extent_pt(arena, ch, (180.0, 80.0));
+                    let fill_hex = arena
+                        .find_first_local(ch, "solidFill")
+                        .and_then(|sf| arena.find_first_local(sf, "srgbClr"))
+                        .and_then(|c| arena.node(c).attr("val"))
+                        .filter(|v| v.len() == 6)
+                        .map(|v| format!("#{}", v));
+                    floating_textboxes.push(InteropFloatingTextbox {
+                        x_pt,
+                        y_pt,
+                        width_pt: w_pt,
+                        height_pt: h_pt,
+                        text: tb_text,
+                        fill_hex,
+                        stroke_hex: None,
+                        after_block_idx: cur_block_idx,
+                    });
+                }
+            } else if let Some(blip) = arena.find_first_local(ch, "blip") {
                 if let Some(rid) = arena.node(blip).attr("embed") {
                     if let Some((target, _)) = rel_targets.get(rid) {
                         let full_key = if target.starts_with("word/") {
@@ -1158,22 +2290,7 @@ fn collect_docx_run(
                             format!("word/{}", target.trim_start_matches('/'))
                         };
                         if let Some(img_bytes) = parts.get(&full_key) {
-                            let (w_pt, h_pt) = arena
-                                .find_first_local(ch, "extent")
-                                .map(|ext| {
-                                    let cx = arena
-                                        .node(ext)
-                                        .attr("cx")
-                                        .and_then(|v| v.parse::<f64>().ok())
-                                        .unwrap_or(1_524_000.0);
-                                    let cy = arena
-                                        .node(ext)
-                                        .attr("cy")
-                                        .and_then(|v| v.parse::<f64>().ok())
-                                        .unwrap_or(1_143_000.0);
-                                    ((cx / 12_700.0) as f32, (cy / 12_700.0) as f32)
-                                })
-                                .unwrap_or((120.0, 90.0));
+                            let (w_pt, h_pt) = extract_drawing_extent_pt(arena, ch, (120.0, 90.0));
                             let fname =
                                 target.rsplit('/').next().unwrap_or("image.png").to_string();
                             extra_blocks.push(InteropBlock::Image(InteropImage {
@@ -1192,12 +2309,68 @@ fn collect_docx_run(
 
     if !sp.text.is_empty() {
         spans.push(sp);
+        span_exts.push(wrap_non_empty_span_ext(&se));
+    }
+    break_kind
+}
+
+fn wrap_non_empty_span_ext(se: &InteropSpanExt) -> Option<InteropSpanExt> {
+    if se.font_family.is_some()
+        || se.background_color_hex.is_some()
+        || se.tracking_em.is_some()
+        || se.capitalization != InteropCapitalization::None
+        || !se.comment_ids.is_empty()
+        || se.tracked_change.is_some()
+    {
+        Some(se.clone())
+    } else {
+        None
     }
 }
 
-fn parse_docx_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable> {
+fn extract_drawing_extent_pt(
+    arena: &XmlArena,
+    drawing_id: XmlNodeId,
+    default_wh: (f32, f32),
+) -> (f32, f32) {
+    arena
+        .find_first_local(drawing_id, "extent")
+        .map(|ext| {
+            let cx = arena
+                .node(ext)
+                .attr("cx")
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or((default_wh.0 as f64) * 12_700.0);
+            let cy = arena
+                .node(ext)
+                .attr("cy")
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or((default_wh.1 as f64) * 12_700.0);
+            ((cx / 12_700.0) as f32, (cy / 12_700.0) as f32)
+        })
+        .unwrap_or(default_wh)
+}
+
+fn extract_anchor_xy_pt(arena: &XmlArena, drawing_id: XmlNodeId) -> (f32, f32) {
+    let x_pt = arena
+        .find_first_local(drawing_id, "positionH")
+        .and_then(|p| arena.find_first_local(p, "posOffset"))
+        .and_then(|o| arena.collect_text(o).trim().parse::<f64>().ok())
+        .map(|emu| (emu / 12_700.0) as f32)
+        .unwrap_or(72.0);
+    let y_pt = arena
+        .find_first_local(drawing_id, "positionV")
+        .and_then(|p| arena.find_first_local(p, "posOffset"))
+        .and_then(|o| arena.collect_text(o).trim().parse::<f64>().ok())
+        .map(|emu| (emu / 12_700.0) as f32)
+        .unwrap_or(72.0);
+    (x_pt, y_pt)
+}
+
+fn parse_docx_table_ext(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<ParsedDocxTable> {
     let mut name = String::from("Table 1");
     let mut col_widths_pt = Vec::new();
+    let mut cell_exts: BTreeMap<(u32, u32), InteropCellExt> = BTreeMap::new();
 
     for &ch in arena.children_of(tbl_id) {
         let cn = arena.node(ch);
@@ -1234,7 +2407,8 @@ fn parse_docx_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable>
     }
 
     let mut header_rows = 0u32;
-    let mut raw_rows: Vec<Vec<(InteropTableCell, bool)>> = Vec::with_capacity(tr_ids.len());
+    let mut raw_rows: Vec<Vec<(InteropTableCell, bool, Option<InteropCellExt>)>> =
+        Vec::with_capacity(tr_ids.len());
     let mut max_cols = col_widths_pt.len();
 
     for (ri, &tr_id) in tr_ids.iter().enumerate() {
@@ -1258,6 +2432,8 @@ fn parse_docx_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable>
             let mut col_span = 1u16;
             let mut is_vmerge_cont = false;
             let mut shaded = false;
+            let mut ce = InteropCellExt::default();
+            let mut has_ce = false;
 
             if let Some(tc_pr) = arena
                 .children_of(tc_id)
@@ -1279,13 +2455,76 @@ fn parse_docx_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable>
                         is_vmerge_cont = true;
                     }
                 }
-                if arena.find_first_local(tc_pr, "shd").is_some() {
+                if let Some(shd) = arena.find_first_local(tc_pr, "shd") {
                     shaded = true;
+                    if let Some(fill) = arena.node(shd).attr("fill") {
+                        if fill.len() == 6 && !fill.eq_ignore_ascii_case("auto") {
+                            ce.bg_hex = Some(format!("#{}", fill));
+                            has_ce = true;
+                        }
+                    }
+                }
+                if let Some(tcb) = arena.find_first_local(tc_pr, "tcBorders") {
+                    for side in ["top", "bottom", "left", "right"] {
+                        if let Some(sn) = arena.find_first_local(tcb, side) {
+                            if let Some(col) = arena.node(sn).attr("color") {
+                                if col.len() == 6 && !col.eq_ignore_ascii_case("auto") {
+                                    ce.border_hex = Some(format!("#{}", col));
+                                    has_ce = true;
+                                }
+                            }
+                            if let Some(sz) = arena
+                                .node(sn)
+                                .attr("sz")
+                                .and_then(|v| v.parse::<f32>().ok())
+                            {
+                                ce.border_width_pt = Some((sz / 8.0).max(0.25));
+                                has_ce = true;
+                            }
+                            if ce.border_hex.is_some() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if let Some(va) = arena.find_first_local(tc_pr, "vAlign") {
+                    if let Some(v) = arena.node(va).attr("val") {
+                        ce.v_align = match v {
+                            "top" => InteropCellVAlign::Top,
+                            "bottom" => InteropCellVAlign::Bottom,
+                            _ => InteropCellVAlign::Center,
+                        };
+                        if ce.v_align != InteropCellVAlign::Center {
+                            has_ce = true;
+                        }
+                    }
                 }
             }
 
             let txt = arena.collect_text(tc_id).trim().to_string();
             let bold = arena.find_first_local(tc_id, "b").is_some();
+            if arena.find_first_local(tc_id, "i").is_some() {
+                ce.italic = true;
+                has_ce = true;
+            }
+            if let Some(col_n) = arena.find_first_local(tc_id, "color") {
+                if let Some(val) = arena.node(col_n).attr("val") {
+                    if val.len() == 6 && !val.eq_ignore_ascii_case("auto") {
+                        ce.fg_hex = Some(format!("#{}", val));
+                        has_ce = true;
+                    }
+                }
+            }
+            if let Some(sz_n) = arena.find_first_local(tc_id, "sz") {
+                if let Some(val) = arena
+                    .node(sz_n)
+                    .attr("val")
+                    .and_then(|v| v.parse::<f32>().ok())
+                {
+                    ce.font_size_pt = Some((val * 0.5).max(4.0));
+                    has_ce = true;
+                }
+            }
             let align = arena
                 .find_first_local(tc_id, "jc")
                 .and_then(|j| arena.node(j).attr("val"))
@@ -1307,7 +2546,7 @@ fn parse_docx_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable>
                 bold,
                 shaded,
             };
-            row_vec.push((cell, is_vmerge_cont));
+            row_vec.push((cell, is_vmerge_cont, if has_ce { Some(ce) } else { None }));
             col_sum += col_span as usize;
         }
         max_cols = max_cols.max(col_sum);
@@ -1324,7 +2563,7 @@ fn parse_docx_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable>
 
     for (r, rvec) in raw_rows.into_iter().enumerate() {
         let mut c_cursor = 0usize;
-        for (cell, is_vcont) in rvec {
+        for (cell, is_vcont, ce_opt) in rvec {
             if c_cursor >= max_cols {
                 break;
             }
@@ -1337,6 +2576,9 @@ fn parse_docx_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable>
             } else {
                 vmerge_origin[c_cursor] = Some(r);
                 grid[r][c_cursor] = cell;
+                if let Some(ce) = ce_opt {
+                    cell_exts.insert((r as u32, c_cursor as u32), ce);
+                }
             }
             for dc in 1..cs {
                 vmerge_origin[c_cursor + dc] = None;
@@ -1345,18 +2587,21 @@ fn parse_docx_table(arena: &XmlArena, tbl_id: XmlNodeId) -> Option<InteropTable>
         }
     }
 
-    Some(InteropTable {
-        name,
-        rows: rows_len as u32,
-        cols: max_cols as u32,
-        header_rows: if header_rows == 0 && rows_len > 1 {
-            1
-        } else {
-            header_rows
+    Some((
+        InteropTable {
+            name,
+            rows: rows_len as u32,
+            cols: max_cols as u32,
+            header_rows: if header_rows == 0 && rows_len > 1 {
+                1
+            } else {
+                header_rows
+            },
+            col_widths_pt,
+            cells: grid,
         },
-        col_widths_pt,
-        cells: grid,
-    })
+        cell_exts,
+    ))
 }
 
 pub fn omml_node_to_latex(arena: &XmlArena, id: XmlNodeId) -> String {
@@ -1509,7 +2754,13 @@ fn map_unicode_math_to_latex(s: &str) -> String {
     out
 }
 
-fn build_content_types_xml(has_footnotes: bool, has_header: bool, has_footer: bool) -> Vec<u8> {
+fn build_content_types_xml(
+    has_footnotes: bool,
+    has_comments: bool,
+    has_settings: bool,
+    header_names: &[&str],
+    footer_names: &[&str],
+) -> Vec<u8> {
     let mut w = XmlWriter::with_xml_declaration();
     w.open_tag("Types", &[("xmlns", NS_CT)]);
     w.empty_tag(
@@ -1580,11 +2831,36 @@ fn build_content_types_xml(has_footnotes: bool, has_header: bool, has_footer: bo
             ],
         );
     }
-    if has_header {
+    if has_comments {
         w.empty_tag(
             "Override",
             &[
-                ("PartName", "/word/header1.xml"),
+                ("PartName", "/word/comments.xml"),
+                (
+                    "ContentType",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml",
+                ),
+            ],
+        );
+    }
+    if has_settings {
+        w.empty_tag(
+            "Override",
+            &[
+                ("PartName", "/word/settings.xml"),
+                (
+                    "ContentType",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml",
+                ),
+            ],
+        );
+    }
+    for fname in header_names {
+        let part = format!("/word/{}", fname);
+        w.empty_tag(
+            "Override",
+            &[
+                ("PartName", part.as_str()),
                 (
                     "ContentType",
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
@@ -1592,11 +2868,12 @@ fn build_content_types_xml(has_footnotes: bool, has_header: bool, has_footer: bo
             ],
         );
     }
-    if has_footer {
+    for fname in footer_names {
+        let part = format!("/word/{}", fname);
         w.empty_tag(
             "Override",
             &[
-                ("PartName", "/word/footer1.xml"),
+                ("PartName", part.as_str()),
                 (
                     "ContentType",
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
@@ -1605,6 +2882,41 @@ fn build_content_types_xml(has_footnotes: bool, has_header: bool, has_footer: bo
         );
     }
     w.close_tag("Types");
+    w.into_bytes()
+}
+
+fn build_comments_xml(comments: &[InteropComment]) -> Vec<u8> {
+    let mut w = XmlWriter::with_xml_declaration();
+    w.open_tag("w:comments", &[("xmlns:w", NS_W)]);
+    for cm in comments {
+        let id_str = cm.id.to_string();
+        let date_str = cm.date_iso.as_deref().unwrap_or("2026-12-27T00:00:00Z");
+        w.open_tag(
+            "w:comment",
+            &[
+                ("w:id", &id_str),
+                ("w:author", &cm.author),
+                ("w:date", date_str),
+            ],
+        );
+        w.open_tag("w:p", &[]);
+        w.open_tag("w:r", &[]);
+        w.text_elem("w:t", &[("xml:space", "preserve")], &cm.text);
+        w.close_tag("w:r");
+        w.close_tag("w:p");
+        w.close_tag("w:comment");
+    }
+    w.close_tag("w:comments");
+    w.into_bytes()
+}
+
+fn build_settings_xml(even_and_odd_headers: bool) -> Vec<u8> {
+    let mut w = XmlWriter::with_xml_declaration();
+    w.open_tag("w:settings", &[("xmlns:w", NS_W)]);
+    if even_and_odd_headers {
+        w.empty_tag("w:evenAndOddHeaders", &[]);
+    }
+    w.close_tag("w:settings");
     w.into_bytes()
 }
 
