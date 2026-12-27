@@ -141,6 +141,18 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
     char_byte_starts.push(display_text.len());
     char_u16_starts.push(cur_u16);
 
+    let sub_features;
+    let eff_features: &OpenTypeFeatureSet = if substitute.is_some() {
+        let mut f = features.clone();
+        f.mask_u64 &= !((1u64 << OpenTypeFeatureSet::BIT_LIGA)
+            | (1u64 << OpenTypeFeatureSet::BIT_CLIG)
+            | (1u64 << OpenTypeFeatureSet::BIT_DLIG));
+        sub_features = f;
+        &sub_features
+    } else {
+        features
+    };
+
     let mut full_shaped = if let Some(reg) = registry_opt {
         TextShaper::shape_line_with_registry(
             display_text,
@@ -148,7 +160,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
             reg,
             primary_face_id,
             q_size,
-            features,
+            eff_features,
             ParagraphDirection::Auto,
             word_cache,
         )
@@ -158,7 +170,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
                 para_u16_base,
                 face,
                 q_size,
-                features,
+                eff_features,
                 ParagraphDirection::Auto,
                 word_cache,
             )
@@ -169,7 +181,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
             para_u16_base,
             face,
             q_size,
-            features,
+            eff_features,
             ParagraphDirection::Auto,
             word_cache,
         )
@@ -257,7 +269,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
                 reg,
                 primary_face_id,
                 q_size,
-                features,
+                eff_features,
                 ParagraphDirection::Auto,
                 word_cache,
             )
@@ -267,7 +279,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
                     u0,
                     face,
                     q_size,
-                    features,
+                    eff_features,
                     ParagraphDirection::Auto,
                     word_cache,
                 )
@@ -278,7 +290,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
                 u0,
                 face,
                 q_size,
-                features,
+                eff_features,
                 ParagraphDirection::Auto,
                 word_cache,
             )

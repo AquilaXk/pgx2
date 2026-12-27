@@ -159,8 +159,9 @@ pub(crate) fn try_paginate_inline_attachment(
                 base_table_y,
                 table_h_q26,
             );
-            let cleared_y = if !tbl.ext.legacy_style && raw_cleared_y > base_table_y {
-                raw_cleared_y + FpPt::from_f32(3.0).0
+            let cleared_y = if raw_cleared_y > base_table_y {
+                let extra = if tbl.ext.legacy_style { 2.5 } else { 3.0 };
+                raw_cleared_y + FpPt::from_f32(extra).0
             } else {
                 raw_cleared_y
             };
@@ -227,7 +228,7 @@ pub(crate) fn try_paginate_inline_attachment(
                     rows: slice_rows,
                 });
             }
-            let post_table_gap = if tbl.ext.legacy_style { 4.0 } else { 3.0 };
+            let post_table_gap = if tbl.ext.legacy_style { 1.5 } else { 3.0 };
             *cur_y += FpPt::from_f32(post_table_gap).0;
             *col_max_y = (*col_max_y).max(*cur_y);
             block_metrics.push(BlockLayoutMetric {

@@ -7,6 +7,24 @@ use pgx2_container::{ComponentSlot, PagesPackage};
 use pgx2_wire::{decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage};
 use std::collections::BTreeMap;
 
+/// Maps desktop-only font families absent on iOS builds to the platform substitute family.
+/// Returns `true` when a substitution occurred.
+fn normalize_ios_unavailable_font(family: &mut String) -> bool {
+    match family.as_str() {
+        "LucidaGrande" | "Lucida Grande" => {
+            family.clear();
+            family.push_str("Helvetica");
+            true
+        }
+        "LucidaGrande-Bold" | "Lucida Grande Bold" => {
+            family.clear();
+            family.push_str("Helvetica-Bold");
+            true
+        }
+        _ => false,
+    }
+}
+
 impl PagesDocument {
     pub fn character_styles(
         &mut self,
@@ -31,6 +49,7 @@ impl PagesDocument {
                 }
             }
         }
+        let ios_touch_build = self.is_ios_touch_build();
         let mut out = BTreeMap::new();
         for (&id, base) in &raw {
             let mut merged = base.clone();
@@ -85,6 +104,11 @@ impl PagesDocument {
                 }
                 cur = parents.get(&pid).copied();
                 hops += 1;
+            }
+            if ios_touch_build {
+                if let Some(fam) = merged.font_family.as_mut() {
+                    normalize_ios_unavailable_font(fam);
+                }
             }
             out.insert(id, merged);
         }
@@ -554,7 +578,51 @@ impl PagesDocument {
             }
         }
 
+        if self.is_ios_touch_build() {
+            for s in &mut styles {
+                if s.font_family.is_empty() {
+                    s.font_family = "Helvetica".to_string();
+                } else if normalize_ios_unavailable_font(&mut s.font_family) {
+                    let base = s.line_spacing_multiple.unwrap_or(1.0);
+                    s.line_spacing_multiple = Some(base * 1.052);
+                }
+            }
+        }
+
         Ok(styles)
+    }
+
+    /// Returns true when `Metadata/BuildVersionHistory.plist` records an iOS touch build
+    /// (`T<digit>...`) as the latest authoring build, where desktop-only fonts such as
+    /// `LucidaGrande` are absent and fall back to `Helvetica`.
+    fn is_ios_touch_build(&self) -> bool {
+        let Some(bytes) = self
+            .package
+            .raw_assets
+            .get("Metadata/BuildVersionHistory.plist")
+        else {
+            return false;
+        };
+        let Ok(xml) = std::str::from_utf8(bytes) else {
+            return false;
+        };
+        let mut last_entry: Option<&str> = None;
+        let mut rest = xml;
+        while let Some(start) = rest.find("<string>") {
+            let after_open = &rest[start + 8..];
+            let Some(end) = after_open.find("</string>") else {
+                break;
+            };
+            let entry = after_open[..end].trim();
+            if !entry.is_empty() {
+                last_entry = Some(entry);
+            }
+            rest = &after_open[end + 9..];
+        }
+        last_entry.is_some_and(|entry| {
+            let b = entry.as_bytes();
+            b.len() >= 2 && b[0] == b'T' && b[1].is_ascii_digit()
+        })
     }
 
     pub fn column_styles(&mut self) -> Result<BTreeMap<ObjectId, ColumnStyleSummary>, ModelError> {

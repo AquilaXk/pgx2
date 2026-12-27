@@ -443,7 +443,7 @@ pub(crate) fn parse_tabular_attachment(
                 let is_hdr_row = r < header_rows;
                 let is_hdr_col = c < header_cols;
                 let is_ftr_row = footer_rows > 0 && r >= rows.saturating_sub(footer_rows);
-                let is_hdr = is_hdr_row || is_hdr_col || is_ftr_row;
+                let is_hdr = is_hdr_row || (is_hdr_col && !is_ftr_row);
                 let row_span = arena
                     .attr_u32(cell_el, "rowspan")
                     .or_else(|| arena.attr_u32(cell_el, "rspan"))
@@ -539,7 +539,7 @@ pub(crate) fn parse_tabular_attachment(
                         value: val,
                         align,
                         is_header: is_hdr,
-                        bold: is_hdr,
+                        bold: is_hdr || is_ftr_row,
                         row_span,
                         col_span,
                         bg_rgba: style_bg,

@@ -163,9 +163,11 @@ pub(crate) fn measure_footnotes_reserve_q26(
     let fn_measure_style = resolve_footnote_para_style(meta);
     let fn_font = FpPt::from_f32(fn_measure_style.font_size_pt);
     let (raw_fn_line_h, _) = compute_line_metrics_for_style(fn_font, &fn_measure_style, cfg);
-    let fn_line_h = raw_fn_line_h.max(FpPt::from_f32(12.5).0);
-    let fn_sep_pad = FpPt::from_f32(16.0).0;
+    let fn_line_h = raw_fn_line_h.max(FpPt::from_f32(12.0).0);
+    let fn_sep_pad = FpPt::from_f32(18.0).0;
+    let fn_inter_gap = FpPt::from_f32(10.0).0;
     let mut total_lines = 0i32;
+    let mut fn_count = 0i32;
     for f in existing.iter().chain(pending.iter()) {
         let label = format!("{} {}", f.number, f.text);
         let sh = shape_paragraph_unmemoized(
@@ -177,8 +179,9 @@ pub(crate) fn measure_footnotes_reserve_q26(
             word_cache,
         );
         total_lines += (sh.lines.len() as i32).max(1);
+        fn_count += 1;
     }
-    total_lines * fn_line_h + fn_sep_pad
+    total_lines * fn_line_h + (fn_count.saturating_sub(1)) * fn_inter_gap + fn_sep_pad
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -231,19 +234,72 @@ pub(crate) fn flush_page_scene(
             total_fn_lines += (sh.lines.len() as i32).max(1);
             shaped_fns.push((f.anchor_utf16, num_str, sh));
         }
-        let fn_total_h = total_fn_lines.max(1) * fn_line_h;
+        let fn_inter_gap = FpPt::from_f32(10.0).0;
+        let fn_total_h = total_fn_lines.max(1) * fn_line_h
+            + ((shaped_fns.len().saturating_sub(1)) as i32) * fn_inter_gap;
         let fn_top_y = fn_bottom_y - fn_total_h;
-        let sep_y = fn_top_y - FpPt::from_f32(4.0).0;
+        let sep_y = fn_top_y - FpPt::from_f32(9.0).0;
+        let sep_w = FpPt::from_f32(100.0).0.min(base_avail_w / 2);
         prims.push(PagePrimitive::FootnoteSeparator {
             x: left_m,
             y: FpPt(sep_y),
-            width: FpPt(base_avail_w / 3),
+            width: FpPt(sep_w),
         });
+        let push_footnote_text_segs = |text: &str, out: &mut Vec<InlineSegment>| {
+            let mut rest = text;
+            while !rest.is_empty() {
+                let url_pos = ["https://", "http://", "www."]
+                    .iter()
+                    .filter_map(|pat| rest.find(pat))
+                    .min();
+                let Some(pos) = url_pos else {
+                    out.push(InlineSegment::plain(
+                        rest.to_string(),
+                        false,
+                        false,
+                        false,
+                        fn_color.clone(),
+                    ));
+                    break;
+                };
+                if pos > 0 {
+                    out.push(InlineSegment::plain(
+                        rest[..pos].to_string(),
+                        false,
+                        false,
+                        false,
+                        fn_color.clone(),
+                    ));
+                }
+                let after = &rest[pos..];
+                let raw_end = after.find(char::is_whitespace).unwrap_or(after.len());
+                let mut url_end = raw_end;
+                while url_end > 0
+                    && matches!(
+                        after.as_bytes()[url_end - 1],
+                        b'.' | b',' | b';' | b':' | b')' | b']'
+                    )
+                {
+                    url_end -= 1;
+                }
+                if url_end > 0 {
+                    out.push(InlineSegment::plain(
+                        after[..url_end].to_string(),
+                        false,
+                        false,
+                        true,
+                        "#0000ee".to_string(),
+                    ));
+                }
+                rest = &after[url_end..];
+            }
+        };
         let mut fy_top = fn_top_y;
-        for (anc, num_str, sh) in shaped_fns {
+        let fn_total_items = shaped_fns.len();
+        for (fn_idx, (anc, num_str, sh)) in shaped_fns.into_iter().enumerate() {
             for (li, (lt, _, _, lw)) in sh.lines.into_iter().enumerate() {
                 let segs = if li == 0 && lt.starts_with(&num_str) {
-                    let rest = lt[num_str.len()..].to_string();
+                    let rest = &lt[num_str.len()..];
                     let mut v = vec![InlineSegment {
                         text: num_str.clone(),
                         bold: false,
@@ -259,23 +315,13 @@ pub(crate) fn flush_page_scene(
                         background_hex: None,
                     }];
                     if !rest.is_empty() {
-                        v.push(InlineSegment::plain(
-                            rest,
-                            false,
-                            false,
-                            false,
-                            fn_color.clone(),
-                        ));
+                        push_footnote_text_segs(rest, &mut v);
                     }
                     v
                 } else {
-                    vec![InlineSegment::plain(
-                        lt.clone(),
-                        false,
-                        false,
-                        false,
-                        fn_color.clone(),
-                    )]
+                    let mut v = Vec::new();
+                    push_footnote_text_segs(&lt, &mut v);
+                    v
                 };
                 lines.push(PositionedLine {
                     text: lt,
@@ -300,6 +346,9 @@ pub(crate) fn flush_page_scene(
                     shaped: None,
                 });
                 fy_top += fn_line_h;
+            }
+            if fn_idx + 1 < fn_total_items {
+                fy_top += fn_inter_gap;
             }
         }
     }

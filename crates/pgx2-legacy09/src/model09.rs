@@ -163,10 +163,10 @@ pub fn parse_pages09_xml(
             "slprint-info" | "print-info" => parse_print_info(&arena, child, &mut doc.print_info),
             "stylesheet" => parse_stylesheet(&arena, child, &mut doc, budget)?,
             "headers" => {
-                parse_headers_or_footers_container(&arena, child, true, &mut doc);
+                parse_headers_or_footers_container(&arena, child, true, &mut doc, budget);
             }
             "footers" => {
-                parse_headers_or_footers_container(&arena, child, false, &mut doc);
+                parse_headers_or_footers_container(&arena, child, false, &mut doc, budget);
             }
             "annotations" => {
                 parse_annotations_container(&arena, child, &mut doc);
@@ -383,11 +383,76 @@ fn parse_single_hf_triad(
     }
 }
 
+fn extract_first_right_tabstop_pt(
+    arena: &XmlArena,
+    style_node: NodeId,
+    budget: &SecurityBudget,
+) -> Option<f32> {
+    let pm = arena.first_child_element(style_node, "property-map")?;
+    let tabs_prop = arena.first_child_element(pm, "tabs")?;
+    for c in arena.children(tabs_prop) {
+        let resolved = arena.resolve_ref_node(c, budget).ok()?;
+        if arena.is_element(resolved, "tabs") {
+            for ts in arena.children(resolved) {
+                if arena.is_element(ts, "tabstop") {
+                    let align = arena.attr(ts, "align").unwrap_or("left");
+                    if align.eq_ignore_ascii_case("right") {
+                        if let Some(pos) = arena.attr_f32(ts, "pos") {
+                            if pos.is_finite() && pos > 36.0 {
+                                return Some(pos);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find_hf_para_right_tabstop(
+    arena: &XmlArena,
+    hf_node: NodeId,
+    budget: &SecurityBudget,
+) -> Option<f32> {
+    let mut stack = vec![hf_node];
+    let mut visited = 0usize;
+    while let Some(cur) = stack.pop() {
+        visited += 1;
+        if visited > 512 {
+            break;
+        }
+        if arena.is_element(cur, "p") {
+            if let Some(style_key) = arena.attr(cur, "style") {
+                if let Some(mut st_node) = arena.lookup_id(style_key) {
+                    for _ in 0..6 {
+                        if let Some(pos) = extract_first_right_tabstop_pt(arena, st_node, budget) {
+                            return Some(pos);
+                        }
+                        if let Some(pident) = arena.attr(st_node, "parent-ident") {
+                            if let Some(pnode) = arena.lookup_id(pident) {
+                                st_node = pnode;
+                                continue;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        for ch in arena.children(cur) {
+            stack.push(ch);
+        }
+    }
+    None
+}
+
 fn parse_headers_or_footers_container(
     arena: &XmlArena,
     container: NodeId,
     is_header: bool,
     doc: &mut Pages09Document,
+    budget: &SecurityBudget,
 ) {
     let mut detected_fmt: Option<PageNumberFormat> = None;
     for c in arena.children(container) {
@@ -401,6 +466,11 @@ fn parse_headers_or_footers_container(
         let triad = parse_single_hf_triad(arena, c, &mut detected_fmt);
         if triad.is_empty() {
             continue;
+        }
+        if doc.header_footer_master.right_tab_pt.is_none() {
+            if let Some(rtab) = find_hf_para_right_tabstop(arena, c, budget) {
+                doc.header_footer_master.right_tab_pt = Some(rtab);
+            }
         }
         let name = arena.attr(c, "name").unwrap_or("").to_ascii_lowercase();
         let summary = triad.to_tab_delimited();
@@ -473,34 +543,69 @@ fn parse_stylesheet(
                 None => continue,
             };
             match local {
-                "paragraphstyle" => {
-                    let ps = parse_para_style(arena, child);
-                    if !ps.id.is_empty() {
-                        doc.para_styles.entry(ps.id.clone()).or_insert(ps);
+                "paragraphstyle" | "paragraphstyle-ref" => {
+                    let target = if local.ends_with("-ref") {
+                        arena.resolve_ref_node(child, budget).unwrap_or(child)
+                    } else {
+                        child
+                    };
+                    if arena.is_element(target, "paragraphstyle") {
+                        let ps = parse_para_style(arena, target);
+                        if !ps.id.is_empty() {
+                            doc.para_styles.entry(ps.id.clone()).or_insert(ps);
+                        }
                     }
                 }
-                "characterstyle" => {
-                    let cs = parse_char_style(arena, child);
-                    if !cs.id.is_empty() {
-                        doc.char_styles.entry(cs.id.clone()).or_insert(cs);
+                "characterstyle" | "characterstyle-ref" => {
+                    let target = if local.ends_with("-ref") {
+                        arena.resolve_ref_node(child, budget).unwrap_or(child)
+                    } else {
+                        child
+                    };
+                    if arena.is_element(target, "characterstyle") {
+                        let cs = parse_char_style(arena, target);
+                        if !cs.id.is_empty() {
+                            doc.char_styles.entry(cs.id.clone()).or_insert(cs);
+                        }
                     }
                 }
-                "layoutstyle" => {
-                    let ls = parse_layout_style(arena, child);
-                    if !ls.id.is_empty() {
-                        doc.layout_styles.entry(ls.id.clone()).or_insert(ls);
+                "layoutstyle" | "layoutstyle-ref" => {
+                    let target = if local.ends_with("-ref") {
+                        arena.resolve_ref_node(child, budget).unwrap_or(child)
+                    } else {
+                        child
+                    };
+                    if arena.is_element(target, "layoutstyle") {
+                        let ls = parse_layout_style(arena, target);
+                        if !ls.id.is_empty() {
+                            doc.layout_styles.entry(ls.id.clone()).or_insert(ls);
+                        }
                     }
                 }
-                "liststyle" => {
-                    let lst = parse_list_style(arena, child);
-                    if !lst.id.is_empty() {
-                        doc.list_styles.entry(lst.id.clone()).or_insert(lst);
+                "liststyle" | "liststyle-ref" => {
+                    let target = if local.ends_with("-ref") {
+                        arena.resolve_ref_node(child, budget).unwrap_or(child)
+                    } else {
+                        child
+                    };
+                    if arena.is_element(target, "liststyle") {
+                        let lst = parse_list_style(arena, target);
+                        if !lst.id.is_empty() {
+                            doc.list_styles.entry(lst.id.clone()).or_insert(lst);
+                        }
                     }
                 }
-                "graphic-style" => {
-                    let gs = parse_graphic_style(arena, child, budget)?;
-                    if !gs.id.is_empty() {
-                        doc.graphic_styles.entry(gs.id.clone()).or_insert(gs);
+                "graphic-style" | "graphic-style-ref" => {
+                    let target = if local.ends_with("-ref") {
+                        arena.resolve_ref_node(child, budget).unwrap_or(child)
+                    } else {
+                        child
+                    };
+                    if arena.is_element(target, "graphic-style") {
+                        let gs = parse_graphic_style(arena, target, budget)?;
+                        if !gs.id.is_empty() {
+                            doc.graphic_styles.entry(gs.id.clone()).or_insert(gs);
+                        }
                     }
                 }
                 _ => {}

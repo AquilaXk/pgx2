@@ -1426,7 +1426,7 @@ fn render_table_slice(
             color_from_rgba_u32(rgba)
         } else if cell.legacy_style {
             if cell.is_header || vis.is_some_and(|v| v.is_header_col) {
-                ColorRgba8::rgb(188, 188, 188)
+                ColorRgba8::rgb(176, 179, 178)
             } else {
                 ColorRgba8::WHITE
             }

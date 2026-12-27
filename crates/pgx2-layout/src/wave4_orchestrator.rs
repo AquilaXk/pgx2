@@ -390,6 +390,7 @@ pub fn paginate_page_layout_mode(
         &doc_title,
         cfg,
     );
+    apply_header_footer_right_tab_stops(&mut pages, meta);
 
     for (idx, &suppress) in page_suppress_masters.iter().enumerate() {
         if suppress {
@@ -1070,6 +1071,7 @@ pub fn enhance_word_processing_scene(
             &doc_title,
             cfg,
         );
+        apply_header_footer_right_tab_stops(&mut pages, meta);
         let page_digests_fnv64 = compute_page_digests_fnv64(&pages);
         return Ok(SceneGraph {
             pages,
@@ -1163,6 +1165,7 @@ pub fn enhance_word_processing_scene(
             &doc_title,
             cfg,
         );
+        apply_header_footer_right_tab_stops(&mut trial_pages, meta);
 
         let resolved = TocFixedPointSolver::resolve_entries_for_all_tocs(
             &meta.toc_definitions,
@@ -1321,4 +1324,50 @@ pub fn enhance_word_processing_scene(
         toc_report,
         page_digests_fnv64,
     })
+}
+
+/// Aligns right-hand header/footer tab slots to the document's `Header & Footer` right tab stop
+/// (`TSWP.TabsArchive` / legacy `'09` `<sf:tabs>`) when narrower than the full content width.
+fn apply_header_footer_right_tab_stops(pages: &mut [PageScene], meta: &CachedDocMetadata) {
+    let right_tab_pt = meta
+        .style_map
+        .values()
+        .filter(|st| {
+            st.identifier == "paragraph-style-37" || st.name.eq_ignore_ascii_case("Header & Footer")
+        })
+        .find_map(|st| {
+            meta.extended_para_styles
+                .get(&st.id)
+                .and_then(|ext| {
+                    ext.tabs
+                        .iter()
+                        .find(|t| t.alignment == pgx2_model::TabStopAlignment::Right)
+                })
+                .map(|t| t.position_pt)
+        });
+    let Some(rtab_pt) = right_tab_pt else {
+        return;
+    };
+    if !(rtab_pt.is_finite() && rtab_pt > 36.0) {
+        return;
+    }
+    let tab_q26 = FpPt::from_f32(rtab_pt).0;
+    for page in pages.iter_mut() {
+        let Some(mi) = page.master_info.as_mut() else {
+            continue;
+        };
+        let target_right_q26 = page.left_margin.0 + tab_q26;
+        for band_opt in [&mut mi.header_band, &mut mi.footer_band] {
+            if let Some(band) = band_opt.as_mut() {
+                for line in &mut band.lines {
+                    if line.alignment == pgx2_model::TextAlignment::Right {
+                        let tab_x = (target_right_q26 - line.width.0).max(page.left_margin.0);
+                        if tab_x < line.x.0 {
+                            line.x = FpPt(tab_x);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

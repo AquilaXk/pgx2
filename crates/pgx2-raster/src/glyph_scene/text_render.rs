@@ -61,8 +61,10 @@ pub(super) fn render_positioned_line(
     if let Some(marker) = &line.list_marker {
         let indent_px = (lx - (page.left_margin.0 as f32) * q26_px).max(0.0);
         let marker_offset = if marker.len() <= 3 && marker == "•" {
-            if indent_px > 26.0 * pt_px {
+            if fsz_px > 12.5 * pt_px && indent_px > 26.0 * pt_px {
                 (indent_px * 0.69).clamp(11.0 * pt_px, 26.0 * pt_px)
+            } else if indent_px > 12.0 * pt_px {
+                (fsz_px * 0.82).clamp(8.5 * pt_px, 12.0 * pt_px)
             } else {
                 indent_px.clamp(8.5 * pt_px, 12.0 * pt_px)
             }
@@ -121,12 +123,13 @@ pub(super) fn render_positioned_line(
                     if line.underline || line.segments.iter().any(|s| s.underline) {
                         let uc = parse_css_color(&line.color_hex, ColorRgba8::rgb(0, 0, 0));
                         let uw = ((line.width.0 as f32) * q26_px).max(2.0);
+                        let ul_y = baseline + (fsz_px * 0.085).max(0.8);
                         draw_line_px(
                             canvas,
                             lx,
-                            baseline + 1.8 * pt_px,
+                            ul_y,
                             lx + uw,
-                            baseline + 1.8 * pt_px,
+                            ul_y,
                             (fsz_px * 0.065).max(0.8),
                             uc,
                             budget,
@@ -186,13 +189,6 @@ pub(super) fn render_positioned_line(
                 base_seg_fsz
             };
             let eff_family = seg.font_family.as_deref().unwrap_or(&line.font_family);
-            if seg
-                .background_hex
-                .as_deref()
-                .is_some_and(|hex| parse_css_color(hex, ColorRgba8::TRANSPARENT).a > 0)
-            {
-                est_total_w += 0.5 * pt_px;
-            }
             est_total_w += measure_text_run_styled_px(
                 page,
                 &seg.text,
@@ -232,16 +228,15 @@ pub(super) fn render_positioned_line(
         let eff_family = seg.font_family.as_deref().unwrap_or(&line.font_family);
         let eff_bold = seg.bold;
         let eff_italic = seg.italic;
-        let mut chip_pad_x = 0.0f32;
 
         if let Some(bg_hex) = &seg.background_hex {
             let bg_col = parse_css_color(bg_hex, ColorRgba8::TRANSPARENT);
             if bg_col.a > 0 {
-                let pad_x = 0.75 * pt_px;
+                let overhang_x = 0.25 * pt_px;
                 let seg_w = measure_text_run_styled_px(
                     page,
                     &seg.text,
-                    seg_start_x + pad_x,
+                    seg_start_x,
                     eff_fsz,
                     eff_family,
                     eff_bold,
@@ -252,17 +247,18 @@ pub(super) fn render_positioned_line(
                     cfg.force_procedural_glyphs,
                 );
                 if seg_w > 0.5 {
-                    let rect_y = eff_baseline - eff_fsz * 0.86;
-                    let rect_h = eff_fsz * 1.15;
+                    let rect_y = eff_baseline - eff_fsz * 0.98;
+                    let rect_h = eff_fsz * 1.16;
+                    let bg_x = (seg_start_x - overhang_x).max(0.0);
                     let max_bg_w = if avail_w_px > 24.0 {
-                        (max_right_px - seg_start_x).max(0.0)
+                        (max_right_px - bg_x).max(0.0)
                     } else {
-                        seg_w + 2.0 * pad_x
+                        seg_w + 2.0 * overhang_x
                     };
                     let bg_rect = RasterPath2D::rect_px(
-                        seg_start_x,
+                        bg_x,
                         rect_y,
-                        (seg_w + 2.0 * pad_x).min(max_bg_w),
+                        (seg_w + 2.0 * overhang_x).min(max_bg_w),
                         rect_h,
                     );
                     canvas.fill_path(
@@ -272,8 +268,6 @@ pub(super) fn render_positioned_line(
                         BlendMode::SrcOver,
                         budget,
                     )?;
-                    chip_pad_x = pad_x;
-                    pen_x = seg_start_x + chip_pad_x;
                 }
             }
         }
@@ -296,15 +290,15 @@ pub(super) fn render_positioned_line(
             budget,
         )?;
         let text_end_x = pen_x;
-        pen_x += chip_pad_x;
 
         if seg.underline || line.underline {
+            let ul_y = eff_baseline + (eff_fsz * 0.085).max(0.8);
             draw_line_px(
                 canvas,
                 text_start_x,
-                eff_baseline + 1.8 * pt_px,
+                ul_y,
                 text_end_x,
-                eff_baseline + 1.8 * pt_px,
+                ul_y,
                 (eff_fsz * 0.065).max(0.8),
                 col,
                 budget,

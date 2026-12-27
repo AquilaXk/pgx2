@@ -46,7 +46,7 @@ pub fn paginate_snapshot_cached(
     let mut top_m = FpPt::from_f32(setup.top_margin_pt);
     let bot_m = FpPt::from_f32(setup.bottom_margin_pt);
     let mut header_y = FpPt::from_f32(setup.header_margin_pt);
-    let footer_y = FpPt(page_h.0 - FpPt::from_f32(setup.footer_margin_pt).0);
+    let footer_y = FpPt(page_h.0 - FpPt::from_f32(setup.footer_margin_pt + 3.0).0);
 
     let has_header = !setup.header_text.is_empty()
         || meta.section_masters.iter().any(|m| {
@@ -78,10 +78,10 @@ pub fn paginate_snapshot_cached(
     };
     let fn_bottom_y_init = if has_footer {
         base_max_y_raw
-            .min(footer_y.0 - FpPt::from_f32(9.0).0)
+            .min(footer_y.0 - FpPt::from_f32(9.2).0)
             .max(top_m.0 + FpPt::SCALE * 60)
     } else {
-        base_max_y_raw
+        base_max_y_raw + FpPt::from_f32(1.6).0
     };
     let page_spec = PageMetricsSpec {
         page_w,
@@ -855,7 +855,7 @@ pub fn paginate_snapshot_cached(
         if (active_style.border_sides & 1) != 0 && !clean_para.trim().is_empty() {
             let (c_rx, c_w) = cols_geom[cur_col];
             let rule_gap = FpPt::from_f32(active_style.border_offset_pt.abs().clamp(4.0, 10.0)).0;
-            let rule_y = cur_y.max(top_m.0);
+            let rule_y = (cur_y + FpPt::from_f32(2.5).0).max(top_m.0);
             let rule_col = active_style
                 .border_color
                 .map(|c| c.to_css_hex())
@@ -1032,6 +1032,61 @@ pub fn paginate_snapshot_cached(
                             || s.font_family.as_deref().unwrap_or("") != active_style.font_family
                     });
 
+                let mut eff_line_h = shaped_memo.line_h;
+                if !is_last_line
+                    && segments.iter().any(|s| {
+                        s.font_family
+                            .as_deref()
+                            .is_some_and(|f| !f.is_empty() && f != active_style.font_family)
+                    })
+                {
+                    if let Some((_, base_face)) = cfg.resolve_face_for_style(
+                        &active_style.font_family,
+                        is_bold,
+                        active_style.italic,
+                        false,
+                    ) {
+                        let base_q = Q26Pt(font_fp.0);
+                        let base_desc_q = base_face
+                            .design_units_to_q26(
+                                (-(base_face.typographic_descender() as i32)).max(0),
+                                base_q,
+                            )
+                            .0;
+                        let base_desc_pt = (base_desc_q + FpPt::SCALE - 1) / FpPt::SCALE;
+                        let mut max_extra_pt = 0i32;
+                        for seg in &segments {
+                            if let Some(fam) = seg
+                                .font_family
+                                .as_deref()
+                                .filter(|f| !f.is_empty() && *f != active_style.font_family)
+                            {
+                                let seg_mono = fam.contains("Courier")
+                                    || fam.contains("Menlo")
+                                    || fam.contains("Mono");
+                                if let Some((_, seg_face)) =
+                                    cfg.resolve_face_for_style(fam, seg.bold, seg.italic, seg_mono)
+                                {
+                                    let seg_q = Q26Pt(seg.font_size_override.unwrap_or(font_fp).0);
+                                    let seg_desc_q = seg_face
+                                        .design_units_to_q26(
+                                            (-(seg_face.typographic_descender() as i32)).max(0),
+                                            seg_q,
+                                        )
+                                        .0;
+                                    let seg_desc_pt = (seg_desc_q + FpPt::SCALE - 1) / FpPt::SCALE;
+                                    if seg_desc_pt > base_desc_pt {
+                                        max_extra_pt = max_extra_pt.max(seg_desc_pt - base_desc_pt);
+                                    }
+                                }
+                            }
+                        }
+                        if max_extra_pt > 0 {
+                            eff_line_h += max_extra_pt * FpPt::SCALE;
+                        }
+                    }
+                }
+
                 cur_lines.push(PositionedLine {
                     text: l_text.clone(),
                     utf16_start: *u_start,
@@ -1041,7 +1096,7 @@ pub fn paginate_snapshot_cached(
                     baseline_y: FpPt(cur_y + shaped_memo.baseline_off),
                     width: FpPt(*l_w),
                     target_width: FpPt(line_avail_w),
-                    height: FpPt(shaped_memo.line_h),
+                    height: FpPt(eff_line_h),
                     font_size: font_fp,
                     alignment: line_align,
                     bold: is_bold,
@@ -1081,7 +1136,7 @@ pub fn paginate_snapshot_cached(
                     x,
                     y: FpPt(cur_y),
                     width: FpPt((*l_w).max(FpPt::SCALE * 8)),
-                    height: FpPt(shaped_memo.line_h),
+                    height: FpPt(eff_line_h),
                 });
                 for (eq_pos, eq_item, tset, emitted) in &mut para_inline_eqs {
                     if !*emitted && *eq_pos >= *u_start && (*eq_pos < *u_end || is_last_line) {
@@ -1117,7 +1172,7 @@ pub fn paginate_snapshot_cached(
                     block_x_min = block_x_min.min(x.0);
                     block_x_max = block_x_max.max(x.0 + (*l_w).max(line_avail_w));
                 }
-                cur_y += shaped_memo.line_h;
+                cur_y += eff_line_h;
                 col_max_y = col_max_y.max(cur_y);
                 sec_remaining_h = (sec_remaining_h - shaped_memo.line_h).max(0);
             }

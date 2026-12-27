@@ -1144,10 +1144,16 @@ impl PagesTable {
 
         let mut font_family = region_text
             .and_then(|t| t.font_family.clone())
-            .unwrap_or_else(|| "HelveticaNeue".to_string());
+            .unwrap_or_else(|| {
+                if self.ext.legacy_style {
+                    "Helvetica".to_string()
+                } else {
+                    "HelveticaNeue".to_string()
+                }
+            });
         let mut font_size_pt = region_text
             .and_then(|t| t.font_size_pt)
-            .unwrap_or(10.0)
+            .unwrap_or(if self.ext.legacy_style { 12.0 } else { 10.0 })
             .clamp(6.0, 96.0);
         let mut bold = cell.bold
             || is_header_row
@@ -1255,7 +1261,11 @@ impl PagesTable {
             net.and_then(|n| n.body_cell_padding)
         }
         .or_else(|| net.and_then(|n| n.body_cell_padding))
-        .unwrap_or([6.0, 4.0, 6.0, 4.0]);
+        .unwrap_or(if self.ext.legacy_style {
+            [5.0, 4.0, 5.0, 4.0]
+        } else {
+            [6.0, 4.0, 6.0, 4.0]
+        });
 
         ResolvedTableCellVisual {
             bg_rgba,

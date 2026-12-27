@@ -151,15 +151,38 @@ pub(crate) fn compute_line_metrics_for_style_ext(
         if let Some(sub) =
             substitute_font_metrics(&style.font_family, face, style.font_size_pt, is_mono)
         {
+            let is_ios_helv_sub = style.font_family == "Helvetica"
+                && style
+                    .line_spacing_multiple
+                    .is_some_and(|m| (m - 1.052).abs() < 0.01);
+            let is_helv_small_sub =
+                style.font_family == "Helvetica" && !is_ios_helv_sub && style.font_size_pt < 12.5;
+            let is_hn_reg_display = !style.bold_heading
+                && style.font_size_pt >= 19.5
+                && (style.font_family == "HelveticaNeue" || style.font_family == "Helvetica Neue");
             let lh = if cfg.line_height_ratio_x64 == 78 {
-                sub.line_height_q26(Q26Pt(font_size.0)).0
+                if is_ios_helv_sub {
+                    ((font_size.0 as i64 * 79) >> 6) as i32
+                } else if is_hn_reg_display || is_helv_small_sub {
+                    let raw = sub.line_height_q26(Q26Pt(font_size.0)).0;
+                    ((raw + (FpPt::SCALE >> 1)) / FpPt::SCALE) * FpPt::SCALE
+                } else {
+                    sub.line_height_q26(Q26Pt(font_size.0)).0
+                }
             } else {
                 (font_size.0 * cfg.line_height_ratio_x64) >> 6
             };
-            let bo = sub
-                .baseline_offset_q26(Q26Pt(font_size.0))
-                .0
-                .min(lh - (font_size.0 >> 3));
+            let bo = if is_ios_helv_sub {
+                ((font_size.0 * 93) / 100).min(lh - (font_size.0 >> 3))
+            } else if is_helv_small_sub {
+                ((font_size.0 * 88) / 100).min(lh - (font_size.0 >> 3))
+            } else if is_hn_reg_display {
+                ((font_size.0 * 99) / 100).min(lh - (font_size.0 >> 3))
+            } else {
+                sub.baseline_offset_q26(Q26Pt(font_size.0))
+                    .0
+                    .min(lh - (font_size.0 >> 3))
+            };
             (lh.max(font_size.0), bo.max((font_size.0 * 75) / 100))
         } else {
             let helv_no_gap = style.font_family == "Helvetica" && face.typographic_line_gap() == 0;
@@ -172,41 +195,63 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 && (style.font_family.contains("HelveticaNeue")
                     || style.font_family.contains("Helvetica Neue"));
             let is_hn_bold_display = style.bold_heading
-                && style.font_size_pt >= 24.0
+                && style.font_size_pt >= 19.5
                 && (style.font_family.contains("HelveticaNeue")
                     || style.font_family.contains("Helvetica Neue"));
+            let is_hn_reg_display = !style.bold_heading
+                && style.font_size_pt >= 19.5
+                && (style.font_family == "HelveticaNeue" || style.font_family == "Helvetica Neue");
+            let is_lucida =
+                face.names.family.contains("Lucida") || style.font_family.contains("Lucida");
+            let is_ios_helv_sub = helv_no_gap
+                && style
+                    .line_spacing_multiple
+                    .is_some_and(|m| (m - 1.052).abs() < 0.01);
             let lh = if cfg.line_height_ratio_x64 == 78 {
-                let lead_x64 = if face.names.family.contains("Lucida")
-                    || style.font_family.contains("Lucida")
-                {
-                    67
-                } else if (style.font_family == "HelveticaNeue"
-                    || style.font_family == "Helvetica Neue")
-                    && style.font_size_pt <= 12.5
-                {
-                    59
-                } else if helv_no_gap {
-                    if style.font_size_pt >= 13.5 {
-                        78
-                    } else {
-                        75
-                    }
-                } else if is_hn_bold_display {
-                    65
-                } else if face.names.family.contains("Helvetica")
-                    || style.font_family.contains("Helvetica")
-                    || face.typographic_line_gap() > 0
-                {
-                    64
+                if is_ios_helv_sub {
+                    ((font_size.0 as i64 * 79) >> 6) as i32
                 } else {
-                    65
-                };
-                face.natural_line_height_q26(Q26Pt(font_size.0), lead_x64).0
+                    let lead_x64 = if is_lucida {
+                        67
+                    } else if (style.font_family == "HelveticaNeue"
+                        || style.font_family == "Helvetica Neue")
+                        && style.font_size_pt <= 12.5
+                    {
+                        59
+                    } else if helv_no_gap {
+                        if style.font_size_pt >= 13.5 {
+                            78
+                        } else {
+                            75
+                        }
+                    } else if is_hn_bold_display {
+                        65
+                    } else if face.names.family.contains("Helvetica")
+                        || style.font_family.contains("Helvetica")
+                        || face.typographic_line_gap() > 0
+                    {
+                        64
+                    } else {
+                        65
+                    };
+                    let raw_lh = face.natural_line_height_q26(Q26Pt(font_size.0), lead_x64).0;
+                    if is_hn_reg_display || (helv_no_gap && style.font_size_pt < 12.5) {
+                        ((raw_lh + (FpPt::SCALE >> 1)) / FpPt::SCALE) * FpPt::SCALE
+                    } else {
+                        raw_lh
+                    }
+                }
             } else {
                 (font_size.0 * cfg.line_height_ratio_x64) >> 6
             };
             let bo = if helv_no_gap && style.font_size_pt >= 13.5 {
                 ((font_size.0 * 102) / 100).min(lh - (font_size.0 >> 3))
+            } else if is_ios_helv_sub {
+                ((font_size.0 * 93) / 100).min(lh - (font_size.0 >> 3))
+            } else if helv_no_gap && style.font_size_pt < 12.5 {
+                ((font_size.0 * 88) / 100).min(lh - (font_size.0 >> 3))
+            } else if is_hn_reg_display {
+                ((font_size.0 * 99) / 100).min(lh - (font_size.0 >> 3))
             } else if is_hn_bold_large {
                 ((font_size.0 * 103) / 100).min(lh - (font_size.0 >> 3))
             } else if is_hn_small {
@@ -241,7 +286,8 @@ pub(crate) fn compute_line_metrics_for_style_ext(
         }
         None | Some(_) => {
             if let Some(mult) = style.line_spacing_multiple {
-                if mult > 0.5 && mult < 5.0 {
+                let is_ios_marker = style.font_family == "Helvetica" && (mult - 1.052).abs() < 0.01;
+                if !is_ios_marker && mult > 0.5 && mult < 5.0 {
                     lh = ((lh as f32) * mult).round() as i32;
                 }
             }
@@ -427,26 +473,36 @@ pub(crate) fn shape_paragraph_with_runs(
     cache: &mut LayoutMemoCache,
 ) -> (CachedShapedParagraph, u64) {
     let para_u16_end = para_u16_base + (display_text.encode_utf16().count() as u32);
+    let run_has_metric_override = |r: &StyleRun| -> bool {
+        r.style_id
+            .and_then(|id| char_styles.get(&id))
+            .is_some_and(|cs| {
+                cs.monospace
+                    || cs
+                        .font_family
+                        .as_deref()
+                        .is_some_and(|f| !f.is_empty() && f != style.font_family)
+                    || cs
+                        .font_size_pt
+                        .is_some_and(|sz| (sz - style.font_size_pt).abs() > 0.25)
+                    || cs.bold != style.bold_heading
+                    || cs.bold_explicit.is_some_and(|b| b != style.bold_heading)
+                    || cs.background_color.is_some()
+            })
+    };
+    let active_at_start = char_runs
+        .iter()
+        .rev()
+        .find(|r| r.utf16_index <= para_u16_base)
+        .is_some_and(run_has_metric_override);
     let has_metric_override = !display_text.is_empty()
         && !char_runs.is_empty()
-        && char_runs.iter().any(|r| {
-            r.utf16_index < para_u16_end
-                && r.style_id
-                    .and_then(|id| char_styles.get(&id))
-                    .is_some_and(|cs| {
-                        cs.monospace
-                            || cs
-                                .font_family
-                                .as_deref()
-                                .is_some_and(|f| !f.is_empty() && f != style.font_family)
-                            || cs
-                                .font_size_pt
-                                .is_some_and(|sz| (sz - style.font_size_pt).abs() > 0.25)
-                            || cs.bold != style.bold_heading
-                            || cs.bold_explicit.is_some_and(|b| b != style.bold_heading)
-                            || cs.background_color.is_some()
-                    })
-        });
+        && (active_at_start
+            || char_runs.iter().any(|r| {
+                r.utf16_index > para_u16_base
+                    && r.utf16_index < para_u16_end
+                    && run_has_metric_override(r)
+            }));
     if !has_metric_override || cfg.glyph_render_mode == GlyphRenderMode::VectorOutlinePaths {
         return shape_paragraph_memoized_ext(
             display_text,
@@ -478,7 +534,8 @@ pub(crate) fn shape_paragraph_with_runs(
     let mut char_byte_starts = Vec::with_capacity(chars.len() + 1);
     let mut per_char_adv = Vec::with_capacity(chars.len());
     let mut cur_u16 = para_u16_base;
-    let mut prev_has_bg = false;
+    let mut prev_face_fp: u64 = 0;
+    let mut prev_gid: u16 = 0;
 
     for (b_off, ch) in display_text.char_indices() {
         char_byte_starts.push(b_off);
@@ -511,10 +568,7 @@ pub(crate) fn shape_paragraph_with_runs(
         } else {
             FpPt::from_f32(seg_size_pt)
         };
-        let has_bg = cs
-            .and_then(|c| c.background_color)
-            .is_some_and(|c| !(c.r >= 250 && c.g >= 250 && c.b >= 250));
-        let mut adv = if let Some((_, face)) =
+        let adv = if let Some((_, face)) =
             cfg.resolve_face_for_style(seg_fam, seg_bold, seg_italic, seg_mono)
         {
             let lookup_ch = if ch == '\u{00A0}' { ' ' } else { ch };
@@ -528,21 +582,43 @@ pub(crate) fn shape_paragraph_with_runs(
                 } else {
                     face.glyph_advance_q26(gid, Q26Pt(seg_fp.0))
                 };
-                if (lookup_ch as u32) < 0x0250 {
-                    if let Some(sub) = substitute_font_metrics(seg_fam, face, seg_size_pt, seg_mono)
-                    {
-                        sub.scale_char_advance_q26(lookup_ch, raw_adv, Q26Pt(seg_fp.0))
-                            .0
+                let sub_opt = if (lookup_ch as u32) < 0x0250 {
+                    substitute_font_metrics(seg_fam, face, seg_size_pt, seg_mono)
+                } else {
+                    None
+                };
+                let kern_q26 = if sub_opt.is_none()
+                    && prev_gid != 0
+                    && prev_face_fp == face.fingerprint
+                    && lookup_ch != ' '
+                {
+                    let ku = face.pair_kerning_units(prev_gid, gid);
+                    if ku != 0 {
+                        face.design_units_to_q26(ku as i32, Q26Pt(seg_fp.0)).0
                     } else {
-                        raw_adv.0
+                        0
                     }
                 } else {
-                    raw_adv.0
+                    0
+                };
+                if lookup_ch == ' ' {
+                    prev_gid = 0;
+                } else {
+                    prev_face_fp = face.fingerprint;
+                    prev_gid = gid;
+                }
+                if let Some(sub) = sub_opt {
+                    sub.scale_char_advance_q26(lookup_ch, raw_adv, Q26Pt(seg_fp.0))
+                        .0
+                } else {
+                    (raw_adv.0 + kern_q26).max(0)
                 }
             } else {
+                prev_gid = 0;
                 measure_char_q26(lookup_ch, seg_fp, seg_bold, cfg)
             }
         } else {
+            prev_gid = 0;
             measure_char_q26(
                 if ch == '\u{00A0}' { ' ' } else { ch },
                 seg_fp,
@@ -550,10 +626,6 @@ pub(crate) fn shape_paragraph_with_runs(
                 cfg,
             )
         };
-        if has_bg && !prev_has_bg {
-            adv += FpPt::from_f32(0.5).0;
-        }
-        prev_has_bg = has_bg;
         per_char_adv.push(adv);
         cur_u16 += ch.len_utf16() as u32;
     }
@@ -1504,10 +1576,16 @@ pub(crate) fn layout_floating_shape_box(
     let mut u16_cur = 0u32;
     let mut total_est_h = 0i32;
 
+    let is_circular_shape = shape
+        .bezier_path
+        .as_deref()
+        .is_some_and(|p| p.bytes().filter(|&b| b == b'C').count() >= 3)
+        && (shape.width_pt - shape.height_pt).abs() <= shape.width_pt.max(1.0) * 0.15;
+
     let col0_w = cols.first().map(|c| c.1).unwrap_or(inner_w);
     for raw_p in shape.text.split(['\n', '\r']) {
         let p_len = raw_p.encode_utf16().count() as u32;
-        let st = shape
+        let mut st = shape
             .para_runs
             .iter()
             .rev()
@@ -1522,8 +1600,97 @@ pub(crate) fn layout_floating_shape_box(
             .map(|c| if c == '\u{00A0}' { ' ' } else { c })
             .collect();
         let ext_st = meta.extended_para_styles.get(&st.id);
-        let mut shaped =
-            shape_paragraph_unmemoized_ext(&clean, u16_cur, col0_w, &st, ext_st, cfg, word_cache);
+        let mut shaped = if is_circular_shape && !clean.trim().is_empty() {
+            if st.alignment == TextAlignment::Left {
+                st.alignment = TextAlignment::Center;
+            }
+            let font_fp = FpPt::from_f32(st.font_size_pt);
+            let (line_h, baseline_off) =
+                compute_line_metrics_for_style_ext(font_fp, &st, ext_st, cfg);
+            let rx = (shape.width_pt * 0.5).max(8.0);
+            let ry = (shape.height_pt * 0.5).max(8.0);
+            let pad_h = shape.padding_pt[0].max(shape.padding_pt[2]).max(4.0);
+            let top_inset_pt = (shape.height_pt * 0.095).max(shape.padding_pt[1]);
+            let tokens = tokenize_line_units(&clean, cfg.wrap_mode);
+            let is_mono = st.font_family.contains("Menlo")
+                || st.font_family.contains("Mono")
+                || st.font_family.contains("Courier");
+            let face_opt = cfg
+                .resolve_face_for_style(&st.font_family, st.bold_heading, st.italic, is_mono)
+                .map(|(_, f)| f);
+            let measure_str = |s: &str| -> i32 {
+                if let Some(face) = face_opt {
+                    let q_sz = Q26Pt(font_fp.0);
+                    s.chars()
+                        .map(|ch| {
+                            let gid = face.glyph_id(ch);
+                            if gid != 0 {
+                                face.glyph_advance_q26(gid, q_sz).0
+                            } else {
+                                measure_char_q26(ch, font_fp, st.bold_heading, cfg)
+                            }
+                        })
+                        .sum()
+                } else {
+                    s.chars()
+                        .map(|ch| measure_char_q26(ch, font_fp, st.bold_heading, cfg))
+                        .sum()
+                }
+            };
+            let mut circ_lines = Vec::new();
+            let mut cur_str = String::new();
+            let mut cur_u0 = u16_cur;
+            let mut cur_u16_len = 0u32;
+            let mut cur_w = 0i32;
+            let mut line_y_pt = top_inset_pt;
+            let lh_pt = (line_h as f32) / (FpPt::SCALE as f32);
+            let chord_q26_at = |y_pt: f32| -> i32 {
+                let dy_norm = ((y_pt - ry) / ry).clamp(-0.98, 0.98);
+                let chord_pt =
+                    (2.0 * rx * (1.0 - dy_norm * dy_norm).max(0.0).sqrt() - 2.0 * pad_h).max(18.0);
+                FpPt::from_f32(chord_pt).0
+            };
+            let mut avail_q26 = chord_q26_at(line_y_pt);
+            for tok in tokens {
+                let tok_u16 = tok.encode_utf16().count() as u32;
+                let tok_w = measure_str(tok);
+                if !cur_str.is_empty() && cur_w + tok_w > avail_q26 && tok != " " {
+                    let trimmed = cur_str.trim_end_matches(' ').to_string();
+                    let tw = measure_str(&trimmed);
+                    circ_lines.push((trimmed, cur_u0, cur_u0 + cur_u16_len, tw));
+                    cur_u0 += cur_u16_len;
+                    cur_str.clear();
+                    cur_u16_len = 0;
+                    cur_w = 0;
+                    line_y_pt += lh_pt;
+                    avail_q26 = chord_q26_at(line_y_pt);
+                }
+                if cur_str.is_empty() && tok == " " {
+                    cur_u0 += tok_u16;
+                    continue;
+                }
+                cur_str.push_str(tok);
+                cur_u16_len += tok_u16;
+                cur_w += tok_w;
+            }
+            if !cur_str.trim().is_empty() {
+                let trimmed = cur_str.trim_end_matches(' ').to_string();
+                let tw = measure_str(&trimmed);
+                circ_lines.push((trimmed, cur_u0, cur_u0 + cur_u16_len, tw));
+            }
+            if circ_lines.is_empty() {
+                circ_lines.push((String::new(), u16_cur, u16_cur, 0));
+            }
+            let shaped_lines = vec![None; circ_lines.len()];
+            CachedShapedParagraph {
+                lines: circ_lines,
+                shaped_lines,
+                line_h,
+                baseline_off,
+            }
+        } else {
+            shape_paragraph_unmemoized_ext(&clean, u16_cur, col0_w, &st, ext_st, cfg, word_cache)
+        };
         let box_font_fp = FpPt::from_f32(st.font_size_pt).0;
         if (st.font_family == "HelveticaNeue" || st.font_family == "Helvetica Neue")
             && !st.bold_heading
@@ -1551,7 +1718,11 @@ pub(crate) fn layout_floating_shape_box(
     let mut lines: Vec<PositionedLine> = Vec::new();
     let mut line_hits: Vec<HitRect> = Vec::new();
     let mut col_idx = 0usize;
-    let mut cur_y = inner_y0;
+    let mut cur_y = if is_circular_shape {
+        by.0 + FpPt::from_f32((shape.height_pt * 0.095).max(shape.padding_pt[1])).0
+    } else {
+        inner_y0
+    };
     let mut max_used_y = inner_y0;
     let max_clip_y = inner_y0 + inner_h;
 

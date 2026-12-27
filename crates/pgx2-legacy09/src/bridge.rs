@@ -109,7 +109,7 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             _ => 12.0,
         });
         let bold_h = ps.bold.unwrap_or(ps.outline_level.is_some());
-        let obj = build_paragraph_style_rich(
+        let mut obj = build_paragraph_style_rich(
             sid,
             doc.stylesheet_id,
             if ps.name.is_empty() { &ps.id } else { &ps.name },
@@ -131,6 +131,25 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             ps.font_color,
             ps.line_spacing,
         );
+        if let Some(rtab_pt) = doc09.header_footer_master.right_tab_pt {
+            let is_hf_style =
+                ps.ident == "paragraph-style-37" || ps.name.eq_ignore_ascii_case("Header & Footer");
+            if is_hf_style {
+                if let Some(pm) = obj.primary_message_mut() {
+                    let mut pprops = pm
+                        .get_bytes(12)
+                        .and_then(|b| pgx2_wire::RawMessage::decode(b).ok())
+                        .unwrap_or_default();
+                    let mut tab_entry = pgx2_wire::RawMessage::default();
+                    tab_entry.set_f32(1, rtab_pt);
+                    tab_entry.set_varint(2, 2);
+                    let mut tabs_arch = pgx2_wire::RawMessage::default();
+                    tabs_arch.replace_repeated_bytes(1, vec![tab_entry.encode()]);
+                    pprops.set_bytes(25, tabs_arch.encode());
+                    pm.set_bytes(12, pprops.encode());
+                }
+            }
+        }
         doc.upsert_stylesheet_style(obj)
             .map_err(Legacy09Error::Model)?;
         para_style_map.insert(ps.id.clone(), sid);
@@ -981,25 +1000,24 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                 }
             }
         }
-        if !ls.has_explicit_vertical_align
-            && sh09.layout_style_ref.as_deref().is_some_and(|r| {
-                r.contains("graphic-shape-layout-style") || gs.fill_color.is_some()
-            })
-        {
-            ls.vertical_align = VerticalTextAlign::Middle;
-        }
-        if let Some(sx) = sh09.max_attachment_scale_x {
-            if (0.1..0.99).contains(&sx) {
-                let inset_x = sh09.width_pt * (1.0 - sx) * 0.5;
-                ls.padding_pt[0] += inset_x;
-                ls.padding_pt[2] += inset_x;
+        let is_circular_bezier = sh09
+            .bezier_path
+            .as_deref()
+            .is_some_and(|p| p.bytes().filter(|&b| b == b'C').count() >= 3);
+        if !is_circular_bezier {
+            if let Some(sx) = sh09.max_attachment_scale_x {
+                if (0.1..0.99).contains(&sx) {
+                    let inset_x = sh09.width_pt * (1.0 - sx) * 0.5;
+                    ls.padding_pt[0] += inset_x;
+                    ls.padding_pt[2] += inset_x;
+                }
             }
-        }
-        if let Some(sy) = sh09.max_attachment_scale_y {
-            if (0.1..0.99).contains(&sy) {
-                let inset_y = sh09.height_pt * (1.0 - sy) * 0.5;
-                ls.padding_pt[1] += inset_y;
-                ls.padding_pt[3] += inset_y;
+            if let Some(sy) = sh09.max_attachment_scale_y {
+                if (0.1..0.99).contains(&sy) {
+                    let inset_y = sh09.height_pt * (1.0 - sy) * 0.5;
+                    ls.padding_pt[1] += inset_y;
+                    ls.padding_pt[3] += inset_y;
+                }
             }
         }
 

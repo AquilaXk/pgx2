@@ -279,6 +279,7 @@ pub struct Pages09HeaderFooterMaster {
     pub page_number_format: PageNumberFormat,
     pub first_page_different: bool,
     pub left_right_different: bool,
+    pub(crate) right_tab_pt: Option<f32>,
 }
 
 impl Default for Pages09HeaderFooterMaster {
@@ -293,6 +294,7 @@ impl Default for Pages09HeaderFooterMaster {
             page_number_format: PageNumberFormat::Arabic,
             first_page_different: false,
             left_right_different: false,
+            right_tab_pt: None,
         }
     }
 }
