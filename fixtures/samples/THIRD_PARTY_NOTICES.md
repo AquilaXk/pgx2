@@ -54,6 +54,13 @@ All third-party `.pages` binary documents in `fixtures/samples/` are unmodified 
   - `native_encrypted_pwd.pages` (`73,788` bytes, SHA-256 `458dffabf259b43bb8182e5c65e06c1c3d264f11193ce97a801a90cc0a32df90`) — Modern `.iwpv2` password-protected fixture (AES-128-CBC + PBKDF2-HMAC-SHA1, password: `pgx2-fixture-pass`).
   - `native_custom.template` (`99,434` bytes, SHA-256 `3741910c984001212e1696a2cdc6564bf8af342f83e36c9d62c9600b75b9ad65`) — Apple Pages `.template` bundle.
   - `native_dir_bundle.pages/` (`Index/Document.iwa`: `8,551` bytes, SHA-256 `d1534e6bcf591623e99dc40b9c58424a5eea1efdf2080a4220bd2e8a385b23b1`) — Unpacked directory-bundle `.pages` package.
+  - `native_advanced_chart.pages` (`686,151` bytes, SHA-256 `dbcc283981b7bc27063c8fb7760198a897772163fc28909be5aa879abe05273d`) — Clustered column + pie charts with titles, axis labels, series colors, and legends.
+  - `native_advanced_dropcap.pages` (`736,433` bytes, SHA-256 `a1ee4af41007cdb76dce6ba9cc4087959258432c26b0edd0b814542dd8d46d86`) — Three-line drop-cap paragraphs wrapping English and Korean body text.
+  - `native_advanced_equation.pages` (`1,057,539` bytes, SHA-256 `c74c63e7d96634a09c748ace8c03d5d2ddec71a2d81db6267cdb0ea4068202eb`) — Inline and display equations (fractions, integrals, matrices, radicals, Greek symbols, piecewise cases).
+  - `native_advanced_image_mask_rotate.pages` (`783,169` bytes, SHA-256 `6ea881e7aacaad48c43fb522e214e7e903b81dbd05e03a4d1fc63009310b77be`) — Rotated elliptically masked/cropped procedural image, linear/radial gradient & drop-shadowed vector shapes, and square/tight text wrapping.
+  - `native_advanced_merged_table.pages` (`149,846` bytes, SHA-256 `9b010b1f6916b6665ae05fab15d16a04daf9772d96af184c24484d1240d96721`) — Merged table (`colspan` + `rowspan`, header row/col + footer row, alternating & custom cell fills, live `SUM` formula totals).
+  - `native_advanced_multicolumn.pages` (`766,039` bytes, SHA-256 `45e85e259aa88e28d5b8b70c205d79c42556a1a87b9bd69c3eecfbd5dc7209f8`) — Multi-column (2-col & 3-col) layout with column rules, section break, and balanced English/Korean body flow.
+  - `native_advanced_toc.pages` (`723,337` bytes, SHA-256 `22f86ede138a19f4556e3245c67ca070804362b5ba57c342fee0241d1b1f5b70`) — Multi-level H1/H2/H3 Table of Contents with page numbers followed by structured sections.
 
 ## License Summaries
 

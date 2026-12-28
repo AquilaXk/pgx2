@@ -614,22 +614,133 @@ def read_pdf_page_size_pt(pdf_path: pathlib.Path) -> Optional[Tuple[float, float
     return None
 
 
-def convert_jpg_to_png(jpg_path: pathlib.Path, out_png: pathlib.Path) -> bool:
-    """Convert embedded JPEG preview to PNG using available OS tools (sips/convert/ffmpeg/PIL)."""
-    if shutil.which("sips"):
-        res = subprocess.run(
-            ["sips", "-s", "format", "png", str(jpg_path), "--out", str(out_png)],
+SRGB_ICC_PROFILE_MACOS = "/System/Library/ColorSync/Profiles/sRGB Profile.icc"
+
+COREGRAPHICS_PDF_RASTER_SWIFT = r"""
+import Foundation
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+
+let args = CommandLine.arguments
+guard args.count >= 4 else {
+    fputs("usage: cg_pdf_raster <input.pdf> <out-prefix> <dpi>\n", stderr)
+    exit(2)
+}
+let pdfUrl = URL(fileURLWithPath: args[1])
+let outPrefix = args[2]
+guard let dpi = Double(args[3]), dpi > 0.0 else {
+    fputs("invalid dpi\n", stderr)
+    exit(2)
+}
+guard let doc = CGPDFDocument(pdfUrl as CFURL) else {
+    fputs("failed to open PDF\n", stderr)
+    exit(1)
+}
+guard let cs = CGColorSpace(name: CGColorSpace.sRGB) else {
+    fputs("failed to create sRGB colorspace\n", stderr)
+    exit(1)
+}
+let scale = dpi / 72.0
+for pageNum in 1...doc.numberOfPages {
+    guard let page = doc.page(at: pageNum) else { continue }
+    let box = page.getBoxRect(.mediaBox)
+    let w = max(1, Int((box.width * scale).rounded()))
+    let h = max(1, Int((box.height * scale).rounded()))
+    guard let ctx = CGContext(
+        data: nil,
+        width: w,
+        height: h,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: cs,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else {
+        fputs("failed to allocate CGContext\n", stderr)
+        exit(1)
+    }
+    ctx.setAllowsAntialiasing(true)
+    ctx.setShouldAntialias(true)
+    ctx.setAllowsFontSmoothing(true)
+    ctx.setShouldSmoothFonts(true)
+    ctx.interpolationQuality = .high
+    ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+    ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    ctx.scaleBy(x: CGFloat(w) / box.width, y: CGFloat(h) / box.height)
+    ctx.translateBy(x: -box.origin.x, y: -box.origin.y)
+    ctx.drawPDFPage(page)
+    guard let img = ctx.makeImage() else {
+        fputs("failed to materialize CGImage\n", stderr)
+        exit(1)
+    }
+    let outPath = String(format: "%@-%03d.png", outPrefix, pageNum)
+    let outUrl = URL(fileURLWithPath: outPath)
+    guard let dest = CGImageDestinationCreateWithURL(
+        outUrl as CFURL,
+        UTType.png.identifier as CFString,
+        1,
+        nil
+    ) else {
+        fputs("failed to create PNG destination\n", stderr)
+        exit(1)
+    }
+    CGImageDestinationAddImage(dest, img, nil)
+    if !CGImageDestinationFinalize(dest) {
+        fputs("failed to finalize PNG destination\n", stderr)
+        exit(1)
+    }
+}
+"""
+
+
+def compile_coregraphics_pdf_rasterizer(tmpdir: pathlib.Path) -> pathlib.Path:
+    """Compile the macOS CoreGraphics/Quartz PDF-to-PNG rasterizer helper once per run."""
+    if sys.platform != "darwin":
+        raise RuntimeError("--pdf-engine coregraphics requires macOS (Darwin)")
+    swiftc = shutil.which("swiftc")
+    if not swiftc:
+        raise RuntimeError("--pdf-engine coregraphics requires macOS swiftc")
+    src_path = tmpdir / "cg_pdf_raster.swift"
+    bin_path = tmpdir / "cg_pdf_raster"
+    src_path.write_text(COREGRAPHICS_PDF_RASTER_SWIFT, encoding="utf-8")
+    res = subprocess.run(
+        [swiftc, "-O", str(src_path), "-o", str(bin_path)],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0 or not bin_path.is_file():
+        raise RuntimeError(f"failed to compile CoreGraphics PDF rasterizer: {res.stderr.strip()}")
+    return bin_path
+
+
+def normalize_png_to_srgb_inplace(png_path: pathlib.Path) -> None:
+    """Convert an existing PNG (e.g. Display P3 qlmanage thumbnail) to sRGB when possible."""
+    if shutil.which("sips") and pathlib.Path(SRGB_ICC_PROFILE_MACOS).is_file():
+        subprocess.run(
+            ["sips", "-m", SRGB_ICC_PROFILE_MACOS, str(png_path), "--out", str(png_path)],
             capture_output=True,
             text=True,
         )
+
+
+def convert_jpg_to_png(
+    jpg_path: pathlib.Path, out_png: pathlib.Path, srgb_convert: bool = False
+) -> bool:
+    """Convert embedded JPEG preview to PNG using available OS tools (sips/convert/ffmpeg/PIL)."""
+    if shutil.which("sips"):
+        cmd = ["sips"]
+        if srgb_convert and pathlib.Path(SRGB_ICC_PROFILE_MACOS).is_file():
+            cmd.extend(["-m", SRGB_ICC_PROFILE_MACOS])
+        cmd.extend(["-s", "format", "png", str(jpg_path), "--out", str(out_png)])
+        res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode == 0 and out_png.is_file():
             return True
     if shutil.which("convert"):
-        res = subprocess.run(
-            ["convert", str(jpg_path), str(out_png)],
-            capture_output=True,
-            text=True,
-        )
+        cmd = ["convert", str(jpg_path)]
+        if srgb_convert:
+            cmd.extend(["-colorspace", "sRGB"])
+        cmd.append(str(out_png))
+        res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode == 0 and out_png.is_file():
             return True
     if shutil.which("ffmpeg"):
@@ -644,7 +755,20 @@ def convert_jpg_to_png(jpg_path: pathlib.Path, out_png: pathlib.Path) -> bool:
         from PIL import Image  # type: ignore
 
         with Image.open(jpg_path) as im:
-            im.convert("RGB").save(out_png, format="PNG")
+            out_im = im
+            if srgb_convert and im.info.get("icc_profile"):
+                try:
+                    import io
+                    from PIL import ImageCms  # type: ignore
+
+                    src_prof = ImageCms.ImageCmsProfile(io.BytesIO(im.info["icc_profile"]))
+                    dst_prof = ImageCms.createProfile("sRGB")
+                    out_im = ImageCms.profileToProfile(im, src_prof, dst_prof, outputMode="RGB")
+                except Exception:
+                    out_im = im.convert("RGB")
+            else:
+                out_im = im.convert("RGB")
+            out_im.save(out_png, format="PNG")
         return out_png.is_file()
     except Exception:
         return False
@@ -656,6 +780,9 @@ def extract_reference_pages(
     dpi: int,
     ref_phys_pt: Optional[Tuple[float, float, str]],
     use_qlmanage: bool = True,
+    srgb_convert: bool = False,
+    pdf_engine: str = "poppler",
+    cg_pdf_bin: Optional[pathlib.Path] = None,
 ) -> Optional[Tuple[str, List[pathlib.Path], Optional[Tuple[float, float]]]]:
     """Extract reference viewer pages using independent archive physical dimensions ONLY."""
     pdf_path: Optional[pathlib.Path] = None
@@ -673,7 +800,7 @@ def extract_reference_pages(
             jpg_path.write_bytes(preview_bytes)
             jpg_kind = "preview.jpg"
 
-    if pdf_path is not None and shutil.which("pdftoppm"):
+    if pdf_path is not None:
         pdf_pt = read_pdf_page_size_pt(pdf_path)
         prefix = tmpdir / f"{pages_path.stem}_pdf"
         if pdf_pt is not None and pdf_pt[1] >= 500.0:
@@ -682,23 +809,40 @@ def extract_reference_pages(
             pdf_dpi = round(float(dpi) * (ref_phys_pt[1] / pdf_pt[1]), 4)
         else:
             pdf_dpi = float(dpi)
-        cmd = [
-            "pdftoppm",
-            "-png",
-            "-r",
-            f"{pdf_dpi:.4f}",
-            str(pdf_path),
-            str(prefix),
-        ]
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode == 0:
-            cands = sorted(tmpdir.glob(f"{pages_path.stem}_pdf-*.png"))
-            if cands:
-                return ("QuickLook/Preview.pdf", cands, pdf_pt)
+
+        if pdf_engine == "coregraphics":
+            if cg_pdf_bin is None or not cg_pdf_bin.is_file():
+                raise RuntimeError("CoreGraphics PDF rasterizer binary was not initialized")
+            res = subprocess.run(
+                [str(cg_pdf_bin), str(pdf_path), str(prefix), f"{pdf_dpi:.4f}"],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode == 0:
+                cands = sorted(tmpdir.glob(f"{pages_path.stem}_pdf-*.png"))
+                if cands:
+                    return ("QuickLook/Preview.pdf", cands, pdf_pt)
+            raise RuntimeError(
+                f"CoreGraphics PDF rasterization failed for {pages_path.name}: {res.stderr.strip()}"
+            )
+        elif shutil.which("pdftoppm"):
+            cmd = [
+                "pdftoppm",
+                "-png",
+                "-r",
+                f"{pdf_dpi:.4f}",
+                str(pdf_path),
+                str(prefix),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            if res.returncode == 0:
+                cands = sorted(tmpdir.glob(f"{pages_path.stem}_pdf-*.png"))
+                if cands:
+                    return ("QuickLook/Preview.pdf", cands, pdf_pt)
 
     if jpg_path is not None:
         out_png = tmpdir / f"{pages_path.stem}_ref.png"
-        if convert_jpg_to_png(jpg_path, out_png):
+        if convert_jpg_to_png(jpg_path, out_png, srgb_convert=srgb_convert):
             return (jpg_kind, [out_png], None)
 
     if use_qlmanage and shutil.which("qlmanage"):
@@ -712,6 +856,8 @@ def extract_reference_pages(
         if res.returncode == 0:
             cands = sorted(ql_dir.glob("*.png"))
             if cands:
+                if srgb_convert:
+                    normalize_png_to_srgb_inplace(cands[0])
                 return ("qlmanage", [cands[0]], None)
 
     thumb_bytes = _read_archive_member(pages_path, "QuickLook/Thumbnail.jpg")
@@ -719,7 +865,7 @@ def extract_reference_pages(
         thumb_jpg = tmpdir / f"{pages_path.stem}_thumb.jpg"
         thumb_jpg.write_bytes(thumb_bytes)
         out_png = tmpdir / f"{pages_path.stem}_thumb.png"
-        if convert_jpg_to_png(thumb_jpg, out_png):
+        if convert_jpg_to_png(thumb_jpg, out_png, srgb_convert=srgb_convert):
             return ("QuickLook/Thumbnail.jpg", [out_png], None)
 
     return None
@@ -933,6 +1079,17 @@ def main() -> int:
         action="store_true",
         help="Disable macOS qlmanage fallback to reproduce Linux headless oracle selection",
     )
+    parser.add_argument(
+        "--srgb-convert",
+        action="store_true",
+        help="Color-manage Display P3 / ICC-tagged preview.jpg and qlmanage oracles into sRGB",
+    )
+    parser.add_argument(
+        "--pdf-engine",
+        choices=("poppler", "coregraphics"),
+        default="poppler",
+        help="PDF rasterizer engine for QuickLook/Preview.pdf oracles (default: poppler)",
+    )
     args = parser.parse_args()
 
     platform = detect_platform(args.platform)
@@ -962,6 +1119,9 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="pgx2_vparity_") as tmp:
         tmpdir = pathlib.Path(tmp)
+        cg_pdf_bin: Optional[pathlib.Path] = None
+        if args.pdf_engine == "coregraphics":
+            cg_pdf_bin = compile_coregraphics_pdf_rasterizer(tmpdir)
         for pf in pages_files:
             rel_path = pf.relative_to(fixtures_dir).as_posix()
             content_digest = compute_fixture_content_digest(pf)
@@ -1062,7 +1222,14 @@ def main() -> int:
                     physical_size_passed += 1
 
             ref_info = extract_reference_pages(
-                pf, tmpdir, args.dpi, ref_phys, use_qlmanage=not args.no_qlmanage
+                pf,
+                tmpdir,
+                args.dpi,
+                ref_phys,
+                use_qlmanage=not args.no_qlmanage,
+                srgb_convert=args.srgb_convert,
+                pdf_engine=args.pdf_engine,
+                cg_pdf_bin=cg_pdf_bin,
             )
             if ref_info is None:
                 results.append(
@@ -1400,6 +1567,8 @@ def main() -> int:
 
     summary = {
         "platform": platform,
+        "srgb_convert": args.srgb_convert,
+        "pdf_engine": args.pdf_engine,
         "fixtures_discovered": len(pages_files),
         "fixtures_checked": len(ok_items),
         "unique_fixtures_checked": len(unique_items),

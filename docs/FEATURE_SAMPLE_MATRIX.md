@@ -4,11 +4,11 @@ Generated deterministically by `scripts/feature_sample_matrix.py` from `fixtures
 
 ## Corpus Accounting Summary
 
-- **Real documents**: `23` (`21` single-file `.pages`, `1` `.template`, `1` directory bundle with `44` manifest members)
-- **Unencrypted validated**: `21/21`
+- **Real documents**: `30` (`28` single-file `.pages`, `1` `.template`, `1` directory bundle with `44` manifest members)
+- **Unencrypted validated**: `28/28`
 - **Encrypted fail-closed fixtures**: `2`
-- **Multi-page real fixtures (>=2 pages)**: `12`
-- **Total IWA objects audited across real corpus**: `8072` (`8072` handled = `100.00%`, `0` unhandled preserved losslessly)
+- **Multi-page real fixtures (>=2 pages)**: `14`
+- **Total IWA objects audited across real corpus**: `12926` (`12892` handled = `99.74%`, `34` unhandled preserved losslessly)
 
 ## Per-Document Feature Matrix
 
@@ -28,6 +28,13 @@ Generated deterministically by `scripts/feature_sample_matrix.py` from `fixtures
 | `formatting.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 0 | 0 | 1 | - | - | 100.0% (589/589) | PASS |
 | `iwaread_go-magnetar.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 9 | 3 | 0 | 0 | - | - | 100.0% (837/837) | PASS |
 | `kitchen-sink.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 0 | 0 | 1 | - | - | 100.0% (584/584) | PASS |
+| `native_pages/native_advanced_chart.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 97.6% (695/712) | PASS |
+| `native_pages/native_advanced_dropcap.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 100.0% (682/682) | PASS |
+| `native_pages/native_advanced_equation.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 100.0% (694/694) | PASS |
+| `native_pages/native_advanced_image_mask_rotate.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 2 | 0 | - | - | 100.0% (701/701) | PASS |
+| `native_pages/native_advanced_merged_table.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 1 | 0 | 0 | - | - | 99.8% (667/668) | PASS |
+| `native_pages/native_advanced_multicolumn.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 5 | 0 | 0 | 0 | - | - | 100.0% (699/699) | PASS |
+| `native_pages/native_advanced_toc.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 0 | 0 | 0 | - | - | 97.7% (682/698) | PASS |
 | `native_pages/native_custom.template` | `real-template` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 100.0% (562/562) | PASS |
 | `native_pages/native_dir_bundle.pages` | `real-dir-bundle` | `iwa13-pkg-dir` | `WordProcessing` | 1 | 1 | 2 | 0 | - | - | 100.0% (647/647) | PASS |
 | `native_pages/native_encrypted_pwd.pages` | `real-doc` | `iwpv2-aes128-zip` | `encrypted` | 0 | 0 | 0 | 0 | - | - | N/A | ENC |
