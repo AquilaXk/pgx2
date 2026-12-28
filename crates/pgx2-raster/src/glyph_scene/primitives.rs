@@ -791,9 +791,10 @@ fn render_drawable_node(
                     budget,
                 ) {
                     canvas.push_clip_path(&rpath, fill_rule, budget)?;
-                    canvas.blit_rgba_image(
+                    canvas.blit_rgba_image_affine(
                         img,
-                        bounds_px,
+                        node.transform.frame,
+                        world_xf,
                         None,
                         *technique,
                         eff_opacity,
@@ -859,14 +860,6 @@ fn render_drawable_node(
             }
         }
         DrawableContent::RasterMedia(media) => {
-            let world_rect_pt =
-                RectF32::from_q26(world_xf.transformed_aabb(node.transform.frame.to_q26()));
-            let dst_px = RectF32::from_xywh(
-                world_rect_pt.min_x * pt_px,
-                world_rect_pt.min_y * pt_px,
-                world_rect_pt.width() * pt_px,
-                world_rect_pt.height() * pt_px,
-            );
             let (clip_path, fill_rule, crop_opt) = if let Some(mask) = &media.mask {
                 let (mp, fr) = mask.mask_shape.resolve_local_path(node.transform.frame);
                 let wp = mp.transformed_affine_q26(world_xf);
@@ -895,9 +888,10 @@ fn render_drawable_node(
                 budget,
             ) {
                 canvas.push_clip_path(&clip_path, fill_rule, budget)?;
-                canvas.blit_rgba_image(
+                canvas.blit_rgba_image_affine(
                     img,
-                    dst_px,
+                    node.transform.frame,
+                    world_xf,
                     crop_opt,
                     ImageFillTechnique::ScaleToFill,
                     eff_opacity,
@@ -916,10 +910,15 @@ fn render_drawable_node(
 
             if let Some(st) = &node.style.stroke {
                 let s_px = StrokeStylePx::from_drawable_stroke(st, pt_px);
+                let col = st.color.with_alpha(
+                    ((st.color.a as f32) * eff_opacity)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                );
                 canvas.stroke_path(
                     &clip_path,
                     &s_px,
-                    &PaintShader::Solid(st.color),
+                    &PaintShader::Solid(col),
                     BlendMode::SrcOver,
                     budget,
                 )?;
@@ -1162,9 +1161,9 @@ fn render_toc_leader(
                 baseline_y - 1.2 * pt_px
             };
             p.move_to(x0, y).line_to(x1, y);
-            let mut st = StrokeStylePx::solid(1.4 * pt_px);
+            let mut st = StrokeStylePx::solid(1.25 * pt_px);
             st.cap = LineCap::Round;
-            st.dash_segments_px = vec![1.2 * pt_px, 4.8 * pt_px];
+            st.dash_segments_px = vec![0.5, 4.4 * pt_px];
             canvas.stroke_path(
                 &p,
                 &st,
@@ -1188,7 +1187,7 @@ fn color_from_rgba_u32(rgba: u32) -> ColorRgba8 {
     )
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ResolvedBorderEdge {
     style: BorderLineStyle,
     width_q26: i32,
@@ -1323,7 +1322,7 @@ fn draw_table_border_edge(
             if (y1 - y0).abs() <= 1.0e-4 {
                 let lx = x0.min(x1);
                 let rx = x0.max(x1);
-                let (rx0, ry0, rw, rh) = if eff_w >= 1.25 {
+                let (rx0, ry0, rw, rh) = if eff_w >= 0.95 {
                     let top = (y0 - 0.5 * eff_w).round();
                     let mut bot = (y0 + 0.5 * eff_w).round();
                     if bot <= top {
@@ -1346,7 +1345,7 @@ fn draw_table_border_edge(
             } else if (x1 - x0).abs() <= 1.0e-4 {
                 let ty = y0.min(y1);
                 let by = y0.max(y1);
-                let (rx0, ry0, rw, rh) = if eff_w >= 1.25 {
+                let (rx0, ry0, rw, rh) = if eff_w >= 0.95 {
                     let left = (x0 - 0.5 * eff_w).round();
                     let mut right = (x0 + 0.5 * eff_w).round();
                     if right <= left {
@@ -1462,11 +1461,11 @@ fn render_table_slice(
     let rows_u32 = u32::try_from(rows.len()).unwrap_or(u32::MAX);
     let cols_u32 = u32::try_from(col_count).unwrap_or(u32::MAX);
     budget.check_table_cells(rows_u32, cols_u32)?;
-    let mut occupied = vec![vec![false; col_count]; rows.len()];
+    let mut owner: Vec<Vec<Option<usize>>> = vec![vec![None; col_count]; rows.len()];
     let mut cell_spans: Vec<(usize, usize, usize, usize)> = Vec::new();
     for (ri, r) in rows.iter().enumerate() {
         for ci in 0..r.cells.len().min(col_count) {
-            if occupied[ri][ci] {
+            if owner[ri][ci].is_some() {
                 continue;
             }
             let vis = r.cell_visuals.get(ci);
@@ -1478,9 +1477,10 @@ fn render_table_slice(
                 .map(|v| v.col_span.max(1) as usize)
                 .unwrap_or(1)
                 .min(col_count - ci);
-            for occ_r in occupied.iter_mut().skip(ri).take(rs) {
+            let span_idx = cell_spans.len();
+            for occ_r in owner.iter_mut().skip(ri).take(rs) {
                 for slot in occ_r.iter_mut().skip(ci).take(cs) {
-                    *slot = true;
+                    *slot = Some(span_idx);
                 }
             }
             cell_spans.push((ri, ci, rs, cs));
@@ -1526,56 +1526,113 @@ fn render_table_slice(
         }
     }
 
-    for &(ri, ci, rs, cs) in &cell_spans {
-        let cell = &rows[ri].cells[ci];
-        let vis = rows[ri].cell_visuals.get(ci);
-        let cur_cx = col_x_px[ci];
-        let cur_ry = row_y_px[ri];
-        let end_cx = col_x_px[ci + cs];
-        let end_ry = row_y_px[ri + rs];
+    let edge_for_owner = |span_opt: Option<usize>, side_idx: usize| -> Option<ResolvedBorderEdge> {
+        let idx = span_opt?;
+        let (ori_r, ori_c, _, _) = cell_spans[idx];
+        let cell = rows.get(ori_r)?.cells.get(ori_c)?;
+        let vis = rows[ori_r].cell_visuals.get(ori_c);
+        resolved_cell_border_edge(cell, vis, side_idx)
+    };
 
-        let top_edge = resolved_cell_border_edge(cell, vis, 0);
-        let top_winner = if ri > 0 {
-            let above_edge = rows[ri - 1]
-                .cells
-                .get(ci)
-                .and_then(|ac| resolved_cell_border_edge(ac, rows[ri - 1].cell_visuals.get(ci), 2));
-            pick_stronger_border_edge(top_edge, above_edge)
-        } else {
-            top_edge
-        };
-        if let Some(edge) = top_winner {
-            draw_table_border_edge(canvas, cur_cx, cur_ry, end_cx, cur_ry, edge, q26_px, budget)?;
-        }
-
-        if ri + rs == rows.len() {
-            if let Some(edge) = resolved_cell_border_edge(cell, vis, 2) {
-                draw_table_border_edge(
-                    canvas, cur_cx, end_ry, end_cx, end_ry, edge, q26_px, budget,
-                )?;
+    for r_line in 0..=rows.len() {
+        let y_pos = row_y_px[r_line];
+        let mut run_start: Option<usize> = None;
+        let mut run_edge: Option<ResolvedBorderEdge> = None;
+        for c in 0..col_count {
+            let above = if r_line > 0 {
+                owner[r_line - 1][c]
+            } else {
+                None
+            };
+            let below = if r_line < rows.len() {
+                owner[r_line][c]
+            } else {
+                None
+            };
+            let winner = if above.is_some() && above == below {
+                None
+            } else {
+                pick_stronger_border_edge(edge_for_owner(below, 0), edge_for_owner(above, 2))
+            };
+            if winner != run_edge {
+                if let (Some(c0), Some(edge)) = (run_start, run_edge) {
+                    draw_table_border_edge(
+                        canvas,
+                        col_x_px[c0],
+                        y_pos,
+                        col_x_px[c],
+                        y_pos,
+                        edge,
+                        q26_px,
+                        budget,
+                    )?;
+                }
+                run_start = winner.map(|_| c);
+                run_edge = winner;
             }
         }
-
-        let left_edge = resolved_cell_border_edge(cell, vis, 3);
-        let left_winner = if ci > 0 {
-            let prev_edge = rows[ri]
-                .cells
-                .get(ci - 1)
-                .and_then(|lc| resolved_cell_border_edge(lc, rows[ri].cell_visuals.get(ci - 1), 1));
-            pick_stronger_border_edge(left_edge, prev_edge)
-        } else {
-            left_edge
-        };
-        if let Some(edge) = left_winner {
-            draw_table_border_edge(canvas, cur_cx, cur_ry, cur_cx, end_ry, edge, q26_px, budget)?;
+        if let (Some(c0), Some(edge)) = (run_start, run_edge) {
+            draw_table_border_edge(
+                canvas,
+                col_x_px[c0],
+                y_pos,
+                col_x_px[col_count],
+                y_pos,
+                edge,
+                q26_px,
+                budget,
+            )?;
         }
+    }
 
-        if ci + cs == col_count {
-            if let Some(edge) = resolved_cell_border_edge(cell, vis, 1) {
-                draw_table_border_edge(
-                    canvas, end_cx, cur_ry, end_cx, end_ry, edge, q26_px, budget,
-                )?;
+    for c_line in 0..=col_count {
+        let x_pos = col_x_px[c_line];
+        let mut run_start: Option<usize> = None;
+        let mut run_edge: Option<ResolvedBorderEdge> = None;
+        for r in 0..rows.len() {
+            let left = if c_line > 0 {
+                owner[r][c_line - 1]
+            } else {
+                None
+            };
+            let right = if c_line < col_count {
+                owner[r][c_line]
+            } else {
+                None
+            };
+            let winner = if left.is_some() && left == right {
+                None
+            } else {
+                pick_stronger_border_edge(edge_for_owner(right, 3), edge_for_owner(left, 1))
+            };
+            if winner != run_edge {
+                if let (Some(r0), Some(edge)) = (run_start, run_edge) {
+                    draw_table_border_edge(
+                        canvas,
+                        x_pos,
+                        row_y_px[r0],
+                        x_pos,
+                        row_y_px[r],
+                        edge,
+                        q26_px,
+                        budget,
+                    )?;
+                }
+                run_start = winner.map(|_| r);
+                run_edge = winner;
             }
+        }
+        if let (Some(r0), Some(edge)) = (run_start, run_edge) {
+            draw_table_border_edge(
+                canvas,
+                x_pos,
+                row_y_px[r0],
+                x_pos,
+                row_y_px[rows.len()],
+                edge,
+                q26_px,
+                budget,
+            )?;
         }
     }
 

@@ -643,3 +643,126 @@ fn table_visual_sidecar_and_inline_number_attachment_resolve_dynamically() {
     assert!(vis.explicit_left);
     assert_eq!(vis.align, pgx2_model::CellAlign::Auto);
 }
+
+#[test]
+fn drop_cap_style_scales_initial_glyph_and_indents_wrapped_lines() {
+    let body = "Typography governs readability across every multi-line paragraph so that a three-line drop cap indents only the first three lines while the fourth and subsequent lines return cleanly to the left margin of the page column without clipping.";
+    let mut doc = PagesDocument::new_blank_korean_a4(body).unwrap();
+
+    let dc_id = doc.allocate_object_id().unwrap();
+    let mut dc_props = pgx2_wire::RawMessage::default();
+    dc_props.set_varint(1, 1);
+    dc_props.set_varint(2, 3);
+    dc_props.set_varint(3, 1);
+    dc_props.set_f32(6, 5.0);
+    dc_props.set_f32(7, 1.0);
+    let mut dc_msg = pgx2_wire::RawMessage::default();
+    dc_msg.set_bytes(11, dc_props.encode());
+    let dc_obj = pgx2_wire::ArchiveObject::new_single(dc_id, 10_024, vec![1, 0, 5], dc_msg);
+
+    let ps_id = doc.allocate_object_id().unwrap();
+    let mut ps_props = pgx2_wire::RawMessage::default();
+    ps_props.set_bytes(43, pgx2_wire::encode_reference(dc_id));
+    let mut ps_msg = pgx2_wire::RawMessage::default();
+    ps_msg.set_bytes(11, ps_props.encode());
+    let ps_obj = pgx2_wire::ArchiveObject::new_single(
+        ps_id,
+        pgx2_model::MSG_PARA_STYLE,
+        vec![1, 0, 5],
+        ps_msg,
+    );
+    doc.upsert_document_objects(vec![dc_obj, ps_obj]).unwrap();
+
+    let mut snap = doc.read_body_snapshot().unwrap();
+    snap.para_runs = vec![pgx2_model::StyleRun {
+        utf16_index: 0,
+        style_id: Some(ps_id),
+    }];
+    doc.write_body_snapshot(&snap).unwrap();
+
+    let scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
+    let lines = &scene.pages[0].lines;
+    assert!(
+        lines.len() >= 5,
+        "expected drop-cap + >=4 wrapped lines, got {}",
+        lines.len()
+    );
+
+    let dc_line = &lines[0];
+    let body_line1 = &lines[1];
+    let body_line2 = &lines[2];
+    let body_line3 = &lines[3];
+    let body_line4 = &lines[4];
+    assert_eq!(dc_line.text, "T");
+    assert!(
+        dc_line.font_size.to_f32() > body_line1.font_size.to_f32() * 2.5,
+        "drop cap font size must span 3 lines: dc={} body={}",
+        dc_line.font_size.to_f32(),
+        body_line1.font_size.to_f32()
+    );
+    assert_eq!(
+        dc_line.baseline_y, body_line3.baseline_y,
+        "3-line drop cap baseline must align with line 3 baseline"
+    );
+    assert!(body_line1.x.0 > dc_line.x.0 + dc_line.width.0);
+    assert_eq!(body_line1.x, body_line2.x);
+    assert_eq!(body_line2.x, body_line3.x);
+    assert_eq!(
+        body_line4.x, dc_line.x,
+        "line 4 must return to the left margin beneath the 3-line drop cap"
+    );
+}
+
+#[test]
+fn inline_equation_expands_line_box_and_aligns_baseline() {
+    let mut doc = PagesDocument::new_blank_korean_a4("Formula \u{FFFC} inline text.").unwrap();
+    let att_id = doc.allocate_object_id().unwrap();
+    let eq_id = doc.allocate_object_id().unwrap();
+    let eq = pgx2_model::PagesEquation::from_latex(
+        eq_id,
+        pgx2_model::ShapeAnchor::TextAnchored {
+            attachment_id: att_id,
+            anchor_utf16: 8,
+        },
+        r"\frac{a^2 + b^2}{\sqrt{c + d}}",
+        false,
+        14.0,
+        0x0000_00FF,
+        &pgx2_contracts::SecurityBudget::strict_default(),
+    )
+    .unwrap();
+    doc.upsert_equation(&eq).unwrap();
+    let mut snap = doc.read_body_snapshot().unwrap();
+    snap.attachment_runs.push(pgx2_model::StyleRun {
+        utf16_index: 8,
+        style_id: Some(att_id),
+    });
+    doc.write_body_snapshot(&snap).unwrap();
+
+    let scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
+    let line = &scene.pages[0].lines[0];
+    let eq_prim = scene.pages[0]
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            PagePrimitive::EquationBox {
+                y,
+                ascent,
+                descent,
+                svg_group_pt,
+                ..
+            } => Some((*y, *ascent, *descent, svg_group_pt.as_str())),
+            _ => None,
+        })
+        .expect("EquationBox primitive");
+    assert_eq!(
+        eq_prim.0 .0 + eq_prim.1 .0,
+        line.baseline_y.0,
+        "inline equation baseline must equal enclosing line baseline"
+    );
+    assert!(
+        line.height.0 >= eq_prim.1 .0 + eq_prim.2 .0,
+        "enclosing line height must accommodate inline fraction ascent+descent"
+    );
+    assert!(eq_prim.3.contains("pgx2-eq-path"));
+}

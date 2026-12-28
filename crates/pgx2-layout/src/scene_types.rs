@@ -529,6 +529,7 @@ pub struct CachedDocMetadata {
     pub extended_para_styles: BTreeMap<ObjectId, ExtendedParagraphStyle>,
     #[doc(hidden)]
     pub extended_char_styles: BTreeMap<ObjectId, ExtendedCharacterStyle>,
+    pub(crate) drop_cap_styles: BTreeMap<ObjectId, pgx2_model::DropCapStyleSummary>,
     pub(crate) number_attachments: Vec<NumberAttachmentSpan>,
     pub list_styles: BTreeMap<ObjectId, ListKind>,
     pub(crate) list_style_metrics: BTreeMap<ObjectId, pgx2_model::ListStyleMetrics>,
@@ -541,6 +542,7 @@ pub struct CachedDocMetadata {
     pub raw_media_assets: Arc<BTreeMap<String, Vec<u8>>>,
     pub tables: Vec<PagesTable>,
     pub charts: Vec<PagesChart>,
+    pub(crate) chart_overrides: BTreeMap<ObjectId, pgx2_chart::ChartStyleOverrides>,
     pub equations: Vec<PagesEquation>,
     pub images: Vec<InlineImage>,
     pub footnotes: Vec<FootnoteEntry>,

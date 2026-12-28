@@ -341,6 +341,46 @@ impl RasterPath2D {
         out
     }
 
+    /// Rotates every path vertex clockwise by `deg` degrees around `(cx, cy)` in pixel coordinates.
+    pub(crate) fn rotated_around_px(&self, cx: f32, cy: f32, deg: f32) -> Self {
+        if deg.abs() <= 1.0e-4 {
+            return self.clone();
+        }
+        let (sin_a, cos_a) = deg.to_radians().sin_cos();
+        let rot = |x: f32, y: f32| -> (f32, f32) {
+            let dx = x - cx;
+            let dy = y - cy;
+            (cx + dx * cos_a - dy * sin_a, cy + dx * sin_a + dy * cos_a)
+        };
+        let mut out = Self::with_capacity(self.verbs.len());
+        for &v in &self.verbs {
+            let mv = match v {
+                RasterVerbPx::MoveTo(x, y) => {
+                    let (nx, ny) = rot(x, y);
+                    RasterVerbPx::MoveTo(nx, ny)
+                }
+                RasterVerbPx::LineTo(x, y) => {
+                    let (nx, ny) = rot(x, y);
+                    RasterVerbPx::LineTo(nx, ny)
+                }
+                RasterVerbPx::QuadTo(qcx, qcy, x, y) => {
+                    let (ncx, ncy) = rot(qcx, qcy);
+                    let (nx, ny) = rot(x, y);
+                    RasterVerbPx::QuadTo(ncx, ncy, nx, ny)
+                }
+                RasterVerbPx::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+                    let (n1x, n1y) = rot(c1x, c1y);
+                    let (n2x, n2y) = rot(c2x, c2y);
+                    let (nx, ny) = rot(x, y);
+                    RasterVerbPx::CubicTo(n1x, n1y, n2x, n2y, nx, ny)
+                }
+                RasterVerbPx::Close => RasterVerbPx::Close,
+            };
+            out.verbs.push(mv);
+        }
+        out
+    }
+
     pub fn rect_px(x: f32, y: f32, w: f32, h: f32) -> Self {
         let mut p = Self::with_capacity(5);
         if w <= 0.0 || h <= 0.0 {

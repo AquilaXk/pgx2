@@ -5,12 +5,95 @@
 use crate::paint_blend::{BlendMode, PaintShader, RasterCanvas, StrokeStylePx};
 use crate::subpixel_edge::{RasterError, RasterPath2D};
 use pgx2_contracts::SecurityBudget;
-use pgx2_drawable::{BezierPath, ColorRgba8, DashPattern, FillRule};
+use pgx2_drawable::{BezierPath, ColorRgba8, DashPattern, FillRule, LineCap, LineJoin};
 use pgx2_image::RasterImage;
 use pgx2_layout::PageScene;
 
-use super::text_render::{measure_text_run_styled_px, render_plain_text_run};
+use super::text_render::{
+    measure_text_run_styled_px, render_text_run_styled_rotated, snap_baseline_px,
+};
 use super::tiles::parse_css_color;
+
+/// Parses `translate(dx[, dy])` from an SVG `transform` attribute in points, converted to pixels.
+fn parse_svg_translate_px(tag: &str, pt_to_px: f32) -> (f32, f32) {
+    let Some(tf) = extract_xml_attr(tag, "transform") else {
+        return (0.0, 0.0);
+    };
+    let Some(tpos) = tf.find("translate(") else {
+        return (0.0, 0.0);
+    };
+    let inner = &tf[tpos + 10..];
+    let Some(end_p) = inner.find(')') else {
+        return (0.0, 0.0);
+    };
+    let mut nums = inner[..end_p]
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse::<f32>().ok());
+    let dx = nums.next().unwrap_or(0.0) * pt_to_px;
+    let dy = nums.next().unwrap_or(0.0) * pt_to_px;
+    (dx, dy)
+}
+
+/// Parses `rotate(deg [cx cy])` from an SVG `transform` attribute into `(deg, cx_px, cy_px)`.
+fn parse_svg_rotate_px(
+    tag: &str,
+    cur_ox: f32,
+    cur_oy: f32,
+    pt_to_px: f32,
+) -> Option<(f32, f32, f32)> {
+    let tf = extract_xml_attr(tag, "transform")?;
+    let rpos = tf.find("rotate(")?;
+    let inner = &tf[rpos + 7..];
+    let end_p = inner.find(')')?;
+    let mut nums = inner[..end_p]
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse::<f32>().ok());
+    let deg = nums.next()?;
+    if deg.abs() <= 1.0e-3 {
+        return None;
+    }
+    let cx = nums.next().map(|v| v * pt_to_px + cur_ox).unwrap_or(cur_ox);
+    let cy = nums.next().map(|v| v * pt_to_px + cur_oy).unwrap_or(cur_oy);
+    Some((deg, cx, cy))
+}
+
+/// Resolves an SVG `font-family` list into a concrete family token and monospace flag.
+fn resolve_svg_font_family<'a>(tag: &'a str, page: &PageScene) -> (&'a str, bool) {
+    let Some(raw) = extract_xml_attr(tag, "font-family") else {
+        return ("HelveticaNeue", false);
+    };
+    let lower = raw.to_ascii_lowercase();
+    let is_mono =
+        lower.contains("menlo") || lower.contains("courier") || lower.contains("monospace");
+    if is_mono {
+        return ("Menlo", true);
+    }
+    for cand in raw.split(',') {
+        let name = cand.trim().trim_matches(|c| c == '"' || c == '\'');
+        if name.is_empty() {
+            continue;
+        }
+        let lc = name.to_ascii_lowercase();
+        if matches!(lc.as_str(), "sans-serif" | "serif" | "monospace") {
+            continue;
+        }
+        if let Some(reg) = &page.font_registry {
+            if reg.resolve_font_style(name, false, false, false).is_some() {
+                return (name, false);
+            }
+        }
+    }
+    if lower.contains("times")
+        || lower.contains("stix")
+        || lower.contains("cambria")
+        || lower.contains("serif") && !lower.contains("sans-serif")
+    {
+        return ("TimesNewRoman", false);
+    }
+    ("HelveticaNeue", false)
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn rasterize_svg_group_fragment(
@@ -62,52 +145,47 @@ pub fn rasterize_svg_group_fragment(
 
         match tag_name {
             "g" => {
-                let (mut dx, mut dy) = (0.0f32, 0.0f32);
-                if let Some(tf) = extract_xml_attr(clean_tag, "transform") {
-                    if let Some(tpos) = tf.find("translate(") {
-                        let inner = &tf[tpos + 10..];
-                        if let Some(end_p) = inner.find(')') {
-                            let nums: Vec<f32> = inner[..end_p]
-                                .split(|c: char| c == ',' || c.is_whitespace())
-                                .filter(|s| !s.is_empty())
-                                .filter_map(|s| s.parse::<f32>().ok())
-                                .collect();
-                            if let Some(&nx) = nums.first() {
-                                dx = nx * pt_to_px;
-                            }
-                            if let Some(&ny) = nums.get(1) {
-                                dy = ny * pt_to_px;
-                            }
-                        }
-                    }
-                }
+                let (dx, dy) = parse_svg_translate_px(clean_tag, pt_to_px);
                 if !self_closing {
                     tx_stack.push((cur_ox + dx, cur_oy + dy));
                 }
             }
             "rect" => {
-                let rx = attr_f32(clean_tag, "x", 0.0) * pt_to_px + cur_ox;
-                let ry = attr_f32(clean_tag, "y", 0.0) * pt_to_px + cur_oy;
+                let (tdx, tdy) = parse_svg_translate_px(clean_tag, pt_to_px);
+                let ox = cur_ox + tdx;
+                let oy = cur_oy + tdy;
+                let rx = attr_f32(clean_tag, "x", 0.0) * pt_to_px + ox;
+                let ry = attr_f32(clean_tag, "y", 0.0) * pt_to_px + oy;
                 let rw = attr_f32(clean_tag, "width", 0.0) * pt_to_px;
                 let rh = attr_f32(clean_tag, "height", 0.0) * pt_to_px;
                 let rad = attr_f32(clean_tag, "rx", 0.0) * pt_to_px;
                 if rw > 0.0 && rh > 0.0 {
-                    let p = RasterPath2D::rounded_rect_px(rx, ry, rw, rh, rad);
+                    let mut p = RasterPath2D::rounded_rect_px(rx, ry, rw, rh, rad);
+                    if let Some((deg, cx, cy)) = parse_svg_rotate_px(clean_tag, ox, oy, pt_to_px) {
+                        p = p.rotated_around_px(cx, cy, deg);
+                    }
                     paint_svg_element_path(canvas, &p, clean_tag, pt_to_px, true, budget)?;
                 }
             }
             "line" => {
-                let x1 = attr_f32(clean_tag, "x1", 0.0) * pt_to_px + cur_ox;
-                let y1 = attr_f32(clean_tag, "y1", 0.0) * pt_to_px + cur_oy;
-                let x2 = attr_f32(clean_tag, "x2", 0.0) * pt_to_px + cur_ox;
-                let y2 = attr_f32(clean_tag, "y2", 0.0) * pt_to_px + cur_oy;
+                let (tdx, tdy) = parse_svg_translate_px(clean_tag, pt_to_px);
+                let ox = cur_ox + tdx;
+                let oy = cur_oy + tdy;
+                let x1 = attr_f32(clean_tag, "x1", 0.0) * pt_to_px + ox;
+                let y1 = attr_f32(clean_tag, "y1", 0.0) * pt_to_px + oy;
+                let x2 = attr_f32(clean_tag, "x2", 0.0) * pt_to_px + ox;
+                let y2 = attr_f32(clean_tag, "y2", 0.0) * pt_to_px + oy;
                 let mut p = RasterPath2D::with_capacity(2);
                 p.move_to(x1, y1).line_to(x2, y2);
+                if let Some((deg, cx, cy)) = parse_svg_rotate_px(clean_tag, ox, oy, pt_to_px) {
+                    p = p.rotated_around_px(cx, cy, deg);
+                }
                 paint_svg_element_path(canvas, &p, clean_tag, pt_to_px, false, budget)?;
             }
             "circle" => {
-                let cx = attr_f32(clean_tag, "cx", 0.0) * pt_to_px + cur_ox;
-                let cy = attr_f32(clean_tag, "cy", 0.0) * pt_to_px + cur_oy;
+                let (tdx, tdy) = parse_svg_translate_px(clean_tag, pt_to_px);
+                let cx = attr_f32(clean_tag, "cx", 0.0) * pt_to_px + cur_ox + tdx;
+                let cy = attr_f32(clean_tag, "cy", 0.0) * pt_to_px + cur_oy + tdy;
                 let r = attr_f32(clean_tag, "r", 0.0) * pt_to_px;
                 if r > 0.0 {
                     let p = RasterPath2D::circle_px(cx, cy, r);
@@ -115,8 +193,9 @@ pub fn rasterize_svg_group_fragment(
                 }
             }
             "ellipse" => {
-                let cx = attr_f32(clean_tag, "cx", 0.0) * pt_to_px + cur_ox;
-                let cy = attr_f32(clean_tag, "cy", 0.0) * pt_to_px + cur_oy;
+                let (tdx, tdy) = parse_svg_translate_px(clean_tag, pt_to_px);
+                let cx = attr_f32(clean_tag, "cx", 0.0) * pt_to_px + cur_ox + tdx;
+                let cy = attr_f32(clean_tag, "cy", 0.0) * pt_to_px + cur_oy + tdy;
                 let rx = attr_f32(clean_tag, "rx", 0.0) * pt_to_px;
                 let ry = attr_f32(clean_tag, "ry", 0.0) * pt_to_px;
                 if rx > 0.0 && ry > 0.0 {
@@ -125,6 +204,9 @@ pub fn rasterize_svg_group_fragment(
                 }
             }
             "polygon" | "polyline" => {
+                let (tdx, tdy) = parse_svg_translate_px(clean_tag, pt_to_px);
+                let ox = cur_ox + tdx;
+                let oy = cur_oy + tdy;
                 if let Some(pts_str) = extract_xml_attr(clean_tag, "points") {
                     let nums: Vec<f32> = pts_str
                         .split(|c: char| c == ',' || c.is_whitespace())
@@ -133,22 +215,35 @@ pub fn rasterize_svg_group_fragment(
                         .collect();
                     if nums.len() >= 4 {
                         let mut p = RasterPath2D::with_capacity(nums.len() / 2 + 1);
-                        p.move_to(nums[0] * pt_to_px + cur_ox, nums[1] * pt_to_px + cur_oy);
+                        p.move_to(nums[0] * pt_to_px + ox, nums[1] * pt_to_px + oy);
                         for pair in nums[2..].as_chunks::<2>().0 {
-                            p.line_to(pair[0] * pt_to_px + cur_ox, pair[1] * pt_to_px + cur_oy);
+                            p.line_to(pair[0] * pt_to_px + ox, pair[1] * pt_to_px + oy);
                         }
                         let closed = tag_name == "polygon";
                         if closed {
                             p.close();
+                        }
+                        if let Some((deg, cx, cy)) =
+                            parse_svg_rotate_px(clean_tag, ox, oy, pt_to_px)
+                        {
+                            p = p.rotated_around_px(cx, cy, deg);
                         }
                         paint_svg_element_path(canvas, &p, clean_tag, pt_to_px, closed, budget)?;
                     }
                 }
             }
             "path" => {
+                let (tdx, tdy) = parse_svg_translate_px(clean_tag, pt_to_px);
+                let ox = cur_ox + tdx;
+                let oy = cur_oy + tdy;
                 if let Some(d_str) = extract_xml_attr(clean_tag, "d") {
                     if let Ok(bp) = BezierPath::parse_svg_d(d_str) {
-                        let p = RasterPath2D::from_bezier_path_px(&bp, pt_to_px, cur_ox, cur_oy);
+                        let mut p = RasterPath2D::from_bezier_path_px(&bp, pt_to_px, ox, oy);
+                        if let Some((deg, cx, cy)) =
+                            parse_svg_rotate_px(clean_tag, ox, oy, pt_to_px)
+                        {
+                            p = p.rotated_around_px(cx, cy, deg);
+                        }
                         paint_svg_element_path(canvas, &p, clean_tag, pt_to_px, true, budget)?;
                     }
                 }
@@ -159,9 +254,19 @@ pub fn rasterize_svg_group_fragment(
                     idx += rel_close + 7;
                     let text_str = strip_xml_tags_and_unescape(raw_inner);
                     if !text_str.is_empty() {
-                        let mut tx = attr_f32(clean_tag, "x", 0.0) * pt_to_px + cur_ox;
-                        let ty = attr_f32(clean_tag, "y", 0.0) * pt_to_px + cur_oy;
+                        let (tdx, tdy) = parse_svg_translate_px(clean_tag, pt_to_px);
+                        let ox = cur_ox + tdx;
+                        let oy = cur_oy + tdy;
+                        let mut tx = attr_f32(clean_tag, "x", 0.0) * pt_to_px + ox;
+                        let raw_ty = attr_f32(clean_tag, "y", 0.0) * pt_to_px + oy;
                         let fsz = (attr_f32(clean_tag, "font-size", 10.0) * pt_to_px).max(4.5);
+                        let rot = parse_svg_rotate_px(clean_tag, ox, oy, pt_to_px);
+                        let ty = if rot.is_some() {
+                            raw_ty
+                        } else {
+                            snap_baseline_px(raw_ty, fsz, pt_to_px)
+                        };
+                        let (font_family, is_mono) = resolve_svg_font_family(clean_tag, page);
                         let anchor = extract_xml_attr(clean_tag, "text-anchor").unwrap_or("start");
                         let bold = extract_xml_attr(clean_tag, "font-weight")
                             .map(|w| w == "bold" || w == "700" || w == "600")
@@ -175,10 +280,10 @@ pub fn rasterize_svg_group_fragment(
                                 &text_str,
                                 0.0,
                                 fsz,
-                                "HelveticaNeue",
+                                font_family,
                                 bold,
                                 italic,
-                                false,
+                                is_mono,
                                 0.0,
                                 pt_to_px / 64.0,
                                 force_procedural,
@@ -192,17 +297,20 @@ pub fn rasterize_svg_group_fragment(
                         let fill_c = extract_xml_attr(clean_tag, "fill")
                             .map(|f| parse_css_color(f, ColorRgba8::SLATE_900))
                             .unwrap_or(ColorRgba8::SLATE_900);
-                        render_plain_text_run(
+                        let _ = render_text_run_styled_rotated(
                             canvas,
                             page,
                             &text_str,
                             tx,
                             ty,
                             fsz,
+                            font_family,
                             bold,
                             italic,
+                            is_mono,
                             fill_c,
                             force_procedural,
+                            rot,
                             budget,
                         )?;
                     }
@@ -259,6 +367,20 @@ fn paint_svg_element_path(
             let sw = (attr_f32(tag_attrs, "stroke-width", 1.0) * pt_to_px).max(0.75);
             if sc.a > 0 && sw > 0.0 {
                 let mut st = StrokeStylePx::solid(sw);
+                if let Some(cap) = extract_xml_attr(tag_attrs, "stroke-linecap") {
+                    st.cap = match cap {
+                        "round" => LineCap::Round,
+                        "square" => LineCap::Square,
+                        _ => LineCap::Butt,
+                    };
+                }
+                if let Some(join) = extract_xml_attr(tag_attrs, "stroke-linejoin") {
+                    st.join = match join {
+                        "round" => LineJoin::Round,
+                        "bevel" => LineJoin::Bevel,
+                        _ => LineJoin::Miter,
+                    };
+                }
                 if let Some(da) = extract_xml_attr(tag_attrs, "stroke-dasharray") {
                     let segs: Vec<f32> = da
                         .split(|c: char| c == ',' || c.is_whitespace())

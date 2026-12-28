@@ -93,19 +93,35 @@ pub struct TocNavigationHit {
 }
 
 #[inline]
+fn measure_char_toc_q26(ch: char, font_fp: FpPt, bold: bool, cfg: &LayoutConfig) -> i32 {
+    let q_size = Q26Pt(font_fp.0);
+    let font_pt = font_fp.to_f32();
+    if let Some((_, face)) = cfg.resolve_face_for_style("HelveticaNeue", bold, false, false) {
+        let gid = face.glyph_id(ch);
+        if gid != 0 {
+            let raw = face.glyph_advance_q26(gid, q_size);
+            if let Some(sub) =
+                pgx2_font::substitute_font_metrics("HelveticaNeue", face, font_pt, false)
+            {
+                return sub.scale_char_advance_q26(ch, raw, q_size).0;
+            }
+            return raw.0;
+        }
+    }
+    if ch == ' ' {
+        (font_fp.0 * 31) / 100
+    } else if (ch as u32) >= 0x3000 {
+        font_fp.0
+    } else {
+        (font_fp.0 * 55) / 100
+    }
+}
+
+#[inline]
 fn measure_str_q26(s: &str, font_fp: FpPt, bold: bool, cfg: &LayoutConfig) -> i32 {
     let mut acc = 0i32;
     for ch in s.chars() {
-        let w = if let Some(face) = cfg.active_shaping_face(bold) {
-            face.char_advance_q26(ch, Q26Pt(font_fp.0)).0
-        } else if ch == ' ' {
-            (font_fp.0 * 31) / 100
-        } else if (ch as u32) >= 0x3000 {
-            font_fp.0
-        } else {
-            (font_fp.0 * 55) / 100
-        };
-        acc = acc.saturating_add(w);
+        acc = acc.saturating_add(measure_char_toc_q26(ch, font_fp, bold, cfg));
     }
     acc
 }
@@ -121,12 +137,12 @@ fn clip_title_to_width(
     if full_w <= max_width_q26 {
         return (title.to_string(), full_w);
     }
-    let ellipsis_w = measure_str_q26("…", font_fp, bold, cfg);
+    let ellipsis_w = measure_char_toc_q26('…', font_fp, bold, cfg);
     let budget = (max_width_q26 - ellipsis_w).max(font_fp.0);
     let mut acc = 0i32;
     let mut out = String::new();
     for ch in title.chars() {
-        let cw = measure_str_q26(&ch.to_string(), font_fp, bold, cfg);
+        let cw = measure_char_toc_q26(ch, font_fp, bold, cfg);
         if !out.is_empty() && acc + cw > budget {
             break;
         }

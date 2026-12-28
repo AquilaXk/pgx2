@@ -5,7 +5,7 @@ use crate::subpixel_edge::{
     rasterize_path_coverage_analytic, smooth_coverage_row_symmetric, IntRectPx, PixelCoverageMask,
     RasterError, RasterPath2D, RasterVerbPx,
 };
-use pgx2_contracts::SecurityBudget;
+use pgx2_contracts::{Affine2DQ26, SecurityBudget};
 use pgx2_drawable::{
     ColorRgba8, DashPattern, DrawableFill, DrawableStroke, DropShadowSpec, FillRule, GradientStop,
     ImageFillTechnique, LineCap, LineJoin, PointF32, RectF32, ReflectionSpec,
@@ -1777,6 +1777,147 @@ impl RasterCanvas {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    /// Blits `img` mapped from `local_frame_pt` through an arbitrary 2D affine transform `world_xf`
+    /// (supporting rotation, mirroring, and scaling) with crop, clip mask, and opacity.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn blit_rgba_image_affine(
+        &mut self,
+        img: &RasterImage,
+        local_frame_pt: RectF32,
+        world_xf: Affine2DQ26,
+        crop_norm: Option<RectF32>,
+        technique: ImageFillTechnique,
+        opacity: f32,
+        reflection: Option<ReflectionSpec>,
+    ) {
+        let pt_px = self.pt_to_px();
+        if world_xf.b_q16 == 0 && world_xf.c_q16 == 0 && world_xf.a_q16 > 0 && world_xf.d_q16 > 0 {
+            let world_rect_pt =
+                RectF32::from_q26(world_xf.transformed_aabb(local_frame_pt.to_q26()));
+            let dst_px = RectF32::from_xywh(
+                world_rect_pt.min_x * pt_px,
+                world_rect_pt.min_y * pt_px,
+                world_rect_pt.width() * pt_px,
+                world_rect_pt.height() * pt_px,
+            );
+            self.blit_rgba_image(img, dst_px, crop_norm, technique, opacity, reflection);
+            return;
+        }
+        if !local_frame_pt.is_valid()
+            || local_frame_pt.width() < 0.25
+            || local_frame_pt.height() < 0.25
+            || img.width == 0
+            || img.height == 0
+            || self.scissor.is_empty()
+        {
+            return;
+        }
+
+        let cn = crop_norm.unwrap_or(RectF32::from_xywh(0.0, 0.0, 1.0, 1.0));
+        let sx0 = cn.min_x.clamp(0.0, 1.0) * (img.width as f32);
+        let sy0 = cn.min_y.clamp(0.0, 1.0) * (img.height as f32);
+        let sw = (cn.width().clamp(0.01, 1.0) * (img.width as f32)).max(1.0);
+        let sh = (cn.height().clamp(0.01, 1.0) * (img.height as f32)).max(1.0);
+
+        let fitted_local = compute_fitted_image_rect(local_frame_pt, sw, sh, technique);
+        let fw = fitted_local.width();
+        let fh = fitted_local.height();
+        if fw <= 1.0e-3 || fh <= 1.0e-3 {
+            return;
+        }
+
+        let a = (world_xf.a_q16 as f32) / 65_536.0;
+        let b = (world_xf.b_q16 as f32) / 65_536.0;
+        let c = (world_xf.c_q16 as f32) / 65_536.0;
+        let d = (world_xf.d_q16 as f32) / 65_536.0;
+        let det = a * d - b * c;
+        if det.abs() < 1.0e-6 {
+            return;
+        }
+        let inv_det = 1.0 / det;
+        let tx = world_xf.tx.to_pt_f32();
+        let ty = world_xf.ty.to_pt_f32();
+
+        let world_aabb = RectF32::from_q26(world_xf.transformed_aabb(fitted_local.to_q26()));
+        let box_px = IntRectPx::new(
+            (world_aabb.min_x * pt_px).floor() as i32,
+            (world_aabb.min_y * pt_px).floor() as i32,
+            (world_aabb.max_x * pt_px).ceil() as i32,
+            (world_aabb.max_y * pt_px).ceil() as i32,
+        )
+        .intersect(self.scissor);
+        if box_px.is_empty() {
+            return;
+        }
+
+        self.draw_calls += 1;
+        let op_u8 = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let active_clip = self.clip_stack.last();
+        let canvas_w = self.width as usize;
+        let inv_pt_px = 1.0 / pt_px.max(1.0e-4);
+
+        let d_sx_dx = (d * inv_det * inv_pt_px / fw) * sw;
+        let d_sy_dx = (-b * inv_det * inv_pt_px / fh) * sh;
+        let d_sx_dy = (-c * inv_det * inv_pt_px / fw) * sw;
+        let d_sy_dy = (a * inv_det * inv_pt_px / fh) * sh;
+        let foot_x = d_sx_dx.abs() + d_sx_dy.abs();
+        let foot_y = d_sy_dx.abs() + d_sy_dy.abs();
+        let use_area_box = foot_x > 1.8 || foot_y > 1.8;
+
+        for cy_i in box_px.y0..box_px.y1 {
+            let cy = cy_i as u32;
+            let wy = ((cy as f32) + 0.5) * inv_pt_px - ty;
+            let dst_row = (cy as usize) * canvas_w * 4;
+            for cx_i in box_px.x0..box_px.x1 {
+                let cx = cx_i as u32;
+                let mut cov = op_u8;
+                if let Some(clip) = active_clip {
+                    let ca = clip.alpha_at_canvas(cx, cy);
+                    if ca == 0 {
+                        continue;
+                    }
+                    cov = div255_u32((cov as u32) * (ca as u32));
+                }
+                if cov == 0 {
+                    continue;
+                }
+                let wx = ((cx as f32) + 0.5) * inv_pt_px - tx;
+                let lx = (d * wx - c * wy) * inv_det;
+                let ly = (-b * wx + a * wy) * inv_det;
+                let u = (lx - fitted_local.min_x) / fw;
+                let v = (ly - fitted_local.min_y) / fh;
+                if active_clip.is_none() && !(0.0..=1.0).contains(&u) {
+                    continue;
+                }
+                if active_clip.is_none() && !(0.0..=1.0).contains(&v) {
+                    continue;
+                }
+                let uc = u.clamp(0.0, 1.0);
+                let vc = v.clamp(0.0, 1.0);
+                let tex = if use_area_box {
+                    let scx = sx0 + uc * sw;
+                    let scy = sy0 + vc * sh;
+                    sample_area_box_rgba(
+                        img,
+                        scx - 0.5 * foot_x,
+                        scy - 0.5 * foot_y,
+                        scx + 0.5 * foot_x,
+                        scy + 0.5 * foot_y,
+                    )
+                } else {
+                    sample_bilinear_rgba(img, sx0 + uc * (sw - 1.0), sy0 + vc * (sh - 1.0))
+                };
+                let dst_idx = dst_row + (cx as usize) * 4;
+                blend_pixel_rgba8(
+                    &mut self.rgba[dst_idx..dst_idx + 4],
+                    tex,
+                    cov,
+                    BlendMode::SrcOver,
+                );
             }
         }
     }

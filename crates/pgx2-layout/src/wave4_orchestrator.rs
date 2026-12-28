@@ -321,15 +321,18 @@ pub fn paginate_page_layout_mode(
             }
             ShapeAnchor::TextAnchored { .. } => 0,
         };
-        if let Ok(cplan) = pgx2_chart::solve_chart_layout(&ch_item.spec, &budget) {
-            let csvg = pgx2_chart::render_chart_group_svg(&cplan, 0.0, 0.0, 96);
+        if let Ok((digest, csvg)) = crate::paginator_objects::layout_and_render_chart_svg(
+            ch_item,
+            meta.chart_overrides.get(&ch_item.chart_id),
+            &budget,
+        ) {
             pages[tp].primitives.push(PagePrimitive::VectorChartBox {
                 chart_id: ch_item.chart_id,
                 x: FpPt::from_f32(ch_item.x_pt),
                 y: FpPt::from_f32(ch_item.y_pt),
                 width: FpPt::from_f32(ch_item.spec.width_pt),
                 height: FpPt::from_f32(ch_item.spec.height_pt),
-                digest_fnv64: cplan.digest.0,
+                digest_fnv64: digest,
                 svg_group_pt: csvg,
             });
         }

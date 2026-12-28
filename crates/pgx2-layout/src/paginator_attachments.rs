@@ -3,7 +3,9 @@
 //! Inline object-replacement (`\u{FFFC}`) attachment pagination (tables, images, charts, equations).
 
 use crate::fast_relayout::emit_column_rules_if_needed;
-use crate::paginator_objects::{flush_page_scene, measure_footnotes_reserve_q26, PageMetricsSpec};
+use crate::paginator_objects::{
+    flush_page_scene, layout_and_render_chart_svg, measure_footnotes_reserve_q26, PageMetricsSpec,
+};
 use crate::shaping_wrap::build_rendered_table_row;
 use crate::*;
 use pgx2_container::fnv1a_64;
@@ -180,12 +182,31 @@ pub(crate) fn try_paginate_inline_attachment(
             *cur_y = slice_y;
             let block_top = *cur_y;
 
+            let max_span_h_for = |r: u32| -> i32 {
+                let mut max_rs = 1u32;
+                for c in 0..tbl.cols {
+                    let rs = tbl.resolved_cell_visual(r, c).row_span.max(1) as u32;
+                    if rs > max_rs {
+                        max_rs = rs;
+                    }
+                }
+                let end_r = (r + max_rs).min(tbl.rows);
+                (r..end_r).map(|rr| row_height_for(rr).0).sum()
+            };
+            let full_body_h = (base_max_y - top_m.0).max(FpPt::SCALE * 40);
+
             for r in 0..tbl.rows {
                 let row_h = row_height_for(r);
+                let span_group_h = max_span_h_for(r);
+                let check_h = if span_group_h <= full_body_h {
+                    span_group_h
+                } else {
+                    row_h.0
+                };
                 let fn_reserve =
                     measure_footnotes_reserve(cur_footnotes, &[], &mut cache.word_cache);
                 if (!cur_lines.is_empty() || !slice_rows.is_empty())
-                    && *cur_y + row_h.0 > base_max_y - fn_reserve
+                    && *cur_y + check_h > base_max_y - fn_reserve
                 {
                     if !slice_rows.is_empty() {
                         cur_prims.push(PagePrimitive::TableSlice {
@@ -372,15 +393,18 @@ pub(crate) fn try_paginate_inline_attachment(
             let active_col_x = FpPt(left_m.0 + cols_geom[*cur_col].0);
             let cy = *cur_y + FpPt::from_f32(4.0).0;
             let budget_c = SecurityBudget::strict_default();
-            let cplan = pgx2_chart::solve_chart_layout(&ch_item.spec, &budget_c)?;
-            let csvg = pgx2_chart::render_chart_group_svg(&cplan, 0.0, 0.0, 96);
+            let (cdigest, csvg) = layout_and_render_chart_svg(
+                ch_item,
+                meta.chart_overrides.get(&ch_item.chart_id),
+                &budget_c,
+            )?;
             cur_prims.push(PagePrimitive::VectorChartBox {
                 chart_id: ch_item.chart_id,
                 x: active_col_x,
                 y: FpPt(cy),
                 width: ch_w,
                 height: ch_h,
-                digest_fnv64: cplan.digest.0,
+                digest_fnv64: cdigest,
                 svg_group_pt: csvg,
             });
             *cur_y = cy + ch_h.0 + FpPt::from_f32(8.0).0;
@@ -398,7 +422,7 @@ pub(crate) fn try_paginate_inline_attachment(
                 x_right: FpPt(active_col_x.0 + ch_w.0),
                 y_top: FpPt(cy),
                 y_bottom: FpPt(*cur_y),
-                fingerprint: cplan.digest.0,
+                fingerprint: cdigest,
             });
             *u16_cursor = para_u16_end + 1;
             return Ok(true);

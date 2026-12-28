@@ -1166,7 +1166,16 @@ pub(crate) fn build_rendered_table_row(tbl: &PagesTable, r: u32, row_h: FpPt) ->
     for c in 0..tbl.cols {
         let tc = tbl.get_cell(r, c);
         let vis = tbl.resolved_cell_visual(r, c);
-        let cw = tbl.col_widths_pt.get(c as usize).copied().unwrap_or(140.0);
+        let span_cols =
+            (vis.col_span.max(1) as usize).min((tbl.cols as usize).saturating_sub(c as usize));
+        let cw: f32 = (0..span_cols)
+            .map(|dc| {
+                tbl.col_widths_pt
+                    .get((c as usize) + dc)
+                    .copied()
+                    .unwrap_or(140.0)
+            })
+            .sum();
         let display = if let Some(fmt) = tbl.ext.formats.get(&(r, c)) {
             let cv = tbl
                 .ext
@@ -1265,6 +1274,7 @@ pub(crate) fn ensure_doc_metadata<'a>(
         let char_styles = doc.character_styles()?;
         let extended_para_styles = doc.extended_paragraph_styles()?;
         let extended_char_styles = doc.extended_character_styles()?;
+        let drop_cap_styles = doc.paragraph_drop_cap_styles()?;
         let number_attachments = doc.number_attachments()?;
         let list_style_metrics = doc.list_style_metrics()?;
         let list_styles = list_style_metrics
@@ -1276,6 +1286,13 @@ pub(crate) fn ensure_doc_metadata<'a>(
         let drawable_scene = doc.drawable_scene()?;
         let budget_ce = SecurityBudget::strict_default();
         let (charts, _) = doc.evaluate_all_charts(&budget_ce)?;
+        let chart_overrides = if charts.is_empty() {
+            BTreeMap::new()
+        } else {
+            doc.charts_with_style_overrides()
+                .map(|(_, ovs)| ovs)
+                .unwrap_or_default()
+        };
         let tables = doc.tables()?;
         let equations = doc.equations()?;
         let images = doc.inline_images()?;
@@ -1388,6 +1405,7 @@ pub(crate) fn ensure_doc_metadata<'a>(
             char_styles,
             extended_para_styles,
             extended_char_styles,
+            drop_cap_styles,
             number_attachments,
             list_styles,
             list_style_metrics,
@@ -1400,6 +1418,7 @@ pub(crate) fn ensure_doc_metadata<'a>(
             raw_media_assets,
             tables,
             charts,
+            chart_overrides,
             equations,
             images,
             footnotes,

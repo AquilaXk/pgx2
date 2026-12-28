@@ -854,6 +854,87 @@ pub(super) fn render_text_run_styled(
     force_procedural: bool,
     budget: &SecurityBudget,
 ) -> Result<f32, RasterError> {
+    render_text_run_styled_inner(
+        canvas,
+        page,
+        text,
+        start_x_px,
+        baseline_y_px,
+        font_size_px,
+        font_family,
+        bold,
+        italic,
+        monospace,
+        extra_space_px,
+        color,
+        force_procedural,
+        None,
+        budget,
+    )
+}
+
+/// Renders a styled text run rotated clockwise by `angle_deg` degrees around `(pivot_x_px, pivot_y_px)`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_text_run_styled_rotated(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    text: &str,
+    start_x_px: f32,
+    baseline_y_px: f32,
+    font_size_px: f32,
+    font_family: &str,
+    bold: bool,
+    italic: bool,
+    monospace: bool,
+    color: ColorRgba8,
+    force_procedural: bool,
+    rotation: Option<(f32, f32, f32)>,
+    budget: &SecurityBudget,
+) -> Result<f32, RasterError> {
+    render_text_run_styled_inner(
+        canvas,
+        page,
+        text,
+        start_x_px,
+        baseline_y_px,
+        font_size_px,
+        font_family,
+        bold,
+        italic,
+        monospace,
+        0.0,
+        color,
+        force_procedural,
+        rotation,
+        budget,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_text_run_styled_inner(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    text: &str,
+    start_x_px: f32,
+    baseline_y_px: f32,
+    font_size_px: f32,
+    font_family: &str,
+    bold: bool,
+    italic: bool,
+    monospace: bool,
+    extra_space_px: f32,
+    color: ColorRgba8,
+    force_procedural: bool,
+    rotation: Option<(f32, f32, f32)>,
+    budget: &SecurityBudget,
+) -> Result<f32, RasterError> {
+    let apply_rot = |p: RasterPath2D| -> RasterPath2D {
+        if let Some((deg, cx, cy)) = rotation {
+            p.rotated_around_px(cx, cy, deg)
+        } else {
+            p
+        }
+    };
     let q26_px = canvas.q26_to_px();
     let pt_px = canvas.pt_to_px();
     let mut pen_x = start_x_px;
@@ -1044,12 +1125,12 @@ pub(super) fn render_text_run_styled(
                 ) {
                     for layer in layers {
                         if !layer.outline.commands.is_empty() {
-                            let gp = RasterPath2D::from_glyph_outline_px(
+                            let gp = apply_rot(RasterPath2D::from_glyph_outline_px(
                                 &layer.outline,
                                 q26_px,
                                 0.0,
                                 baseline_y_px,
-                            );
+                            ));
                             let lc = ColorRgba8::rgba(
                                 layer.rgba[0],
                                 layer.rgba[1],
@@ -1105,12 +1186,12 @@ pub(super) fn render_text_run_styled(
                         face.extract_scaled_outline(gid, eff_q_size, origin, italic)
                     {
                         if !outline.commands.is_empty() {
-                            let gp = RasterPath2D::from_glyph_outline_px(
+                            let gp = apply_rot(RasterPath2D::from_glyph_outline_px(
                                 &outline,
                                 q26_px,
                                 0.0,
                                 baseline_y_px,
-                            );
+                            ));
                             canvas.fill_text_path_sized(
                                 &gp,
                                 FillRule::NonZero,
@@ -1142,8 +1223,12 @@ pub(super) fn render_text_run_styled(
                     let origin = PointQ26::new(Q26Pt((pen_x / q26_px).round() as i32), Q26Pt(0));
                     let shear_q16 = if italic { 13_926 } else { 0 };
                     let scaled = design.scale_to_page_q26(1000, q_size, origin, shear_q16);
-                    let gp =
-                        RasterPath2D::from_glyph_outline_px(&scaled, q26_px, 0.0, baseline_y_px);
+                    let gp = apply_rot(RasterPath2D::from_glyph_outline_px(
+                        &scaled,
+                        q26_px,
+                        0.0,
+                        baseline_y_px,
+                    ));
                     let synth_bold_px = if bold {
                         (font_size_px * 0.045).clamp(0.45, 2.0)
                     } else {
@@ -1171,8 +1256,9 @@ pub(super) fn render_text_run_styled(
                     italic,
                 );
                 if !fill_path.is_empty() {
+                    let fp = apply_rot(fill_path);
                     canvas.fill_text_path_sized(
-                        &fill_path,
+                        &fp,
                         FillRule::NonZero,
                         &shader,
                         BlendMode::SrcOver,
@@ -1182,11 +1268,12 @@ pub(super) fn render_text_run_styled(
                     )?;
                 }
                 if !stroke_path.is_empty() {
+                    let sp = apply_rot(stroke_path);
                     let base_sw = (font_size_px * if bold { 0.125 } else { 0.088 }).max(0.85);
                     let mut st = StrokeStylePx::solid(base_sw);
                     st.cap = LineCap::Round;
                     st.join = LineJoin::Round;
-                    canvas.stroke_path(&stroke_path, &st, &shader, BlendMode::SrcOver, budget)?;
+                    canvas.stroke_path(&sp, &st, &shader, BlendMode::SrcOver, budget)?;
                 }
             }
             pen_x += adv;

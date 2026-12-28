@@ -1272,6 +1272,82 @@ impl PagesDocument {
         Ok(out)
     }
 
+    /// Resolves `TSWP.DropCapStyleArchive` (`10024`) summaries keyed by paragraph style ID,
+    /// propagating parent inheritance across paragraph styles.
+    #[doc(hidden)]
+    pub fn paragraph_drop_cap_styles(
+        &mut self,
+    ) -> Result<BTreeMap<ObjectId, DropCapStyleSummary>, ModelError> {
+        let drop_cap_styles = self.drop_cap_styles()?;
+        if drop_cap_styles.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut direct: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+        let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+        let mut para_ids: Vec<ObjectId> = Vec::new();
+
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            let Some(slot) = self.package.iwa_components.get_mut(comp) else {
+                continue;
+            };
+            for obj in slot.ensure_decoded()? {
+                if obj.primary_type() != Some(MSG_PARA_STYLE) {
+                    continue;
+                }
+                let Some(msg) = obj.primary_message() else {
+                    continue;
+                };
+                if parents.contains_key(&obj.id) || direct.contains_key(&obj.id) {
+                    continue;
+                }
+                para_ids.push(obj.id);
+                if let Some(sup_b) = msg.get_bytes(1) {
+                    if let Ok(sup) = RawMessage::decode(sup_b) {
+                        if let Some(pid) = sup.get_bytes(3).and_then(|b| decode_reference(b).ok()) {
+                            parents.insert(obj.id, pid);
+                        }
+                    }
+                }
+                if let Some(props_b) = msg.get_bytes(11) {
+                    if let Ok(props_msg) = RawMessage::decode(props_b) {
+                        if let Some(dc_ref) = props_msg
+                            .get_bytes(43)
+                            .and_then(|b| decode_reference(b).ok())
+                        {
+                            if drop_cap_styles.contains_key(&dc_ref) {
+                                direct.insert(obj.id, dc_ref);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut out = BTreeMap::new();
+        for id in para_ids {
+            let mut cur = Some(id);
+            let mut hops = 0usize;
+            while let Some(cid) = cur {
+                if hops >= 32 {
+                    break;
+                }
+                if let Some(dc_id) = direct.get(&cid) {
+                    if let Some(summary) = drop_cap_styles.get(dc_id) {
+                        out.insert(id, summary.clone());
+                    }
+                    break;
+                }
+                let next = parents.get(&cid).copied();
+                if next == Some(cid) {
+                    break;
+                }
+                cur = next;
+                hops += 1;
+            }
+        }
+        Ok(out)
+    }
+
     /// Decodes extended `TSWP.ParagraphStylePropertiesArchive` properties with bounded parent inheritance.
     #[doc(hidden)]
     pub fn extended_paragraph_styles(

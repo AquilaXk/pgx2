@@ -19,6 +19,26 @@ use pgx2_shaping::ShapingWordCache;
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
 
+/// Lays out and renders a `PagesChart` into an SVG `<g>` fragment, applying any native
+/// `ChartStyleOverrides` decoded from `TSCH` archives.
+pub(crate) fn layout_and_render_chart_svg(
+    ch_item: &pgx2_model::PagesChart,
+    overrides: Option<&pgx2_chart::ChartStyleOverrides>,
+    budget: &SecurityBudget,
+) -> Result<(u64, String), pgx2_contracts::BudgetViolation> {
+    if let Some(ov) = overrides {
+        let styled = pgx2_chart::solve_chart_layout_with_overrides(&ch_item.spec, ov, budget)?;
+        let digest = styled.base.digest.0;
+        let svg = pgx2_chart::render_styled_chart_group_svg(&styled, 0.0, 0.0, 96);
+        Ok((digest, svg))
+    } else {
+        let plan = pgx2_chart::solve_chart_layout(&ch_item.spec, budget)?;
+        let digest = plan.digest.0;
+        let svg = pgx2_chart::render_chart_group_svg(&plan, 0.0, 0.0, 96);
+        Ok((digest, svg))
+    }
+}
+
 pub(crate) struct PageMetricsSpec {
     pub(crate) page_w: FpPt,
     pub(crate) page_h: FpPt,
@@ -564,15 +584,18 @@ pub(crate) fn attach_floating_page_objects(
     for ch_item in &meta.charts {
         if let ShapeAnchor::PageFloating { page_index } = ch_item.anchor {
             let tp = (page_index as usize).min(pages.len().saturating_sub(1));
-            if let Ok(cplan) = pgx2_chart::solve_chart_layout(&ch_item.spec, &budget_flt) {
-                let csvg = pgx2_chart::render_chart_group_svg(&cplan, 0.0, 0.0, 96);
+            if let Ok((digest, csvg)) = layout_and_render_chart_svg(
+                ch_item,
+                meta.chart_overrides.get(&ch_item.chart_id),
+                &budget_flt,
+            ) {
                 pages[tp].primitives.push(PagePrimitive::VectorChartBox {
                     chart_id: ch_item.chart_id,
                     x: FpPt::from_f32(ch_item.x_pt),
                     y: FpPt::from_f32(ch_item.y_pt),
                     width: FpPt::from_f32(ch_item.spec.width_pt),
                     height: FpPt::from_f32(ch_item.spec.height_pt),
-                    digest_fnv64: cplan.digest.0,
+                    digest_fnv64: digest,
                     svg_group_pt: csvg,
                 });
             }
