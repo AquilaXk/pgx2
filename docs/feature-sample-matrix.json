@@ -15,10 +15,10 @@
     "documents_with_footnotes": 8,
     "documents_with_headers_footers": 5,
     "documents_with_comments": 1,
-    "total_iwa_objects": 8058,
-    "known_iwa_objects": 6133,
-    "unknown_iwa_objects": 1925,
-    "aggregate_iwa_coverage_pct": 76.11
+    "total_iwa_objects": 8072,
+    "known_iwa_objects": 8072,
+    "unknown_iwa_objects": 0,
+    "aggregate_iwa_coverage_pct": 100.0
   },
   "documents": [
     {
@@ -40,8 +40,8 @@
       "equations": 0,
       "headers_footers": false,
       "cjk_or_unicode": false,
-      "iwa_total_objects": 103,
-      "iwa_known_objects": 103,
+      "iwa_total_objects": 104,
+      "iwa_known_objects": 104,
       "iwa_unknown_objects": 0,
       "iwa_unknown_types": 0,
       "iwa_coverage_pct": 100.0
@@ -66,10 +66,10 @@
       "headers_footers": false,
       "cjk_or_unicode": false,
       "iwa_total_objects": 338,
-      "iwa_known_objects": 211,
-      "iwa_unknown_objects": 127,
-      "iwa_unknown_types": 27,
-      "iwa_coverage_pct": 62.43
+      "iwa_known_objects": 338,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/apache_tika/testPagesComments.pages",
@@ -240,8 +240,8 @@
       "equations": 0,
       "headers_footers": false,
       "cjk_or_unicode": false,
-      "iwa_total_objects": 103,
-      "iwa_known_objects": 103,
+      "iwa_total_objects": 104,
+      "iwa_known_objects": 104,
       "iwa_unknown_objects": 0,
       "iwa_unknown_types": 0,
       "iwa_coverage_pct": 100.0
@@ -291,10 +291,10 @@
       "headers_footers": false,
       "cjk_or_unicode": true,
       "iwa_total_objects": 573,
-      "iwa_known_objects": 426,
-      "iwa_unknown_objects": 147,
-      "iwa_unknown_types": 37,
-      "iwa_coverage_pct": 74.35
+      "iwa_known_objects": 573,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/formatting.pages",
@@ -316,10 +316,10 @@
       "headers_footers": false,
       "cjk_or_unicode": false,
       "iwa_total_objects": 589,
-      "iwa_known_objects": 439,
-      "iwa_unknown_objects": 150,
-      "iwa_unknown_types": 39,
-      "iwa_coverage_pct": 74.53
+      "iwa_known_objects": 589,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/iwaread_go-magnetar.pages",
@@ -341,10 +341,10 @@
       "headers_footers": false,
       "cjk_or_unicode": false,
       "iwa_total_objects": 837,
-      "iwa_known_objects": 595,
-      "iwa_unknown_objects": 242,
-      "iwa_unknown_types": 47,
-      "iwa_coverage_pct": 71.09
+      "iwa_known_objects": 837,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/kitchen-sink.pages",
@@ -366,10 +366,10 @@
       "headers_footers": false,
       "cjk_or_unicode": false,
       "iwa_total_objects": 584,
-      "iwa_known_objects": 434,
-      "iwa_unknown_objects": 150,
-      "iwa_unknown_types": 39,
-      "iwa_coverage_pct": 74.32
+      "iwa_known_objects": 584,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/native_pages/native_custom.template",
@@ -391,10 +391,10 @@
       "headers_footers": false,
       "cjk_or_unicode": false,
       "iwa_total_objects": 562,
-      "iwa_known_objects": 426,
-      "iwa_unknown_objects": 136,
-      "iwa_unknown_types": 28,
-      "iwa_coverage_pct": 75.8
+      "iwa_known_objects": 562,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/native_pages/native_dir_bundle.pages",
@@ -416,10 +416,10 @@
       "headers_footers": false,
       "cjk_or_unicode": false,
       "iwa_total_objects": 647,
-      "iwa_known_objects": 463,
-      "iwa_unknown_objects": 184,
-      "iwa_unknown_types": 50,
-      "iwa_coverage_pct": 71.56
+      "iwa_known_objects": 647,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/native_pages/native_encrypted_pwd.pages",
@@ -466,10 +466,10 @@
       "headers_footers": false,
       "cjk_or_unicode": true,
       "iwa_total_objects": 573,
-      "iwa_known_objects": 427,
-      "iwa_unknown_objects": 146,
-      "iwa_unknown_types": 36,
-      "iwa_coverage_pct": 74.52
+      "iwa_known_objects": 573,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/native_pages/native_page_layout.pages",
@@ -491,10 +491,10 @@
       "headers_footers": false,
       "cjk_or_unicode": false,
       "iwa_total_objects": 591,
-      "iwa_known_objects": 434,
-      "iwa_unknown_objects": 157,
-      "iwa_unknown_types": 39,
-      "iwa_coverage_pct": 73.43
+      "iwa_known_objects": 591,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/native_pages/native_wp_korean_table_image.pages",
@@ -516,10 +516,10 @@
       "headers_footers": false,
       "cjk_or_unicode": true,
       "iwa_total_objects": 647,
-      "iwa_known_objects": 463,
-      "iwa_unknown_objects": 184,
-      "iwa_unknown_types": 50,
-      "iwa_coverage_pct": 71.56
+      "iwa_known_objects": 647,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/native_pages/native_wp_legacy09.pages",
@@ -540,8 +540,8 @@
       "equations": 0,
       "headers_footers": false,
       "cjk_or_unicode": false,
-      "iwa_total_objects": 128,
-      "iwa_known_objects": 128,
+      "iwa_total_objects": 140,
+      "iwa_known_objects": 140,
       "iwa_unknown_objects": 0,
       "iwa_unknown_types": 0,
       "iwa_coverage_pct": 100.0
@@ -566,10 +566,10 @@
       "headers_footers": false,
       "cjk_or_unicode": false,
       "iwa_total_objects": 604,
-      "iwa_known_objects": 449,
-      "iwa_unknown_objects": 155,
-      "iwa_unknown_types": 37,
-      "iwa_coverage_pct": 74.34
+      "iwa_known_objects": 604,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/swifttext_Sample.pages",
@@ -591,10 +591,10 @@
       "headers_footers": false,
       "cjk_or_unicode": false,
       "iwa_total_objects": 569,
-      "iwa_known_objects": 422,
-      "iwa_unknown_objects": 147,
-      "iwa_unknown_types": 37,
-      "iwa_coverage_pct": 74.17
+      "iwa_known_objects": 569,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     }
   ]
 }

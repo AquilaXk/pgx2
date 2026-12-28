@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Permissive static TTF font pack under `assets/fonts/` with family-aware routing and Hangul subset (`NotoSansKR-Subset`) for deterministic headless Linux and WASM rendering.
+- GPOS pair kerning, macOS system weight selection, native `TSCH` chart and `TST`/`TSCE` binary table decoders with style overrides, ZIP64/Deflate/plist hardening, equation environments, rich editing operations, and compressed save/interop upgrades.
+- Upgraded `pgx2-wasm` runtime and local WebAssembly studio to 1:1 editing parity with rebuilt `web/dist/pgx2_wasm.wasm` and synchronized `web/PROVENANCE.json` (`100.000%` `0-LSB` Native CLI == Browser WASM parity).
+
+### Changed
+- Upgraded `pgx2-raster` from 4x4 POPCNT coverage to 256-level analytic area-coverage antialiasing, gamma-correct optical stem blending, low-DPI (`<7.5px`) stem attenuation, border/decoration snapping, and damped integer baseline snapping (`alpha = 0.56`).
+- Upgraded `pgx2-pdf` with improved TrueType font subsetting, vector tables, Type 3 shading gradients, and document outlines, plus CoW `FontRegistry` hot-path optimizations.
+- Calibrated `LucidaGrande` integer natural line height, tight-header/footer offsets, CJK fallback line-gap caps, and Linux OFL substitute metrics — lifting 20-fixture macOS parity to `SSIM8 0.9684` (`fgSSIM8 0.8376`, `InkIoU 0.8266`, `Whole w16 95.36%`, `FG w16 42.06%`, `0px` dim match `92.3%`) and 19-fixture Linux bundled-font parity to `SSIM8 0.9527` (`fgSSIM8 0.7322`, `InkIoU 0.7321`, `Whole w16 94.59%`, `FG w16 32.39%`, `0px` dim match `92.0%`).
+- Refreshed `docs/visual-baseline.json`, `docs/FEATURE_SAMPLE_MATRIX.md`, `docs/feature-sample-matrix.json` (`100.00%` IWA coverage across 23 real docs), `docs/PIXEL_PARITY_REPORT.md`, and `docs/QUALITY_QUEUE.md` (including the 3-way mixed-oracle physics ceiling audit).
+
+### Security
+- Hardened untrusted ZIP/Snappy/wire/image/font decoders, enforced `SecurityBudget` bounds across parsers, and tightened WASM host entropy validation.
+
 ## [1.1.3] - 2026-12-27
 
 ### Added
