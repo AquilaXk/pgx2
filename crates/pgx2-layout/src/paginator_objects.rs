@@ -453,7 +453,25 @@ pub(crate) fn attach_floating_page_objects(
     let page_h = spec.page_h;
     let header_y = spec.header_y;
     let footer_y = spec.footer_y;
-    let mut shapes_sorted: Vec<&FloatingShape> = meta.floating_shapes.iter().collect();
+    let mut drawable_owned_ids = std::collections::BTreeSet::new();
+    fn collect_drawable_ids(
+        nodes: &[pgx2_drawable::DrawableNode],
+        out: &mut std::collections::BTreeSet<ObjectId>,
+    ) {
+        for n in nodes {
+            out.insert(n.id);
+            if let pgx2_drawable::DrawableContent::Group { children } = &n.content {
+                collect_drawable_ids(children, out);
+            }
+        }
+    }
+    collect_drawable_ids(&meta.drawable_scene.nodes, &mut drawable_owned_ids);
+
+    let mut shapes_sorted: Vec<&FloatingShape> = meta
+        .floating_shapes
+        .iter()
+        .filter(|s| !drawable_owned_ids.contains(&s.shape_id))
+        .collect();
     shapes_sorted.sort_by_key(|s| s.z_order);
 
     let mut floating_metrics = Vec::with_capacity(shapes_sorted.len());

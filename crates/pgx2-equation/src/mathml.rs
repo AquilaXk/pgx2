@@ -496,7 +496,7 @@ fn convert_mathml_elem(
 ) -> Result<MathNode, EquationError> {
     budget.check_equation_ast_depth(depth)?;
     match elem.tag.as_str() {
-        "math" | "mrow" | "mstyle" | "mpadded" => {
+        "math" | "mrow" | "mstyle" | "mpadded" | "mtd" => {
             let first_stretchy = elem
                 .children
                 .first()
@@ -788,8 +788,16 @@ fn convert_mathml_elem(
         "mfenced" => {
             let open_s = elem.attr("open").unwrap_or("(");
             let close_s = elem.attr("close").unwrap_or(")");
-            let left = DelimiterKind::from_latex_token(open_s).unwrap_or(DelimiterKind::ParenL);
-            let right = DelimiterKind::from_latex_token(close_s).unwrap_or(DelimiterKind::ParenR);
+            let left = if open_s.is_empty() {
+                DelimiterKind::DotNone
+            } else {
+                DelimiterKind::from_latex_token(open_s).unwrap_or(DelimiterKind::ParenL)
+            };
+            let right = if close_s.is_empty() {
+                DelimiterKind::DotNone
+            } else {
+                DelimiterKind::from_latex_token(close_s).unwrap_or(DelimiterKind::ParenR)
+            };
             let mut items = Vec::with_capacity(elem.children.len());
             for c in &elem.children {
                 items.push(convert_mathml_elem(c, out_tex, depth + 1, budget)?);

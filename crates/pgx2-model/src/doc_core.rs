@@ -796,8 +796,9 @@ impl PagesDocument {
     }
 
     pub fn toc_definitions(&mut self) -> Result<Vec<TocDefinition>, ModelError> {
+        let snap = self.read_body_snapshot().ok();
         let mut out = Vec::new();
-        let mut native_toc_refs: Vec<(ObjectId, Option<ObjectId>)> = Vec::new();
+        let mut native_toc_refs: Vec<(ObjectId, Option<ObjectId>, u32)> = Vec::new();
         {
             let doc_objs = self
                 .package
@@ -805,7 +806,57 @@ impl PagesDocument {
                 .get_mut("Index/Document.iwa")
                 .ok_or(ModelError::NotPagesDocument)?
                 .ensure_decoded()?;
+            let mut toc_anchor_by_info: BTreeMap<ObjectId, u32> = BTreeMap::new();
+            if let Some(ref s) = snap {
+                let mut by_id: BTreeMap<ObjectId, &ArchiveObject> = BTreeMap::new();
+                for o in doc_objs.iter() {
+                    by_id.insert(o.id, o);
+                }
+                for run in &s.attachment_runs {
+                    let Some(att_id) = run.style_id else {
+                        continue;
+                    };
+                    let Some(att_obj) = by_id.get(&att_id) else {
+                        continue;
+                    };
+                    if matches!(
+                        att_obj.primary_type(),
+                        Some(MSG_TOC_ENTRY | MSG_DRAWABLE_ATTACHMENT)
+                    ) {
+                        if let Some(am) = att_obj.primary_message() {
+                            let target = am.get_bytes(1).and_then(|b| {
+                                RawMessage::decode(b)
+                                    .ok()
+                                    .and_then(|sub| sub.get_bytes(1).map(|x| x.to_vec()))
+                                    .and_then(|rb| decode_reference(&rb).ok())
+                                    .or_else(|| decode_reference(b).ok())
+                            });
+                            if let Some(tid) = target {
+                                toc_anchor_by_info.insert(tid, run.utf16_index);
+                            }
+                        }
+                    }
+                }
+            }
             for obj in doc_objs {
+                if obj.primary_type() == Some(MSG_TOC_INFO) {
+                    let native_settings_ref = obj.primary_message().and_then(|m| {
+                        let f1_is_shape = m
+                            .get_bytes(1)
+                            .and_then(|b| RawMessage::decode(b).ok())
+                            .is_some_and(|sub| sub.get_bytes(1).is_some());
+                        if f1_is_shape {
+                            m.get_bytes(2).and_then(|b| decode_reference(b).ok())
+                        } else {
+                            None
+                        }
+                    });
+                    if native_settings_ref.is_some() {
+                        let anchor = toc_anchor_by_info.get(&obj.id).copied().unwrap_or(0);
+                        native_toc_refs.push((obj.id, native_settings_ref, anchor));
+                        continue;
+                    }
+                }
                 if let Some(t) = decode_toc_definition_object(obj)? {
                     out.push(t);
                 } else if obj.primary_type() == Some(2050) {
@@ -814,7 +865,8 @@ impl PagesDocument {
                             .or_else(|| m.get_bytes(1))
                             .and_then(|b| decode_reference(b).ok())
                     });
-                    native_toc_refs.push((obj.id, settings_ref));
+                    let anchor = toc_anchor_by_info.get(&obj.id).copied().unwrap_or(0);
+                    native_toc_refs.push((obj.id, settings_ref, anchor));
                 }
             }
         }
@@ -822,7 +874,7 @@ impl PagesDocument {
             let native_settings = self.native_toc_settings()?;
             let entry_styles = self.native_toc_entry_styles()?;
             let para_styles = self.paragraph_styles()?;
-            for (toc_oid, settings_ref) in native_toc_refs {
+            for (toc_oid, settings_ref, anchor_u16) in native_toc_refs {
                 let matched = settings_ref
                     .and_then(|sid| native_settings.iter().find(|ns| ns.id == sid))
                     .or_else(|| native_settings.first());
@@ -830,6 +882,10 @@ impl PagesDocument {
                     let mut def =
                         build_toc_definition_from_native_2051(ns, &entry_styles, &para_styles);
                     def.toc_id = toc_oid;
+                    def.anchor_utf16 = anchor_u16;
+                    if anchor_u16 > 0 {
+                        def.title.clear();
+                    }
                     out.push(def);
                 }
             }
@@ -1659,6 +1715,7 @@ pub const fn known_iwa_message_name(type_id: u32) -> Option<&'static str> {
         MSG_NUMBER_ATTACHMENT => Some("TSWP.NumberAttachmentArchive"),
         MSG_FOOTNOTE_ATTACHMENT => Some("TSWP.FootnoteReferenceAttachmentArchive"),
         MSG_SHAPE_INFO => Some("TSWP.ShapeInfoArchive"),
+        2010 => Some("TSWP.TOCPageNumberAttachmentArchive"),
         MSG_COMMENT_STORAGE => Some("TSWP.HighlightArchive"),
         MSG_CHAR_STYLE => Some("TSWP.CharacterStyleArchive"),
         MSG_PARA_STYLE => Some("TSWP.ParagraphStyleArchive"),
@@ -1669,6 +1726,7 @@ pub const fn known_iwa_message_name(type_id: u32) -> Option<&'static str> {
         2031 => Some("TSWP.BookmarkFieldArchive"),
         MSG_HYPERLINK_FIELD => Some("TSWP.HyperlinkFieldArchive"),
         2051 => Some("TSWP.TOCSettingsArchive"),
+        2052 => Some("TSWP.TOCEntryDataArchive"),
         MSG_CHANGE => Some("TSWP.ChangeArchive"),
         MSG_CHANGE_SESSION => Some("TSWP.ChangeSessionArchive"),
         MSG_BOOKMARK_STORAGE => Some("TSWP.DocumentBookmarkStorageArchive"),
@@ -1688,9 +1746,13 @@ pub const fn known_iwa_message_name(type_id: u32) -> Option<&'static str> {
         4010 => Some("TSCE.VolatileDependenciesArchive"),
         4011 => Some("TSCE.NamedReferenceManagerArchive"),
         5022 => Some("TSCH.ChartStyleArchive"),
+        5023 => Some("TSCH.ChartNonStyleArchive"),
         5024 => Some("TSCH.LegendStyleArchive"),
+        5025 => Some("TSCH.LegendNonStyleArchive"),
         5026 => Some("TSCH.ChartAxisStyleArchive"),
+        5027 => Some("TSCH.ChartAxisNonStyleArchive"),
         5028 => Some("TSCH.ChartSeriesStyleArchive"),
+        5029 => Some("TSCH.ChartSeriesNonStyleArchive"),
         5030 => Some("TSCH.ReferenceLineStyleArchive"),
         MSG_TABLE_INFO => Some("TST.TableInfoArchive"),
         MSG_TABLE_MODEL => Some("TST.TableModelArchive"),
@@ -1700,6 +1762,7 @@ pub const fn known_iwa_message_name(type_id: u32) -> Option<&'static str> {
         MSG_TABLE_DATA_LIST => Some("TST.TableDataListArchive"),
         crate::table::MSG_TABLE_HEADER_BUCKET => Some("TST.HeaderStorageBucket"),
         crate::table::MSG_TABLE_STYLE_PRESET => Some("TST.TableStylePresetArchive"),
+        6030 => Some("TST.TableViewStateArchive"),
         6204 => Some("TST.HiddenStateFormulaOwnerArchive"),
         MSG_TABLE_RICH_PAYLOAD => Some("TST.TableRichPayloadArchive"),
         6220 => Some("TST.TableFilterSetArchive"),
@@ -1732,6 +1795,7 @@ pub const fn known_iwa_message_name(type_id: u32) -> Option<&'static str> {
         MSG_PAGE_MASTER => Some("TP.PageMasterArchive"),
         crate::page_master::MSG_PAGE_MASTER_LEGACY => Some("TP.PageMasterLegacyArchive"),
         MSG_PACKAGE_METADATA => Some("TSP.PackageMetadata"),
+        11_008 => Some("TSP.ObjectCollection"),
         11_011 => Some("TSP.DocumentMetadata"),
         11_014 => Some("TSP.ObjectContainer"),
         11_015 => Some("TSP.SupportMetadata"),

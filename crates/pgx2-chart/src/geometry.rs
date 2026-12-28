@@ -296,6 +296,7 @@ pub struct ChartLayoutPlan {
 
 fn init_chart_plan(
     spec: &ChartSpec,
+    overrides: Option<&ChartStyleOverrides>,
     digest: ChartDigest64,
     has_secondary: bool,
     extra_pad_bottom: f32,
@@ -323,7 +324,7 @@ fn init_chart_plan(
     let is_radial = spec.kind.is_circular() || spec.kind.is_polar_radar();
     let title_pad = |s: &str| if s.is_empty() { 0.0 } else { 14.0 };
     let pad_left = if is_radial {
-        16.0 + leg_left
+        4.0 + leg_left
     } else {
         48.0 + leg_left + title_pad(&spec.primary_y_axis.title)
     };
@@ -369,7 +370,7 @@ fn init_chart_plan(
         radar_web: None,
         whiskers: Vec::new(),
         data_labels: Vec::new(),
-        legend_items: build_legend_items(spec, plot_box, top_title_h),
+        legend_items: build_legend_items(spec, overrides, plot_box, top_title_h),
         decimated_points_saved: 0,
         culls_avoided_by_nudge: 0,
     };
@@ -449,7 +450,8 @@ pub fn solve_chart_layout(
         .series
         .iter()
         .any(|s| s.axis_role == ChartAxisRole::SecondaryY);
-    let (mut plan, mut occ) = init_chart_plan(spec, spec.compute_digest(), has_secondary, 0.0);
+    let (mut plan, mut occ) =
+        init_chart_plan(spec, None, spec.compute_digest(), has_secondary, 0.0);
 
     if spec.series.is_empty() {
         return Ok(plan);
@@ -457,7 +459,7 @@ pub fn solve_chart_layout(
 
     match spec.kind {
         ChartKind::Pie | ChartKind::Donut => {
-            layout_pie_or_donut(spec, &mut plan, &mut occ);
+            layout_pie_or_donut(spec, None, &mut plan, &mut occ);
         }
         ChartKind::Radar => {
             layout_radar(spec, &mut plan, &mut occ);
@@ -492,6 +494,7 @@ fn series_color(spec: &ChartSpec, idx: usize, ser: &ChartSeries) -> u32 {
 
 fn build_legend_items(
     spec: &ChartSpec,
+    overrides: Option<&ChartStyleOverrides>,
     plot_box: ChartBoxF32,
     top_title_h: f32,
 ) -> Vec<LegendItemPrimitive> {
@@ -508,7 +511,11 @@ fn build_legend_items(
                     .get(i)
                     .cloned()
                     .unwrap_or_else(|| format!("항목 {}", i + 1));
-                (name, spec.palette.color_for_index(i))
+                let col = overrides
+                    .and_then(|ov| ov.series_overrides.iter().find(|s| s.series_index == i))
+                    .and_then(|s| s.fill_rgba)
+                    .unwrap_or_else(|| spec.palette.color_for_index(i));
+                (name, col)
             })
             .collect()
     } else {
@@ -563,6 +570,7 @@ fn build_legend_items(
 
 fn layout_pie_or_donut(
     spec: &ChartSpec,
+    overrides: Option<&ChartStyleOverrides>,
     plan: &mut ChartLayoutPlan,
     occ: &mut LabelOccupancyBitGrid,
 ) {
@@ -579,7 +587,7 @@ fn layout_pie_or_donut(
 
     let cx = plan.plot_box.x + plan.plot_box.w * 0.5;
     let cy = plan.plot_box.y + plan.plot_box.h * 0.5;
-    let outer_r = (plan.plot_box.w.min(plan.plot_box.h) * 0.40).max(24.0);
+    let outer_r = (plan.plot_box.w.min(plan.plot_box.h) * 0.46).max(24.0);
     let inner_r = if spec.kind == ChartKind::Donut {
         outer_r * spec.donut_inner_ratio.clamp(0.2, 0.85)
     } else {
@@ -621,7 +629,14 @@ fn layout_pie_or_donut(
             )
         };
 
-        let col = spec.palette.color_for_index(i);
+        let col = overrides
+            .and_then(|ov| ov.series_overrides.iter().find(|s| s.series_index == i))
+            .and_then(|s| s.fill_rgba)
+            .unwrap_or_else(|| spec.palette.color_for_index(i));
+        let show_slice_labels = overrides
+            .and_then(|ov| ov.series_overrides.iter().find(|s| s.series_index == i))
+            .and_then(|s| s.show_data_labels)
+            .unwrap_or(ser.show_data_labels || spec.legend == LegendPlacement::Hidden);
         let label_name = spec
             .categories
             .get(i)
@@ -646,17 +661,19 @@ fn layout_pie_or_donut(
             leader_elbow: l_elbow,
         });
 
-        let badge_txt = format!("{} {:.1}%", label_name, frac * 100.0);
-        let bw = ((badge_txt.chars().count() as f32) * 5.6 + 8.0).clamp(32.0, 110.0);
-        if let Some(rect) = occ.try_place_nudged(l_elbow.0, l_elbow.1, bw, 13.0) {
-            plan.culls_avoided_by_nudge += 1;
-            plan.data_labels.push(PlacedTextLabel {
-                box_rect: rect,
-                text: badge_txt,
-                color_rgba: 0x1E29_3BFF,
-                font_size_pt: 8.5,
-                bold: false,
-            });
+        if show_slice_labels {
+            let badge_txt = format!("{} {:.1}%", label_name, frac * 100.0);
+            let bw = ((badge_txt.chars().count() as f32) * 5.6 + 8.0).clamp(32.0, 110.0);
+            if let Some(rect) = occ.try_place_nudged(l_elbow.0, l_elbow.1, bw, 13.0) {
+                plan.culls_avoided_by_nudge += 1;
+                plan.data_labels.push(PlacedTextLabel {
+                    box_rect: rect,
+                    text: badge_txt,
+                    color_rgba: 0x1E29_3BFF,
+                    font_size_pt: 8.5,
+                    bold: false,
+                });
+            }
         }
         angle = end_a;
     }
@@ -1628,8 +1645,13 @@ pub fn solve_chart_layout_with_overrides(
         .any(|s| s.axis_role == ChartAxisRole::SecondaryY)
         || overrides.secondary_axis.is_some();
     let combined_digest = ChartDigest64(eff.compute_digest().0 ^ overrides.compute_digest());
-    let (mut plan, mut occ) =
-        init_chart_plan(&eff, combined_digest, has_secondary, extra_pad_bottom);
+    let (mut plan, mut occ) = init_chart_plan(
+        &eff,
+        Some(overrides),
+        combined_digest,
+        has_secondary,
+        extra_pad_bottom,
+    );
 
     let mut reference_lines = Vec::new();
     let mut whisker_strokes: Vec<Option<ChartStrokeStyle>> = Vec::new();
@@ -1637,7 +1659,7 @@ pub fn solve_chart_layout_with_overrides(
     if !eff.series.is_empty() {
         match eff.kind {
             ChartKind::Pie | ChartKind::Donut => {
-                layout_pie_or_donut(&eff, &mut plan, &mut occ);
+                layout_pie_or_donut(&eff, Some(overrides), &mut plan, &mut occ);
             }
             ChartKind::Radar => {
                 layout_radar(&eff, &mut plan, &mut occ);

@@ -102,6 +102,13 @@ impl PagesDocument {
             .into_iter()
             .map(|im| im.image_id)
             .collect();
+        let floating_shape_ids: std::collections::BTreeSet<_> = self
+            .floating_shapes()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|sh| sh.shape_id)
+            .collect();
+        let setup = self.page_setup().ok();
         let data_names = self.media_data_names().unwrap_or_default();
         for comp in ["Index/Document.iwa", "Index/DocumentStylesheet.iwa"] {
             if let Some(slot) = self.package.iwa_components.get_mut(comp) {
@@ -119,7 +126,41 @@ impl PagesDocument {
         if combined_objs.is_empty() {
             return Err(ModelError::NotPagesDocument);
         }
+        let mut h_rel_margin_targets = std::collections::BTreeSet::new();
+        for obj in &combined_objs {
+            if obj.primary_type() == Some(crate::MSG_DRAWABLE_ATTACHMENT) {
+                if let Some(am) = obj.primary_message() {
+                    if am.get_varint(2) == Some(1) {
+                        if let Some(tid) = am
+                            .get_bytes(1)
+                            .and_then(|b| pgx2_wire::decode_reference(b).ok())
+                        {
+                            h_rel_margin_targets.insert(tid);
+                        }
+                    }
+                }
+            }
+        }
         let mut scene = DrawableSceneLayer::decode_from_iwa_objects(&combined_objs)?;
+        if let Some(ref st) = setup {
+            let lm = st.left_margin_pt;
+            if lm > 0.5 && !h_rel_margin_targets.is_empty() {
+                fn shift_node_x(node: &mut DrawableNode, dx: f32) {
+                    node.transform.frame.min_x += dx;
+                    node.transform.frame.max_x += dx;
+                    if let DrawableContent::Group { children } = &mut node.content {
+                        for ch in children {
+                            shift_node_x(ch, dx);
+                        }
+                    }
+                }
+                for n in &mut scene.nodes {
+                    if h_rel_margin_targets.contains(&n.id) {
+                        shift_node_x(n, lm);
+                    }
+                }
+            }
+        }
         fn resolve_media_names(nodes: &mut [DrawableNode], data_names: &BTreeMap<u64, String>) {
             for n in nodes {
                 match &mut n.content {
@@ -141,7 +182,62 @@ impl PagesDocument {
         if !inline_img_ids.is_empty() {
             scene.nodes.retain(|n| !inline_img_ids.contains(&n.id));
         }
+        if !floating_shape_ids.is_empty() {
+            scene.nodes.retain(|n| {
+                if !floating_shape_ids.contains(&n.id) {
+                    return true;
+                }
+                matches!(
+                    n.style.fill,
+                    DrawableFill::LinearGradient { .. } | DrawableFill::RadialGradient { .. }
+                ) || n.transform.rotation_deg.abs() > 0.1
+            });
+        }
         Ok(scene)
+    }
+
+    /// Returns paragraph-relative vertical anchoring metadata `(anchor_utf16, v_offset_pt)`
+    /// for `TSWP.DrawableAttachmentArchive` (`2003`) targets whose `v_rel == 0`.
+    #[doc(hidden)]
+    pub fn anchored_drawable_para_offsets(
+        &mut self,
+    ) -> Result<BTreeMap<pgx2_wire::ObjectId, (u32, f32)>, ModelError> {
+        let snap = self.read_body_snapshot()?;
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        let mut by_id = BTreeMap::new();
+        for o in doc_objs.iter() {
+            by_id.insert(o.id, o);
+        }
+        let mut out = BTreeMap::new();
+        for run in &snap.attachment_runs {
+            let Some(att_id) = run.style_id else {
+                continue;
+            };
+            let Some(att) = by_id.get(&att_id) else {
+                continue;
+            };
+            if att.primary_type() != Some(crate::MSG_DRAWABLE_ATTACHMENT) {
+                continue;
+            }
+            let Some(am) = att.primary_message() else {
+                continue;
+            };
+            if am.get_varint(4) == Some(0) {
+                if let Some(tid) = am
+                    .get_bytes(1)
+                    .and_then(|b| pgx2_wire::decode_reference(b).ok())
+                {
+                    let v_off = am.get_f32(5).unwrap_or(0.0);
+                    out.insert(tid, (run.utf16_index, v_off));
+                }
+            }
+        }
+        Ok(out)
     }
 
     pub fn combined_drawable_scene(&mut self) -> Result<DrawableSceneLayer, ModelError> {

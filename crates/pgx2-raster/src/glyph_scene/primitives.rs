@@ -828,45 +828,79 @@ fn render_drawable_node(
                 let tbox = path_source
                     .interior_text_box(node.transform.frame, node.style.text_inset_ltrb_pt);
                 let center_pt = world_xf.transform_point(tbox.center().to_q26());
-                let fsz = 11.0 * pt_px;
-                let est = measure_text_run_styled_px(
-                    page,
-                    text_caption,
-                    0.0,
-                    fsz,
-                    "HelveticaNeue",
-                    true,
-                    false,
-                    false,
-                    0.0,
-                    canvas.q26_to_px(),
-                    cfg.force_procedural_glyphs,
-                );
-                let cx = center_pt.x.to_pt_f32() * pt_px - 0.5 * est;
-                let cy = center_pt.y.to_pt_f32() * pt_px + 0.35 * fsz;
-                render_plain_text_run(
-                    canvas,
-                    page,
-                    text_caption,
-                    cx,
-                    cy,
-                    fsz,
-                    true,
-                    false,
-                    ColorRgba8::SLATE_900,
-                    cfg.force_procedural_glyphs,
-                    budget,
-                )?;
+                let lines: Vec<&str> = text_caption.lines().collect();
+                let line_count = lines.len().max(1);
+                let is_dark_bg = match &node.style.fill {
+                    DrawableFill::Solid(c) => (c.r as u16 + c.g as u16 + c.b as u16) < 380,
+                    DrawableFill::LinearGradient { stops, .. }
+                    | DrawableFill::RadialGradient { stops, .. } => {
+                        stops.first().is_some_and(|s| {
+                            (s.color.r as u16 + s.color.g as u16 + s.color.b as u16) < 420
+                        })
+                    }
+                    DrawableFill::None => node.transform.rotation_deg.abs() > 0.1,
+                    _ => false,
+                };
+                let caption_col = if is_dark_bg {
+                    ColorRgba8::WHITE
+                } else {
+                    ColorRgba8::SLATE_900
+                };
+                let base_fsz = 10.5 * pt_px;
+                let line_step = base_fsz * 1.32;
+                let start_y = center_pt.y.to_pt_f32() * pt_px
+                    - 0.5 * ((line_count as f32) - 1.0) * line_step
+                    + 0.35 * base_fsz;
+                for (li, line_txt) in lines.iter().enumerate() {
+                    let fsz = if li == 0 { base_fsz } else { base_fsz * 0.85 };
+                    let bold_ln = li == 0;
+                    let est = measure_text_run_styled_px(
+                        page,
+                        line_txt,
+                        0.0,
+                        fsz,
+                        "HelveticaNeue",
+                        bold_ln,
+                        false,
+                        false,
+                        0.0,
+                        canvas.q26_to_px(),
+                        cfg.force_procedural_glyphs,
+                    );
+                    let cx = center_pt.x.to_pt_f32() * pt_px - 0.5 * est;
+                    let cy = start_y + (li as f32) * line_step;
+                    render_plain_text_run(
+                        canvas,
+                        page,
+                        line_txt,
+                        cx,
+                        cy,
+                        fsz,
+                        bold_ln,
+                        false,
+                        caption_col,
+                        cfg.force_procedural_glyphs,
+                        budget,
+                    )?;
+                }
             }
         }
         DrawableContent::RasterMedia(media) => {
             let (clip_path, fill_rule, crop_opt) = if let Some(mask) = &media.mask {
-                let (mp, fr) = mask.mask_shape.resolve_local_path(node.transform.frame);
+                let f = node.transform.frame;
+                let c = mask.crop_norm_rect;
+                let mask_frame = RectF32::from_xywh(
+                    f.min_x + c.min_x * f.width(),
+                    f.min_y + c.min_y * f.height(),
+                    (c.width() * f.width()).max(1.0),
+                    (c.height() * f.height()).max(1.0),
+                );
+                let (mp, fr) = mask.mask_shape.resolve_local_path(mask_frame);
                 let wp = mp.transformed_affine_q26(world_xf);
                 (
                     RasterPath2D::from_bezier_path_px(&wp, pt_px, 0.0, 0.0),
                     fr,
-                    Some(mask.crop_norm_rect),
+                    None,
                 )
             } else {
                 let wp = BezierPath::rect(node.transform.frame).transformed_affine_q26(world_xf);

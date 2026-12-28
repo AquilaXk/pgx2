@@ -1168,53 +1168,110 @@ impl PagesDocument {
                 }
                 if let Some(props_b) = m.get_bytes(11) {
                     if let Ok(pm) = RawMessage::decode(props_b) {
-                        if let Some(dt) = pm.get_varint(1) {
-                            summary.drop_cap_type = dt as u32;
-                        }
-                        if let Some(lines) = pm.get_varint(2) {
-                            summary.number_of_lines = Some((lines as u32).clamp(1, 12));
-                        }
-                        if let Some(chars) = pm.get_varint(3) {
-                            summary.number_of_characters = Some((chars as u32).clamp(1, 12));
-                        }
-                        if let Some(raised) = pm.get_varint(4) {
-                            summary.number_of_raised_lines = Some((raised as u32).min(12));
-                        }
-                        if let Some(wt) = pm.get_varint(5) {
-                            summary.wrap_type = wt as u32;
-                        }
-                        if let Some(pad) = pm.get_f32(6).filter(|v| v.is_finite() && *v >= 0.0) {
-                            summary.padding_pt = Some(pad);
-                        }
-                        if let Some(sc) = pm.get_f32(7).filter(|v| v.is_finite() && *v > 0.1) {
-                            summary.character_scale = Some(sc);
-                        }
-                        if let Some(outd) = pm.get_bool(8) {
-                            summary.outdent = Some(outd);
-                        }
-                        if let Some(cr) = pm.get_f32(9).filter(|v| v.is_finite() && *v >= 0.0) {
-                            summary.corner_radius_pt = Some(cr);
-                        }
-                        if let Some(bg_b) = pm.get_bytes(10) {
-                            if let Ok(bg_m) = RawMessage::decode(bg_b) {
-                                summary.background_fill_rgba = bg_m
-                                    .get_bytes(1)
-                                    .and_then(|cb| RgbaColor::from_tsp_color_bytes(cb).ok())
-                                    .or_else(|| RgbaColor::from_tsp_color_bytes(bg_b).ok());
-                            }
-                        }
-                    }
-                }
-                if let Some(char_b) = m.get_bytes(12) {
-                    if let Ok(cm) = RawMessage::decode(char_b) {
-                        if let Ok(Some(fam)) = cm.get_str(5) {
+                        if let Ok(Some(fam)) = pm.get_str(5) {
                             if !fam.is_empty() {
                                 summary.font_family = Some(fam.to_string());
                             }
                         }
-                        if let Some(cb) = cm.get_bytes(7) {
+                        if let Some(cb) = pm.get_bytes(7) {
                             if let Ok(c) = RgbaColor::from_tsp_color_bytes(cb) {
                                 summary.font_color_rgba = Some(c);
+                            }
+                        }
+                        if summary.font_family.is_none() && summary.font_color_rgba.is_none() {
+                            if let Some(dt) = pm.get_varint(1) {
+                                summary.drop_cap_type = dt as u32;
+                            }
+                            if let Some(lines) = pm.get_varint(2) {
+                                summary.number_of_lines = Some((lines as u32).clamp(1, 12));
+                            }
+                            if let Some(chars) = pm.get_varint(3) {
+                                summary.number_of_characters = Some((chars as u32).clamp(1, 12));
+                            }
+                            if let Some(raised) = pm.get_varint(4) {
+                                summary.number_of_raised_lines = Some((raised as u32).min(12));
+                            }
+                            if let Some(wt) = pm.get_varint(5) {
+                                summary.wrap_type = wt as u32;
+                            }
+                            if let Some(pad) = pm.get_f32(6).filter(|v| v.is_finite() && *v >= 0.0)
+                            {
+                                summary.padding_pt = Some(pad);
+                            }
+                            if let Some(sc) = pm.get_f32(7).filter(|v| v.is_finite() && *v > 0.1) {
+                                summary.character_scale = Some(sc);
+                            }
+                            if let Some(outd) = pm.get_bool(8) {
+                                summary.outdent = Some(outd);
+                            }
+                            if let Some(cr) = pm.get_f32(9).filter(|v| v.is_finite() && *v >= 0.0) {
+                                summary.corner_radius_pt = Some(cr);
+                            }
+                            if let Some(bg_b) = pm.get_bytes(10) {
+                                if let Ok(bg_m) = RawMessage::decode(bg_b) {
+                                    summary.background_fill_rgba = bg_m
+                                        .get_bytes(1)
+                                        .and_then(|cb| RgbaColor::from_tsp_color_bytes(cb).ok())
+                                        .or_else(|| RgbaColor::from_tsp_color_bytes(bg_b).ok());
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(f12_b) = m.get_bytes(12) {
+                    if let Ok(f12) = RawMessage::decode(f12_b) {
+                        if let Some(dc_b) = f12.get_bytes(1) {
+                            if let Ok(dc_m) = RawMessage::decode(dc_b) {
+                                if let Some(dt) = dc_m.get_varint(1) {
+                                    summary.drop_cap_type = dt as u32;
+                                }
+                                if let Some(lines) = dc_m.get_varint(2) {
+                                    summary.number_of_lines = Some((lines as u32).clamp(1, 12));
+                                }
+                                if let Some(raised) = dc_m.get_varint(3) {
+                                    summary.number_of_raised_lines = Some((raised as u32).min(12));
+                                }
+                                if let Some(wt) = dc_m.get_varint(6) {
+                                    summary.wrap_type = wt as u32;
+                                }
+                                if let Some(chars) = dc_m.get_varint(10) {
+                                    summary.number_of_characters =
+                                        Some((chars as u32).clamp(1, 12));
+                                }
+                                if let Some(outd) = dc_m.get_f64(11) {
+                                    if outd.is_finite() {
+                                        summary.outdent = Some(outd > 0.01);
+                                    }
+                                }
+                                if let Some(pad) =
+                                    dc_m.get_f64(12).filter(|v| v.is_finite() && *v >= 0.0)
+                                {
+                                    summary.padding_pt = Some(pad as f32);
+                                }
+                                if let Some(cr) =
+                                    dc_m.get_f64(13).filter(|v| v.is_finite() && *v >= 0.0)
+                                {
+                                    summary.corner_radius_pt = Some(cr as f32);
+                                }
+                                if let Some(sc) =
+                                    dc_m.get_f64(14).filter(|v| v.is_finite() && *v > 0.1)
+                                {
+                                    summary.character_scale = Some(sc as f32);
+                                }
+                            }
+                        }
+                        if summary.font_family.is_none() {
+                            if let Ok(Some(fam)) = f12.get_str(5) {
+                                if !fam.is_empty() {
+                                    summary.font_family = Some(fam.to_string());
+                                }
+                            }
+                        }
+                        if summary.font_color_rgba.is_none() {
+                            if let Some(cb) = f12.get_bytes(7) {
+                                if let Ok(c) = RgbaColor::from_tsp_color_bytes(cb) {
+                                    summary.font_color_rgba = Some(c);
+                                }
                             }
                         }
                     }
@@ -1268,6 +1325,43 @@ impl PagesDocument {
                 hops += 1;
             }
             out.insert(id, merged);
+        }
+        Ok(out)
+    }
+
+    /// Decodes body-storage drop-cap style runs (`TSWP.StorageArchive` field `28`), resolving each
+    /// UTF-16 paragraph start offset to its inherited `DropCapStyleSummary`.
+    #[doc(hidden)]
+    pub fn body_drop_cap_runs(&mut self) -> Result<BTreeMap<u32, DropCapStyleSummary>, ModelError> {
+        let drop_cap_styles = self.drop_cap_styles()?;
+        if drop_cap_styles.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let body_id = self.body_storage_id;
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        let mut out = BTreeMap::new();
+        if let Some(storage) = doc_objs
+            .iter()
+            .find(|o| o.id == body_id && o.primary_type() == Some(MSG_STORAGE))
+        {
+            if let Some(msg) = storage.primary_message() {
+                if let Some(b28) = msg.get_bytes(28) {
+                    if let Ok(runs) = decode_object_attribute_table(b28) {
+                        for r in runs {
+                            if let Some(dc_id) = r.style_id {
+                                if let Some(summary) = drop_cap_styles.get(&dc_id) {
+                                    out.insert(r.utf16_index, summary.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         Ok(out)
     }

@@ -744,3 +744,80 @@ fn dx_fluent_builder_render_options_and_structured_error_context() {
         msg
     );
 }
+
+#[test]
+fn native_advanced_seven_fixtures_full_iwa_coverage_and_semantics() {
+    let root = repo_root();
+    let dir = root.join("fixtures/samples/native_pages");
+    let budget = SecurityBudget::strict_default();
+
+    for name in [
+        "native_advanced_chart.pages",
+        "native_advanced_dropcap.pages",
+        "native_advanced_equation.pages",
+        "native_advanced_image_mask_rotate.pages",
+        "native_advanced_merged_table.pages",
+        "native_advanced_multicolumn.pages",
+        "native_advanced_toc.pages",
+    ] {
+        let mut doc = PagesDocument::open_path(&dir.join(name)).expect("open advanced fixture");
+        let cov = doc.audit_iwa_object_coverage().expect("audit coverage");
+        assert_eq!(
+            cov.unknown_objects, 0,
+            "{} must have 100% IWA coverage (unknown: {:?})",
+            name, cov.unknown_types
+        );
+        let _ = doc.page_setup().expect("page setup");
+    }
+
+    let mut chart_doc =
+        PagesDocument::open_path(&dir.join("native_advanced_chart.pages")).expect("open chart");
+    let charts = chart_doc.charts().expect("decode charts");
+    assert_eq!(charts.len(), 2);
+    assert!(charts.iter().all(|c| !c.spec.series.is_empty()));
+    assert!(charts
+        .iter()
+        .any(|c| c.spec.title.contains("Quarterly Throughput")));
+    assert!(charts
+        .iter()
+        .any(|c| c.spec.title.contains("Pipeline CPU Share")));
+
+    let mut tbl_doc = PagesDocument::open_path(&dir.join("native_advanced_merged_table.pages"))
+        .expect("open merged table");
+    let tables = tbl_doc.tables().expect("decode tables");
+    assert_eq!(tables.len(), 1);
+    assert!(tables[0].cells.values().any(|c| c.col_span >= 2));
+    assert!(tables[0].cells.values().any(|c| c.row_span >= 2));
+
+    let mut eq_doc = PagesDocument::open_path(&dir.join("native_advanced_equation.pages"))
+        .expect("open equation");
+    let eqs = eq_doc.equations().expect("decode equations");
+    assert_eq!(eqs.len(), 5);
+    for eq in &eqs {
+        let ts = eq.typeset(&budget).expect("typeset equation");
+        assert!(ts.width_pt > 10.0 && ts.total_height_pt > 6.0);
+    }
+
+    let mut mc_ed =
+        Editor::open_path(&dir.join("native_advanced_multicolumn.pages")).expect("open mc");
+    let (mc_scene, _) = mc_ed.layout(Dpi::Css96).expect("layout mc");
+    assert_eq!(mc_scene.pages.len(), 2);
+
+    let mut toc_ed = Editor::open_path(&dir.join("native_advanced_toc.pages")).expect("open toc");
+    let (toc_scene, _) = toc_ed.layout(Dpi::Css96).expect("layout toc");
+    assert_eq!(toc_scene.toc_entries.len(), 8);
+    assert!(!toc_scene
+        .toc_entries
+        .iter()
+        .any(|e| e.display_title.contains("System Architecture")));
+    assert!(toc_scene.pages[0]
+        .primitives
+        .iter()
+        .any(|p| matches!(p, PagePrimitive::TocBlockSlice(_))));
+
+    let mut img_doc =
+        PagesDocument::open_path(&dir.join("native_advanced_image_mask_rotate.pages"))
+            .expect("open image_mask_rotate");
+    let dscene = img_doc.drawable_scene().expect("decode drawable scene");
+    assert!(dscene.nodes.len() >= 3);
+}

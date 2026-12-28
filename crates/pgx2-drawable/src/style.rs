@@ -355,8 +355,17 @@ impl DrawableFill {
                     opacity,
                 });
             }
+            let angle_deg = gm
+                .get_f32(5)
+                .or_else(|| {
+                    gm.get_bytes(5)
+                        .and_then(|b| RawMessage::decode(b).ok())
+                        .and_then(|am| am.get_f32(2))
+                        .map(|rad| rad.to_degrees())
+                })
+                .unwrap_or(90.0);
             return Ok(Self::LinearGradient {
-                angle_deg: gm.get_f32(5).unwrap_or(90.0),
+                angle_deg,
                 stops,
                 opacity,
             });

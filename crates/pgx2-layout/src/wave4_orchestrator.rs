@@ -1096,7 +1096,12 @@ pub fn enhance_word_processing_scene(
     let flow_tocs: Vec<_> = meta
         .toc_definitions
         .iter()
-        .filter(|t| t.canvas_page_index.is_none())
+        .filter(|t| t.canvas_page_index.is_none() && t.anchor_utf16 == 0)
+        .collect();
+    let inline_tocs: Vec<_> = meta
+        .toc_definitions
+        .iter()
+        .filter(|t| t.canvas_page_index.is_none() && t.anchor_utf16 > 0)
         .collect();
     let canvas_tocs: Vec<_> = meta
         .toc_definitions
@@ -1226,6 +1231,42 @@ pub fn enhance_word_processing_scene(
                 }
             }
             let mut canvas_spanned = 0usize;
+            for itoc in &inline_tocs {
+                let target_fp = 0x70C0_0000_0000_0000 ^ itoc.toc_id.0;
+                let anchor_bm = block_metrics.iter().find(|bm| bm.fingerprint == target_fp);
+                let (p_idx, bx, by, bw, blim) = if let Some(bm) = anchor_bm {
+                    let pi =
+                        (bm.page_index + cur_toc_pages).min(trial_pages.len().saturating_sub(1));
+                    (
+                        pi,
+                        bm.x_left,
+                        bm.y_top,
+                        FpPt((bm.x_right.0 - bm.x_left.0).max(FpPt::SCALE * 80)),
+                        bot_lim,
+                    )
+                } else {
+                    let pi = cur_toc_pages.min(trial_pages.len().saturating_sub(1));
+                    let p = &trial_pages[pi];
+                    (
+                        pi,
+                        p.left_margin,
+                        top_m,
+                        FpPt(
+                            (p.width.0 - p.left_margin.0 - p.right_margin.0).max(FpPt::SCALE * 80),
+                        ),
+                        bot_lim,
+                    )
+                };
+                let islices = TocFixedPointSolver::layout_toc_into_page_slices(
+                    itoc, &resolved, p_idx, bx, by, bw, blim, top_m, bot_lim, false, cfg,
+                );
+                canvas_spanned += islices.len();
+                for sl in islices {
+                    if let Some(tp) = trial_pages.get_mut(sl.page_index) {
+                        tp.primitives.push(PagePrimitive::TocBlockSlice(sl));
+                    }
+                }
+            }
             for ctoc in &canvas_tocs {
                 let p_idx = (ctoc.canvas_page_index.unwrap_or(0) as usize + cur_toc_pages)
                     .min(trial_pages.len() - 1);

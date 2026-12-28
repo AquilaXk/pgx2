@@ -170,14 +170,17 @@ impl TocFixedPointSolver {
             let tfp = FpPt::from_f32(toc.title_font_size_pt.max(10.0)).0;
             total_h += ((tfp * 102) >> 6) + FpPt::from_f32(8.0).0;
         }
+        let mut first_ent = true;
         for cand in matched {
             if let Some(rule) = toc.rule_for_level(cand.heading_level) {
                 let ffp = FpPt::from_f32(rule.font_size_pt.max(7.5)).0;
-                let lh = ((ffp * 98) >> 6).max(ffp);
-                total_h += FpPt::from_f32(rule.space_before_pt + rule.space_after_pt).0 + lh;
+                let lh = ((ffp * 78) >> 6).max(ffp);
+                let sb = if first_ent { 0.0 } else { rule.space_before_pt };
+                first_ent = false;
+                total_h += FpPt::from_f32(sb + rule.space_after_pt).0 + lh;
             }
         }
-        total_h + FpPt::from_f32(10.0).0
+        total_h
     }
 
     pub fn estimate_toc_page_count(
@@ -341,7 +344,7 @@ impl TocFixedPointSolver {
 
         for ent in my_entries {
             let font_fp = FpPt::from_f32(ent.font_size_pt.max(7.5));
-            let lh = ((font_fp.0 * 98) >> 6).max(font_fp.0);
+            let lh = ((font_fp.0 * 78) >> 6).max(font_fp.0);
             let bo = (font_fp.0 * 84) / 100;
             let sb = FpPt::from_f32(ent.space_before_pt.max(0.0)).0;
             let sa = FpPt::from_f32(ent.space_after_pt.max(0.0)).0;

@@ -163,7 +163,10 @@ pub fn decode_toc_entry_style_2026(
         if let Some(pb) = style_src.get_bytes(12) {
             if let Ok(pm) = RawMessage::decode(pb) {
                 if indent_pt.is_none() {
-                    indent_pt = pm.get_f32(11).filter(|v| v.is_finite() && *v >= 0.0);
+                    indent_pt = pm
+                        .get_f32(11)
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .or_else(|| pm.get_f32(7).filter(|v| v.is_finite() && *v >= 0.0));
                 }
                 if space_after_pt.is_none() {
                     space_after_pt = pm.get_f32(20).filter(|v| v.is_finite() && *v >= 0.0);
@@ -173,20 +176,25 @@ pub fn decode_toc_entry_style_2026(
                 }
                 if let Some(tabs_b) = pm.get_bytes(25).or_else(|| pm.get_bytes(22)) {
                     if let Ok(tm) = RawMessage::decode(tabs_b) {
-                        for tb in tm.get_all_bytes(1).into_iter().take(8) {
-                            if let Ok(t) = RawMessage::decode(tb) {
-                                if let Ok(Some(ldr)) = t.get_str(3) {
-                                    if ldr.contains('·') {
-                                        leader = TocLeaderKind::MidDots;
-                                    } else if ldr.contains('-') {
-                                        leader = TocLeaderKind::Dashes;
-                                    } else if ldr.contains('_') {
-                                        leader = TocLeaderKind::SolidRule;
-                                    } else if ldr.contains('.') {
-                                        leader = TocLeaderKind::Dots;
+                        let tab_entries = tm.get_all_bytes(1);
+                        if !tab_entries.is_empty() {
+                            let mut matched_leader = None;
+                            for tb in tab_entries.into_iter().take(8) {
+                                if let Ok(t) = RawMessage::decode(tb) {
+                                    if let Ok(Some(ldr)) = t.get_str(3) {
+                                        if ldr.contains('·') {
+                                            matched_leader = Some(TocLeaderKind::MidDots);
+                                        } else if ldr.contains('-') {
+                                            matched_leader = Some(TocLeaderKind::Dashes);
+                                        } else if ldr.contains('_') {
+                                            matched_leader = Some(TocLeaderKind::SolidRule);
+                                        } else if ldr.contains('.') {
+                                            matched_leader = Some(TocLeaderKind::Dots);
+                                        }
                                     }
                                 }
                             }
+                            leader = matched_leader.unwrap_or(TocLeaderKind::None);
                         }
                     }
                 }
@@ -245,9 +253,20 @@ pub fn decode_toc_settings_2051(
         let Some(para_sid) = em.get_bytes(1).and_then(|b| decode_reference(b).ok()) else {
             continue;
         };
-        let show_in_toc = em.get_bool(2).unwrap_or(true);
-        let show_page_number = em.get_bool(3).unwrap_or(true);
-        let entry_style_id = em.get_bytes(4).and_then(|b| decode_reference(b).ok());
+        let entry_style_id = em
+            .get_bytes(4)
+            .and_then(|b| decode_reference(b).ok())
+            .or_else(|| em.get_bytes(2).and_then(|b| decode_reference(b).ok()));
+        let show_in_toc = if em.get_bytes(2).is_some() {
+            em.get_bool(3).unwrap_or(true)
+        } else {
+            em.get_bool(2).unwrap_or(true)
+        };
+        let show_page_number = if em.get_bytes(2).is_some() {
+            true
+        } else {
+            em.get_bool(3).unwrap_or(true)
+        };
         entries.push(NativeTocSettingsEntry {
             paragraph_style_id: para_sid,
             entry_style_id,
@@ -591,10 +610,12 @@ pub fn infer_style_heading_level(style: &ParagraphStyleSummary) -> Option<u8> {
     let name = style.name.to_ascii_lowercase();
     for lvl in 1u8..=6u8 {
         let pat_ident = format!("heading-{}", lvl);
+        let pat_ident_sp = format!("heading {}", lvl);
         let pat_name_en = format!("heading {}", lvl);
         let pat_name_ko = format!("제목 {}", lvl);
         let pat_name_ko_compact = format!("제목{}", lvl);
         if ident.contains(&pat_ident)
+            || ident.contains(&pat_ident_sp)
             || name == pat_name_en
             || name == pat_name_ko
             || name == pat_name_ko_compact
@@ -662,11 +683,17 @@ pub fn harvest_toc_candidates(
             if trimmed.is_empty() {
                 return;
             }
+            let leading_ctrl = raw_slice
+                .chars()
+                .take_while(|&c| c == '\u{0005}' || c == '\u{000C}' || c == '\u{0004}')
+                .map(|c| c.len_utf16() as u32)
+                .sum::<u32>();
+            let style_u16 = u16_pos + leading_ctrl;
             let style_id = snap
                 .para_runs
                 .iter()
                 .rev()
-                .find(|r| r.utf16_index <= u16_pos && r.style_id.is_some())
+                .find(|r| r.utf16_index <= style_u16 && r.style_id.is_some())
                 .and_then(|r| r.style_id);
             let Some(sid) = style_id else {
                 return;
@@ -763,6 +790,13 @@ pub fn filter_candidates_for_toc<'a>(
                 && matches!(cand.origin, HeadingSourceOrigin::LinkedThread { .. })
             {
                 return false;
+            }
+            if toc.anchor_utf16 > 0 {
+                if let HeadingSourceOrigin::BodyParagraph { utf16_start, .. } = cand.origin {
+                    if utf16_start < toc.anchor_utf16 {
+                        return false;
+                    }
+                }
             }
             match toc.scope {
                 TocScope::WholeDocument => true,

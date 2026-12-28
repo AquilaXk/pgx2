@@ -36,7 +36,19 @@ pub fn paginate_snapshot_cached(
     cache: &mut LayoutMemoCache,
 ) -> Result<SceneGraph, ModelError> {
     let _ = ensure_doc_metadata(doc, cache)?;
+    let body_drop_cap_runs = doc.body_drop_cap_runs().unwrap_or_default();
+    let anchored_drawable_para_offsets = doc.anchored_drawable_para_offsets().unwrap_or_default();
     let meta = cache.doc_meta.take().ok_or(ModelError::NotPagesDocument)?;
+    let mut active_drawable_scene = meta.drawable_scene.clone();
+    let mut unplaced_anchored_drawables: std::collections::BTreeSet<ObjectId> =
+        anchored_drawable_para_offsets.keys().copied().collect();
+    let mut anchored_drawables_by_u16: BTreeMap<u32, Vec<(ObjectId, f32)>> = BTreeMap::new();
+    for (&did, &(u16_pos, v_off)) in &anchored_drawable_para_offsets {
+        anchored_drawables_by_u16
+            .entry(u16_pos)
+            .or_default()
+            .push((did, v_off));
+    }
     let setup = &meta.setup;
     let fallback_style = fallback_para_style();
 
@@ -150,12 +162,43 @@ pub fn paginate_snapshot_cached(
                 .push(sh);
         }
     }
+    let mut inline_toc_heights: BTreeMap<u32, (ObjectId, i32)> = BTreeMap::new();
+    if meta
+        .toc_definitions
+        .iter()
+        .any(|t| t.anchor_utf16 > 0 && t.canvas_page_index.is_none())
+    {
+        let style_vec: Vec<_> = meta.style_map.values().cloned().collect();
+        let sec_starts: Vec<u32> = sections.iter().map(|s| s.utf16_start).collect();
+        let cands = pgx2_model::harvest_toc_candidates(
+            snap,
+            &style_vec,
+            &sec_starts,
+            if meta.linked_threads.is_empty() {
+                None
+            } else {
+                Some(&meta.linked_threads)
+            },
+            true,
+        );
+        for t in &meta.toc_definitions {
+            if t.anchor_utf16 > 0 && t.canvas_page_index.is_none() {
+                let est = crate::toc_paginator::TocFixedPointSolver::estimate_toc_total_height_q26(
+                    t,
+                    &meta.toc_definitions,
+                    &cands,
+                );
+                inline_toc_heights.insert(t.anchor_utf16, (t.toc_id, est));
+            }
+        }
+    }
 
     let base_avail_w = base_avail_w_init;
     let base_max_y = base_max_y_init;
 
     let raw_paras: Vec<&str> = snap.text.split(['\n', '\r']).collect();
     let mut sec_est_heights: Vec<i32> = vec![0; sections.len()];
+    let mut sec_has_explicit_col_breaks: Vec<bool> = vec![false; sections.len()];
     {
         let mut scan_u16 = 0u32;
         for &rp in &raw_paras {
@@ -167,6 +210,9 @@ pub fn paginate_snapshot_cached(
                 .find(|(_, s)| scan_u16 >= s.utf16_start)
                 .map(|(i, _)| i)
                 .unwrap_or(0);
+            if rp.contains('\u{000C}') {
+                sec_has_explicit_col_breaks[s_idx] = true;
+            }
             let n_cols = sections[s_idx].columns.column_count();
             if n_cols > 1 && rp != "\u{0004}" {
                 let cols_g = sections[s_idx]
@@ -203,13 +249,32 @@ pub fn paginate_snapshot_cached(
     let mut cur_lines: Vec<PositionedLine> = Vec::new();
     let mut cur_hits: Vec<HitRect> = Vec::new();
     let mut cur_footnotes: Vec<FootnoteEntry> = Vec::new();
-    let mut cur_wrap_grid = FloatingWrapBitGrid::from_page_shapes_and_drawables(
-        0,
-        &meta.floating_shapes,
-        &meta.drawable_scene,
-        &meta.alpha_images,
-        FpPt::SCALE,
-    );
+    let build_active_wrap_grid =
+        |page_i: usize,
+         scene: &pgx2_drawable::DrawableSceneLayer,
+         unplaced: &std::collections::BTreeSet<ObjectId>| {
+            if unplaced.is_empty() {
+                FloatingWrapBitGrid::from_page_shapes_and_drawables(
+                    page_i,
+                    &meta.floating_shapes,
+                    scene,
+                    &meta.alpha_images,
+                    FpPt::SCALE,
+                )
+            } else {
+                let mut filtered = scene.clone();
+                filtered.nodes.retain(|n| !unplaced.contains(&n.id));
+                FloatingWrapBitGrid::from_page_shapes_and_drawables(
+                    page_i,
+                    &meta.floating_shapes,
+                    &filtered,
+                    &meta.alpha_images,
+                    FpPt::SCALE,
+                )
+            }
+        };
+    let mut cur_wrap_grid =
+        build_active_wrap_grid(0, &active_drawable_scene, &unplaced_anchored_drawables);
 
     let mut active_sec_idx = 0usize;
     let mut cols_geom = sections[0]
@@ -237,6 +302,7 @@ pub fn paginate_snapshot_cached(
         );
     };
     let mut u16_cursor = 0u32;
+    let mut prev_space_after: i32 = 0;
     let mut list_counters = [1u32; 9];
     let mut prev_list_level = 0usize;
 
@@ -244,11 +310,15 @@ pub fn paginate_snapshot_cached(
         let para_u16_len = raw_para.encode_utf16().count() as u32;
         let para_u16_end = u16_cursor + para_u16_len;
 
+        let leading_sec_breaks = raw_para
+            .chars()
+            .take_while(|&c| c == SECTION_BREAK_CHAR)
+            .count() as u32;
         let target_sec_idx = sections
             .iter()
             .enumerate()
             .rev()
-            .find(|(_, s)| u16_cursor >= s.utf16_start)
+            .find(|(_, s)| u16_cursor + leading_sec_breaks >= s.utf16_start)
             .map(|(i, _)| i)
             .unwrap_or(0);
 
@@ -268,6 +338,7 @@ pub fn paginate_snapshot_cached(
                 .resolve_columns_q26(base_avail_w, FpPt::SCALE);
             sec_remaining_h = sec_est_heights[active_sec_idx];
             cur_col = 0;
+            prev_space_after = 0;
 
             match sections[active_sec_idx].start_kind {
                 SectionStartKind::ContinuousSamePage => {
@@ -335,16 +406,89 @@ pub fn paginate_snapshot_cached(
             continue;
         }
 
+        if !unplaced_anchored_drawables.is_empty() {
+            let mut shifted_pre = false;
+            let mut scan = u16_cursor;
+            for ch in raw_para.chars() {
+                if ch == OBJECT_REPLACEMENT_CHAR || ch == '\u{000E}' {
+                    if let Some(list) = anchored_drawables_by_u16.get(&scan) {
+                        let para_y_pt = FpPt(cur_y).to_f32();
+                        for &(did, v_off) in list {
+                            if unplaced_anchored_drawables.remove(&did) {
+                                if let Some(node) =
+                                    active_drawable_scene.nodes.iter_mut().find(|n| n.id == did)
+                                {
+                                    let target_y = para_y_pt + v_off;
+                                    let dy = target_y - node.transform.frame.min_y;
+                                    fn shift_node_y(
+                                        n: &mut pgx2_drawable::DrawableNode,
+                                        dy: f32,
+                                        page_idx: u32,
+                                    ) {
+                                        n.transform.frame.min_y += dy;
+                                        n.transform.frame.max_y += dy;
+                                        n.page_index = page_idx;
+                                        if let pgx2_drawable::DrawableContent::Group { children } =
+                                            &mut n.content
+                                        {
+                                            for ch in children {
+                                                shift_node_y(ch, dy, page_idx);
+                                            }
+                                        }
+                                    }
+                                    shift_node_y(node, dy, pages.len() as u32);
+                                    shifted_pre = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                scan += ch.len_utf16() as u32;
+            }
+            if shifted_pre {
+                cur_wrap_grid = build_active_wrap_grid(
+                    pages.len(),
+                    &active_drawable_scene,
+                    &unplaced_anchored_drawables,
+                );
+            }
+        }
+
         let trimmed_att = raw_para.trim_matches(|c: char| {
             c == ' ' || c == '\t' || c == '\u{0005}' || c == SECTION_BREAK_CHAR
         });
         if trimmed_att == "\u{FFFC}" {
+            let mut para_align_by_u16 = BTreeMap::new();
+            let att_off = u16_cursor
+                + (raw_para
+                    .chars()
+                    .take_while(|&c| c != OBJECT_REPLACEMENT_CHAR)
+                    .map(|c| c.len_utf16() as u32)
+                    .sum::<u32>());
+            if let Some(st) = snap
+                .para_runs
+                .iter()
+                .rev()
+                .find(|r| r.utf16_index <= att_off && r.style_id.is_some())
+                .and_then(|r| r.style_id)
+                .and_then(|id| meta.style_map.get(&id))
+            {
+                para_align_by_u16.insert(att_off, st.alignment);
+            }
+            let mut inline_toc_by_u16 = BTreeMap::new();
+            if let Some(&(tid, est_h)) = inline_toc_heights.get(&att_off) {
+                if let Some(tdef) = meta.toc_definitions.iter().find(|t| t.toc_id == tid) {
+                    inline_toc_by_u16.insert(att_off, (tdef, est_h));
+                }
+            }
             let maps = AttachmentMaps {
                 table_by_u16: table_by_u16.clone(),
                 image_by_u16: image_by_u16.clone(),
                 chart_by_u16: chart_by_u16.clone(),
                 equation_by_u16: equation_by_u16.clone(),
                 anchored_shapes_by_u16: anchored_shapes_by_u16.clone(),
+                para_align_by_u16,
+                inline_toc_by_u16,
             };
             let mut st = PaginatorFlowState {
                 pages: std::mem::take(&mut pages),
@@ -391,15 +535,19 @@ pub fn paginate_snapshot_cached(
             col_max_y = st.col_max_y;
             u16_cursor = st.u16_cursor;
             if handled {
+                prev_space_after = 0;
                 continue;
             }
         }
 
-        let leading_page_breaks = raw_para
+        let leading_break_chars: Vec<char> = raw_para
             .chars()
             .take_while(|&c| c == '\u{0005}' || c == '\u{000C}')
-            .count();
-        let has_inline_page_break = leading_page_breaks > 0;
+            .collect();
+        let leading_page_breaks = leading_break_chars.len();
+        let has_inline_page_break = leading_break_chars.contains(&'\u{0005}');
+        let has_inline_col_break =
+            !has_inline_page_break && leading_break_chars.contains(&'\u{000C}');
         let para_content_u16_base = u16_cursor + (leading_page_breaks as u32);
         let effective_raw_para = if leading_page_breaks > 0 {
             &raw_para[leading_page_breaks..]
@@ -443,10 +591,10 @@ pub fn paginate_snapshot_cached(
         }
         let active_style = &owned_effective_style;
         let ext_para = meta.extended_para_styles.get(&active_style.id);
-        let drop_cap_spec = meta
-            .drop_cap_styles
-            .get(&active_style.id)
+        let drop_cap_spec = body_drop_cap_runs
+            .get(&para_content_u16_base)
             .cloned()
+            .or_else(|| meta.drop_cap_styles.get(&active_style.id).cloned())
             .or_else(|| {
                 ext_para
                     .and_then(|e| e.drop_cap_lines)
@@ -458,6 +606,38 @@ pub fn paginate_snapshot_cached(
                     })
             })
             .filter(|dc| dc.number_of_lines.unwrap_or(0) >= 2);
+
+        if has_inline_col_break && (!cur_lines.is_empty() || !cur_prims.is_empty()) {
+            col_max_y = col_max_y.max(cur_y);
+            if cur_col + 1 < cols_geom.len() {
+                cur_col += 1;
+                cur_y = sec_band_top_y;
+                prev_space_after = 0;
+            } else {
+                emit_column_rules_if_needed(
+                    &mut cur_prims,
+                    sections[active_sec_idx].show_column_rule,
+                    left_m.0,
+                    &cols_geom,
+                    sec_band_top_y,
+                    col_max_y,
+                );
+                flush_page(
+                    &mut pages,
+                    &mut cur_prims,
+                    &mut cur_lines,
+                    &mut cur_hits,
+                    &mut cur_footnotes,
+                    &mut cur_wrap_grid,
+                    &mut cache.word_cache,
+                );
+                cur_col = 0;
+                sec_band_top_y = top_m.0;
+                cur_y = top_m.0;
+                col_max_y = top_m.0;
+                prev_space_after = 0;
+            }
+        }
 
         if (active_style.page_break_before || has_inline_page_break)
             && (!cur_lines.is_empty() || !cur_prims.is_empty())
@@ -486,7 +666,7 @@ pub fn paginate_snapshot_cached(
             col_max_y = top_m.0;
         }
 
-        if effective_raw_para.is_empty() && has_inline_page_break {
+        if effective_raw_para.is_empty() && (has_inline_page_break || has_inline_col_break) {
             u16_cursor = para_u16_end + 1;
             continue;
         }
@@ -554,9 +734,16 @@ pub fn paginate_snapshot_cached(
         let mut clean_u16_cursor = para_content_u16_base;
         let mut local_u16 = para_content_u16_base;
         let mut trailing_page_break = false;
+        let mut trailing_col_break = false;
+        let mut shifted_any_drawable = false;
         for ch in effective_raw_para.chars() {
-            if ch == '\u{0005}' || ch == '\u{000C}' {
+            if ch == '\u{0005}' {
                 trailing_page_break = true;
+                local_u16 += ch.len_utf16() as u32;
+                continue;
+            }
+            if ch == '\u{000C}' {
+                trailing_col_break = true;
                 local_u16 += ch.len_utf16() as u32;
                 continue;
             }
@@ -565,6 +752,37 @@ pub fn paginate_snapshot_cached(
                 continue;
             }
             if ch == OBJECT_REPLACEMENT_CHAR || ch == '\u{000E}' {
+                if let Some(list) = anchored_drawables_by_u16.get(&local_u16) {
+                    let para_y_pt = FpPt(cur_y).to_f32() + active_style.space_before_pt;
+                    for &(did, v_off) in list {
+                        if unplaced_anchored_drawables.remove(&did) {
+                            if let Some(node) =
+                                active_drawable_scene.nodes.iter_mut().find(|n| n.id == did)
+                            {
+                                let target_y = para_y_pt + v_off;
+                                let dy = target_y - node.transform.frame.min_y;
+                                fn shift_node_y_inline(
+                                    n: &mut pgx2_drawable::DrawableNode,
+                                    dy: f32,
+                                    page_idx: u32,
+                                ) {
+                                    n.transform.frame.min_y += dy;
+                                    n.transform.frame.max_y += dy;
+                                    n.page_index = page_idx;
+                                    if let pgx2_drawable::DrawableContent::Group { children } =
+                                        &mut n.content
+                                    {
+                                        for ch in children {
+                                            shift_node_y_inline(ch, dy, page_idx);
+                                        }
+                                    }
+                                }
+                                shift_node_y_inline(node, dy, pages.len() as u32);
+                                shifted_any_drawable = true;
+                            }
+                        }
+                    }
+                }
                 if let Some(&fn_ent) = footnote_by_u16.get(&local_u16) {
                     let mark = format!("{}", fn_ent.number);
                     let m_len = mark.encode_utf16().count() as u32;
@@ -607,6 +825,15 @@ pub fn paginate_snapshot_cached(
                 clean_u16_cursor += ch.len_utf16() as u32;
             }
             local_u16 += ch.len_utf16() as u32;
+        }
+        if shifted_any_drawable {
+            cur_wrap_grid = FloatingWrapBitGrid::from_page_shapes_and_drawables(
+                pages.len(),
+                &meta.floating_shapes,
+                &active_drawable_scene,
+                &meta.alpha_images,
+                FpPt::SCALE,
+            );
         }
 
         let list_indent = if active_list_kind != ListKind::None {
@@ -656,16 +883,17 @@ pub fn paginate_snapshot_cached(
         let space_before = FpPt::from_f32(active_style.space_before_pt).0;
         let space_after = FpPt::from_f32(active_style.space_after_pt).0;
         if cur_y > sec_band_top_y {
-            cur_y += space_before;
+            cur_y += (space_before - prev_space_after).max(0);
         }
 
         let para_est_h =
             (shaped_memo.lines.len() as i32) * shaped_memo.line_h + space_before + space_after;
 
         let n_cols = cols_geom.len();
+        let explicit_col_breaks_in_sec = sec_has_explicit_col_breaks[active_sec_idx];
         let compute_col_limit =
             |c_idx: usize, rem_h: i32, band_top: i32, lim: i32, lh: i32| -> i32 {
-                if n_cols <= 1 || c_idx + 1 >= n_cols {
+                if n_cols <= 1 || c_idx + 1 >= n_cols || explicit_col_breaks_in_sec {
                     lim
                 } else {
                     let cols_left = (n_cols - c_idx) as i32;
@@ -983,13 +1211,24 @@ pub fn paginate_snapshot_cached(
                 .font_family
                 .as_deref()
                 .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    leading_cs
+                        .and_then(|cs| cs.font_family.as_deref())
+                        .filter(|s| !s.is_empty())
+                })
                 .unwrap_or(&active_style.font_family);
+            let dc_bold =
+                leading_cs.map(|cs| cs.bold).unwrap_or(is_bold) || dc_family.contains("Bold");
+            let dc_italic = leading_cs
+                .map(|cs| cs.italic)
+                .unwrap_or(active_style.italic);
             let dc_color_hex = dc
                 .font_color_rgba
+                .or_else(|| leading_cs.and_then(|cs| cs.color))
                 .map(|c| c.to_css_hex())
                 .unwrap_or_else(|| color_hex.clone());
             let dc_face_opt = cfg
-                .resolve_face_for_style(dc_family, is_bold, active_style.italic, false)
+                .resolve_face_for_style(dc_family, dc_bold, dc_italic, false)
                 .map(|(_, f)| f);
             let cap_ratio = dc_face_opt
                 .and_then(|f| {
@@ -1016,7 +1255,7 @@ pub fn paginate_snapshot_cached(
                             return f.glyph_advance_q26(gid, Q26Pt(dc_font_fp.0)).0;
                         }
                     }
-                    measure_char_q26(ch, dc_font_fp, is_bold, cfg)
+                    measure_char_q26(ch, dc_font_fp, dc_bold, cfg)
                 })
                 .sum();
             let dc_pad_q26 = FpPt::from_f32(dc.padding_pt.unwrap_or(4.5).max(1.5)).0;
@@ -1035,8 +1274,8 @@ pub fn paginate_snapshot_cached(
                 height: FpPt(dc_span_h),
                 font_size: dc_font_fp,
                 alignment: TextAlignment::Left,
-                bold: is_bold,
-                italic: active_style.italic,
+                bold: dc_bold,
+                italic: dc_italic,
                 underline: false,
                 color_hex: dc_color_hex.clone(),
                 font_family: dc_family.to_string(),
@@ -1044,8 +1283,8 @@ pub fn paginate_snapshot_cached(
                 list_marker: None,
                 segments: vec![InlineSegment {
                     text: dc_text.to_string(),
-                    bold: is_bold,
-                    italic: active_style.italic,
+                    bold: dc_bold,
+                    italic: dc_italic,
                     underline: false,
                     strikethrough: false,
                     superscript: false,
@@ -1868,6 +2107,41 @@ pub fn paginate_snapshot_cached(
         cur_y += space_after;
         col_max_y = col_max_y.max(cur_y);
         sec_remaining_h = (sec_remaining_h - (space_before + space_after)).max(0);
+        prev_space_after = space_after;
+
+        if trailing_col_break
+            && !trailing_page_break
+            && (!cur_lines.is_empty() || !cur_prims.is_empty())
+        {
+            col_max_y = col_max_y.max(cur_y);
+            if cur_col + 1 < cols_geom.len() {
+                cur_col += 1;
+                cur_y = sec_band_top_y;
+                prev_space_after = 0;
+            } else {
+                emit_column_rules_if_needed(
+                    &mut cur_prims,
+                    sections[active_sec_idx].show_column_rule,
+                    left_m.0,
+                    &cols_geom,
+                    sec_band_top_y,
+                    col_max_y,
+                );
+                flush_page(
+                    &mut pages,
+                    &mut cur_prims,
+                    &mut cur_lines,
+                    &mut cur_hits,
+                    &mut cur_footnotes,
+                    &mut cur_wrap_grid,
+                    &mut cache.word_cache,
+                );
+                cur_col = 0;
+                sec_band_top_y = top_m.0;
+                cur_y = top_m.0;
+                col_max_y = top_m.0;
+            }
+        }
 
         if trailing_page_break && (!cur_lines.is_empty() || !cur_prims.is_empty()) {
             emit_column_rules_if_needed(
@@ -1961,6 +2235,11 @@ pub fn paginate_snapshot_cached(
         }
     }
 
+    if !anchored_drawable_para_offsets.is_empty() {
+        for p in &mut pages {
+            p.drawable_scene = active_drawable_scene.clone();
+        }
+    }
     let floating_metrics = attach_floating_page_objects(
         &mut pages,
         &meta,

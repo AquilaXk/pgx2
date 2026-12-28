@@ -716,6 +716,33 @@ pub fn decode_inline_image(
     let msg = img_obj
         .primary_message()
         .ok_or(ModelError::NotPagesDocument)?;
+    if msg
+        .get_bytes(crate::chart_equation::EXT_EQUATION_SOURCE)
+        .is_some()
+        || msg
+            .get_bytes(crate::chart_equation::EXT_EQUATION_MATHML)
+            .is_some()
+    {
+        return Ok(None);
+    }
+    let att_has_floating_pos = attach.primary_message().is_some_and(|am| {
+        am.get_varint(2).is_some_and(|v| v > 0)
+            || am.get_varint(4).is_some_and(|v| v > 0)
+            || am.get_f32(3).is_some_and(|v| v.abs() > 0.5)
+            || am.get_f32(5).is_some_and(|v| v.abs() > 0.5)
+    });
+    let img_has_floating_wrap_or_mask = msg.get_bytes(5).is_some()
+        || msg.get_bytes(1).is_some_and(|dr_b| {
+            RawMessage::decode(dr_b).ok().is_some_and(|dr| {
+                dr.get_bytes(3)
+                    .and_then(|wb| RawMessage::decode(wb).ok())
+                    .and_then(|wm| wm.get_varint(1))
+                    .is_some_and(|kind| kind == 1 || kind == 2 || kind == 3)
+            })
+        });
+    if att_has_floating_pos && img_has_floating_wrap_or_mask {
+        return Ok(None);
+    }
     let (w, h) = match msg.get_bytes(4) {
         Some(b) => {
             let sm = RawMessage::decode(b)?;

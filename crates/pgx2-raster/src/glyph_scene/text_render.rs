@@ -35,7 +35,7 @@ pub(crate) fn snap_baseline_px(raw_y: f32, font_size_px: f32, pt_px: f32) -> f32
     } else {
         (frac - 0.35) / 0.30
     };
-    base + frac + 0.56 * (snapped_frac - frac)
+    base + frac + 0.72 * (snapped_frac - frac)
 }
 
 pub(super) fn render_positioned_line(

@@ -23,6 +23,8 @@ pub(crate) struct AttachmentMaps<'a> {
     pub(crate) chart_by_u16: BTreeMap<u32, &'a PagesChart>,
     pub(crate) equation_by_u16: BTreeMap<u32, &'a PagesEquation>,
     pub(crate) anchored_shapes_by_u16: BTreeMap<u32, Vec<&'a FloatingShape>>,
+    pub(crate) para_align_by_u16: BTreeMap<u32, pgx2_model::TextAlignment>,
+    pub(crate) inline_toc_by_u16: BTreeMap<u32, (&'a pgx2_model::TocDefinition, i32)>,
 }
 
 pub(crate) struct PaginatorFlowState {
@@ -104,6 +106,31 @@ pub(crate) fn try_paginate_inline_attachment(
                 .take_while(|&c| c != OBJECT_REPLACEMENT_CHAR)
                 .map(|c| c.len_utf16() as u32)
                 .sum::<u32>());
+
+        if let Some(&(toc_def, est_h)) = maps.inline_toc_by_u16.get(&att_offset) {
+            let (col_rel_x, col_w) = cols_geom[*cur_col];
+            let block_top = *cur_y;
+            let reserved_h = est_h.max(FpPt::SCALE * 24);
+            *cur_y += reserved_h;
+            *col_max_y = (*col_max_y).max(*cur_y);
+            block_metrics.push(BlockLayoutMetric {
+                block_index: b_idx,
+                utf16_min: *u16_cursor,
+                utf16_max: para_u16_end,
+                page_index: pages.len(),
+                section_index: active_sec_idx,
+                column_index: *cur_col,
+                line_start_idx: cur_lines.len(),
+                line_count: 0,
+                x_left: FpPt(left_m.0 + col_rel_x),
+                x_right: FpPt(left_m.0 + col_rel_x + col_w),
+                y_top: FpPt(block_top),
+                y_bottom: FpPt(*cur_y),
+                fingerprint: 0x70C0_0000_0000_0000 ^ toc_def.toc_id.0,
+            });
+            *u16_cursor = para_u16_end + 1;
+            return Ok(true);
+        }
 
         if let Some(sh_list) = anchored_shapes_by_u16.get(&att_offset) {
             for &sh in sh_list {
@@ -287,6 +314,92 @@ pub(crate) fn try_paginate_inline_attachment(
             return Ok(true);
         }
 
+        if let Some(eq_item) = equation_by_u16.get(&att_offset) {
+            let (col_rel_x, col_w) = cols_geom[*cur_col];
+            let budget_e = SecurityBudget::strict_default();
+            let tset = eq_item.typeset(&budget_e)?;
+            let ew = FpPt::from_f32(tset.width_pt);
+            let box_h_pt = tset
+                .total_height_pt
+                .max(eq_item.ascent_pt + eq_item.descent_pt);
+            let eh = FpPt::from_f32(box_h_pt);
+            if (!cur_lines.is_empty() || !cur_prims.is_empty()) && *cur_y + eh.0 > base_max_y {
+                *col_max_y = (*col_max_y).max(*cur_y);
+                emit_column_rules_if_needed(
+                    cur_prims,
+                    sections[active_sec_idx].show_column_rule,
+                    left_m.0,
+                    cols_geom,
+                    *sec_band_top_y,
+                    *col_max_y,
+                );
+                flush_page(
+                    pages,
+                    cur_prims,
+                    cur_lines,
+                    cur_hits,
+                    cur_footnotes,
+                    cur_wrap_grid,
+                    &mut cache.word_cache,
+                );
+                *cur_col = 0;
+                *sec_band_top_y = top_m.0;
+                *cur_y = top_m.0;
+                *col_max_y = top_m.0;
+            }
+            let base_col_x = left_m.0 + col_rel_x;
+            let is_centered = eq_item.display_mode
+                || maps
+                    .para_align_by_u16
+                    .get(&att_offset)
+                    .copied()
+                    .is_some_and(|a| a == pgx2_model::TextAlignment::Center);
+            let is_right = maps
+                .para_align_by_u16
+                .get(&att_offset)
+                .copied()
+                .is_some_and(|a| a == pgx2_model::TextAlignment::Right);
+            let ex = if is_centered {
+                FpPt(base_col_x + ((col_w - ew.0).max(0) / 2))
+            } else if is_right {
+                FpPt(base_col_x + (col_w - ew.0).max(0))
+            } else {
+                FpPt(base_col_x)
+            };
+            let ey = *cur_y + FpPt::from_f32(3.0).0;
+            let esvg = pgx2_equation::render_equation_group_svg(&tset, 0.0, 0.0, 96);
+            cur_prims.push(PagePrimitive::EquationBox {
+                equation_id: eq_item.equation_id,
+                x: ex,
+                y: FpPt(ey),
+                width: ew,
+                ascent: FpPt::from_f32(tset.ascent_pt),
+                descent: FpPt::from_f32(tset.descent_pt),
+                baseline_shift: FpPt::from_f32(tset.baseline_shift_pt),
+                display_mode: is_centered,
+                svg_group_pt: esvg,
+            });
+            *cur_y = ey + eh.0 + FpPt::from_f32(6.0).0;
+            *col_max_y = (*col_max_y).max(*cur_y);
+            block_metrics.push(BlockLayoutMetric {
+                block_index: b_idx,
+                utf16_min: *u16_cursor,
+                utf16_max: para_u16_end,
+                page_index: pages.len(),
+                section_index: active_sec_idx,
+                column_index: *cur_col,
+                line_start_idx: cur_lines.len(),
+                line_count: 0,
+                x_left: ex,
+                x_right: FpPt(ex.0 + ew.0),
+                y_top: FpPt(ey),
+                y_bottom: FpPt(*cur_y),
+                fingerprint: eq_item.equation_id.0,
+            });
+            *u16_cursor = para_u16_end + 1;
+            return Ok(true);
+        }
+
         if let Some(img) = image_by_u16.get(&att_offset) {
             let (_, col_w) = cols_geom[*cur_col];
             let ih = FpPt::from_f32(img.height_pt);
@@ -423,76 +536,6 @@ pub(crate) fn try_paginate_inline_attachment(
                 y_top: FpPt(cy),
                 y_bottom: FpPt(*cur_y),
                 fingerprint: cdigest,
-            });
-            *u16_cursor = para_u16_end + 1;
-            return Ok(true);
-        }
-
-        if let Some(eq_item) = equation_by_u16.get(&att_offset) {
-            let (col_rel_x, col_w) = cols_geom[*cur_col];
-            let budget_e = SecurityBudget::strict_default();
-            let tset = eq_item.typeset(&budget_e)?;
-            let ew = FpPt::from_f32(tset.width_pt);
-            let eh = FpPt::from_f32(tset.total_height_pt);
-            if (!cur_lines.is_empty() || !cur_prims.is_empty()) && *cur_y + eh.0 > base_max_y {
-                *col_max_y = (*col_max_y).max(*cur_y);
-                emit_column_rules_if_needed(
-                    cur_prims,
-                    sections[active_sec_idx].show_column_rule,
-                    left_m.0,
-                    cols_geom,
-                    *sec_band_top_y,
-                    *col_max_y,
-                );
-                flush_page(
-                    pages,
-                    cur_prims,
-                    cur_lines,
-                    cur_hits,
-                    cur_footnotes,
-                    cur_wrap_grid,
-                    &mut cache.word_cache,
-                );
-                *cur_col = 0;
-                *sec_band_top_y = top_m.0;
-                *cur_y = top_m.0;
-                *col_max_y = top_m.0;
-            }
-            let base_col_x = left_m.0 + col_rel_x;
-            let ex = if eq_item.display_mode {
-                FpPt(base_col_x + ((col_w - ew.0).max(0) / 2))
-            } else {
-                FpPt(base_col_x)
-            };
-            let ey = *cur_y + FpPt::from_f32(3.0).0;
-            let esvg = pgx2_equation::render_equation_group_svg(&tset, 0.0, 0.0, 96);
-            cur_prims.push(PagePrimitive::EquationBox {
-                equation_id: eq_item.equation_id,
-                x: ex,
-                y: FpPt(ey),
-                width: ew,
-                ascent: FpPt::from_f32(tset.ascent_pt),
-                descent: FpPt::from_f32(tset.descent_pt),
-                baseline_shift: FpPt::from_f32(tset.baseline_shift_pt),
-                display_mode: eq_item.display_mode,
-                svg_group_pt: esvg,
-            });
-            *cur_y = ey + eh.0 + FpPt::from_f32(6.0).0;
-            *col_max_y = (*col_max_y).max(*cur_y);
-            block_metrics.push(BlockLayoutMetric {
-                block_index: b_idx,
-                utf16_min: *u16_cursor,
-                utf16_max: para_u16_end,
-                page_index: pages.len(),
-                section_index: active_sec_idx,
-                column_index: *cur_col,
-                line_start_idx: cur_lines.len(),
-                line_count: 0,
-                x_left: ex,
-                x_right: FpPt(ex.0 + ew.0),
-                y_top: FpPt(ey),
-                y_bottom: FpPt(*cur_y),
-                fingerprint: eq_item.equation_id.0,
             });
             *u16_cursor = para_u16_end + 1;
             return Ok(true);

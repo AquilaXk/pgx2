@@ -1304,13 +1304,210 @@ pub fn decode_chart_archive_5021(
         }
     }
 
-    let chart_type_code = msg.get_varint(2).unwrap_or(0) as u32;
-    let (kind, mut percent_stacked_100) = map_native_chart_type(chart_type_code);
+    let mut chart_type_code = msg.get_varint(2).unwrap_or(0) as u32;
+    let (mut kind, mut percent_stacked_100) = map_native_chart_type(chart_type_code);
 
     let mut title = String::new();
     let mut subtitle = String::new();
     let mut categories = Vec::new();
     let mut series = Vec::new();
+    let mut modern_series_colors: Vec<Option<u32>> = Vec::new();
+    let mut modern_y_title: Option<String> = None;
+    let mut modern_x_title: Option<String> = None;
+    let mut modern_legend_override: Option<LegendPlacement> = None;
+    let mut modern_show_data_labels = true;
+
+    if let Some(m10k_bytes) = msg.get_bytes(10_000) {
+        let m10k = WireMsg::decode(m10k_bytes, 2, budget)?;
+        if let Some(tc) = m10k.get_varint(1) {
+            chart_type_code = tc as u32;
+            (kind, percent_stacked_100) = match chart_type_code {
+                1 => (ChartKind::ColumnClustered, false),
+                2 => (ChartKind::BarHorizontal, false),
+                3 => (ChartKind::Line, false),
+                4 => (ChartKind::LineArea, false),
+                5 => (ChartKind::Pie, false),
+                6 => (ChartKind::ColumnStacked, false),
+                7 => (ChartKind::BarStacked, false),
+                8 => (ChartKind::AreaStacked, false),
+                9 => (ChartKind::Scatter, false),
+                10 | 11 => (ChartKind::DualAxisCombo, false),
+                12 => (ChartKind::Bubble, false),
+                13 => (ChartKind::Donut, false),
+                14 => (ChartKind::Radar, false),
+                other => map_native_chart_type(other),
+            };
+        }
+        if let Some(leg_geom_b) = m10k.get_bytes(3) {
+            if let Ok(lg) = WireMsg::decode(leg_geom_b, 3, budget) {
+                let lx = lg
+                    .get_bytes(1)
+                    .and_then(|b| WireMsg::decode(b, 4, budget).ok())
+                    .and_then(|p| p.get_f32(1))
+                    .unwrap_or(0.0);
+                let ly = lg
+                    .get_bytes(1)
+                    .and_then(|b| WireMsg::decode(b, 4, budget).ok())
+                    .and_then(|p| p.get_f32(2))
+                    .unwrap_or(0.0);
+                if lx > width_pt * 0.55 {
+                    modern_legend_override = Some(LegendPlacement::Right);
+                } else if ly < -10.0 {
+                    modern_legend_override = Some(LegendPlacement::Top);
+                } else {
+                    modern_legend_override = Some(LegendPlacement::Bottom);
+                }
+            }
+        }
+        if let Some(grid_b) = m10k.get_bytes(7) {
+            let grid = decode_chart_grid_5002(grid_b, budget)?;
+            if matches!(kind, ChartKind::Pie | ChartKind::Donut)
+                && grid.row_names.len() <= 1
+                && grid.series_values.len() > 1
+            {
+                categories = grid.column_names;
+                let vals: Vec<f64> = grid
+                    .series_values
+                    .iter()
+                    .map(|sv| sv.first().copied().unwrap_or(0.0))
+                    .collect();
+                let ser_name = grid
+                    .row_names
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "Series 1".to_string());
+                series.push(ChartSeries::new(ser_name, vals));
+            } else {
+                categories = grid.row_names;
+                for (si, vals) in grid.series_values.into_iter().enumerate() {
+                    let name = grid
+                        .column_names
+                        .get(si)
+                        .cloned()
+                        .unwrap_or_else(|| format!("Series {}", si + 1));
+                    series.push(ChartSeries::new(name, vals));
+                }
+            }
+        }
+        if let Some(cns_ref) = m10k.get_bytes(10) {
+            if let Ok(cns_id) = decode_ref_id(cns_ref, 3, budget) {
+                if let Some((5023, raw)) = store.get(cns_id) {
+                    if let Ok(cns_msg) = WireMsg::decode(raw, 2, budget) {
+                        if let Some(p_b) = cns_msg.get_bytes(10_000) {
+                            if let Ok(pm) = WireMsg::decode(p_b, 3, budget) {
+                                if let Ok(Some(t)) = pm.get_str(23) {
+                                    if !t.is_empty() {
+                                        title = t.to_string();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for ax_ref in m10k.get_all_bytes(14) {
+            if let Ok(ax_id) = decode_ref_id(ax_ref, 3, budget) {
+                if let Some((5027, raw)) = store.get(ax_id) {
+                    if let Ok(ax_msg) = WireMsg::decode(raw, 2, budget) {
+                        if let Some(p_b) = ax_msg.get_bytes(10_000) {
+                            if let Ok(pm) = WireMsg::decode(p_b, 3, budget) {
+                                if let Ok(Some(t)) = pm.get_str(16) {
+                                    if !t.is_empty() && modern_y_title.is_none() {
+                                        modern_y_title = Some(t.to_string());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for ax_ref in m10k.get_all_bytes(16) {
+            if let Ok(ax_id) = decode_ref_id(ax_ref, 3, budget) {
+                if let Some((5027, raw)) = store.get(ax_id) {
+                    if let Ok(ax_msg) = WireMsg::decode(raw, 2, budget) {
+                        if let Some(p_b) = ax_msg.get_bytes(10_000) {
+                            if let Ok(pm) = WireMsg::decode(p_b, 3, budget) {
+                                if let Ok(Some(t)) = pm.get_str(15) {
+                                    if !t.is_empty() && modern_x_title.is_none() {
+                                        modern_x_title = Some(t.to_string());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(f18_b) = m10k.get_bytes(18) {
+            if let Ok(f18) = WireMsg::decode(f18_b, 3, budget) {
+                for ent_b in f18.get_all_bytes(2) {
+                    if let Ok(ent) = WireMsg::decode(ent_b, 4, budget) {
+                        let idx = ent.get_varint(1).unwrap_or(0) as usize;
+                        if let Some(sref) = ent.get_bytes(2) {
+                            if let Ok(sid) = decode_ref_id(sref, 5, budget) {
+                                if let Some((MSG_TSCH_SERIES_STYLE, raw)) = store.get(sid) {
+                                    if let Ok(sm) = WireMsg::decode(raw, 2, budget) {
+                                        let col = sm.get_bytes(10_000).and_then(|pb| {
+                                            let pm = WireMsg::decode(pb, 3, budget).ok()?;
+                                            for fld in [6u32, 7, 8, 9, 10, 1] {
+                                                if let Some(fb) = pm.get_bytes(fld) {
+                                                    if let Ok(Some(c)) =
+                                                        decode_tsd_fill_rgba(fb, 4, budget)
+                                                    {
+                                                        return Some(c);
+                                                    }
+                                                }
+                                            }
+                                            None
+                                        });
+                                        if idx < MAX_TSCH_STYLE_ENTRIES {
+                                            if modern_series_colors.len() <= idx {
+                                                modern_series_colors.resize(idx + 1, None);
+                                            }
+                                            modern_series_colors[idx] = col;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(f19_b) = m10k.get_bytes(19) {
+            if let Ok(f19) = WireMsg::decode(f19_b, 3, budget) {
+                for ent_b in f19.get_all_bytes(2) {
+                    if let Ok(ent) = WireMsg::decode(ent_b, 4, budget) {
+                        if let Some(sref) = ent.get_bytes(2) {
+                            if let Ok(sid) = decode_ref_id(sref, 5, budget) {
+                                if let Some((5029, raw)) = store.get(sid) {
+                                    if let Ok(sm) = WireMsg::decode(raw, 2, budget) {
+                                        if let Some(pb) = sm.get_bytes(10_000) {
+                                            if let Ok(pm) = WireMsg::decode(pb, 3, budget) {
+                                                if pm.get_bool(31) == Some(false) {
+                                                    modern_show_data_labels = false;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if matches!(kind, ChartKind::Pie | ChartKind::Donut) {
+            if modern_legend_override == Some(LegendPlacement::Right) {
+                width_pt = (width_pt + 150.0).min(480.0);
+            }
+            height_pt = (height_pt + 44.0).min(340.0);
+        } else {
+            height_pt = (height_pt + 88.0).min(340.0);
+        }
+    }
 
     if let Some(model_bytes) = msg.get_bytes(3) {
         let model = WireMsg::decode(model_bytes, 2, budget)?;
@@ -1369,9 +1566,48 @@ pub fn decode_chart_archive_5021(
     spec.subtitle = subtitle;
     spec.categories = categories;
     spec.series = series;
+    if let Some(leg) = modern_legend_override {
+        spec.legend = leg;
+    }
+    if let Some(yt) = modern_y_title {
+        spec.primary_y_axis.title = yt;
+    }
+    if let Some(xt) = modern_x_title {
+        spec.x_axis.title = xt;
+    }
+    for (idx, col_opt) in modern_series_colors.iter().enumerate() {
+        if let Some(col) = *col_opt {
+            if let Some(ser) = spec.series.get_mut(idx) {
+                ser.color_override_rgba = Some(col);
+            }
+        }
+    }
+    if !modern_show_data_labels {
+        for ser in &mut spec.series {
+            ser.show_data_labels = false;
+        }
+    }
     spec.validate_budget(budget)?;
 
     let mut overrides = ChartStyleOverrides::new();
+    if msg.get_bytes(10_000).is_some() {
+        overrides.border_stroke = Some(ChartStrokeStyle::solid(0x0000_0000, 0.0));
+    }
+    for (idx, col_opt) in modern_series_colors.into_iter().enumerate() {
+        if col_opt.is_some() || !modern_show_data_labels {
+            overrides.series_overrides.push(SeriesStyleOverride {
+                series_index: idx,
+                fill_rgba: col_opt,
+                stroke: None,
+                marker: None,
+                marker_size_pt: None,
+                marker_fill_rgba: col_opt,
+                error_bars: None,
+                error_bar_stroke: None,
+                show_data_labels: Some(modern_show_data_labels),
+            });
+        }
+    }
     let chart_style_id = match msg.get_bytes(4) {
         Some(rb) => Some(decode_ref_id(rb, 2, budget)?),
         None => None,

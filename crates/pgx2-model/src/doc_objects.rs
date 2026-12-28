@@ -705,7 +705,11 @@ impl PagesDocument {
         ModelError,
     > {
         let snap = self.read_body_snapshot()?;
-        for comp in ["Index/Document.iwa", "Index/DocumentStylesheet.iwa"] {
+        for comp in [
+            "Index/Document.iwa",
+            "Index/DocumentStylesheet.iwa",
+            "Index/ObjectContainer.iwa",
+        ] {
             if let Some(slot) = self.package.iwa_components.get_mut(comp) {
                 let _ = slot.ensure_decoded()?;
             }

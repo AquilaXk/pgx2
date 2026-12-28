@@ -3023,6 +3023,71 @@ pub fn decode_table_from_info_object(
         }
     }
 
+    if let Some(f47_bytes) = model_msg.get_bytes(47) {
+        if let Ok(merge_owner) = RawMessage::decode(f47_bytes) {
+            if let Some(map_bytes) = merge_owner.get_bytes(2) {
+                if let Ok(map_msg) = RawMessage::decode(map_bytes) {
+                    for ent_b in map_msg.get_all_bytes(3).into_iter().take(4_096) {
+                        let Ok(ent) = RawMessage::decode(ent_b) else {
+                            continue;
+                        };
+                        let Some(f2_b) = ent.get_bytes(2) else {
+                            continue;
+                        };
+                        let Ok(formula_wrap) = RawMessage::decode(f2_b) else {
+                            continue;
+                        };
+                        let Some(ast_b) = formula_wrap.get_bytes(1) else {
+                            continue;
+                        };
+                        let Ok(ast) = RawMessage::decode(ast_b) else {
+                            continue;
+                        };
+                        for node_b in ast.get_all_bytes(1) {
+                            let Ok(node) = RawMessage::decode(node_b) else {
+                                continue;
+                            };
+                            let Some(range_b) = node.get_bytes(40) else {
+                                continue;
+                            };
+                            let Ok(range) = RawMessage::decode(range_b) else {
+                                continue;
+                            };
+                            let col_span_pair = range
+                                .get_bytes(3)
+                                .and_then(|b| RawMessage::decode(b).ok())
+                                .and_then(|cm| {
+                                    let c0 = cm.get_varint(1)? as u32;
+                                    let c1 = cm.get_varint(2).map(|v| v as u32).unwrap_or(c0);
+                                    Some((c0, c1))
+                                });
+                            let row_span_pair = range
+                                .get_bytes(4)
+                                .and_then(|b| RawMessage::decode(b).ok())
+                                .and_then(|rm| {
+                                    let r0 = rm.get_varint(1)? as u32;
+                                    let r1 = rm.get_varint(2).map(|v| v as u32).unwrap_or(r0);
+                                    Some((r0, r1))
+                                });
+                            if let (Some((c0, c1)), Some((r0, r1))) = (col_span_pair, row_span_pair)
+                            {
+                                if r0 < rows && c0 < cols && r1 >= r0 && c1 >= c0 {
+                                    let r_span = (r1 - r0 + 1).min(rows - r0) as u16;
+                                    let c_span = (c1 - c0 + 1).min(cols - c0) as u16;
+                                    if r_span > 1 || c_span > 1 {
+                                        let entry = cells.entry((r0, c0)).or_default();
+                                        entry.row_span = entry.row_span.max(r_span);
+                                        entry.col_span = entry.col_span.max(c_span);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let mut native_row_vis = RowVisibilityBitset::new_all_visible(rows);
     let mut has_native_vis = false;
     if let Some(hs_obj) =

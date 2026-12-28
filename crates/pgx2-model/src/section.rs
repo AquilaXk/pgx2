@@ -77,7 +77,11 @@ impl ColumnLayoutSpec {
                 if n == 1 {
                     return vec![(0, total_avail_q26)];
                 }
-                let gap_q26 = ((*gap_pt) * (scale_q26 as f32)).round() as i32;
+                let gap_q26 = if *gap_pt > 0.0 && *gap_pt < 1.0 {
+                    ((*gap_pt) * (total_avail_q26 as f32)).round() as i32
+                } else {
+                    ((*gap_pt) * (scale_q26 as f32)).round() as i32
+                };
                 let total_gaps = gap_q26 * ((n as i32) - 1);
                 let usable = (total_avail_q26 - total_gaps).max((n as i32) * scale_q26 * 24);
                 let base_w = usable / (n as i32);

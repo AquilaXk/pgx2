@@ -418,9 +418,13 @@ fn build_tsch_style_store(all_objs: &BTreeMap<ObjectId, &ArchiveObject>) -> Tsch
                 tid,
                 MSG_TSCH_CHART_GRID
                     | MSG_TSCH_CHART_STYLE
+                    | 5023
                     | MSG_TSCH_LEGEND_STYLE
+                    | 5025
                     | MSG_TSCH_AXIS_STYLE
+                    | 5027
                     | MSG_TSCH_SERIES_STYLE
+                    | 5029
                     | MSG_TSCH_REFERENCE_LINE_STYLE
             ) {
                 if let Some(msg) = obj.primary_message() {
@@ -487,7 +491,10 @@ pub fn decode_all_charts_with_overrides(
 
         if obj.primary_type() == Some(MSG_CHART_ARCHIVE)
             && !is_pgx2_synthetic_chart_msg(m)
-            && (m.get_bytes(3).is_some() || m.get_bytes(4).is_some() || m.get_varint(2).is_some())
+            && (m.get_bytes(3).is_some()
+                || m.get_bytes(4).is_some()
+                || m.get_varint(2).is_some()
+                || m.get_bytes(10_000).is_some())
         {
             let store = tsch_store_opt.get_or_insert_with(|| build_tsch_style_store(all_objs));
             let raw_bytes = m.encode();
@@ -827,41 +834,94 @@ pub fn decode_all_equations(
             .get_bytes(EXT_EQUATION_METRICS)
             .and_then(|b| RawMessage::decode(b).ok());
 
+        let eq_style_3005 = if is_3005_eq {
+            m.get_bytes(EXT_EQUATION_DESCENT)
+                .and_then(|b| RawMessage::decode(b).ok())
+        } else {
+            None
+        };
+        let eq_size_3005 = if is_3005_eq {
+            m.get_bytes(4)
+                .and_then(|b| RawMessage::decode(b).ok())
+                .and_then(|sm| Some((sm.get_f32(1)?, sm.get_f32(2)?)))
+        } else {
+            None
+        };
+
         let display_mode = metrics_opt
             .as_ref()
             .and_then(|mm| mm.get_bool(1))
-            .or_else(|| m.get_bool(3))
+            .or_else(|| if is_3005_eq { None } else { m.get_bool(3) })
             .unwrap_or(false);
         let font_size_pt = metrics_opt
             .as_ref()
             .and_then(|mm| mm.get_f64(2))
-            .or_else(|| m.get_f64(4))
-            .unwrap_or(12.0) as f32;
+            .map(|v| v as f32)
+            .or_else(|| {
+                eq_style_3005
+                    .as_ref()
+                    .and_then(|sm| sm.get_f32(3))
+                    .filter(|v| v.is_finite() && *v >= 5.0 && *v <= 72.0)
+            })
+            .or_else(|| {
+                if is_3005_eq {
+                    None
+                } else {
+                    m.get_f64(4).map(|v| v as f32)
+                }
+            })
+            .unwrap_or(11.0);
         let color_rgba = metrics_opt
             .as_ref()
             .and_then(|mm| mm.get_varint(3))
-            .or_else(|| m.get_varint(5))
-            .unwrap_or(0x0F17_2AFF) as u32;
+            .map(|v| v as u32)
+            .or_else(|| {
+                eq_style_3005
+                    .as_ref()
+                    .and_then(|sm| sm.get_bytes(7))
+                    .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(cb).ok())
+                    .map(|c| {
+                        ((c.r as u32) << 24)
+                            | ((c.g as u32) << 16)
+                            | ((c.b as u32) << 8)
+                            | (c.a as u32)
+                    })
+            })
+            .or_else(|| {
+                if is_3005_eq {
+                    None
+                } else {
+                    m.get_varint(5).map(|v| v as u32)
+                }
+            })
+            .unwrap_or(0x0000_00FF);
         let width_pt = metrics_opt
             .as_ref()
             .and_then(|mm| mm.get_f64(4))
-            .or_else(|| m.get_f64(6))
-            .unwrap_or(24.0) as f32;
+            .map(|v| v as f32)
+            .or_else(|| eq_size_3005.map(|(w, _)| w))
+            .or_else(|| m.get_f64(6).map(|v| v as f32))
+            .unwrap_or(24.0);
         let ascent_pt = metrics_opt
             .as_ref()
             .and_then(|mm| mm.get_f64(5))
-            .or_else(|| m.get_f64(7))
-            .unwrap_or(10.0) as f32;
-        let descent_pt = m
-            .get_f32(EXT_EQUATION_DESCENT)
-            .or_else(|| {
-                metrics_opt
-                    .as_ref()
-                    .and_then(|mm| mm.get_f64(6))
-                    .map(|v| v as f32)
-            })
-            .or_else(|| m.get_f64(8).map(|v| v as f32))
-            .unwrap_or(3.0);
+            .map(|v| v as f32)
+            .or_else(|| eq_size_3005.map(|(_, h)| h * 0.78))
+            .or_else(|| m.get_f64(7).map(|v| v as f32))
+            .unwrap_or(10.0);
+        let descent_pt = if is_3005_eq {
+            eq_size_3005.map(|(_, h)| h * 0.22).unwrap_or(3.0)
+        } else {
+            m.get_f32(EXT_EQUATION_DESCENT)
+                .or_else(|| {
+                    metrics_opt
+                        .as_ref()
+                        .and_then(|mm| mm.get_f64(6))
+                        .map(|v| v as f32)
+                })
+                .or_else(|| m.get_f64(8).map(|v| v as f32))
+                .unwrap_or(3.0)
+        };
         let baseline_shift_pt = metrics_opt
             .as_ref()
             .and_then(|mm| mm.get_f64(7))
