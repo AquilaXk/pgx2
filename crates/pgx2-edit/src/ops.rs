@@ -9,9 +9,9 @@ use crate::{
 use pgx2_model::{
     build_comment_objects, build_list_style_object, build_paragraph_style_rich,
     encode_table_archive_objects, paired_object_spans, ListKind, ModelError, PageSetup,
-    PagesDocument, PagesTable, ParaDataEntry, StyleRun, TextAlignment, MSG_COMMENT,
-    MSG_COMMENT_STORAGE, MSG_DRAWABLE_ATTACHMENT, MSG_FLOATING_DRAWABLES, MSG_SHAPE_INFO,
-    MSG_TP_DOCUMENT,
+    PagesDocument, PagesTable, ParaDataEntry, StyleRun, TableRichMetadata, TextAlignment,
+    MSG_COMMENT, MSG_COMMENT_STORAGE, MSG_DRAWABLE_ATTACHMENT, MSG_FLOATING_DRAWABLES,
+    MSG_SHAPE_INFO, MSG_TP_DOCUMENT,
 };
 use pgx2_wire::{decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +23,7 @@ const MSG_TSD_CONNECTION_LINE: u32 = 3009;
 const MSG_TSD_CONNECTION_LINE_LEGACY: u32 = 3014;
 const MSG_DRAWABLES_Z_ORDER: u32 = 10_015;
 const COMMENT_RESOLVED_FIELD: u32 = 10;
+const DOC_COMPONENT: &str = "Index/Document.iwa";
 
 /// Options controlling literal, case-insensitive, and whole-word search and replacement.
 #[doc(hidden)]
@@ -245,6 +246,38 @@ fn set_para_data_level(entries: &mut Vec<ParaDataEntry>, para_start_u16: u32, le
     entries.sort_by_key(|e| e.utf16_index);
 }
 
+fn clear_run_target(runs: &mut Vec<StyleRun>, target_id: ObjectId) {
+    for run in runs.iter_mut() {
+        if run.style_id == Some(target_id) {
+            run.style_id = None;
+        }
+    }
+    compact_runs(runs);
+}
+
+fn compact_runs(runs: &mut Vec<StyleRun>) {
+    runs.dedup_by(|a, b| a.style_id == b.style_id);
+    if runs.iter().all(|r| r.style_id.is_none()) {
+        runs.clear();
+    }
+}
+
+fn zero_width_runs_delta(
+    pos: u32,
+    prev_runs: Box<RunTablesBackup>,
+    next_runs: Box<RunTablesBackup>,
+) -> UndoAction {
+    UndoAction::TextDelta {
+        start_u16: pos,
+        old_end_u16: pos,
+        new_end_u16: pos,
+        removed_text: String::new(),
+        inserted_text: String::new(),
+        prev_runs,
+        next_runs,
+    }
+}
+
 fn update_geometry_bytes(
     geom_bytes: Option<&[u8]>,
     x_pt: f32,
@@ -273,48 +306,6 @@ fn update_geometry_bytes(
     gm.encode()
 }
 
-fn mutate_shape_info_drawable<F>(obj: &mut ArchiveObject, mut f: F) -> bool
-where
-    F: FnMut(&mut RawMessage),
-{
-    let Some(shape_info) = obj.primary_message_mut() else {
-        return false;
-    };
-    let mut tsd_shape = shape_info
-        .get_bytes(1)
-        .and_then(|b| RawMessage::decode(b).ok())
-        .unwrap_or_default();
-    let mut styled_dr = tsd_shape
-        .get_bytes(1)
-        .and_then(|b| RawMessage::decode(b).ok())
-        .unwrap_or_default();
-    let mut dr = styled_dr
-        .get_bytes(1)
-        .and_then(|b| RawMessage::decode(b).ok())
-        .unwrap_or_default();
-    f(&mut dr);
-    styled_dr.set_bytes(1, dr.encode());
-    tsd_shape.set_bytes(1, styled_dr.encode());
-    shape_info.set_bytes(1, tsd_shape.encode());
-    true
-}
-
-fn mutate_tsd_drawable_envelope<F>(obj: &mut ArchiveObject, mut f: F) -> bool
-where
-    F: FnMut(&mut RawMessage),
-{
-    let Some(msg) = obj.primary_message_mut() else {
-        return false;
-    };
-    let mut dr = msg
-        .get_bytes(1)
-        .and_then(|b| RawMessage::decode(b).ok())
-        .unwrap_or_default();
-    f(&mut dr);
-    msg.set_bytes(1, dr.encode());
-    true
-}
-
 fn is_tsd_drawable_type(tid: u32) -> bool {
     matches!(
         tid,
@@ -324,6 +315,49 @@ fn is_tsd_drawable_type(tid: u32) -> bool {
             | MSG_TSD_CONNECTION_LINE
             | MSG_TSD_CONNECTION_LINE_LEGACY
     )
+}
+
+fn mutate_drawable_node<F>(obj: &mut ArchiveObject, mut f: F) -> bool
+where
+    F: FnMut(&mut RawMessage),
+{
+    match obj.primary_type() {
+        Some(MSG_SHAPE_INFO) => {
+            let Some(shape_info) = obj.primary_message_mut() else {
+                return false;
+            };
+            let mut tsd_shape = shape_info
+                .get_bytes(1)
+                .and_then(|b| RawMessage::decode(b).ok())
+                .unwrap_or_default();
+            let mut styled_dr = tsd_shape
+                .get_bytes(1)
+                .and_then(|b| RawMessage::decode(b).ok())
+                .unwrap_or_default();
+            let mut dr = styled_dr
+                .get_bytes(1)
+                .and_then(|b| RawMessage::decode(b).ok())
+                .unwrap_or_default();
+            f(&mut dr);
+            styled_dr.set_bytes(1, dr.encode());
+            tsd_shape.set_bytes(1, styled_dr.encode());
+            shape_info.set_bytes(1, tsd_shape.encode());
+            true
+        }
+        Some(tid) if is_tsd_drawable_type(tid) => {
+            let Some(msg) = obj.primary_message_mut() else {
+                return false;
+            };
+            let mut dr = msg
+                .get_bytes(1)
+                .and_then(|b| RawMessage::decode(b).ok())
+                .unwrap_or_default();
+            f(&mut dr);
+            msg.set_bytes(1, dr.encode());
+            true
+        }
+        _ => false,
+    }
 }
 
 fn remove_ref_from_floating_drawables(fd_obj: &mut ArchiveObject, target_id: ObjectId) -> bool {
@@ -636,15 +670,7 @@ impl EditorSession {
         let p_idx = self.para_spans.paragraph_at_utf16(p_start_u16);
         self.dirty_paragraphs.insert(p_idx as u64);
 
-        actions.push(UndoAction::TextDelta {
-            start_u16: p_start_u16,
-            old_end_u16: p_start_u16,
-            new_end_u16: p_start_u16,
-            removed_text: String::new(),
-            inserted_text: String::new(),
-            prev_runs,
-            next_runs,
-        });
+        actions.push(zero_width_runs_delta(p_start_u16, prev_runs, next_runs));
         self.record_transaction(TransactionRecord {
             label: "toggle_list".to_string(),
             coalesce_able: false,
@@ -653,9 +679,12 @@ impl EditorSession {
         Ok(target_kind)
     }
 
-    /// Increases list nesting level (up to level 8) for the paragraph containing `paragraph_utf16_pos`.
-    #[doc(hidden)]
-    pub fn indent_list(&mut self, paragraph_utf16_pos: Utf16Offset) -> Result<u32, EditError> {
+    fn adjust_list_indent(
+        &mut self,
+        paragraph_utf16_pos: Utf16Offset,
+        delta: i32,
+        label: &str,
+    ) -> Result<u32, EditError> {
         let (p_start_u16, _) = paragraph_bounds_u16(self, paragraph_utf16_pos)?;
         let cur_level = self
             .live_snap
@@ -665,7 +694,11 @@ impl EditorSession {
             .find(|d| d.utf16_index <= p_start_u16)
             .map(|d| d.first)
             .unwrap_or(0);
-        let next_level = (cur_level + 1).min(8);
+        let next_level = if delta >= 0 {
+            cur_level.saturating_add(delta as u32).min(8)
+        } else {
+            cur_level.saturating_sub(delta.unsigned_abs())
+        };
         let prev_runs = RunTablesBackup::capture(&self.live_snap);
         set_para_data_level(&mut self.live_snap.para_data, p_start_u16, next_level);
         let next_runs = RunTablesBackup::capture(&self.live_snap);
@@ -673,54 +706,23 @@ impl EditorSession {
         let p_idx = self.para_spans.paragraph_at_utf16(p_start_u16);
         self.dirty_paragraphs.insert(p_idx as u64);
         self.record_transaction(TransactionRecord {
-            label: "indent_list".to_string(),
+            label: label.to_string(),
             coalesce_able: false,
-            actions: vec![UndoAction::TextDelta {
-                start_u16: p_start_u16,
-                old_end_u16: p_start_u16,
-                new_end_u16: p_start_u16,
-                removed_text: String::new(),
-                inserted_text: String::new(),
-                prev_runs,
-                next_runs,
-            }],
+            actions: vec![zero_width_runs_delta(p_start_u16, prev_runs, next_runs)],
         });
         Ok(next_level)
+    }
+
+    /// Increases list nesting level (up to level 8) for the paragraph containing `paragraph_utf16_pos`.
+    #[doc(hidden)]
+    pub fn indent_list(&mut self, paragraph_utf16_pos: Utf16Offset) -> Result<u32, EditError> {
+        self.adjust_list_indent(paragraph_utf16_pos, 1, "indent_list")
     }
 
     /// Decreases list nesting level (down to level 0) for the paragraph containing `paragraph_utf16_pos`.
     #[doc(hidden)]
     pub fn outdent_list(&mut self, paragraph_utf16_pos: Utf16Offset) -> Result<u32, EditError> {
-        let (p_start_u16, _) = paragraph_bounds_u16(self, paragraph_utf16_pos)?;
-        let cur_level = self
-            .live_snap
-            .para_data
-            .iter()
-            .rev()
-            .find(|d| d.utf16_index <= p_start_u16)
-            .map(|d| d.first)
-            .unwrap_or(0);
-        let next_level = cur_level.saturating_sub(1);
-        let prev_runs = RunTablesBackup::capture(&self.live_snap);
-        set_para_data_level(&mut self.live_snap.para_data, p_start_u16, next_level);
-        let next_runs = RunTablesBackup::capture(&self.live_snap);
-        self.snap_dirty_for_doc = true;
-        let p_idx = self.para_spans.paragraph_at_utf16(p_start_u16);
-        self.dirty_paragraphs.insert(p_idx as u64);
-        self.record_transaction(TransactionRecord {
-            label: "outdent_list".to_string(),
-            coalesce_able: false,
-            actions: vec![UndoAction::TextDelta {
-                start_u16: p_start_u16,
-                old_end_u16: p_start_u16,
-                new_end_u16: p_start_u16,
-                removed_text: String::new(),
-                inserted_text: String::new(),
-                prev_runs,
-                next_runs,
-            }],
-        });
-        Ok(next_level)
+        self.adjust_list_indent(paragraph_utf16_pos, -1, "outdent_list")
     }
 
     /// Applies paragraph spacing and indent overrides to the paragraph containing `paragraph_utf16_pos`.
@@ -774,11 +776,7 @@ impl EditorSession {
                 p.font_size_pt,
                 p.bold_heading,
                 p.italic,
-                if p.font_family.is_empty() {
-                    None
-                } else {
-                    Some(p.font_family)
-                },
+                (!p.font_family.is_empty()).then_some(p.font_family),
                 p.text_color,
                 spec.line_spacing_multiple.or(p.line_spacing_multiple),
             ),
@@ -848,15 +846,7 @@ impl EditorSession {
                     prev: None,
                     next: Some(style_obj),
                 },
-                UndoAction::TextDelta {
-                    start_u16: p_start_u16,
-                    old_end_u16: p_start_u16,
-                    new_end_u16: p_start_u16,
-                    removed_text: String::new(),
-                    inserted_text: String::new(),
-                    prev_runs,
-                    next_runs,
-                },
+                zero_width_runs_delta(p_start_u16, prev_runs, next_runs),
             ],
         });
         Ok(new_id)
@@ -897,7 +887,7 @@ impl EditorSession {
         let mut actions = Vec::with_capacity(comment_objs.len() + 1);
         for obj in &comment_objs {
             actions.push(UndoAction::IwaObjectPatch {
-                component: "Index/Document.iwa".to_string(),
+                component: DOC_COMPONENT.to_string(),
                 object_id: obj.id,
                 prev: None,
                 next: Some(obj.clone()),
@@ -924,15 +914,7 @@ impl EditorSession {
         let p_idx = self.para_spans.paragraph_at_utf16(start.0);
         self.dirty_paragraphs.insert(p_idx as u64);
 
-        actions.push(UndoAction::TextDelta {
-            start_u16: start.0,
-            old_end_u16: start.0,
-            new_end_u16: start.0,
-            removed_text: String::new(),
-            inserted_text: String::new(),
-            prev_runs,
-            next_runs,
-        });
+        actions.push(zero_width_runs_delta(start.0, prev_runs, next_runs));
         self.record_transaction(TransactionRecord {
             label: "add_comment".to_string(),
             coalesce_able: false,
@@ -949,7 +931,7 @@ impl EditorSession {
             .comment_runs
             .iter()
             .any(|r| r.style_id == Some(highlight_id));
-        let prev_hl = capture_iwa_object(&mut self.doc, "Index/Document.iwa", highlight_id);
+        let prev_hl = capture_iwa_object(&mut self.doc, DOC_COMPONENT, highlight_id);
         if !has_run && prev_hl.is_none() {
             return Ok(false);
         }
@@ -962,19 +944,19 @@ impl EditorSession {
             .and_then(|b| decode_reference(b).ok());
 
         if let Some(hl_obj) = prev_hl {
-            apply_iwa_object_patch(&mut self.doc, "Index/Document.iwa", highlight_id, None)?;
+            apply_iwa_object_patch(&mut self.doc, DOC_COMPONENT, highlight_id, None)?;
             actions.push(UndoAction::IwaObjectPatch {
-                component: "Index/Document.iwa".to_string(),
+                component: DOC_COMPONENT.to_string(),
                 object_id: highlight_id,
                 prev: Some(hl_obj),
                 next: None,
             });
         }
         if let Some(cid) = linked_comment_id {
-            if let Some(c_obj) = capture_iwa_object(&mut self.doc, "Index/Document.iwa", cid) {
-                apply_iwa_object_patch(&mut self.doc, "Index/Document.iwa", cid, None)?;
+            if let Some(c_obj) = capture_iwa_object(&mut self.doc, DOC_COMPONENT, cid) {
+                apply_iwa_object_patch(&mut self.doc, DOC_COMPONENT, cid, None)?;
                 actions.push(UndoAction::IwaObjectPatch {
-                    component: "Index/Document.iwa".to_string(),
+                    component: DOC_COMPONENT.to_string(),
                     object_id: cid,
                     prev: Some(c_obj),
                     next: None,
@@ -984,33 +966,10 @@ impl EditorSession {
 
         if has_run {
             let prev_runs = RunTablesBackup::capture(&self.live_snap);
-            for run in &mut self.live_snap.comment_runs {
-                if run.style_id == Some(highlight_id) {
-                    run.style_id = None;
-                }
-            }
-            self.live_snap
-                .comment_runs
-                .dedup_by(|a, b| a.style_id == b.style_id);
-            if self
-                .live_snap
-                .comment_runs
-                .iter()
-                .all(|r| r.style_id.is_none())
-            {
-                self.live_snap.comment_runs.clear();
-            }
+            clear_run_target(&mut self.live_snap.comment_runs, highlight_id);
             let next_runs = RunTablesBackup::capture(&self.live_snap);
             self.snap_dirty_for_doc = true;
-            actions.push(UndoAction::TextDelta {
-                start_u16: 0,
-                old_end_u16: 0,
-                new_end_u16: 0,
-                removed_text: String::new(),
-                inserted_text: String::new(),
-                prev_runs,
-                next_runs,
-            });
+            actions.push(zero_width_runs_delta(0, prev_runs, next_runs));
         }
 
         self.mark_all_paragraphs_dirty();
@@ -1022,6 +981,19 @@ impl EditorSession {
         Ok(true)
     }
 
+    fn resolve_comment_target_id(&mut self, highlight_id: ObjectId) -> Option<ObjectId> {
+        match capture_iwa_object(&mut self.doc, DOC_COMPONENT, highlight_id) {
+            Some(o) if o.primary_type() == Some(MSG_COMMENT_STORAGE) => Some(
+                o.primary_message()
+                    .and_then(|m| m.get_bytes(1))
+                    .and_then(|b| decode_reference(b).ok())
+                    .unwrap_or(highlight_id),
+            ),
+            Some(o) if o.primary_type() == Some(MSG_COMMENT) => Some(highlight_id),
+            _ => None,
+        }
+    }
+
     /// Marks a comment as resolved or unresolved by highlight (or comment) object ID.
     #[doc(hidden)]
     pub fn resolve_comment(
@@ -1029,18 +1001,10 @@ impl EditorSession {
         highlight_id: ObjectId,
         resolved: bool,
     ) -> Result<bool, EditError> {
-        let target_comment_id =
-            match capture_iwa_object(&mut self.doc, "Index/Document.iwa", highlight_id) {
-                Some(o) if o.primary_type() == Some(MSG_COMMENT_STORAGE) => o
-                    .primary_message()
-                    .and_then(|m| m.get_bytes(1))
-                    .and_then(|b| decode_reference(b).ok())
-                    .unwrap_or(highlight_id),
-                Some(o) if o.primary_type() == Some(MSG_COMMENT) => highlight_id,
-                _ => return Ok(false),
-            };
-        let Some(prev_obj) =
-            capture_iwa_object(&mut self.doc, "Index/Document.iwa", target_comment_id)
+        let Some(target_comment_id) = self.resolve_comment_target_id(highlight_id) else {
+            return Ok(false);
+        };
+        let Some(prev_obj) = capture_iwa_object(&mut self.doc, DOC_COMPONENT, target_comment_id)
         else {
             return Ok(false);
         };
@@ -1050,7 +1014,7 @@ impl EditorSession {
         }
         apply_iwa_object_patch(
             &mut self.doc,
-            "Index/Document.iwa",
+            DOC_COMPONENT,
             target_comment_id,
             Some(&next_obj),
         )?;
@@ -1058,7 +1022,7 @@ impl EditorSession {
             label: "resolve_comment".to_string(),
             coalesce_able: false,
             actions: vec![UndoAction::IwaObjectPatch {
-                component: "Index/Document.iwa".to_string(),
+                component: DOC_COMPONENT.to_string(),
                 object_id: target_comment_id,
                 prev: Some(prev_obj),
                 next: Some(next_obj),
@@ -1070,17 +1034,10 @@ impl EditorSession {
     /// Returns whether the comment referenced by `highlight_id` is marked resolved.
     #[doc(hidden)]
     pub fn is_comment_resolved(&mut self, highlight_id: ObjectId) -> Result<bool, EditError> {
-        let target_comment_id =
-            match capture_iwa_object(&mut self.doc, "Index/Document.iwa", highlight_id) {
-                Some(o) if o.primary_type() == Some(MSG_COMMENT_STORAGE) => o
-                    .primary_message()
-                    .and_then(|m| m.get_bytes(1))
-                    .and_then(|b| decode_reference(b).ok())
-                    .unwrap_or(highlight_id),
-                Some(o) if o.primary_type() == Some(MSG_COMMENT) => highlight_id,
-                _ => return Ok(false),
-            };
-        let resolved = capture_iwa_object(&mut self.doc, "Index/Document.iwa", target_comment_id)
+        let Some(target_comment_id) = self.resolve_comment_target_id(highlight_id) else {
+            return Ok(false);
+        };
+        let resolved = capture_iwa_object(&mut self.doc, DOC_COMPONENT, target_comment_id)
             .and_then(|o| {
                 o.primary_message()
                     .and_then(|m| m.get_bool(COMMENT_RESOLVED_FIELD))
@@ -1089,83 +1046,84 @@ impl EditorSession {
         Ok(resolved)
     }
 
-    /// Accepts a single tracked insertion or deletion identified by `change_id`.
-    #[doc(hidden)]
-    pub fn accept_tracked_change_at(&mut self, change_id: ObjectId) -> Result<bool, EditError> {
+    fn resolve_tracked_change_at(
+        &mut self,
+        change_id: ObjectId,
+        accept: bool,
+    ) -> Result<bool, EditError> {
+        let label = if accept {
+            "accept_tracked_change"
+        } else {
+            "reject_tracked_change"
+        };
         let total_u16 = self.utf_index.total_utf16().0;
-        let ins_spans = paired_object_spans(&self.live_snap.insertion_runs, total_u16);
-        if ins_spans.iter().any(|&(_, _, cid)| cid == change_id) {
+
+        let keep_runs = if accept {
+            &self.live_snap.insertion_runs
+        } else {
+            &self.live_snap.deletion_runs
+        };
+        if paired_object_spans(keep_runs, total_u16)
+            .iter()
+            .any(|&(_, _, cid)| cid == change_id)
+        {
             let prev_runs = RunTablesBackup::capture(&self.live_snap);
-            for run in &mut self.live_snap.insertion_runs {
-                if run.style_id == Some(change_id) {
-                    run.style_id = None;
-                }
-            }
-            self.live_snap
-                .insertion_runs
-                .dedup_by(|a, b| a.style_id == b.style_id);
-            if self
-                .live_snap
-                .insertion_runs
-                .iter()
-                .all(|r| r.style_id.is_none())
-            {
-                self.live_snap.insertion_runs.clear();
-            }
+            let target_runs = if accept {
+                &mut self.live_snap.insertion_runs
+            } else {
+                &mut self.live_snap.deletion_runs
+            };
+            clear_run_target(target_runs, change_id);
             let next_runs = RunTablesBackup::capture(&self.live_snap);
             self.snap_dirty_for_doc = true;
             self.mark_all_paragraphs_dirty();
             self.record_transaction(TransactionRecord {
-                label: "accept_tracked_change".to_string(),
+                label: label.to_string(),
                 coalesce_able: false,
-                actions: vec![UndoAction::TextDelta {
-                    start_u16: 0,
-                    old_end_u16: 0,
-                    new_end_u16: 0,
-                    removed_text: String::new(),
-                    inserted_text: String::new(),
-                    prev_runs,
-                    next_runs,
-                }],
+                actions: vec![zero_width_runs_delta(0, prev_runs, next_runs)],
             });
             return Ok(true);
         }
 
-        let del_spans: Vec<(u32, u32)> =
-            paired_object_spans(&self.live_snap.deletion_runs, total_u16)
-                .into_iter()
-                .filter(|&(_, _, cid)| cid == change_id)
-                .map(|(s, e, _)| (s, e))
-                .collect();
-        if del_spans.is_empty() {
+        let remove_runs = if accept {
+            &self.live_snap.deletion_runs
+        } else {
+            &self.live_snap.insertion_runs
+        };
+        let remove_spans: Vec<(u32, u32)> = paired_object_spans(remove_runs, total_u16)
+            .into_iter()
+            .filter(|&(_, _, cid)| cid == change_id)
+            .map(|(s, e, _)| (s, e))
+            .collect();
+        if remove_spans.is_empty() {
             return Ok(false);
         }
 
         let mut actions = Vec::new();
-        for &(s_u16, e_u16) in del_spans.iter().rev() {
+        for &(s_u16, e_u16) in remove_spans.iter().rev() {
             let b_start = self.utf_index.to_utf8(Utf16Offset(s_u16))?.0;
             let b_end = self.utf_index.to_utf8(Utf16Offset(e_u16))?.0;
             let prev_runs = RunTablesBackup::capture(&self.live_snap);
             let removed_text = self.live_snap.text[b_start..b_end].to_string();
             let spans_nl = removed_text.contains('\n');
-            for run in &mut self.live_snap.deletion_runs {
+            let target_runs = if accept {
+                &mut self.live_snap.deletion_runs
+            } else {
+                &mut self.live_snap.insertion_runs
+            };
+            for run in target_runs.iter_mut() {
                 if run.style_id == Some(change_id) {
                     run.style_id = None;
                 }
             }
             self.live_snap.text.replace_range(b_start..b_end, "");
             shift_all_snapshot_tables(&mut self.live_snap, s_u16, e_u16, 0);
-            self.live_snap
-                .deletion_runs
-                .dedup_by(|a, b| a.style_id == b.style_id);
-            if self
-                .live_snap
-                .deletion_runs
-                .iter()
-                .all(|r| r.style_id.is_none())
-            {
-                self.live_snap.deletion_runs.clear();
-            }
+            let target_runs = if accept {
+                &mut self.live_snap.deletion_runs
+            } else {
+                &mut self.live_snap.insertion_runs
+            };
+            compact_runs(target_runs);
             let next_runs = RunTablesBackup::capture(&self.live_snap);
             self.snap_dirty_for_doc = true;
             self.rebuild_indices_and_mark_dirty(s_u16, spans_nl);
@@ -1180,122 +1138,36 @@ impl EditorSession {
             });
         }
         self.record_transaction(TransactionRecord {
-            label: "accept_tracked_change".to_string(),
+            label: label.to_string(),
             coalesce_able: false,
             actions,
         });
         Ok(true)
     }
 
+    /// Accepts a single tracked insertion or deletion identified by `change_id`.
+    #[doc(hidden)]
+    pub fn accept_tracked_change_at(&mut self, change_id: ObjectId) -> Result<bool, EditError> {
+        self.resolve_tracked_change_at(change_id, true)
+    }
+
     /// Rejects a single tracked insertion or deletion identified by `change_id`.
     #[doc(hidden)]
     pub fn reject_tracked_change_at(&mut self, change_id: ObjectId) -> Result<bool, EditError> {
-        let total_u16 = self.utf_index.total_utf16().0;
-        let del_spans = paired_object_spans(&self.live_snap.deletion_runs, total_u16);
-        if del_spans.iter().any(|&(_, _, cid)| cid == change_id) {
-            let prev_runs = RunTablesBackup::capture(&self.live_snap);
-            for run in &mut self.live_snap.deletion_runs {
-                if run.style_id == Some(change_id) {
-                    run.style_id = None;
-                }
-            }
-            self.live_snap
-                .deletion_runs
-                .dedup_by(|a, b| a.style_id == b.style_id);
-            if self
-                .live_snap
-                .deletion_runs
-                .iter()
-                .all(|r| r.style_id.is_none())
-            {
-                self.live_snap.deletion_runs.clear();
-            }
-            let next_runs = RunTablesBackup::capture(&self.live_snap);
-            self.snap_dirty_for_doc = true;
-            self.mark_all_paragraphs_dirty();
-            self.record_transaction(TransactionRecord {
-                label: "reject_tracked_change".to_string(),
-                coalesce_able: false,
-                actions: vec![UndoAction::TextDelta {
-                    start_u16: 0,
-                    old_end_u16: 0,
-                    new_end_u16: 0,
-                    removed_text: String::new(),
-                    inserted_text: String::new(),
-                    prev_runs,
-                    next_runs,
-                }],
-            });
-            return Ok(true);
-        }
-
-        let ins_spans: Vec<(u32, u32)> =
-            paired_object_spans(&self.live_snap.insertion_runs, total_u16)
-                .into_iter()
-                .filter(|&(_, _, cid)| cid == change_id)
-                .map(|(s, e, _)| (s, e))
-                .collect();
-        if ins_spans.is_empty() {
-            return Ok(false);
-        }
-
-        let mut actions = Vec::new();
-        for &(s_u16, e_u16) in ins_spans.iter().rev() {
-            let b_start = self.utf_index.to_utf8(Utf16Offset(s_u16))?.0;
-            let b_end = self.utf_index.to_utf8(Utf16Offset(e_u16))?.0;
-            let prev_runs = RunTablesBackup::capture(&self.live_snap);
-            let removed_text = self.live_snap.text[b_start..b_end].to_string();
-            let spans_nl = removed_text.contains('\n');
-            for run in &mut self.live_snap.insertion_runs {
-                if run.style_id == Some(change_id) {
-                    run.style_id = None;
-                }
-            }
-            self.live_snap.text.replace_range(b_start..b_end, "");
-            shift_all_snapshot_tables(&mut self.live_snap, s_u16, e_u16, 0);
-            self.live_snap
-                .insertion_runs
-                .dedup_by(|a, b| a.style_id == b.style_id);
-            if self
-                .live_snap
-                .insertion_runs
-                .iter()
-                .all(|r| r.style_id.is_none())
-            {
-                self.live_snap.insertion_runs.clear();
-            }
-            let next_runs = RunTablesBackup::capture(&self.live_snap);
-            self.snap_dirty_for_doc = true;
-            self.rebuild_indices_and_mark_dirty(s_u16, spans_nl);
-            actions.push(UndoAction::TextDelta {
-                start_u16: s_u16,
-                old_end_u16: e_u16,
-                new_end_u16: s_u16,
-                removed_text,
-                inserted_text: String::new(),
-                prev_runs,
-                next_runs,
-            });
-        }
-        self.record_transaction(TransactionRecord {
-            label: "reject_tracked_change".to_string(),
-            coalesce_able: false,
-            actions,
-        });
-        Ok(true)
+        self.resolve_tracked_change_at(change_id, false)
     }
 
     /// Updates page dimensions, margins, paper ID, and header/footer text as an undoable edit.
     #[doc(hidden)]
     pub fn set_page_setup(&mut self, setup: PageSetup) -> Result<(), EditError> {
         self.flush_to_document()?;
-        let before = capture_component_objects(&mut self.doc, "Index/Document.iwa");
+        let before = capture_component_objects(&mut self.doc, DOC_COMPONENT);
         {
             let doc_objs = self
                 .doc
                 .package
                 .iwa_components
-                .get_mut("Index/Document.iwa")
+                .get_mut(DOC_COMPONENT)
                 .ok_or(EditError::Model(ModelError::NotPagesDocument))?
                 .decode_mut()
                 .map_err(ModelError::from)?;
@@ -1321,15 +1193,7 @@ impl EditorSession {
         self.doc.meta_generation = self.doc.meta_generation.wrapping_add(1);
         self.doc
             .set_header_footer(&setup.header_text, &setup.footer_text)?;
-        let after = capture_component_objects(&mut self.doc, "Index/Document.iwa");
-        let mut actions = Vec::new();
-        push_component_diff_patches("Index/Document.iwa", &before, &after, &mut actions);
-        self.mark_all_paragraphs_dirty();
-        self.record_transaction(TransactionRecord {
-            label: "set_page_setup".to_string(),
-            coalesce_able: false,
-            actions,
-        });
+        self.finish_doc_component_tx(&before, "set_page_setup");
         Ok(())
     }
 
@@ -1341,18 +1205,22 @@ impl EditorSession {
         new_text: &str,
     ) -> Result<(), EditError> {
         self.flush_to_document()?;
-        let before = capture_component_objects(&mut self.doc, "Index/Document.iwa");
+        let before = capture_component_objects(&mut self.doc, DOC_COMPONENT);
         self.doc.update_footnote_text(footnote_number, new_text)?;
-        let after = capture_component_objects(&mut self.doc, "Index/Document.iwa");
+        self.finish_doc_component_tx(&before, "update_footnote_text");
+        Ok(())
+    }
+
+    fn finish_doc_component_tx(&mut self, before: &BTreeMap<ObjectId, ArchiveObject>, label: &str) {
+        let after = capture_component_objects(&mut self.doc, DOC_COMPONENT);
         let mut actions = Vec::new();
-        push_component_diff_patches("Index/Document.iwa", &before, &after, &mut actions);
+        push_component_diff_patches(DOC_COMPONENT, before, &after, &mut actions);
         self.mark_all_paragraphs_dirty();
         self.record_transaction(TransactionRecord {
-            label: "update_footnote_text".to_string(),
+            label: label.to_string(),
             coalesce_able: false,
             actions,
         });
-        Ok(())
     }
 
     fn mutate_table_snapshot<F>(
@@ -1398,16 +1266,12 @@ impl EditorSession {
                 if r < pos && r + (cell.row_span.max(1) as u32) > pos {
                     cell.row_span = cell.row_span.saturating_add(1);
                 }
-                let nr = if r >= pos { r + 1 } else { r };
-                new_cells.insert((nr, c), cell);
+                new_cells.insert((if r >= pos { r + 1 } else { r }, c), cell);
             }
             tbl.cells = new_cells;
-            tbl.ext.formulas = shift_map_rows_insert(&tbl.ext.formulas, pos);
-            tbl.ext.formats = shift_map_rows_insert(&tbl.ext.formats, pos);
-            tbl.ext.cond_rules = shift_map_rows_insert(&tbl.ext.cond_rules, pos);
-            tbl.ext.borders = shift_map_rows_insert(&tbl.ext.borders, pos);
-            tbl.ext.rich_styles = shift_map_rows_insert(&tbl.ext.rich_styles, pos);
-            tbl.ext.typed_values = shift_map_rows_insert(&tbl.ext.typed_values, pos);
+            remap_table_ext_maps(&mut tbl.ext, |r, c| {
+                Some((if r >= pos { r + 1 } else { r }, c))
+            });
             tbl.ext.hidden_rows = tbl
                 .ext
                 .hidden_rows
@@ -1443,16 +1307,12 @@ impl EditorSession {
                 if r < row && r + (cell.row_span.max(1) as u32) > row {
                     cell.row_span = cell.row_span.saturating_sub(1).max(1);
                 }
-                let nr = if r > row { r - 1 } else { r };
-                new_cells.insert((nr, c), cell);
+                new_cells.insert((if r > row { r - 1 } else { r }, c), cell);
             }
             tbl.cells = new_cells;
-            tbl.ext.formulas = shift_map_rows_delete(&tbl.ext.formulas, row);
-            tbl.ext.formats = shift_map_rows_delete(&tbl.ext.formats, row);
-            tbl.ext.cond_rules = shift_map_rows_delete(&tbl.ext.cond_rules, row);
-            tbl.ext.borders = shift_map_rows_delete(&tbl.ext.borders, row);
-            tbl.ext.rich_styles = shift_map_rows_delete(&tbl.ext.rich_styles, row);
-            tbl.ext.typed_values = shift_map_rows_delete(&tbl.ext.typed_values, row);
+            remap_table_ext_maps(&mut tbl.ext, |r, c| {
+                (r != row).then_some((if r > row { r - 1 } else { r }, c))
+            });
             tbl.ext.hidden_rows = tbl
                 .ext
                 .hidden_rows
@@ -1481,16 +1341,12 @@ impl EditorSession {
                 if c < pos && c + (cell.col_span.max(1) as u32) > pos {
                     cell.col_span = cell.col_span.saturating_add(1);
                 }
-                let nc = if c >= pos { c + 1 } else { c };
-                new_cells.insert((r, nc), cell);
+                new_cells.insert((r, if c >= pos { c + 1 } else { c }), cell);
             }
             tbl.cells = new_cells;
-            tbl.ext.formulas = shift_map_cols_insert(&tbl.ext.formulas, pos);
-            tbl.ext.formats = shift_map_cols_insert(&tbl.ext.formats, pos);
-            tbl.ext.cond_rules = shift_map_cols_insert(&tbl.ext.cond_rules, pos);
-            tbl.ext.borders = shift_map_cols_insert(&tbl.ext.borders, pos);
-            tbl.ext.rich_styles = shift_map_cols_insert(&tbl.ext.rich_styles, pos);
-            tbl.ext.typed_values = shift_map_cols_insert(&tbl.ext.typed_values, pos);
+            remap_table_ext_maps(&mut tbl.ext, |r, c| {
+                Some((r, if c >= pos { c + 1 } else { c }))
+            });
             let default_w = tbl.col_widths_pt.last().copied().unwrap_or(100.0);
             let idx = (pos as usize).min(tbl.col_widths_pt.len());
             tbl.col_widths_pt.insert(idx, default_w);
@@ -1514,16 +1370,12 @@ impl EditorSession {
                 if c < col && c + (cell.col_span.max(1) as u32) > col {
                     cell.col_span = cell.col_span.saturating_sub(1).max(1);
                 }
-                let nc = if c > col { c - 1 } else { c };
-                new_cells.insert((r, nc), cell);
+                new_cells.insert((r, if c > col { c - 1 } else { c }), cell);
             }
             tbl.cells = new_cells;
-            tbl.ext.formulas = shift_map_cols_delete(&tbl.ext.formulas, col);
-            tbl.ext.formats = shift_map_cols_delete(&tbl.ext.formats, col);
-            tbl.ext.cond_rules = shift_map_cols_delete(&tbl.ext.cond_rules, col);
-            tbl.ext.borders = shift_map_cols_delete(&tbl.ext.borders, col);
-            tbl.ext.rich_styles = shift_map_cols_delete(&tbl.ext.rich_styles, col);
-            tbl.ext.typed_values = shift_map_cols_delete(&tbl.ext.typed_values, col);
+            remap_table_ext_maps(&mut tbl.ext, |r, c| {
+                (c != col).then_some((r, if c > col { c - 1 } else { c }))
+            });
             if (col as usize) < tbl.col_widths_pt.len() {
                 tbl.col_widths_pt.remove(col as usize);
             }
@@ -1599,53 +1451,31 @@ impl EditorSession {
         rotation_deg: Option<f32>,
     ) -> Result<bool, EditError> {
         self.flush_to_document()?;
-        let Some(prev_obj) = capture_iwa_object(&mut self.doc, "Index/Document.iwa", drawable_id)
-        else {
+        let Some(prev_obj) = capture_iwa_object(&mut self.doc, DOC_COMPONENT, drawable_id) else {
             return Ok(false);
         };
         let mut next_obj = prev_obj.clone();
-        let updated = match next_obj.primary_type() {
-            Some(MSG_SHAPE_INFO) => mutate_shape_info_drawable(&mut next_obj, |dr| {
-                let updated_geom = update_geometry_bytes(
-                    dr.get_bytes(1),
-                    x_pt,
-                    y_pt,
-                    width_pt,
-                    height_pt,
-                    rotation_deg,
-                );
-                dr.set_bytes(1, updated_geom);
-            }),
-            Some(tid) if is_tsd_drawable_type(tid) => {
-                mutate_tsd_drawable_envelope(&mut next_obj, |dr| {
-                    let updated_geom = update_geometry_bytes(
-                        dr.get_bytes(1),
-                        x_pt,
-                        y_pt,
-                        width_pt,
-                        height_pt,
-                        rotation_deg,
-                    );
-                    dr.set_bytes(1, updated_geom);
-                })
-            }
-            _ => return Ok(false),
-        };
+        let updated = mutate_drawable_node(&mut next_obj, |dr| {
+            let updated_geom = update_geometry_bytes(
+                dr.get_bytes(1),
+                x_pt,
+                y_pt,
+                width_pt,
+                height_pt,
+                rotation_deg,
+            );
+            dr.set_bytes(1, updated_geom);
+        });
         if !updated {
             return Ok(false);
         }
-        apply_iwa_object_patch(
-            &mut self.doc,
-            "Index/Document.iwa",
-            drawable_id,
-            Some(&next_obj),
-        )?;
+        apply_iwa_object_patch(&mut self.doc, DOC_COMPONENT, drawable_id, Some(&next_obj))?;
         self.mark_all_paragraphs_dirty();
         self.record_transaction(TransactionRecord {
             label: "update_drawable_frame".to_string(),
             coalesce_able: false,
             actions: vec![UndoAction::IwaObjectPatch {
-                component: "Index/Document.iwa".to_string(),
+                component: DOC_COMPONENT.to_string(),
                 object_id: drawable_id,
                 prev: Some(prev_obj),
                 next: Some(next_obj),
@@ -1658,7 +1488,7 @@ impl EditorSession {
     #[doc(hidden)]
     pub fn delete_drawable(&mut self, drawable_id: ObjectId) -> Result<bool, EditError> {
         self.flush_to_document()?;
-        let before = capture_component_objects(&mut self.doc, "Index/Document.iwa");
+        let before = capture_component_objects(&mut self.doc, DOC_COMPONENT);
         let Some(target) = before.get(&drawable_id) else {
             return Ok(false);
         };
@@ -1686,7 +1516,7 @@ impl EditorSession {
                 .doc
                 .package
                 .iwa_components
-                .get_mut("Index/Document.iwa")
+                .get_mut(DOC_COMPONENT)
                 .ok_or(EditError::Model(ModelError::NotPagesDocument))?
                 .decode_mut()
                 .map_err(ModelError::from)?;
@@ -1700,8 +1530,8 @@ impl EditorSession {
             }
         }
         self.doc.meta_generation = self.doc.meta_generation.wrapping_add(1);
-        let after = capture_component_objects(&mut self.doc, "Index/Document.iwa");
-        push_component_diff_patches("Index/Document.iwa", &before, &after, &mut actions);
+        let after = capture_component_objects(&mut self.doc, DOC_COMPONENT);
+        push_component_diff_patches(DOC_COMPONENT, &before, &after, &mut actions);
 
         if !linked_att_ids.is_empty() {
             let mut anchor_positions: Vec<u32> = self
@@ -1759,7 +1589,7 @@ impl EditorSession {
         z_order: u32,
     ) -> Result<bool, EditError> {
         self.flush_to_document()?;
-        let before = capture_component_objects(&mut self.doc, "Index/Document.iwa");
+        let before = capture_component_objects(&mut self.doc, DOC_COMPONENT);
         if !before.contains_key(&drawable_id) {
             return Ok(false);
         }
@@ -1769,23 +1599,15 @@ impl EditorSession {
                 .doc
                 .package
                 .iwa_components
-                .get_mut("Index/Document.iwa")
+                .get_mut(DOC_COMPONENT)
                 .ok_or(EditError::Model(ModelError::NotPagesDocument))?
                 .decode_mut()
                 .map_err(ModelError::from)?;
             for obj in doc_objs.iter_mut() {
                 if obj.id == drawable_id {
-                    updated = match obj.primary_type() {
-                        Some(MSG_SHAPE_INFO) => mutate_shape_info_drawable(obj, |dr| {
-                            dr.set_varint(15, z_order as u64);
-                        }),
-                        Some(tid) if is_tsd_drawable_type(tid) => {
-                            mutate_tsd_drawable_envelope(obj, |dr| {
-                                dr.set_varint(15, z_order as u64);
-                            })
-                        }
-                        _ => false,
-                    };
+                    updated = mutate_drawable_node(obj, |dr| {
+                        dr.set_varint(15, z_order as u64);
+                    });
                 } else if obj.primary_type() == Some(MSG_DRAWABLES_Z_ORDER) {
                     let _ = reorder_z_order_archive(obj, drawable_id, z_order);
                 }
@@ -1795,53 +1617,28 @@ impl EditorSession {
             return Ok(false);
         }
         self.doc.meta_generation = self.doc.meta_generation.wrapping_add(1);
-        let after = capture_component_objects(&mut self.doc, "Index/Document.iwa");
-        let mut actions = Vec::new();
-        push_component_diff_patches("Index/Document.iwa", &before, &after, &mut actions);
-        self.mark_all_paragraphs_dirty();
-        self.record_transaction(TransactionRecord {
-            label: "set_drawable_z_order".to_string(),
-            coalesce_able: false,
-            actions,
-        });
+        self.finish_doc_component_tx(&before, "set_drawable_z_order");
         Ok(true)
     }
 }
 
-fn shift_map_rows_insert<V: Clone>(
+fn remap_cell_map<V: Clone>(
     map: &BTreeMap<(u32, u32), V>,
-    pos: u32,
+    remap: &impl Fn(u32, u32) -> Option<(u32, u32)>,
 ) -> BTreeMap<(u32, u32), V> {
     map.iter()
-        .map(|(&(r, c), v)| ((if r >= pos { r + 1 } else { r }, c), v.clone()))
+        .filter_map(|(&(r, c), v)| remap(r, c).map(|k| (k, v.clone())))
         .collect()
 }
 
-fn shift_map_rows_delete<V: Clone>(
-    map: &BTreeMap<(u32, u32), V>,
-    row: u32,
-) -> BTreeMap<(u32, u32), V> {
-    map.iter()
-        .filter(|(&(r, _), _)| r != row)
-        .map(|(&(r, c), v)| ((if r > row { r - 1 } else { r }, c), v.clone()))
-        .collect()
-}
-
-fn shift_map_cols_insert<V: Clone>(
-    map: &BTreeMap<(u32, u32), V>,
-    pos: u32,
-) -> BTreeMap<(u32, u32), V> {
-    map.iter()
-        .map(|(&(r, c), v)| ((r, if c >= pos { c + 1 } else { c }), v.clone()))
-        .collect()
-}
-
-fn shift_map_cols_delete<V: Clone>(
-    map: &BTreeMap<(u32, u32), V>,
-    col: u32,
-) -> BTreeMap<(u32, u32), V> {
-    map.iter()
-        .filter(|(&(_, c), _)| c != col)
-        .map(|(&(r, c), v)| ((r, if c > col { c - 1 } else { c }), v.clone()))
-        .collect()
+fn remap_table_ext_maps(
+    ext: &mut TableRichMetadata,
+    remap: impl Fn(u32, u32) -> Option<(u32, u32)>,
+) {
+    ext.formulas = remap_cell_map(&ext.formulas, &remap);
+    ext.formats = remap_cell_map(&ext.formats, &remap);
+    ext.cond_rules = remap_cell_map(&ext.cond_rules, &remap);
+    ext.borders = remap_cell_map(&ext.borders, &remap);
+    ext.rich_styles = remap_cell_map(&ext.rich_styles, &remap);
+    ext.typed_values = remap_cell_map(&ext.typed_values, &remap);
 }

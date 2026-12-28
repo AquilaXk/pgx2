@@ -759,3 +759,171 @@ fn html5_export_strips_unsafe_uri_schemes_and_keeps_safe_hrefs() {
     assert!(html.contains("<a href=\"#section-1\">SafeFrag</a>"));
     assert!(html.contains("<a href=\"chapter2.html\">SafeRel</a>"));
 }
+
+#[test]
+fn rtf_19_export_and_import_comprehensive_styles_escapes_cp1252_tables_and_blocks() {
+    use pgx2_interop::{export_ir_to_rtf, InteropChart, InteropEquation};
+
+    let budget = SecurityBudget::strict_default();
+    let mut ir = InteropDocumentIr {
+        title: "Full RTF Spec".to_string(),
+        header_text: "Header Line".to_string(),
+        footer_text: "Footer Line".to_string(),
+        ..InteropDocumentIr::default()
+    };
+    let mut ext = InteropIrExtensions::default();
+    assert!(ext.is_empty());
+
+    for lv in 1..=6u8 {
+        ir.blocks.push(InteropBlock::Heading {
+            level: lv,
+            spans: vec![InteropSpan::plain(format!("Heading Level {lv}"))],
+        });
+    }
+    let para_idx = ir.blocks.len();
+    ir.blocks.push(InteropBlock::Paragraph {
+        alignment: TextAlignment::Right,
+        spans: vec![
+            InteropSpan {
+                text: "Styled {\\}\t\n\u{00A0}".to_string(),
+                bold: true,
+                italic: true,
+                underline: true,
+                strikethru: true,
+                superscript: true,
+                font_size_pt: Some(14.0),
+                color_hex: Some("#f0a".to_string()),
+                ..InteropSpan::default()
+            },
+            InteropSpan {
+                text: "SubMono".to_string(),
+                subscript: true,
+                monospace: true,
+                link_url: Some("https://example.org".to_string()),
+                ..InteropSpan::default()
+            },
+        ],
+    });
+    let mut se0 = InteropSpanExt::default();
+    se0.font_family = Some("Georgia\\{1}".to_string());
+    se0.background_color_hex = Some("#FEF08A".to_string());
+    ext.span_ext.insert((para_idx, 0), se0);
+    let mut be_quote = InteropBlockExt::default();
+    be_quote.is_blockquote = true;
+    ext.block_ext.insert(para_idx, be_quote);
+    assert!(!ext.is_empty());
+
+    ir.blocks.push(InteropBlock::Paragraph {
+        alignment: TextAlignment::Justified,
+        spans: vec![InteropSpan::plain("Justified body")],
+    });
+    ir.blocks.push(InteropBlock::Equation(InteropEquation {
+        latex_source: "E = mc^2".to_string(),
+        mathml: String::new(),
+        display_mode: true,
+        font_size_pt: 12.0,
+    }));
+    ir.blocks.push(InteropBlock::Chart(InteropChart {
+        title: "Revenue".to_string(),
+        kind_name: "ColumnClustered".to_string(),
+        width_pt: 320.0,
+        height_pt: 200.0,
+        svg_markup: "<svg/>".to_string(),
+    }));
+    ir.blocks.push(InteropBlock::Image(InteropImage {
+        file_name: "photo.png".to_string(),
+        mime_type: "image/png".to_string(),
+        bytes: tiny_png(),
+        width_pt: 120.0,
+        height_pt: 80.0,
+    }));
+
+    let (rtf_out, stats) = export_ir_to_rtf(&ir, &ext, &budget).unwrap();
+    assert!(stats.paragraph_count >= 10);
+    assert!(rtf_out.contains("\\qr"));
+    assert!(rtf_out.contains("\\qj"));
+    assert!(rtf_out.contains("\\li720"));
+    assert!(rtf_out.contains("\\strike"));
+    assert!(rtf_out.contains("\\super"));
+    assert!(rtf_out.contains("\\sub"));
+    assert!(rtf_out.contains("\\highlight"));
+    assert!(rtf_out.contains("[Chart: Revenue (ColumnClustered)]"));
+    assert!(rtf_out.contains("[Image: photo.png]"));
+    assert!(rtf_out.contains("E = mc^2"));
+
+    let mut cp1252_hex = String::new();
+    for b in 0x80u8..=0x9Fu8 {
+        cp1252_hex.push_str(&format!("\\'{:02x}", b));
+    }
+    let rich_rtf = format!(
+        concat!(
+            "\u{FEFF}{{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1",
+            "{{\\fonttbl{{\\f0 Helvetica;}}{{\\f1 Menlo;}}}}",
+            "{{\\colortbl;\\red255\\green0\\blue0;;\\red0\\green128\\blue0;}}",
+            "{{\\stylesheet IgnoredStyle}}{{\\*\\generator IgnoredGen}}",
+            "\\paperw12240\\paperh15840\\margt1440\\margb1440\\margl1440\\margr1440",
+            "{{\\header TopHdr}}{{\\footer BotFtr}}",
+            "\\pard\\ql\\b\\fs44 TitleOne\\b0\\fs22\\par",
+            "\\pard\\qc\\b\\fs34 SubHeadingTwo\\b0\\fs22\\par",
+            "\\pard\\qr\\b\\fs28 SubHeadingThree\\b0\\fs22\\par",
+            "\\pard\\qj\\li720 {{\\f1\\ul\\strike\\super\\cf1\\cb3 MonoSup}}\\nosupersub\\ulnone\\plain ",
+            "Esc\\\\\\{{\\}}~\\~_\\_\\emdash\\endash\\lquote\\rquote\\ldblquote\\rdblquote\\tab\\bullet\\line ",
+            "Surrogate\\u-10179?\\u-8640?\\uc2\\u26085?? CP1252:{} \\\n",
+            "\\pard\\ls1\\ilvl2 NestedListItem\\par",
+            "\\trowd\\trhdr\\cellx2400\\cellx4800",
+            "\\pard\\intbl\\qc H1\\par Cont\\cell\\pard\\intbl\\qr H2\\cell\\row",
+            "\\trowd\\cellx2400\\cellx4800",
+            "\\pard\\intbl Row1A\\cell\\row",
+            "{{\\footnote FootnoteBody}}",
+            "}}"
+        ),
+        cp1252_hex
+    );
+
+    let (parsed, parsed_ext) = parse_rtf_into_ir(rich_rtf.as_bytes(), &budget).unwrap();
+    assert_eq!(parsed.title, "TitleOne");
+    assert_eq!(parsed.header_text, "TopHdr");
+    assert_eq!(parsed.footer_text, "BotFtr");
+    assert!((parsed.page_setup.page_width_pt - 612.0).abs() < 0.5);
+    assert!(parsed
+        .blocks
+        .iter()
+        .any(|b| matches!(b, InteropBlock::Heading { level: 1, .. })));
+    assert!(parsed
+        .blocks
+        .iter()
+        .any(|b| matches!(b, InteropBlock::Heading { level: 2, .. })));
+    assert!(parsed
+        .blocks
+        .iter()
+        .any(|b| matches!(b, InteropBlock::Heading { level: 3, .. })));
+    assert!(parsed
+        .blocks
+        .iter()
+        .any(|b| matches!(b, InteropBlock::ListItem { level: 2, .. })));
+    assert!(parsed_ext.block_ext.values().any(|be| be.is_blockquote));
+    let tbl = parsed
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            InteropBlock::Table(t) => Some(t),
+            _ => None,
+        })
+        .expect("parsed RTF table");
+    assert_eq!(tbl.rows, 2);
+    assert_eq!(tbl.cols, 2);
+    assert_eq!(tbl.header_rows, 1);
+
+    let utf8_hex_rtf = b"{\\rtf1\\ansi\\ansicpg65001 \\'ed\\'95\\'9c\\par}";
+    let (u8_ir, _) = parse_rtf_into_ir(utf8_hex_rtf, &budget).unwrap();
+    match &u8_ir.blocks[0] {
+        InteropBlock::Paragraph { spans, .. } => assert!(spans[0].text.contains('한')),
+        other => panic!("expected paragraph, got {:?}", other),
+    }
+
+    let mut pages_from_full = materialize_ir_with_extensions(&ir, &ext, &budget).unwrap();
+    let (ext_ir, ext_out) =
+        pgx2_interop::extract_ir_with_extensions(&mut pages_from_full, None, &budget).unwrap();
+    assert!(!ext_ir.blocks.is_empty());
+    assert!(!ext_out.is_empty());
+}

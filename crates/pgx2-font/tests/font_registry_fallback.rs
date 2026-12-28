@@ -293,3 +293,156 @@ fn bundled_font_pack_routes_families_and_bold_cjk_fallback_precisely() {
         "bold primary must prefer bold CJK fallback"
     );
 }
+
+#[test]
+fn fallback_glyph_metrics_cover_all_script_groups_and_small_kana() {
+    use pgx2_contracts::Q26Pt;
+    use pgx2_font::{fallback_glyph_metrics, FallbackScriptGroup};
+
+    let kr = fallback_glyph_metrics('한');
+    assert_eq!(kr.script_group, FallbackScriptGroup::KoreanHangul);
+    assert_eq!(kr.advance_units_1000, 868);
+    assert_eq!(kr.ascender_units_1000, 880);
+    assert_eq!(kr.descender_units_1000, -120);
+    assert_eq!(kr.stroke_width_units_1000, 88);
+    assert!(kr.is_fullwidth);
+    let adv_12pt = kr.advance_q26(Q26Pt::from_pt_f32(12.0));
+    assert!(adv_12pt.0 > 0);
+
+    for ch in ['あ', 'ア', 'ー', 'が', 'パ'] {
+        let m = fallback_glyph_metrics(ch);
+        assert_eq!(m.script_group, FallbackScriptGroup::JapaneseKana);
+        assert_eq!(m.advance_units_1000, 860, "normal kana {ch}");
+        assert!(m.is_fullwidth);
+    }
+    for ch in [
+        'ぁ', 'ぃ', 'ぅ', 'ぇ', 'ぉ', 'っ', 'ゃ', 'ゅ', 'ょ', 'ゎ', 'ァ', 'ィ', 'ゥ', 'ェ', 'ォ',
+        'ッ', 'ャ', 'ュ', 'ョ', 'ヮ',
+    ] {
+        let m = fallback_glyph_metrics(ch);
+        assert_eq!(m.script_group, FallbackScriptGroup::JapaneseKana);
+        assert_eq!(m.advance_units_1000, 760, "small kana {ch}");
+    }
+
+    let cjk = fallback_glyph_metrics('漢');
+    assert_eq!(cjk.script_group, FallbackScriptGroup::CjkIdeograph);
+    assert_eq!(cjk.advance_units_1000, 880);
+    assert!(cjk.is_fullwidth);
+
+    let emoji = fallback_glyph_metrics('🚀');
+    assert_eq!(emoji.script_group, FallbackScriptGroup::SymbolsEmoji);
+    assert_eq!(emoji.advance_units_1000, 1000);
+    assert!(emoji.is_fullwidth);
+
+    let sym = fallback_glyph_metrics('★');
+    assert_eq!(sym.script_group, FallbackScriptGroup::SymbolsEmoji);
+    assert_eq!(sym.advance_units_1000, 620);
+    assert!(!sym.is_fullwidth);
+
+    let fw_punct = fallback_glyph_metrics('！');
+    assert_eq!(fw_punct.advance_units_1000, 860);
+    assert!(fw_punct.is_fullwidth);
+
+    let latin = fallback_glyph_metrics('A');
+    assert_eq!(latin.advance_units_1000, 560);
+    assert!(!latin.is_fullwidth);
+}
+
+#[test]
+fn synthesize_fallback_design_outline_covers_hangul_kana_and_cjk_tables() {
+    use pgx2_font::synthesize_fallback_design_outline;
+
+    assert!(synthesize_fallback_design_outline('A').is_none());
+    assert!(synthesize_fallback_design_outline('9').is_none());
+    assert!(synthesize_fallback_design_outline('🚀').is_none());
+
+    for cho in 0..19u32 {
+        let ch = char::from_u32(0xAC00 + cho * 588).expect("valid hangul cho");
+        let out = synthesize_fallback_design_outline(ch).expect("hangul cho outline");
+        assert!(out.contour_count > 0 && !out.commands.is_empty());
+        assert!(out.max_x > out.min_x && out.max_y > out.min_y);
+    }
+    for jung in 0..21u32 {
+        let ch = char::from_u32(0xAC00 + jung * 28).expect("valid hangul jung");
+        let out = synthesize_fallback_design_outline(ch).expect("hangul jung outline");
+        assert!(out.contour_count > 0 && !out.commands.is_empty());
+    }
+    for jong in 0..28u32 {
+        let ch = char::from_u32(0xAC00 + 8 * 28 + jong).expect("valid hangul jong");
+        let out = synthesize_fallback_design_outline(ch).expect("hangul jong outline");
+        assert!(out.contour_count > 0);
+        let ch_mixed = char::from_u32(0xAC00 + 9 * 28 + jong).expect("valid hangul mixed");
+        let out_m = synthesize_fallback_design_outline(ch_mixed).expect("hangul mixed outline");
+        assert!(out_m.contour_count > 0);
+    }
+
+    for cp in 0x3131..=0x3163u32 {
+        let ch = char::from_u32(cp).expect("jamo");
+        let out = synthesize_fallback_design_outline(ch).expect("jamo outline");
+        assert!(out.contour_count > 0, "jamo U+{cp:04X}");
+    }
+
+    for cp in (0x3041..=0x3096u32).chain(0x309D..=0x309Fu32) {
+        let ch = char::from_u32(cp).expect("hiragana");
+        let out = synthesize_fallback_design_outline(ch).expect("hiragana outline");
+        assert!(out.contour_count > 0, "hiragana U+{cp:04X}");
+    }
+    let ka = synthesize_fallback_design_outline('か').expect("ka");
+    let ga = synthesize_fallback_design_outline('が').expect("ga");
+    assert_eq!(ga.contour_count, ka.contour_count + 2);
+    let ha = synthesize_fallback_design_outline('は').expect("ha");
+    let pa = synthesize_fallback_design_outline('ぱ').expect("pa");
+    assert_eq!(pa.contour_count, ha.contour_count + 12);
+    let su = synthesize_fallback_design_outline('す').expect("su");
+    assert!(su.contour_count >= 16);
+
+    for cp in (0x30A1..=0x30FAu32).chain(0x30FC..=0x30FFu32) {
+        let ch = char::from_u32(cp).expect("katakana");
+        let out = synthesize_fallback_design_outline(ch).expect("katakana outline");
+        assert!(out.contour_count > 0, "katakana U+{cp:04X}");
+    }
+    let prolonged = synthesize_fallback_design_outline('ー').expect("prolonged mark");
+    assert_eq!(prolonged.contour_count, 1);
+    let u_kata = synthesize_fallback_design_outline('ウ').expect("u");
+    let vu_kata = synthesize_fallback_design_outline('ヴ').expect("vu");
+    assert_eq!(vu_kata.contour_count, u_kata.contour_count + 2);
+
+    let explicit_cjk = [
+        '一', '二', '三', '十', '人', '大', '小', '口', '日', '本', '中', '文', '漢', '字',
+    ];
+    for ch in explicit_cjk {
+        let out = synthesize_fallback_design_outline(ch).expect("explicit cjk");
+        assert!(out.contour_count > 0 && out.max_x > out.min_x);
+    }
+    assert_eq!(
+        synthesize_fallback_design_outline('一')
+            .expect("one")
+            .contour_count,
+        1
+    );
+    assert_eq!(
+        synthesize_fallback_design_outline('漢')
+            .expect("han")
+            .contour_count,
+        14
+    );
+
+    let mut seen_layouts = [false; 4];
+    let mut seen_bit4 = false;
+    let mut seen_bit8 = false;
+    for cp in 0x4F00..0x4F60u32 {
+        let ch = char::from_u32(cp).expect("cjk");
+        let out = synthesize_fallback_design_outline(ch).expect("hashed cjk");
+        assert!(out.contour_count >= 5);
+        let h1 = (cp.wrapping_mul(2654435761)) >> 16;
+        seen_layouts[(h1 & 3) as usize] = true;
+        if (h1 & 4) != 0 {
+            seen_bit4 = true;
+        }
+        if (h1 & 8) != 0 {
+            seen_bit8 = true;
+        }
+    }
+    assert!(seen_layouts.iter().all(|&b| b));
+    assert!(seen_bit4 && seen_bit8);
+}

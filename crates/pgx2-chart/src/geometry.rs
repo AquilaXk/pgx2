@@ -38,6 +38,17 @@ impl ChartBoxF32 {
     }
 }
 
+fn nudge_candidates(ax: f32, ay: f32, w: f32, h: f32) -> [ChartBoxF32; 6] {
+    [
+        ChartBoxF32::new(ax - w * 0.5, ay - h - 4.0, w, h),
+        ChartBoxF32::new(ax - w * 0.5, ay + 4.0, w, h),
+        ChartBoxF32::new(ax + 5.0, ay - h * 0.5, w, h),
+        ChartBoxF32::new(ax - w - 5.0, ay - h * 0.5, w, h),
+        ChartBoxF32::new(ax - w * 0.5, ay - h - 12.0, w, h),
+        ChartBoxF32::new(ax - w * 0.5, ay + 12.0, w, h),
+    ]
+}
+
 #[derive(Debug, Clone)]
 pub struct LabelOccupancyBitGrid {
     cell_size_pt: f32,
@@ -120,15 +131,7 @@ impl LabelOccupancyBitGrid {
         w: f32,
         h: f32,
     ) -> Option<ChartBoxF32> {
-        let candidates = [
-            ChartBoxF32::new(anchor_x - w * 0.5, anchor_y - h - 4.0, w, h),
-            ChartBoxF32::new(anchor_x - w * 0.5, anchor_y + 4.0, w, h),
-            ChartBoxF32::new(anchor_x + 5.0, anchor_y - h * 0.5, w, h),
-            ChartBoxF32::new(anchor_x - w - 5.0, anchor_y - h * 0.5, w, h),
-            ChartBoxF32::new(anchor_x - w * 0.5, anchor_y - h - 12.0, w, h),
-            ChartBoxF32::new(anchor_x - w * 0.5, anchor_y + 12.0, w, h),
-        ];
-        for cand in candidates {
+        for cand in nudge_candidates(anchor_x, anchor_y, w, h) {
             if self.is_rect_free(cand) {
                 self.mark_rect(cand);
                 return Some(cand);
@@ -165,15 +168,7 @@ pub fn naive_pairwise_place_labels(
 ) -> Vec<ChartBoxF32> {
     let mut placed: Vec<ChartBoxF32> = Vec::with_capacity(anchors.len());
     for &(ax, ay, w, h) in anchors {
-        let candidates = [
-            ChartBoxF32::new(ax - w * 0.5, ay - h - 4.0, w, h),
-            ChartBoxF32::new(ax - w * 0.5, ay + 4.0, w, h),
-            ChartBoxF32::new(ax + 5.0, ay - h * 0.5, w, h),
-            ChartBoxF32::new(ax - w - 5.0, ay - h * 0.5, w, h),
-            ChartBoxF32::new(ax - w * 0.5, ay - h - 12.0, w, h),
-            ChartBoxF32::new(ax - w * 0.5, ay + 12.0, w, h),
-        ];
-        for cand in candidates {
+        for cand in nudge_candidates(ax, ay, w, h) {
             if cand.x >= 0.0
                 && cand.y >= 0.0
                 && cand.x + cand.w <= width_pt
@@ -299,14 +294,12 @@ pub struct ChartLayoutPlan {
     pub culls_avoided_by_nudge: usize,
 }
 
-pub fn solve_chart_layout(
+fn init_chart_plan(
     spec: &ChartSpec,
-    budget: &SecurityBudget,
-) -> Result<ChartLayoutPlan, BudgetViolation> {
-    budget.validate()?;
-    spec.validate_budget(budget)?;
-    let digest = spec.compute_digest();
-
+    digest: ChartDigest64,
+    has_secondary: bool,
+    extra_pad_bottom: f32,
+) -> (ChartLayoutPlan, LabelOccupancyBitGrid) {
     let w = spec.width_pt.max(120.0);
     let h = spec.height_pt.max(90.0);
     let top_title_h = if !spec.title.is_empty() {
@@ -319,11 +312,6 @@ pub fn solve_chart_layout(
         10.0
     };
 
-    let has_secondary = spec
-        .series
-        .iter()
-        .any(|s| s.axis_role == ChartAxisRole::SecondaryY);
-
     let (leg_top, leg_bottom, leg_left, leg_right) = match spec.legend {
         LegendPlacement::Top => (20.0, 0.0, 0.0, 0.0),
         LegendPlacement::Bottom => (0.0, 22.0, 0.0, 0.0),
@@ -333,25 +321,16 @@ pub fn solve_chart_layout(
     };
 
     let is_radial = spec.kind.is_circular() || spec.kind.is_polar_radar();
+    let title_pad = |s: &str| if s.is_empty() { 0.0 } else { 14.0 };
     let pad_left = if is_radial {
         16.0 + leg_left
     } else {
-        48.0 + leg_left
-            + if !spec.primary_y_axis.title.is_empty() {
-                14.0
-            } else {
-                0.0
-            }
+        48.0 + leg_left + title_pad(&spec.primary_y_axis.title)
     };
     let pad_right = if is_radial {
         16.0 + leg_right
     } else if has_secondary {
-        48.0 + leg_right
-            + if !spec.secondary_y_axis.title.is_empty() {
-                14.0
-            } else {
-                0.0
-            }
+        48.0 + leg_right + title_pad(&spec.secondary_y_axis.title)
     } else {
         18.0 + leg_right
     };
@@ -359,12 +338,7 @@ pub fn solve_chart_layout(
     let pad_bottom = if is_radial {
         14.0 + leg_bottom
     } else {
-        28.0 + leg_bottom
-            + if !spec.x_axis.title.is_empty() {
-                14.0
-            } else {
-                0.0
-            }
+        28.0 + leg_bottom + extra_pad_bottom + title_pad(&spec.x_axis.title)
     };
 
     let plot_box = ChartBoxF32::new(
@@ -373,9 +347,8 @@ pub fn solve_chart_layout(
         (w - pad_left - pad_right).max(48.0),
         (h - pad_top - pad_bottom).max(42.0),
     );
-
-    let mut occ = LabelOccupancyBitGrid::new(w, h, 4.0);
-    let mut plan = ChartLayoutPlan {
+    let occ = LabelOccupancyBitGrid::new(w, h, 4.0);
+    let plan = ChartLayoutPlan {
         digest,
         kind: spec.kind,
         width_pt: w,
@@ -400,6 +373,83 @@ pub fn solve_chart_layout(
         decimated_points_saved: 0,
         culls_avoided_by_nudge: 0,
     };
+    (plan, occ)
+}
+
+fn category_count(spec: &ChartSpec, min_count: usize) -> usize {
+    spec.categories
+        .len()
+        .max(
+            spec.series
+                .iter()
+                .map(|s| s.values.len())
+                .max()
+                .unwrap_or(0),
+        )
+        .max(min_count)
+}
+
+fn push_axis_ticks(
+    ticks: &mut Vec<GridTickLine>,
+    scale: &ResolvedAxisScale,
+    axis: &crate::model::AxisConfig,
+    plot_box: ChartBoxF32,
+    horizontal: bool,
+) {
+    for &tv in &scale.major_ticks {
+        let n = scale.normalize(tv) as f32;
+        let pos_pt = if horizontal {
+            plot_box.x + n * plot_box.w
+        } else {
+            plot_box.y + (1.0 - n) * plot_box.h
+        };
+        ticks.push(GridTickLine {
+            pos_pt,
+            label: axis.format_tick_value(tv),
+            is_zero_axis: tv.abs() < 1e-9,
+        });
+    }
+}
+
+fn stacked_bar_span(
+    raw_v: f64,
+    total: f64,
+    normalized_100: bool,
+    pos_acc: &mut f64,
+    neg_acc: &mut f64,
+) -> (f64, f64, f64) {
+    let v = if normalized_100 {
+        if total > 1e-12 {
+            (raw_v / total) * 100.0
+        } else {
+            0.0
+        }
+    } else {
+        raw_v
+    };
+    let (v0, v1) = if v >= 0.0 {
+        let s = *pos_acc;
+        *pos_acc += v;
+        (s, *pos_acc)
+    } else {
+        let s = *neg_acc;
+        *neg_acc += v;
+        (*neg_acc, s)
+    };
+    (v, v0, v1)
+}
+
+pub fn solve_chart_layout(
+    spec: &ChartSpec,
+    budget: &SecurityBudget,
+) -> Result<ChartLayoutPlan, BudgetViolation> {
+    budget.validate()?;
+    spec.validate_budget(budget)?;
+    let has_secondary = spec
+        .series
+        .iter()
+        .any(|s| s.axis_role == ChartAxisRole::SecondaryY);
+    let (mut plan, mut occ) = init_chart_plan(spec, spec.compute_digest(), has_secondary, 0.0);
 
     if spec.series.is_empty() {
         return Ok(plan);
@@ -413,13 +463,22 @@ pub fn solve_chart_layout(
             layout_radar(spec, &mut plan, &mut occ);
         }
         ChartKind::BarHorizontal | ChartKind::BarStacked => {
-            layout_horizontal_bars(spec, &mut plan, &mut occ);
+            let _ = layout_horizontal_bars_core(spec, None, false, &mut plan, &mut occ, None);
         }
         ChartKind::Scatter | ChartKind::Bubble => {
-            layout_xy_scatter_or_bubble(spec, &mut plan, &mut occ);
+            let _ = layout_xy_scatter_or_bubble(spec, &mut plan, &mut occ);
         }
         _ => {
-            layout_cartesian_vertical(spec, has_secondary, &mut plan, &mut occ);
+            let normalized_100 = spec.kind == ChartKind::ColumnPercentStacked;
+            let _ = layout_cartesian_vertical_core(
+                spec,
+                None,
+                has_secondary,
+                normalized_100,
+                &mut plan,
+                &mut occ,
+                None,
+            );
         }
     }
 
@@ -604,17 +663,7 @@ fn layout_pie_or_donut(
 }
 
 fn layout_radar(spec: &ChartSpec, plan: &mut ChartLayoutPlan, occ: &mut LabelOccupancyBitGrid) {
-    let spokes_n = spec
-        .categories
-        .len()
-        .max(
-            spec.series
-                .iter()
-                .map(|s| s.values.len())
-                .max()
-                .unwrap_or(0),
-        )
-        .max(3);
+    let spokes_n = category_count(spec, 3);
     let (_, max_v) =
         compute_axis_value_bounds(ChartKind::Line, &spec.series, ChartAxisRole::PrimaryY);
     let scale = solve_nice_linear_axis(0.0, max_v.max(1.0), 5, true, &spec.primary_y_axis);
@@ -708,33 +757,29 @@ fn layout_radar(spec: &ChartSpec, plan: &mut ChartLayoutPlan, occ: &mut LabelOcc
     }
 }
 
-fn layout_horizontal_bars(
+fn layout_horizontal_bars_core(
     spec: &ChartSpec,
+    overrides: Option<&ChartStyleOverrides>,
+    normalized_100: bool,
     plan: &mut ChartLayoutPlan,
     occ: &mut LabelOccupancyBitGrid,
-) {
-    let (lo, hi) = compute_axis_value_bounds(spec.kind, &spec.series, ChartAxisRole::PrimaryY);
+    mut whisker_strokes: Option<&mut Vec<Option<ChartStrokeStyle>>>,
+) -> ResolvedAxisScale {
+    let (lo, hi) = if normalized_100 && spec.kind == ChartKind::BarStacked {
+        (0.0, 100.0)
+    } else {
+        compute_axis_value_bounds(spec.kind, &spec.series, ChartAxisRole::PrimaryY)
+    };
     let x_scale = solve_nice_linear_axis(lo, hi, 6, true, &spec.primary_y_axis);
-    for &tv in &x_scale.major_ticks {
-        let nx = x_scale.normalize(tv) as f32;
-        plan.x_ticks.push(GridTickLine {
-            pos_pt: plan.plot_box.x + nx * plan.plot_box.w,
-            label: spec.primary_y_axis.format_tick_value(tv),
-            is_zero_axis: tv.abs() < 1e-9,
-        });
-    }
+    push_axis_ticks(
+        &mut plan.x_ticks,
+        &x_scale,
+        &spec.primary_y_axis,
+        plan.plot_box,
+        true,
+    );
 
-    let n_cats = spec
-        .categories
-        .len()
-        .max(
-            spec.series
-                .iter()
-                .map(|s| s.values.len())
-                .max()
-                .unwrap_or(0),
-        )
-        .max(1);
+    let n_cats = category_count(spec, 1);
     let slot_h = plan.plot_box.h / (n_cats as f32);
     for ci in 0..n_cats {
         let cy = plan.plot_box.y + ((ci as f32) + 0.5) * slot_h;
@@ -756,28 +801,32 @@ fn layout_horizontal_bars(
 
     if spec.kind == ChartKind::BarStacked {
         for ci in 0..n_cats {
+            let row_total: f64 = if normalized_100 {
+                spec.series
+                    .iter()
+                    .map(|s| s.values.get(ci).copied().unwrap_or(0.0).abs())
+                    .sum()
+            } else {
+                0.0
+            };
             let mut pos_acc = 0.0f64;
             let mut neg_acc = 0.0f64;
             let y_top = plan.plot_box.y + (ci as f32) * slot_h + (slot_h - band_h) * 0.5;
             for (si, ser) in spec.series.iter().enumerate() {
-                let v = ser.values.get(ci).copied().unwrap_or(0.0);
-                let (v0, v1) = if v >= 0.0 {
-                    let s = pos_acc;
-                    pos_acc += v;
-                    (s, pos_acc)
-                } else {
-                    let s = neg_acc;
-                    neg_acc += v;
-                    (neg_acc, s)
-                };
+                let (v, v0, v1) = stacked_bar_span(
+                    ser.values.get(ci).copied().unwrap_or(0.0),
+                    row_total,
+                    normalized_100,
+                    &mut pos_acc,
+                    &mut neg_acc,
+                );
                 let x0 = plan.plot_box.x + (x_scale.normalize(v0) as f32) * plan.plot_box.w;
                 let x1 = plan.plot_box.x + (x_scale.normalize(v1) as f32) * plan.plot_box.w;
-                let col = series_color(spec, si, ser);
                 plan.bars.push(BarPrimitive {
                     series_idx: si,
                     category_idx: ci,
                     rect: ChartBoxF32::new(x0.min(x1), y_top, (x1 - x0).abs().max(0.5), band_h),
-                    color_rgba: col,
+                    color_rgba: series_color(spec, si, ser),
                     value: v,
                 });
             }
@@ -785,48 +834,113 @@ fn layout_horizontal_bars(
     } else {
         let ns = spec.series.len().max(1);
         let sub_h = (band_h / (ns as f32)).max(2.0);
-        for ci in 0..n_cats {
-            let group_y = plan.plot_box.y + (ci as f32) * slot_h + (slot_h - band_h) * 0.5;
+        let bar_h = (sub_h - 1.0).max(1.5);
+        if let Some(ov_ref) = overrides {
             for (si, ser) in spec.series.iter().enumerate() {
-                let v = ser.values.get(ci).copied().unwrap_or(0.0);
-                let vx = plan.plot_box.x + (x_scale.normalize(v) as f32) * plan.plot_box.w;
-                let y = group_y + (si as f32) * sub_h;
                 let col = series_color(spec, si, ser);
-                plan.bars.push(BarPrimitive {
-                    series_idx: si,
-                    category_idx: ci,
-                    rect: ChartBoxF32::new(
-                        base_x.min(vx),
-                        y,
-                        (vx - base_x).abs().max(0.5),
-                        (sub_h - 1.0).max(1.5),
-                    ),
-                    color_rgba: col,
-                    value: v,
-                });
-                if ser.show_data_labels {
-                    let txt = spec.primary_y_axis.format_tick_value(v);
-                    if let Some(rect) = occ.try_place_nudged(vx + 16.0, y + sub_h * 0.5, 36.0, 12.0)
-                    {
-                        plan.data_labels.push(PlacedTextLabel {
-                            box_rect: rect,
-                            text: txt,
-                            color_rgba: 0x1E29_3BFF,
-                            font_size_pt: 8.0,
-                            bold: false,
+                let err_spans = compute_error_bar_intervals(&ser.values, ser.error_bars);
+                let err_stroke = ov_ref
+                    .series_override(si)
+                    .and_then(|ov| ov.error_bar_stroke.clone());
+                for ci in 0..n_cats {
+                    let group_y = plan.plot_box.y + (ci as f32) * slot_h + (slot_h - band_h) * 0.5;
+                    let v = ser.values.get(ci).copied().unwrap_or(0.0);
+                    let vx = plan.plot_box.x + (x_scale.normalize(v) as f32) * plan.plot_box.w;
+                    let y = group_y + (si as f32) * sub_h;
+                    plan.bars.push(BarPrimitive {
+                        series_idx: si,
+                        category_idx: ci,
+                        rect: ChartBoxF32::new(
+                            base_x.min(vx),
+                            y,
+                            (vx - base_x).abs().max(0.5),
+                            bar_h,
+                        ),
+                        color_rgba: col,
+                        value: v,
+                    });
+                    if let Some(&(e_lo, e_hi)) = err_spans.get(ci) {
+                        let x_lo =
+                            plan.plot_box.x + (x_scale.normalize(e_lo) as f32) * plan.plot_box.w;
+                        let x_hi =
+                            plan.plot_box.x + (x_scale.normalize(e_hi) as f32) * plan.plot_box.w;
+                        let mid_y = y + bar_h * 0.5;
+                        plan.whiskers.push(ErrorWhiskerPrimitive {
+                            x1: x_lo,
+                            y1: mid_y,
+                            x2: x_hi,
+                            y2: mid_y,
+                            horizontal: true,
+                            color_rgba: err_stroke
+                                .as_ref()
+                                .map(|s| s.color_rgba)
+                                .unwrap_or(0x3341_55FF),
                         });
+                        if let Some(ws) = whisker_strokes.as_deref_mut() {
+                            ws.push(err_stroke.clone());
+                        }
+                    }
+                    if ser.show_data_labels {
+                        let txt = spec.primary_y_axis.format_tick_value(v);
+                        if let Some(rect) =
+                            occ.try_place_nudged(vx + 16.0, y + sub_h * 0.5, 36.0, 12.0)
+                        {
+                            plan.data_labels.push(PlacedTextLabel {
+                                box_rect: rect,
+                                text: txt,
+                                color_rgba: 0x1E29_3BFF,
+                                font_size_pt: 8.0,
+                                bold: false,
+                            });
+                        }
+                    }
+                }
+            }
+        } else {
+            for ci in 0..n_cats {
+                let group_y = plan.plot_box.y + (ci as f32) * slot_h + (slot_h - band_h) * 0.5;
+                for (si, ser) in spec.series.iter().enumerate() {
+                    let v = ser.values.get(ci).copied().unwrap_or(0.0);
+                    let vx = plan.plot_box.x + (x_scale.normalize(v) as f32) * plan.plot_box.w;
+                    let y = group_y + (si as f32) * sub_h;
+                    plan.bars.push(BarPrimitive {
+                        series_idx: si,
+                        category_idx: ci,
+                        rect: ChartBoxF32::new(
+                            base_x.min(vx),
+                            y,
+                            (vx - base_x).abs().max(0.5),
+                            bar_h,
+                        ),
+                        color_rgba: series_color(spec, si, ser),
+                        value: v,
+                    });
+                    if ser.show_data_labels {
+                        let txt = spec.primary_y_axis.format_tick_value(v);
+                        if let Some(rect) =
+                            occ.try_place_nudged(vx + 16.0, y + sub_h * 0.5, 36.0, 12.0)
+                        {
+                            plan.data_labels.push(PlacedTextLabel {
+                                box_rect: rect,
+                                text: txt,
+                                color_rgba: 0x1E29_3BFF,
+                                font_size_pt: 8.0,
+                                bold: false,
+                            });
+                        }
                     }
                 }
             }
         }
     }
+    x_scale
 }
 
 fn layout_xy_scatter_or_bubble(
     spec: &ChartSpec,
     plan: &mut ChartLayoutPlan,
     occ: &mut LabelOccupancyBitGrid,
-) {
+) -> (ResolvedAxisScale, ResolvedAxisScale) {
     let mut x_lo = f64::INFINITY;
     let mut x_hi = f64::NEG_INFINITY;
     let mut y_lo = f64::INFINITY;
@@ -867,22 +981,20 @@ fn layout_xy_scatter_or_bubble(
         solve_nice_linear_axis(y_lo, y_hi, 6, false, &spec.primary_y_axis)
     };
 
-    for &tx in &x_scale.major_ticks {
-        let nx = x_scale.normalize(tx) as f32;
-        plan.x_ticks.push(GridTickLine {
-            pos_pt: plan.plot_box.x + nx * plan.plot_box.w,
-            label: spec.x_axis.format_tick_value(tx),
-            is_zero_axis: tx.abs() < 1e-9,
-        });
-    }
-    for &ty in &y_scale.major_ticks {
-        let ny = y_scale.normalize(ty) as f32;
-        plan.primary_y_ticks.push(GridTickLine {
-            pos_pt: plan.plot_box.y + (1.0 - ny) * plan.plot_box.h,
-            label: spec.primary_y_axis.format_tick_value(ty),
-            is_zero_axis: ty.abs() < 1e-9,
-        });
-    }
+    push_axis_ticks(
+        &mut plan.x_ticks,
+        &x_scale,
+        &spec.x_axis,
+        plan.plot_box,
+        true,
+    );
+    push_axis_ticks(
+        &mut plan.primary_y_ticks,
+        &y_scale,
+        &spec.primary_y_axis,
+        plan.plot_box,
+        false,
+    );
 
     for (si, ser) in spec.series.iter().enumerate() {
         let col = series_color(spec, si, ser);
@@ -973,15 +1085,29 @@ fn layout_xy_scatter_or_bubble(
             ));
         }
     }
+    (x_scale, y_scale)
 }
 
-fn layout_cartesian_vertical(
+#[allow(clippy::too_many_arguments)]
+fn layout_cartesian_vertical_core(
     spec: &ChartSpec,
+    overrides: Option<&ChartStyleOverrides>,
     has_secondary: bool,
+    normalized_100: bool,
     plan: &mut ChartLayoutPlan,
     occ: &mut LabelOccupancyBitGrid,
-) {
-    let (p_lo, p_hi) = compute_axis_value_bounds(spec.kind, &spec.series, ChartAxisRole::PrimaryY);
+    whisker_strokes: Option<&mut Vec<Option<ChartStrokeStyle>>>,
+) -> (ResolvedAxisScale, Option<ResolvedAxisScale>) {
+    let (p_lo, p_hi) = if normalized_100
+        && matches!(
+            spec.kind,
+            ChartKind::ColumnStacked | ChartKind::ColumnPercentStacked | ChartKind::AreaStacked
+        ) {
+        (0.0, 100.0)
+    } else {
+        compute_axis_value_bounds(spec.kind, &spec.series, ChartAxisRole::PrimaryY)
+    };
+
     let (p_scale, s_scale_opt) = if has_secondary {
         let (s_lo, s_hi) =
             compute_axis_value_bounds(ChartKind::Line, &spec.series, ChartAxisRole::SecondaryY);
@@ -1004,36 +1130,24 @@ fn layout_cartesian_vertical(
         )
     };
 
-    for &tv in &p_scale.major_ticks {
-        let ny = p_scale.normalize(tv) as f32;
-        plan.primary_y_ticks.push(GridTickLine {
-            pos_pt: plan.plot_box.y + (1.0 - ny) * plan.plot_box.h,
-            label: spec.primary_y_axis.format_tick_value(tv),
-            is_zero_axis: tv.abs() < 1e-9,
-        });
-    }
+    push_axis_ticks(
+        &mut plan.primary_y_ticks,
+        &p_scale,
+        &spec.primary_y_axis,
+        plan.plot_box,
+        false,
+    );
     if let Some(ref ss) = s_scale_opt {
-        for &tv in &ss.major_ticks {
-            let ny = ss.normalize(tv) as f32;
-            plan.secondary_y_ticks.push(GridTickLine {
-                pos_pt: plan.plot_box.y + (1.0 - ny) * plan.plot_box.h,
-                label: spec.secondary_y_axis.format_tick_value(tv),
-                is_zero_axis: tv.abs() < 1e-9,
-            });
-        }
+        push_axis_ticks(
+            &mut plan.secondary_y_ticks,
+            ss,
+            &spec.secondary_y_axis,
+            plan.plot_box,
+            false,
+        );
     }
 
-    let n_cats = spec
-        .categories
-        .len()
-        .max(
-            spec.series
-                .iter()
-                .map(|s| s.values.len())
-                .max()
-                .unwrap_or(0),
-        )
-        .max(1);
+    let n_cats = category_count(spec, 1);
     let slot_w = plan.plot_box.w / (n_cats as f32);
     let tick_stride = (n_cats / 14).max(1);
     for ci in (0..n_cats).step_by(tick_stride) {
@@ -1050,11 +1164,10 @@ fn layout_cartesian_vertical(
         });
     }
 
-    let is_stacked_bars = matches!(
+    if matches!(
         spec.kind,
         ChartKind::ColumnStacked | ChartKind::ColumnPercentStacked
-    );
-    if is_stacked_bars {
+    ) {
         let gap = spec.bar_gap_ratio.clamp(0.10, 0.55);
         let band_w = (slot_w * (1.0 - gap)).max(2.0);
         for ci in 0..n_cats {
@@ -1071,41 +1184,38 @@ fn layout_cartesian_vertical(
                 if ser.axis_role != ChartAxisRole::PrimaryY {
                     continue;
                 }
-                let raw_v = ser.values.get(ci).copied().unwrap_or(0.0);
-                let v = if spec.kind == ChartKind::ColumnPercentStacked {
-                    if col_total > 1e-12 {
-                        (raw_v / col_total) * 100.0
-                    } else {
-                        0.0
-                    }
-                } else {
-                    raw_v
-                };
-                let (v0, v1) = if v >= 0.0 {
-                    let s = pos_acc;
-                    pos_acc += v;
-                    (s, pos_acc)
-                } else {
-                    let s = neg_acc;
-                    neg_acc += v;
-                    (neg_acc, s)
-                };
+                let (v, v0, v1) = stacked_bar_span(
+                    ser.values.get(ci).copied().unwrap_or(0.0),
+                    col_total,
+                    normalized_100,
+                    &mut pos_acc,
+                    &mut neg_acc,
+                );
                 let y0 = plan.plot_box.y + (1.0 - (p_scale.normalize(v0) as f32)) * plan.plot_box.h;
                 let y1 = plan.plot_box.y + (1.0 - (p_scale.normalize(v1) as f32)) * plan.plot_box.h;
-                let col = series_color(spec, si, ser);
                 plan.bars.push(BarPrimitive {
                     series_idx: si,
                     category_idx: ci,
                     rect: ChartBoxF32::new(x, y0.min(y1), band_w, (y0 - y1).abs().max(0.5)),
-                    color_rgba: col,
+                    color_rgba: series_color(spec, si, ser),
                     value: v,
                 });
             }
         }
-        return;
+        return (p_scale, s_scale_opt);
     }
 
     if spec.kind == ChartKind::AreaStacked {
+        let mut totals = vec![0.0f64; n_cats];
+        if normalized_100 {
+            for (ci, slot) in totals.iter_mut().enumerate().take(n_cats) {
+                *slot = spec
+                    .series
+                    .iter()
+                    .map(|s| s.values.get(ci).copied().unwrap_or(0.0).max(0.0))
+                    .sum();
+            }
+        }
         let mut cumulative = vec![0.0f64; n_cats];
         for (si, ser) in spec.series.iter().enumerate() {
             let col = series_color(spec, si, ser);
@@ -1114,8 +1224,19 @@ fn layout_cartesian_vertical(
             let mut markers = Vec::with_capacity(n_cats);
             for (ci, cum_slot) in cumulative.iter_mut().enumerate().take(n_cats) {
                 let cx = plan.plot_box.x + ((ci as f32) + 0.5) * slot_w;
+                let raw_v = ser.values.get(ci).copied().unwrap_or(0.0).max(0.0);
+                let delta = if normalized_100 {
+                    let tot = totals[ci];
+                    if tot > 1e-12 {
+                        (raw_v / tot) * 100.0
+                    } else {
+                        0.0
+                    }
+                } else {
+                    raw_v
+                };
                 let prev = *cum_slot;
-                let curr = prev + ser.values.get(ci).copied().unwrap_or(0.0).max(0.0);
+                let curr = prev + delta;
                 *cum_slot = curr;
                 let y_bot =
                     plan.plot_box.y + (1.0 - (p_scale.normalize(prev) as f32)) * plan.plot_box.h;
@@ -1150,9 +1271,10 @@ fn layout_cartesian_vertical(
                 markers,
             });
         }
-        return;
+        return (p_scale, s_scale_opt);
     }
 
+    let before_whiskers = plan.whiskers.len();
     let bar_series_indices: Vec<usize> = spec
         .series
         .iter()
@@ -1345,6 +1467,29 @@ fn layout_cartesian_vertical(
 
         inject_trendline_for_category_series(spec, si, ser, slot_w, &p_scale, &s_scale_opt, plan);
     }
+
+    if let (Some(ov_ref), Some(ws)) = (overrides, whisker_strokes) {
+        let mut ser_whisker_strokes: Vec<Option<ChartStrokeStyle>> = Vec::new();
+        for (si, ser) in spec.series.iter().enumerate() {
+            let count = compute_error_bar_intervals(&ser.values, ser.error_bars).len();
+            let st = ov_ref
+                .series_override(si)
+                .and_then(|ov| ov.error_bar_stroke.clone());
+            for _ in 0..count {
+                ser_whisker_strokes.push(st.clone());
+            }
+        }
+        let added = plan.whiskers.len().saturating_sub(before_whiskers);
+        for idx in 0..added {
+            let st = ser_whisker_strokes.get(idx).cloned().flatten();
+            if let Some(ref s) = st {
+                plan.whiskers[before_whiskers + idx].color_rgba = s.color_rgba;
+            }
+            ws.push(st);
+        }
+    }
+
+    (p_scale, s_scale_opt)
 }
 
 fn inject_trendline_for_category_series(
@@ -1477,101 +1622,14 @@ pub fn solve_chart_layout_with_overrides(
         0.0
     };
 
-    let w = eff.width_pt.max(120.0);
-    let h = eff.height_pt.max(90.0);
-    let top_title_h = if !eff.title.is_empty() {
-        if !eff.subtitle.is_empty() {
-            36.0
-        } else {
-            24.0
-        }
-    } else {
-        10.0
-    };
     let has_secondary = eff
         .series
         .iter()
         .any(|s| s.axis_role == ChartAxisRole::SecondaryY)
         || overrides.secondary_axis.is_some();
-
-    let (leg_top, leg_bottom, leg_left, leg_right) = match eff.legend {
-        LegendPlacement::Top => (20.0, 0.0, 0.0, 0.0),
-        LegendPlacement::Bottom => (0.0, 22.0, 0.0, 0.0),
-        LegendPlacement::Left => (0.0, 0.0, 82.0, 0.0),
-        LegendPlacement::Right => (0.0, 0.0, 0.0, 88.0),
-        LegendPlacement::Hidden => (0.0, 0.0, 0.0, 0.0),
-    };
-
-    let is_radial = eff.kind.is_circular() || eff.kind.is_polar_radar();
-    let pad_left = if is_radial {
-        16.0 + leg_left
-    } else {
-        48.0 + leg_left
-            + if !eff.primary_y_axis.title.is_empty() {
-                14.0
-            } else {
-                0.0
-            }
-    };
-    let pad_right = if is_radial {
-        16.0 + leg_right
-    } else if has_secondary {
-        48.0 + leg_right
-            + if !eff.secondary_y_axis.title.is_empty() {
-                14.0
-            } else {
-                0.0
-            }
-    } else {
-        18.0 + leg_right
-    };
-    let pad_top = top_title_h + leg_top + 6.0;
-    let pad_bottom = if is_radial {
-        14.0 + leg_bottom
-    } else {
-        28.0 + leg_bottom
-            + extra_pad_bottom
-            + if !eff.x_axis.title.is_empty() {
-                14.0
-            } else {
-                0.0
-            }
-    };
-
-    let plot_box = ChartBoxF32::new(
-        pad_left,
-        pad_top,
-        (w - pad_left - pad_right).max(48.0),
-        (h - pad_top - pad_bottom).max(42.0),
-    );
-
     let combined_digest = ChartDigest64(eff.compute_digest().0 ^ overrides.compute_digest());
-    let mut occ = LabelOccupancyBitGrid::new(w, h, 4.0);
-    let mut plan = ChartLayoutPlan {
-        digest: combined_digest,
-        kind: eff.kind,
-        width_pt: w,
-        height_pt: h,
-        title: eff.title.clone(),
-        subtitle: eff.subtitle.clone(),
-        plot_box,
-        primary_y_ticks: Vec::new(),
-        secondary_y_ticks: Vec::new(),
-        x_ticks: Vec::new(),
-        primary_y_title: eff.primary_y_axis.title.clone(),
-        secondary_y_title: eff.secondary_y_axis.title.clone(),
-        x_axis_title: eff.x_axis.title.clone(),
-        bars: Vec::new(),
-        lines_and_areas: Vec::new(),
-        trendlines: Vec::new(),
-        pie_wedges: Vec::new(),
-        radar_web: None,
-        whiskers: Vec::new(),
-        data_labels: Vec::new(),
-        legend_items: build_legend_items(&eff, plot_box, top_title_h),
-        decimated_points_saved: 0,
-        culls_avoided_by_nudge: 0,
-    };
+    let (mut plan, mut occ) =
+        init_chart_plan(&eff, combined_digest, has_secondary, extra_pad_bottom);
 
     let mut reference_lines = Vec::new();
     let mut whisker_strokes: Vec<Option<ChartStrokeStyle>> = Vec::new();
@@ -1585,13 +1643,13 @@ pub fn solve_chart_layout_with_overrides(
                 layout_radar(&eff, &mut plan, &mut occ);
             }
             ChartKind::BarHorizontal | ChartKind::BarStacked => {
-                let x_scale = layout_horizontal_bars_styled(
+                let x_scale = layout_horizontal_bars_core(
                     &eff,
-                    overrides,
+                    Some(overrides),
                     normalized_100_percent,
                     &mut plan,
                     &mut occ,
-                    &mut whisker_strokes,
+                    Some(&mut whisker_strokes),
                 );
                 for rl in &overrides.reference_lines {
                     if !rl.value.is_finite() {
@@ -1633,14 +1691,14 @@ pub fn solve_chart_layout_with_overrides(
                 );
             }
             _ => {
-                let (p_scale, s_scale_opt) = layout_cartesian_vertical_styled(
+                let (p_scale, s_scale_opt) = layout_cartesian_vertical_core(
                     &eff,
-                    overrides,
+                    Some(overrides),
                     has_secondary,
                     normalized_100_percent,
                     &mut plan,
                     &mut occ,
-                    &mut whisker_strokes,
+                    Some(&mut whisker_strokes),
                 );
                 resolve_horizontal_reference_lines(
                     overrides,
@@ -1743,159 +1801,6 @@ fn resolve_horizontal_reference_lines(
     }
 }
 
-fn layout_horizontal_bars_styled(
-    spec: &ChartSpec,
-    overrides: &ChartStyleOverrides,
-    normalized_100: bool,
-    plan: &mut ChartLayoutPlan,
-    occ: &mut LabelOccupancyBitGrid,
-    whisker_strokes: &mut Vec<Option<ChartStrokeStyle>>,
-) -> ResolvedAxisScale {
-    let (lo, hi) = if normalized_100 && spec.kind == ChartKind::BarStacked {
-        (0.0, 100.0)
-    } else {
-        compute_axis_value_bounds(spec.kind, &spec.series, ChartAxisRole::PrimaryY)
-    };
-    let x_scale = solve_nice_linear_axis(lo, hi, 6, true, &spec.primary_y_axis);
-    for &tv in &x_scale.major_ticks {
-        let nx = x_scale.normalize(tv) as f32;
-        plan.x_ticks.push(GridTickLine {
-            pos_pt: plan.plot_box.x + nx * plan.plot_box.w,
-            label: spec.primary_y_axis.format_tick_value(tv),
-            is_zero_axis: tv.abs() < 1e-9,
-        });
-    }
-
-    let n_cats = spec
-        .categories
-        .len()
-        .max(
-            spec.series
-                .iter()
-                .map(|s| s.values.len())
-                .max()
-                .unwrap_or(0),
-        )
-        .max(1);
-    let slot_h = plan.plot_box.h / (n_cats as f32);
-    for ci in 0..n_cats {
-        let cy = plan.plot_box.y + ((ci as f32) + 0.5) * slot_h;
-        let lbl = spec
-            .categories
-            .get(ci)
-            .cloned()
-            .unwrap_or_else(|| format!("{}", ci + 1));
-        plan.primary_y_ticks.push(GridTickLine {
-            pos_pt: cy,
-            label: lbl,
-            is_zero_axis: false,
-        });
-    }
-
-    let base_x = plan.plot_box.x + (x_scale.baseline_norm() as f32) * plan.plot_box.w;
-    let gap = spec.bar_gap_ratio.clamp(0.08, 0.55);
-    let band_h = slot_h * (1.0 - gap);
-
-    if spec.kind == ChartKind::BarStacked {
-        for ci in 0..n_cats {
-            let row_total: f64 = spec
-                .series
-                .iter()
-                .map(|s| s.values.get(ci).copied().unwrap_or(0.0).abs())
-                .sum();
-            let mut pos_acc = 0.0f64;
-            let mut neg_acc = 0.0f64;
-            let y_top = plan.plot_box.y + (ci as f32) * slot_h + (slot_h - band_h) * 0.5;
-            for (si, ser) in spec.series.iter().enumerate() {
-                let raw_v = ser.values.get(ci).copied().unwrap_or(0.0);
-                let v = if normalized_100 {
-                    if row_total > 1e-12 {
-                        (raw_v / row_total) * 100.0
-                    } else {
-                        0.0
-                    }
-                } else {
-                    raw_v
-                };
-                let (v0, v1) = if v >= 0.0 {
-                    let s = pos_acc;
-                    pos_acc += v;
-                    (s, pos_acc)
-                } else {
-                    let s = neg_acc;
-                    neg_acc += v;
-                    (neg_acc, s)
-                };
-                let x0 = plan.plot_box.x + (x_scale.normalize(v0) as f32) * plan.plot_box.w;
-                let x1 = plan.plot_box.x + (x_scale.normalize(v1) as f32) * plan.plot_box.w;
-                let col = series_color(spec, si, ser);
-                plan.bars.push(BarPrimitive {
-                    series_idx: si,
-                    category_idx: ci,
-                    rect: ChartBoxF32::new(x0.min(x1), y_top, (x1 - x0).abs().max(0.5), band_h),
-                    color_rgba: col,
-                    value: v,
-                });
-            }
-        }
-    } else {
-        let ns = spec.series.len().max(1);
-        let sub_h = (band_h / (ns as f32)).max(2.0);
-        for (si, ser) in spec.series.iter().enumerate() {
-            let col = series_color(spec, si, ser);
-            let err_spans = compute_error_bar_intervals(&ser.values, ser.error_bars);
-            let err_stroke = overrides
-                .series_override(si)
-                .and_then(|ov| ov.error_bar_stroke.clone());
-            for ci in 0..n_cats {
-                let group_y = plan.plot_box.y + (ci as f32) * slot_h + (slot_h - band_h) * 0.5;
-                let v = ser.values.get(ci).copied().unwrap_or(0.0);
-                let vx = plan.plot_box.x + (x_scale.normalize(v) as f32) * plan.plot_box.w;
-                let y = group_y + (si as f32) * sub_h;
-                let bar_h = (sub_h - 1.0).max(1.5);
-                plan.bars.push(BarPrimitive {
-                    series_idx: si,
-                    category_idx: ci,
-                    rect: ChartBoxF32::new(base_x.min(vx), y, (vx - base_x).abs().max(0.5), bar_h),
-                    color_rgba: col,
-                    value: v,
-                });
-                if let Some(&(e_lo, e_hi)) = err_spans.get(ci) {
-                    let x_lo = plan.plot_box.x + (x_scale.normalize(e_lo) as f32) * plan.plot_box.w;
-                    let x_hi = plan.plot_box.x + (x_scale.normalize(e_hi) as f32) * plan.plot_box.w;
-                    let mid_y = y + bar_h * 0.5;
-                    plan.whiskers.push(ErrorWhiskerPrimitive {
-                        x1: x_lo,
-                        y1: mid_y,
-                        x2: x_hi,
-                        y2: mid_y,
-                        horizontal: true,
-                        color_rgba: err_stroke
-                            .as_ref()
-                            .map(|s| s.color_rgba)
-                            .unwrap_or(0x3341_55FF),
-                    });
-                    whisker_strokes.push(err_stroke.clone());
-                }
-                if ser.show_data_labels {
-                    let txt = spec.primary_y_axis.format_tick_value(v);
-                    if let Some(rect) = occ.try_place_nudged(vx + 16.0, y + sub_h * 0.5, 36.0, 12.0)
-                    {
-                        plan.data_labels.push(PlacedTextLabel {
-                            box_rect: rect,
-                            text: txt,
-                            color_rgba: 0x1E29_3BFF,
-                            font_size_pt: 8.0,
-                            bold: false,
-                        });
-                    }
-                }
-            }
-        }
-    }
-    x_scale
-}
-
 fn layout_xy_scatter_styled(
     spec: &ChartSpec,
     overrides: &ChartStyleOverrides,
@@ -1903,39 +1808,7 @@ fn layout_xy_scatter_styled(
     occ: &mut LabelOccupancyBitGrid,
     whisker_strokes: &mut Vec<Option<ChartStrokeStyle>>,
 ) -> ResolvedAxisScale {
-    layout_xy_scatter_or_bubble(spec, plan, occ);
-    let mut x_lo = f64::INFINITY;
-    let mut x_hi = f64::NEG_INFINITY;
-    let mut y_lo = f64::INFINITY;
-    let mut y_hi = f64::NEG_INFINITY;
-    for ser in &spec.series {
-        for (i, &yv) in ser.values.iter().enumerate() {
-            let xv = ser.x_values.get(i).copied().unwrap_or(i as f64);
-            if xv.is_finite() && yv.is_finite() {
-                x_lo = x_lo.min(xv);
-                x_hi = x_hi.max(xv);
-                y_lo = y_lo.min(yv);
-                y_hi = y_hi.max(yv);
-            }
-        }
-    }
-    if !x_lo.is_finite() {
-        x_lo = 0.0;
-        x_hi = 10.0;
-        y_lo = 0.0;
-        y_hi = 10.0;
-    }
-    let x_scale = if spec.x_axis.log10_scale {
-        solve_log10_axis(x_lo, x_hi, &spec.x_axis)
-    } else {
-        solve_nice_linear_axis(x_lo, x_hi, 6, false, &spec.x_axis)
-    };
-    let y_scale = if spec.primary_y_axis.log10_scale {
-        solve_log10_axis(y_lo, y_hi, &spec.primary_y_axis)
-    } else {
-        solve_nice_linear_axis(y_lo, y_hi, 6, false, &spec.primary_y_axis)
-    };
-
+    let (x_scale, y_scale) = layout_xy_scatter_or_bubble(spec, plan, occ);
     for (si, ser) in spec.series.iter().enumerate() {
         let err_spans = compute_error_bar_intervals(&ser.values, ser.error_bars);
         if err_spans.is_empty() {
@@ -1962,242 +1835,4 @@ fn layout_xy_scatter_styled(
         }
     }
     y_scale
-}
-
-fn layout_cartesian_vertical_styled(
-    spec: &ChartSpec,
-    overrides: &ChartStyleOverrides,
-    has_secondary: bool,
-    normalized_100: bool,
-    plan: &mut ChartLayoutPlan,
-    occ: &mut LabelOccupancyBitGrid,
-    whisker_strokes: &mut Vec<Option<ChartStrokeStyle>>,
-) -> (ResolvedAxisScale, Option<ResolvedAxisScale>) {
-    let (p_lo, p_hi) = if normalized_100
-        && matches!(
-            spec.kind,
-            ChartKind::ColumnStacked | ChartKind::ColumnPercentStacked | ChartKind::AreaStacked
-        ) {
-        (0.0, 100.0)
-    } else {
-        compute_axis_value_bounds(spec.kind, &spec.series, ChartAxisRole::PrimaryY)
-    };
-
-    let (p_scale, s_scale_opt) = if has_secondary {
-        let (s_lo, s_hi) =
-            compute_axis_value_bounds(ChartKind::Line, &spec.series, ChartAxisRole::SecondaryY);
-        let (ps, ss) = solve_synchronized_dual_y_axes(
-            p_lo,
-            p_hi,
-            &spec.primary_y_axis,
-            s_lo,
-            s_hi,
-            &spec.secondary_y_axis,
-            5,
-        );
-        (ps, Some(ss))
-    } else if spec.primary_y_axis.log10_scale {
-        (solve_log10_axis(p_lo, p_hi, &spec.primary_y_axis), None)
-    } else {
-        (
-            solve_nice_linear_axis(p_lo, p_hi, 6, true, &spec.primary_y_axis),
-            None,
-        )
-    };
-
-    for &tv in &p_scale.major_ticks {
-        let ny = p_scale.normalize(tv) as f32;
-        plan.primary_y_ticks.push(GridTickLine {
-            pos_pt: plan.plot_box.y + (1.0 - ny) * plan.plot_box.h,
-            label: spec.primary_y_axis.format_tick_value(tv),
-            is_zero_axis: tv.abs() < 1e-9,
-        });
-    }
-    if let Some(ref ss) = s_scale_opt {
-        for &tv in &ss.major_ticks {
-            let ny = ss.normalize(tv) as f32;
-            plan.secondary_y_ticks.push(GridTickLine {
-                pos_pt: plan.plot_box.y + (1.0 - ny) * plan.plot_box.h,
-                label: spec.secondary_y_axis.format_tick_value(tv),
-                is_zero_axis: tv.abs() < 1e-9,
-            });
-        }
-    }
-
-    let n_cats = spec
-        .categories
-        .len()
-        .max(
-            spec.series
-                .iter()
-                .map(|s| s.values.len())
-                .max()
-                .unwrap_or(0),
-        )
-        .max(1);
-    let slot_w = plan.plot_box.w / (n_cats as f32);
-    let tick_stride = (n_cats / 14).max(1);
-    for ci in (0..n_cats).step_by(tick_stride) {
-        let cx = plan.plot_box.x + ((ci as f32) + 0.5) * slot_w;
-        let lbl = spec
-            .categories
-            .get(ci)
-            .cloned()
-            .unwrap_or_else(|| format!("{}", ci + 1));
-        plan.x_ticks.push(GridTickLine {
-            pos_pt: cx,
-            label: lbl,
-            is_zero_axis: false,
-        });
-    }
-
-    if matches!(
-        spec.kind,
-        ChartKind::ColumnStacked | ChartKind::ColumnPercentStacked
-    ) {
-        let gap = spec.bar_gap_ratio.clamp(0.10, 0.55);
-        let band_w = (slot_w * (1.0 - gap)).max(2.0);
-        for ci in 0..n_cats {
-            let x = plan.plot_box.x + (ci as f32) * slot_w + (slot_w - band_w) * 0.5;
-            let col_total: f64 = spec
-                .series
-                .iter()
-                .filter(|s| s.axis_role == ChartAxisRole::PrimaryY)
-                .map(|s| s.values.get(ci).copied().unwrap_or(0.0).abs())
-                .sum();
-            let mut pos_acc = 0.0f64;
-            let mut neg_acc = 0.0f64;
-            for (si, ser) in spec.series.iter().enumerate() {
-                if ser.axis_role != ChartAxisRole::PrimaryY {
-                    continue;
-                }
-                let raw_v = ser.values.get(ci).copied().unwrap_or(0.0);
-                let v = if normalized_100 {
-                    if col_total > 1e-12 {
-                        (raw_v / col_total) * 100.0
-                    } else {
-                        0.0
-                    }
-                } else {
-                    raw_v
-                };
-                let (v0, v1) = if v >= 0.0 {
-                    let s = pos_acc;
-                    pos_acc += v;
-                    (s, pos_acc)
-                } else {
-                    let s = neg_acc;
-                    neg_acc += v;
-                    (neg_acc, s)
-                };
-                let y0 = plan.plot_box.y + (1.0 - (p_scale.normalize(v0) as f32)) * plan.plot_box.h;
-                let y1 = plan.plot_box.y + (1.0 - (p_scale.normalize(v1) as f32)) * plan.plot_box.h;
-                let col = series_color(spec, si, ser);
-                plan.bars.push(BarPrimitive {
-                    series_idx: si,
-                    category_idx: ci,
-                    rect: ChartBoxF32::new(x, y0.min(y1), band_w, (y0 - y1).abs().max(0.5)),
-                    color_rgba: col,
-                    value: v,
-                });
-            }
-        }
-        return (p_scale, s_scale_opt);
-    }
-
-    if spec.kind == ChartKind::AreaStacked {
-        let mut totals = vec![0.0f64; n_cats];
-        if normalized_100 {
-            for (ci, slot) in totals.iter_mut().enumerate().take(n_cats) {
-                *slot = spec
-                    .series
-                    .iter()
-                    .map(|s| s.values.get(ci).copied().unwrap_or(0.0).max(0.0))
-                    .sum();
-            }
-        }
-        let mut cumulative = vec![0.0f64; n_cats];
-        for (si, ser) in spec.series.iter().enumerate() {
-            let col = series_color(spec, si, ser);
-            let mut top_pts = Vec::with_capacity(n_cats);
-            let mut bot_pts = Vec::with_capacity(n_cats);
-            let mut markers = Vec::with_capacity(n_cats);
-            for (ci, cum_slot) in cumulative.iter_mut().enumerate().take(n_cats) {
-                let cx = plan.plot_box.x + ((ci as f32) + 0.5) * slot_w;
-                let raw_v = ser.values.get(ci).copied().unwrap_or(0.0).max(0.0);
-                let delta = if normalized_100 {
-                    let tot = totals[ci];
-                    if tot > 1e-12 {
-                        (raw_v / tot) * 100.0
-                    } else {
-                        0.0
-                    }
-                } else {
-                    raw_v
-                };
-                let prev = *cum_slot;
-                let curr = prev + delta;
-                *cum_slot = curr;
-                let y_bot =
-                    plan.plot_box.y + (1.0 - (p_scale.normalize(prev) as f32)) * plan.plot_box.h;
-                let y_top =
-                    plan.plot_box.y + (1.0 - (p_scale.normalize(curr) as f32)) * plan.plot_box.h;
-                top_pts.push((cx, y_top));
-                bot_pts.push((cx, y_bot));
-                if ser.marker != MarkerSymbol::None {
-                    markers.push(PointMarkerPrimitive {
-                        x: cx,
-                        y: y_top,
-                        radius_pt: 2.8,
-                        symbol: ser.marker,
-                        color_rgba: col,
-                        fill_alpha: 1.0,
-                    });
-                }
-            }
-            let stroke_d = build_curve_svg_path(&top_pts, ser.curve);
-            let mut fill_d = stroke_d.clone();
-            for &(bx, by) in bot_pts.iter().rev() {
-                fill_d.push_str(&format!(" L {:.2} {:.2}", bx, by));
-            }
-            fill_d.push_str(" Z");
-            plan.lines_and_areas.push(LineAreaPrimitive {
-                series_idx: si,
-                stroke_path_d: stroke_d,
-                area_fill_path_d: Some(fill_d),
-                color_rgba: col,
-                stroke_width_pt: 1.8,
-                dashed: false,
-                markers,
-            });
-        }
-        return (p_scale, s_scale_opt);
-    }
-
-    let before_whiskers = plan.whiskers.len();
-    plan.primary_y_ticks.clear();
-    plan.secondary_y_ticks.clear();
-    plan.x_ticks.clear();
-    layout_cartesian_vertical(spec, has_secondary, plan, occ);
-
-    let mut ser_whisker_strokes: Vec<Option<ChartStrokeStyle>> = Vec::new();
-    for (si, ser) in spec.series.iter().enumerate() {
-        let count = compute_error_bar_intervals(&ser.values, ser.error_bars).len();
-        let st = overrides
-            .series_override(si)
-            .and_then(|ov| ov.error_bar_stroke.clone());
-        for _ in 0..count {
-            ser_whisker_strokes.push(st.clone());
-        }
-    }
-    let added = plan.whiskers.len().saturating_sub(before_whiskers);
-    for idx in 0..added {
-        let st = ser_whisker_strokes.get(idx).cloned().flatten();
-        if let Some(ref s) = st {
-            plan.whiskers[before_whiskers + idx].color_rgba = s.color_rgba;
-        }
-        whisker_strokes.push(st);
-    }
-
-    (p_scale, s_scale_opt)
 }

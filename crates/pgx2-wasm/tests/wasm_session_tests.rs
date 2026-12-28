@@ -341,3 +341,262 @@ fn wasm_session_non_ascii_hex_colors_and_large_copilot_json_do_not_panic_or_hang
         .expect("large copilot JSON should parse in linear time");
     assert!(out_len > 0);
 }
+
+#[test]
+fn wasm_session_ops_cover_error_branches_and_unopened_guards() {
+    let mut sess = WasmDocSession::new();
+    assert!(sess.get_pages_layout_json().is_err());
+    assert!(sess.hit_test_json(0, 10.0, 10.0).is_err());
+    assert!(sess.get_selection_rects_json(0, 5, 96).is_err());
+    assert!(sess.read_utf16_range(0, 5).is_err());
+    assert!(sess.type_coalesced_utf16(0, "x").is_err());
+    assert!(sess.set_ime_composition(true, 0, 0, "가").is_err());
+    assert!(sess.find_text_json("abc", true).is_err());
+    assert!(sess.save_encrypted_pages("pw", None).is_err());
+    assert!(sess.export_epub().is_err());
+    assert!(sess.export_markdown().is_err());
+    assert!(sess.export_png(0, 96).is_err());
+    assert!(sess.get_document_metadata_json().is_err());
+    assert!(sess.get_selection_style_json(0, 1).is_err());
+    assert!(sess
+        .apply_character_style_json(r#"{"startUtf16":0,"endUtf16":1,"bold":true}"#)
+        .is_err());
+    assert!(sess
+        .set_paragraph_style_json(r#"{"utf16Offset":0,"alignment":"left"}"#)
+        .is_err());
+    assert!(sess.set_page_setup_json(r#"{"paperId":"iso-a4"}"#).is_err());
+    assert!(sess
+        .mutate_table_cell_json(r#"{"tableIndex":0,"row":0,"col":0,"text":"a"}"#)
+        .is_err());
+    assert!(sess.insert_footnote(0, "fn").is_err());
+    assert!(sess.delete_footnote(0).is_err());
+    assert!(sess.insert_hyperlink(0, 1, "https://example.org").is_err());
+    assert!(sess.insert_toc("TOC", 0).is_err());
+    assert!(sess.resolve_tracked_changes(true).is_err());
+
+    assert!(sess.open_bytes_with_password(&[], "pw").is_err());
+    assert!(sess.open_template_bytes(&[]).is_err());
+    assert!(sess.import_docx(&[]).is_err());
+    assert!(sess.import_html("").is_err());
+    assert!(sess.import_epub(&[]).is_err());
+
+    sess.create_blank().expect("blank");
+    assert!(sess.hit_test_json(99, 10.0, 10.0).is_err());
+    assert!(sess.apply_character_style_json("not-json").is_err());
+    assert!(sess.apply_character_style_json("[]").is_err());
+    assert!(sess
+        .apply_character_style_json(r#"{"startUtf16":2,"endUtf16":2,"bold":true}"#)
+        .is_err());
+    assert!(sess.set_paragraph_style_json("not-json").is_err());
+    assert!(sess.set_paragraph_style_json("[]").is_err());
+    assert!(sess.set_page_setup_json("not-json").is_err());
+    assert!(sess.set_page_setup_json("[]").is_err());
+    assert!(sess.mutate_table_cell_json("not-json").is_err());
+    assert!(sess.mutate_table_cell_json("[]").is_err());
+    assert!(sess
+        .mutate_table_cell_json(r#"{"tableIndex":5,"row":0,"col":0,"text":"x"}"#)
+        .is_err());
+    assert!(sess.delete_footnote(0).is_err());
+    assert!(sess.insert_hyperlink(5, 2, "https://example.org").is_err());
+}
+
+#[test]
+fn wasm_session_ops_rich_styles_page_setup_tables_ime_search_and_template() {
+    let mut sess = WasmDocSession::new();
+    let sample_bytes = build_sample_pages_bytes();
+    assert!(
+        sess.open_template_bytes(&sample_bytes)
+            .expect("open template")
+            >= 1
+    );
+
+    sess.create_sample().expect("sample");
+    sess.type_coalesced_utf16(0, "Alpha ").expect("coalesced 1");
+    sess.type_coalesced_utf16(6, "Beta ").expect("coalesced 2");
+
+    let rev_len = sess.read_utf16_range(11, 0).expect("reversed read");
+    assert_eq!(
+        std::str::from_utf8(&sess.last_out_bytes()[..rev_len]).expect("utf8"),
+        "Alpha Beta "
+    );
+
+    let sel_rev = sess
+        .get_selection_rects_json(11, 0, 96)
+        .expect("reversed selection rects");
+    assert!(std::str::from_utf8(&sess.last_out_bytes()[..sel_rev])
+        .expect("utf8")
+        .contains("\"startUtf16\":0,\"endUtf16\":11"));
+    let sel_empty = sess
+        .get_selection_rects_json(3, 3, 96)
+        .expect("empty selection rects");
+    assert!(std::str::from_utf8(&sess.last_out_bytes()[..sel_empty])
+        .expect("utf8")
+        .contains("\"rects\":[]"));
+
+    let _ = sess.set_ime_composition(true, 0, 0, "ㄱ").expect("ime 1");
+    let _ = sess.set_ime_composition(true, 0, 0, "가").expect("ime 2");
+    let end_ime = sess
+        .set_ime_composition(false, 0, 0, "가나 ")
+        .expect("ime commit");
+    assert_eq!(end_ime, 3);
+
+    let f_cs = sess
+        .find_text_json("Alpha", true)
+        .expect("find case sensitive");
+    assert!(std::str::from_utf8(&sess.last_out_bytes()[..f_cs])
+        .expect("utf8")
+        .contains("\"total\":1"));
+    let f_miss = sess.find_text_json("ALPHA", true).expect("find miss");
+    assert!(std::str::from_utf8(&sess.last_out_bytes()[..f_miss])
+        .expect("utf8")
+        .contains("\"total\":0"));
+    let f_ci = sess.find_text_json("ALPHA", false).expect("find ci");
+    assert!(std::str::from_utf8(&sess.last_out_bytes()[..f_ci])
+        .expect("utf8")
+        .contains("\"total\":1"));
+    let f_empty = sess.find_text_json("", false).expect("find empty");
+    assert!(std::str::from_utf8(&sess.last_out_bytes()[..f_empty])
+        .expect("utf8")
+        .contains("\"total\":0"));
+
+    sess.apply_character_style_json(
+        r##"{"startUtf16":0,"endUtf16":8,"bold":true,"italic":true,"underline":true,"strikethru":true,"superscript":true,"subscript":false,"monospace":true,"fontSizePt":15.5,"fontFamily":"Georgia","colorHex":"#dc2626","backgroundHex":"#fef08a"}"##,
+    )
+    .expect("apply full char style");
+    let st_len = sess
+        .get_selection_style_json(2, 5)
+        .expect("selection style");
+    let st_json = std::str::from_utf8(&sess.last_out_bytes()[..st_len]).expect("utf8");
+    assert!(st_json.contains("\"bold\":true"));
+    assert!(st_json.contains("\"italic\":true"));
+    assert!(st_json.contains("\"underline\":true"));
+    assert!(st_json.contains("\"strikethru\":true"));
+    assert!(st_json.contains("\"fontFamily\":\"Georgia\""));
+    assert!(st_json.contains("\"fontSizePt\":15.5"));
+    assert!(st_json.contains("#dc2626") || st_json.contains("#DC2626"));
+
+    sess.set_paragraph_style_json(r#"{"utf16Offset":0,"alignment":"right"}"#)
+        .expect("align right");
+    sess.set_paragraph_style_json(r#"{"utf16Offset":0,"alignment":"justified"}"#)
+        .expect("align justified");
+    sess.set_paragraph_style_json(
+        r#"{"utf16Offset":0,"alignment":"center","spaceBeforePt":12.0,"spaceAfterPt":8.0,"lineSpacing":1.5,"leftIndentPt":18.0,"firstLineIndentPt":12.0,"fontSizePt":14.0,"bold":true,"italic":false,"fontFamily":"Helvetica","columns":2,"columnGapPt":20.0,"showColumnRule":true}"#,
+    )
+    .expect("rich paragraph style + columns");
+    let st2_len = sess
+        .get_selection_style_json(0, 1)
+        .expect("style after rich");
+    let st2_json = std::str::from_utf8(&sess.last_out_bytes()[..st2_len]).expect("utf8");
+    assert!(st2_json.contains("\"alignment\":\"center\""));
+    assert!(st2_json.contains("\"spaceBeforePt\":12.0"));
+    assert!(st2_json.contains("\"lineSpacing\":1.50"));
+
+    for pid in ["iso-a4", "na-legal", "iso-a5", "na-letter"] {
+        let payload = format!(r#"{{"paperId":"{pid}"}}"#);
+        sess.set_page_setup_json(&payload).expect("paper id");
+    }
+    sess.set_page_setup_json(
+        r##"{"pageWidthPt":600.0,"pageHeightPt":800.0,"landscape":true,"leftMarginPt":40.0,"rightMarginPt":40.0,"topMarginPt":50.0,"bottomMarginPt":50.0,"headerMarginPt":24.0,"footerMarginPt":24.0,"headerSlots":["L","C","R"],"footerSlots":["FL","FC","FR"],"facingPages":true,"documentMode":"page_layout_canvas","sectionBackgroundHex":"#f8fafc"}"##,
+    )
+    .expect("full page setup");
+    let pl_len = sess.get_pages_layout_json().expect("pages layout facing");
+    let pl_json = std::str::from_utf8(&sess.last_out_bytes()[..pl_len]).expect("utf8");
+    assert!(pl_json.contains("\"documentMode\":\"page_layout_canvas\""));
+    assert!(pl_json.contains("\"facingPages\":true"));
+    assert!(pl_json.contains("\"solo_right\""));
+
+    sess.set_page_setup_json(r#"{"landscape":false,"documentMode":"word_processing"}"#)
+        .expect("restore portrait wp");
+
+    sess.mutate_table_cell_json(
+        r#"{"tableIndex":0,"row":1,"col":1,"number":123.5,"align":"right","bold":true,"shaded":true}"#,
+    )
+    .expect("table number cell");
+    sess.mutate_table_cell_json(r#"{"tableIndex":0,"row":1,"col":2,"bool":true,"align":"center"}"#)
+        .expect("table bool cell");
+    sess.mutate_table_cell_json(r#"{"tableIndex":0,"row":1,"col":0,"text":""}"#)
+        .expect("table empty text cell");
+    sess.mutate_table_cell_json(r#"{"tableIndex":0,"row":1,"col":0}"#)
+        .expect("table omitted value cell");
+
+    let fn_id = sess
+        .insert_footnote(4, "Removable footnote")
+        .expect("insert fn");
+    assert!(fn_id > 0);
+    sess.delete_footnote(4).expect("delete fn");
+
+    let _ = sess.insert_toc("Section TOC", 1).expect("toc scope 1");
+    let _ = sess.insert_toc("Next TOC", 2).expect("toc scope 2");
+
+    for (x, y) in [(0.0, 0.0), (10.0, 120.0), (500.0, 120.0), (300.0, 900.0)] {
+        let hlen = sess.hit_test_json(0, x, y).expect("hit test");
+        let hjson = std::str::from_utf8(&sess.last_out_bytes()[..hlen]).expect("utf8");
+        assert!(hjson.contains("\"kind\""));
+    }
+
+    let _ = sess.resolve_tracked_changes(false).expect("reject tracked");
+    let meta_len = sess.get_document_metadata_json().expect("meta");
+    let meta_json = std::str::from_utf8(&sess.last_out_bytes()[..meta_len]).expect("utf8");
+    assert!(meta_json.contains("\"paragraphStyles\""));
+    assert!(meta_json.contains("\"tocEntries\""));
+}
+
+#[test]
+fn wasm_session_ops_tracked_changes_comments_and_docx_import_metadata() {
+    use pgx2::pgx2_contracts::SecurityBudget;
+    use pgx2::pgx2_interop::{
+        export_ir_with_extensions_to_docx, InteropBlock, InteropComment, InteropDocumentIr,
+        InteropIrExtensions, InteropSpan, InteropSpanExt, InteropTrackedChange,
+    };
+    use pgx2::pgx2_model::TextAlignment;
+
+    let budget = SecurityBudget::strict_default();
+    let mut ir = InteropDocumentIr {
+        title: "Tracked Review".to_string(),
+        ..InteropDocumentIr::default()
+    };
+    ir.blocks.push(InteropBlock::Paragraph {
+        alignment: TextAlignment::Left,
+        spans: vec![
+            InteropSpan::plain("Keep "),
+            InteropSpan::plain("added"),
+            InteropSpan::plain(" "),
+            InteropSpan::plain("removed"),
+        ],
+    });
+    let mut ext = InteropIrExtensions::default();
+    let mut cm = InteropComment::default();
+    cm.id = 1;
+    cm.author = "QA".to_string();
+    cm.text = "Check revision".to_string();
+    ext.comments.push(cm);
+    let mut se_ins = InteropSpanExt::default();
+    se_ins.comment_ids = vec![1];
+    se_ins.tracked_change = Some(InteropTrackedChange::Insertion {
+        author: "Alice".to_string(),
+        date_iso: None,
+    });
+    ext.span_ext.insert((0, 1), se_ins);
+    let mut se_del = InteropSpanExt::default();
+    se_del.tracked_change = Some(InteropTrackedChange::Deletion {
+        author: "Bob".to_string(),
+        date_iso: None,
+    });
+    ext.span_ext.insert((0, 3), se_del);
+
+    let (docx, _) = export_ir_with_extensions_to_docx(&ir, &ext, &budget).expect("export docx");
+
+    let mut s_accept = WasmDocSession::new();
+    assert!(s_accept.import_docx(&docx).expect("import docx") >= 1);
+    let mlen = s_accept.get_document_metadata_json().expect("meta before");
+    let mjson = std::str::from_utf8(&s_accept.last_out_bytes()[..mlen]).expect("utf8");
+    assert!(mjson.contains("\"comments\":[{"));
+    assert!(mjson.contains("\"trackedChanges\":[{"));
+    let accepted = s_accept.resolve_tracked_changes(true).expect("accept all");
+    assert!(accepted >= 1);
+
+    let mut s_reject = WasmDocSession::new();
+    assert!(s_reject.import_docx(&docx).expect("import docx 2") >= 1);
+    let rejected = s_reject.resolve_tracked_changes(false).expect("reject all");
+    assert!(rejected >= 1);
+}
