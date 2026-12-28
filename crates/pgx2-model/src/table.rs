@@ -904,7 +904,11 @@ fn decode_text_style_table_f7(
     all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
 ) -> BTreeMap<u32, TableTextStyleSpec> {
     let mut out = BTreeMap::new();
-    let Some(list_id) = ds_msg.get_bytes(7).and_then(|b| decode_reference(b).ok()) else {
+    let list_id_opt = ds_msg
+        .get_bytes(7)
+        .and_then(|b| decode_reference(b).ok())
+        .or_else(|| ds_msg.get_bytes(5).and_then(|b| decode_reference(b).ok()));
+    let Some(list_id) = list_id_opt else {
         return out;
     };
     let Some(list_msg) = all_objs.get(&list_id).and_then(|o| o.primary_message()) else {
@@ -928,6 +932,9 @@ fn decode_text_style_table_f7(
         else {
             continue;
         };
+        if all_objs.get(&style_id).and_then(|o| o.primary_type()) != Some(crate::MSG_PARA_STYLE) {
+            continue;
+        }
         if let Some(spec) = decode_para_text_style_chain(style_id, all_objs) {
             out.insert(key, spec);
         }
@@ -2133,7 +2140,10 @@ fn apply_decoded_bnc_record(
         }
     }
     let style_props = rec.style_key.and_then(|sk| cell_style_map.get(&sk));
-    let cell_text_spec = rec.style_key.and_then(|sk| text_style_map_f7.get(&sk));
+    let cell_text_spec = rec
+        .formula_key
+        .and_then(|tk| text_style_map_f7.get(&tk))
+        .or_else(|| rec.style_key.and_then(|sk| text_style_map_f7.get(&sk)));
     if let Some(ts) = cell_text_spec {
         out_ext
             .cell_text_styles

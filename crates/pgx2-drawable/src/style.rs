@@ -341,16 +341,22 @@ impl DrawableFill {
             }
             stops.sort_by(|a, b| a.fraction.total_cmp(&b.fraction));
             if kind == 1 {
+                let is_native_tsd = gm.get_bytes(5).is_some() || gm.get_varint(4).is_some();
                 return Ok(Self::RadialGradient {
                     center_norm: PointF32::new(
                         gm.get_f32(6).unwrap_or(0.5),
                         gm.get_f32(7).unwrap_or(0.5),
                     ),
                     focal_norm: PointF32::new(
-                        gm.get_f32(8).unwrap_or(0.4),
-                        gm.get_f32(9).unwrap_or(0.4),
+                        gm.get_f32(8)
+                            .unwrap_or(if is_native_tsd { 0.5 } else { 0.4 }),
+                        gm.get_f32(9)
+                            .unwrap_or(if is_native_tsd { 0.5 } else { 0.4 }),
                     ),
-                    radius_scale: gm.get_f32(10).unwrap_or(0.65).max(0.05),
+                    radius_scale: gm
+                        .get_f32(10)
+                        .unwrap_or(if is_native_tsd { 0.52 } else { 0.65 })
+                        .max(0.05),
                     stops,
                     opacity,
                 });
@@ -361,7 +367,7 @@ impl DrawableFill {
                     gm.get_bytes(5)
                         .and_then(|b| RawMessage::decode(b).ok())
                         .and_then(|am| am.get_f32(2))
-                        .map(|rad| rad.to_degrees())
+                        .map(|rad| -rad.to_degrees())
                 })
                 .unwrap_or(90.0);
             return Ok(Self::LinearGradient {

@@ -278,6 +278,7 @@ pub fn render_chart_group_svg(
         }
     }
 
+    let show_pie_leaders = !plan.data_labels.is_empty();
     for wedge in &plan.pie_wedges {
         let (hex, alpha) = rgba_to_hex_and_alpha(wedge.color_rgba);
         let _ = writeln!(
@@ -285,11 +286,13 @@ pub fn render_chart_group_svg(
             "    <path class=\"pgx2-chart-wedge\" d=\"{}\" fill=\"{}\" fill-opacity=\"{:.2}\" stroke=\"#FFFFFF\" stroke-width=\"1.2\"/>",
             wedge.path_d, hex, alpha
         );
-        let _ = writeln!(
-            g,
-            "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#94A3B8\" stroke-width=\"0.75\"/>",
-            wedge.leader_start.0, wedge.leader_start.1, wedge.leader_elbow.0, wedge.leader_elbow.1
-        );
+        if show_pie_leaders {
+            let _ = writeln!(
+                g,
+                "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#94A3B8\" stroke-width=\"0.75\"/>",
+                wedge.leader_start.0, wedge.leader_start.1, wedge.leader_elbow.0, wedge.leader_elbow.1
+            );
+        }
     }
 
     for wh in &plan.whiskers {
@@ -572,16 +575,78 @@ pub fn render_styled_chart_group_svg(
         );
     }
 
+    let is_native_tsch = ov
+        .border_stroke
+        .as_ref()
+        .is_some_and(|st| st.width_pt == 0.0 && st.color_rgba == 0);
+    let hide_gridlines = ov
+        .gridline_stroke
+        .as_ref()
+        .is_some_and(|st| st.width_pt == 0.0 && st.color_rgba == 0);
+
     if !plan.title.is_empty() {
-        let _ = writeln!(
-            g,
-            "    <text x=\"{:.2}\" y=\"17.0\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"600\" fill=\"{}\">{}</text>",
-            plan.width_pt * 0.5,
-            font_family,
-            title_fs,
-            title_hex,
-            escape_xml(&plan.title)
-        );
+        let title_cx = if is_native_tsch {
+            plan.plot_box.x + plan.plot_box.w * 0.5
+        } else {
+            plan.width_pt * 0.5
+        };
+        let title_weight = if is_native_tsch { "400" } else { "600" };
+        let eff_title_fs = if is_native_tsch && ov.title_font_size_pt.is_none() {
+            10.5
+        } else {
+            title_fs
+        };
+        if is_native_tsch && plan.kind.is_circular() && plan.title.chars().count() > 20 {
+            let words: Vec<&str> = plan.title.split_whitespace().collect();
+            let split_at = if words.len() >= 2 {
+                let total_len: usize = words.iter().map(|w| w.len() + 1).sum();
+                let mut acc = 0usize;
+                let mut best = words.len() / 2;
+                for (idx, w) in words.iter().enumerate() {
+                    acc += w.len() + 1;
+                    if acc * 2 >= total_len {
+                        best = (idx + 1).min(words.len() - 1);
+                        break;
+                    }
+                }
+                best
+            } else {
+                0
+            };
+            if split_at > 0 && split_at < words.len() {
+                let l1 = words[..split_at].join(" ");
+                let l2 = words[split_at..].join(" ");
+                let _ = writeln!(
+                    g,
+                    "    <text x=\"{:.2}\" y=\"14.0\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
+                    title_cx, font_family, eff_title_fs, title_weight, title_hex, escape_xml(&l1)
+                );
+                let _ = writeln!(
+                    g,
+                    "    <text x=\"{:.2}\" y=\"27.5\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
+                    title_cx, font_family, eff_title_fs, title_weight, title_hex, escape_xml(&l2)
+                );
+            } else {
+                let _ = writeln!(
+                    g,
+                    "    <text x=\"{:.2}\" y=\"15.0\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
+                    title_cx, font_family, eff_title_fs, title_weight, title_hex, escape_xml(&plan.title)
+                );
+            }
+        } else {
+            let ty = if is_native_tsch { 12.5 } else { 17.0 };
+            let _ = writeln!(
+                g,
+                "    <text x=\"{:.2}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
+                title_cx,
+                ty,
+                font_family,
+                eff_title_fs,
+                title_weight,
+                title_hex,
+                escape_xml(&plan.title)
+            );
+        }
     }
     if !plan.subtitle.is_empty() {
         let _ = writeln!(
@@ -647,25 +712,42 @@ pub fn render_styled_chart_group_svg(
                 );
             }
         } else {
+            let y_lbl_fill = if is_native_tsch { "#1E293B" } else { "#475569" };
             for yt in &plan.primary_y_ticks {
                 let gy = snap_hairline_pt(yt.pos_pt, eff_ppi);
-                let line_attrs = if yt.is_zero_axis {
-                    "stroke=\"#64748B\" stroke-width=\"0.85\""
+                if hide_gridlines {
+                    if yt.is_zero_axis {
+                        let _ = writeln!(
+                            g,
+                            "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#64748B\" stroke-width=\"0.85\"/>",
+                            px0, gy, px1, gy
+                        );
+                    }
+                    let _ = writeln!(
+                        g,
+                        "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#64748B\" stroke-width=\"0.75\"/>",
+                        px0 - 3.0, gy, px0, gy
+                    );
                 } else {
-                    &grid_stroke_attrs
-                };
+                    let line_attrs = if yt.is_zero_axis {
+                        "stroke=\"#64748B\" stroke-width=\"0.85\""
+                    } else {
+                        &grid_stroke_attrs
+                    };
+                    let _ = writeln!(
+                        g,
+                        "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                        px0, gy, px1, gy, line_attrs
+                    );
+                }
                 let _ = writeln!(
                     g,
-                    "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
-                    px0, gy, px1, gy, line_attrs
-                );
-                let _ = writeln!(
-                    g,
-                    "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"end\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#475569\">{}</text>",
-                    px0 - 5.0,
+                    "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"end\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"{}\">{}</text>",
+                    px0 - 6.0,
                     gy + 3.0,
                     font_family,
                     axis_fs,
+                    y_lbl_fill,
                     escape_xml(&yt.label)
                 );
             }
@@ -783,10 +865,11 @@ pub fn render_styled_chart_group_svg(
             .and_then(|o| o.as_ref())
             .map(|st| format!(" {}", format_stroke_attrs(st)))
             .unwrap_or_default();
+        let bar_rx = if is_native_tsch { "0" } else { "1.2" };
         let _ = writeln!(
             g,
-            "    <rect class=\"pgx2-chart-bar\" x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"1.2\" fill=\"{}\" fill-opacity=\"{:.2}\"{}/>",
-            bx, by, bw, bh, hex, alpha, outline
+            "    <rect class=\"pgx2-chart-bar\" x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{}\" fill=\"{}\" fill-opacity=\"{:.2}\"{}/>",
+            bx, by, bw, bh, bar_rx, hex, alpha, outline
         );
     }
 
@@ -830,18 +913,26 @@ pub fn render_styled_chart_group_svg(
         }
     }
 
+    let show_pie_leaders = !plan.data_labels.is_empty();
+    let pie_stroke = if is_native_tsch {
+        "stroke=\"none\""
+    } else {
+        "stroke=\"#FFFFFF\" stroke-width=\"1.2\""
+    };
     for wedge in &plan.pie_wedges {
         let (hex, alpha) = rgba_to_hex_and_alpha(wedge.color_rgba);
         let _ = writeln!(
             g,
-            "    <path class=\"pgx2-chart-wedge\" d=\"{}\" fill=\"{}\" fill-opacity=\"{:.2}\" stroke=\"#FFFFFF\" stroke-width=\"1.2\"/>",
-            wedge.path_d, hex, alpha
+            "    <path class=\"pgx2-chart-wedge\" d=\"{}\" fill=\"{}\" fill-opacity=\"{:.2}\" {}/>",
+            wedge.path_d, hex, alpha, pie_stroke
         );
-        let _ = writeln!(
-            g,
-            "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#94A3B8\" stroke-width=\"0.75\"/>",
-            wedge.leader_start.0, wedge.leader_start.1, wedge.leader_elbow.0, wedge.leader_elbow.1
-        );
+        if show_pie_leaders {
+            let _ = writeln!(
+                g,
+                "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#94A3B8\" stroke-width=\"0.75\"/>",
+                wedge.leader_start.0, wedge.leader_start.1, wedge.leader_elbow.0, wedge.leader_elbow.1
+            );
+        }
     }
 
     for rl in &styled.reference_lines {
@@ -944,27 +1035,38 @@ pub fn render_styled_chart_group_svg(
         );
     }
 
+    let axis_title_weight = if is_native_tsch { "400" } else { "500" };
+    let axis_title_fill = if is_native_tsch { "#0F172A" } else { "#334155" };
     if !plan.x_axis_title.is_empty() {
-        let title_y = (plan.plot_box.y + plan.plot_box.h + 24.0).min(plan.height_pt - 4.0);
+        let title_y =
+            (plan.plot_box.y + plan.plot_box.h + if is_native_tsch { 25.0 } else { 24.0 })
+                .min(plan.height_pt - 4.0);
         let _ = writeln!(
             g,
-            "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"500\" fill=\"#334155\">{}</text>",
+            "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
             plan.plot_box.x + plan.plot_box.w * 0.5,
             title_y,
             font_family,
             axis_fs + 0.6,
+            axis_title_weight,
+            axis_title_fill,
             escape_xml(&plan.x_axis_title)
         );
     }
     if !plan.primary_y_title.is_empty() {
         let ty = plan.plot_box.y + plan.plot_box.h * 0.5;
+        let tx = if is_native_tsch { 10.0 } else { 12.0 };
         let _ = writeln!(
             g,
-            "    <text x=\"12.0\" y=\"{:.2}\" text-anchor=\"middle\" transform=\"rotate(-90 12.0 {:.2})\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"500\" fill=\"#334155\">{}</text>",
+            "    <text x=\"{:.1}\" y=\"{:.2}\" text-anchor=\"middle\" transform=\"rotate(-90 {:.1} {:.2})\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
+            tx,
             ty,
+            tx,
             ty,
             font_family,
             axis_fs + 0.6,
+            axis_title_weight,
+            axis_title_fill,
             escape_xml(&plan.primary_y_title)
         );
     }
@@ -986,18 +1088,32 @@ pub fn render_styled_chart_group_svg(
 
     for leg in &plan.legend_items {
         let (hex, _) = rgba_to_hex_and_alpha(leg.color_rgba);
+        if is_native_tsch && plan.kind.is_circular() {
+            let cx = leg.swatch_rect.x + leg.swatch_rect.w * 0.5;
+            let cy = leg.swatch_rect.y + leg.swatch_rect.h * 0.5;
+            let r = leg.swatch_rect.w.min(leg.swatch_rect.h) * 0.5;
+            let _ = writeln!(
+                g,
+                "    <circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"{:.2}\" fill=\"{}\"/>",
+                cx, cy, r, hex
+            );
+        } else {
+            let sw_rx = if is_native_tsch { "0" } else { "2.0" };
+            let _ = writeln!(
+                g,
+                "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{}\" fill=\"{}\"/>",
+                leg.swatch_rect.x, leg.swatch_rect.y, leg.swatch_rect.w, leg.swatch_rect.h, sw_rx, hex
+            );
+        }
+        let leg_fill = if is_native_tsch { "#0F172A" } else { "#334155" };
         let _ = writeln!(
             g,
-            "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"2.0\" fill=\"{}\"/>",
-            leg.swatch_rect.x, leg.swatch_rect.y, leg.swatch_rect.w, leg.swatch_rect.h, hex
-        );
-        let _ = writeln!(
-            g,
-            "    <text x=\"{:.2}\" y=\"{:.2}\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#334155\">{}</text>",
+            "    <text x=\"{:.2}\" y=\"{:.2}\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"{}\">{}</text>",
             leg.label_pos.0,
             leg.label_pos.1,
             font_family,
             legend_fs,
+            leg_fill,
             escape_xml(&leg.text)
         );
     }

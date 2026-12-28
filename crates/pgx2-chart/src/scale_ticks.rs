@@ -148,6 +148,68 @@ pub fn solve_nice_linear_axis(
     }
 }
 
+pub(crate) fn solve_native_4step_axis(
+    raw_min: f64,
+    raw_max: f64,
+    force_zero_baseline: bool,
+    cfg: &AxisConfig,
+) -> ResolvedAxisScale {
+    let mut lo = if raw_min.is_finite() { raw_min } else { 0.0 };
+    let mut hi = if raw_max.is_finite() { raw_max } else { 10.0 };
+    if force_zero_baseline {
+        if lo > 0.0 {
+            lo = 0.0;
+        }
+        if hi < 0.0 {
+            hi = 0.0;
+        }
+    }
+    if let Some(m) = cfg.min_override {
+        lo = m;
+    }
+    if let Some(m) = cfg.max_override {
+        hi = m;
+    }
+    if (hi - lo).abs() < 1e-9 {
+        return solve_nice_linear_axis(raw_min, raw_max, 5, force_zero_baseline, cfg);
+    }
+    if lo > hi {
+        std::mem::swap(&mut lo, &mut hi);
+    }
+    let intervals = 4usize;
+    let raw_step = (hi - lo) / (intervals as f64);
+    let exp = raw_step.log10().floor();
+    let base = 10.0f64.powf(exp);
+    let frac = raw_step / base;
+    let nice_mult = [1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]
+        .into_iter()
+        .find(|&m| m >= frac - 1e-9)
+        .unwrap_or(10.0);
+    let step = (nice_mult * base).max(1e-9);
+    let graph_min = if cfg.min_override.is_some() {
+        lo
+    } else {
+        (lo / step).floor() * step
+    };
+    let count = (((hi - graph_min) / step).ceil() as usize).clamp(1, 16);
+    let mut major_ticks = Vec::with_capacity(count + 1);
+    for i in 0..=count {
+        let t = graph_min + (i as f64) * step;
+        major_ticks.push(if t.abs() < step * 1e-9 { 0.0 } else { t });
+    }
+    ResolvedAxisScale {
+        min_val: major_ticks.first().copied().unwrap_or(graph_min),
+        max_val: major_ticks
+            .last()
+            .copied()
+            .unwrap_or(graph_min + (count as f64) * step),
+        step,
+        log10_mode: false,
+        major_ticks,
+        minor_ticks: Vec::new(),
+    }
+}
+
 pub fn solve_log10_axis(raw_min: f64, raw_max: f64, cfg: &AxisConfig) -> ResolvedAxisScale {
     let mut lo = if raw_min > 0.0 && raw_min.is_finite() {
         raw_min

@@ -828,8 +828,21 @@ fn render_drawable_node(
                 let tbox = path_source
                     .interior_text_box(node.transform.frame, node.style.text_inset_ltrb_pt);
                 let center_pt = world_xf.transform_point(tbox.center().to_q26());
+                let rot_pivot_pt =
+                    parent_xf.transform_point(node.transform.frame.center().to_q26());
+                let rot_opt = if node.transform.rotation_deg.abs() > 1.0e-3 {
+                    Some((
+                        node.transform.rotation_deg,
+                        rot_pivot_pt.x.to_pt_f32() * pt_px,
+                        rot_pivot_pt.y.to_pt_f32() * pt_px,
+                    ))
+                } else {
+                    None
+                };
                 let lines: Vec<&str> = text_caption.lines().collect();
                 let line_count = lines.len().max(1);
+                let is_transparent_overlay =
+                    node.style.fill == DrawableFill::None && node.style.stroke.is_none();
                 let is_dark_bg = match &node.style.fill {
                     DrawableFill::Solid(c) => (c.r as u16 + c.g as u16 + c.b as u16) < 380,
                     DrawableFill::LinearGradient { stops, .. }
@@ -841,47 +854,86 @@ fn render_drawable_node(
                     DrawableFill::None => node.transform.rotation_deg.abs() > 0.1,
                     _ => false,
                 };
-                let caption_col = if is_dark_bg {
+                let primary_col = if is_dark_bg {
                     ColorRgba8::WHITE
                 } else {
                     ColorRgba8::SLATE_900
                 };
-                let base_fsz = 10.5 * pt_px;
-                let line_step = base_fsz * 1.32;
-                let start_y = center_pt.y.to_pt_f32() * pt_px
-                    - 0.5 * ((line_count as f32) - 1.0) * line_step
-                    + 0.35 * base_fsz;
-                for (li, line_txt) in lines.iter().enumerate() {
-                    let fsz = if li == 0 { base_fsz } else { base_fsz * 0.85 };
-                    let bold_ln = li == 0;
-                    let est = measure_text_run_styled_px(
-                        page,
-                        line_txt,
-                        0.0,
-                        fsz,
-                        "HelveticaNeue",
-                        bold_ln,
-                        false,
-                        false,
-                        0.0,
-                        canvas.q26_to_px(),
-                        cfg.force_procedural_glyphs,
+                let secondary_col = if is_dark_bg {
+                    ColorRgba8::rgb(226, 232, 240)
+                } else {
+                    ColorRgba8::SLATE_900
+                };
+                if is_transparent_overlay {
+                    let base_fsz = 12.0 * pt_px;
+                    let origin_pt = parent_xf.transform_point(
+                        pgx2_drawable::PointF32::new(tbox.min_x, tbox.min_y).to_q26(),
                     );
-                    let cx = center_pt.x.to_pt_f32() * pt_px - 0.5 * est;
-                    let cy = start_y + (li as f32) * line_step;
-                    render_plain_text_run(
-                        canvas,
-                        page,
-                        line_txt,
-                        cx,
-                        cy,
-                        fsz,
-                        bold_ln,
-                        false,
-                        caption_col,
-                        cfg.force_procedural_glyphs,
-                        budget,
-                    )?;
+                    let start_x = origin_pt.x.to_pt_f32() * pt_px;
+                    let mut cur_y = origin_pt.y.to_pt_f32() * pt_px + base_fsz * 0.96;
+                    for (li, line_txt) in lines.iter().enumerate() {
+                        let fsz = if li == 0 { base_fsz } else { 9.0 * pt_px };
+                        let bold_ln = li == 0;
+                        let col = if li == 0 { primary_col } else { secondary_col };
+                        super::text_render::render_text_run_styled_rotated(
+                            canvas,
+                            page,
+                            line_txt,
+                            start_x,
+                            cur_y,
+                            fsz,
+                            "HelveticaNeue",
+                            bold_ln,
+                            false,
+                            false,
+                            col,
+                            cfg.force_procedural_glyphs,
+                            rot_opt,
+                            budget,
+                        )?;
+                        cur_y += fsz * 1.15 + 6.0 * pt_px;
+                    }
+                } else {
+                    let base_fsz = 10.5 * pt_px;
+                    let line_step = base_fsz * 1.32;
+                    let start_y = center_pt.y.to_pt_f32() * pt_px
+                        - 0.5 * ((line_count as f32) - 1.0) * line_step
+                        + 0.35 * base_fsz;
+                    for (li, line_txt) in lines.iter().enumerate() {
+                        let fsz = if li == 0 { base_fsz } else { base_fsz * 0.85 };
+                        let bold_ln = li == 0;
+                        let est = measure_text_run_styled_px(
+                            page,
+                            line_txt,
+                            0.0,
+                            fsz,
+                            "HelveticaNeue",
+                            bold_ln,
+                            false,
+                            false,
+                            0.0,
+                            canvas.q26_to_px(),
+                            cfg.force_procedural_glyphs,
+                        );
+                        let cx = center_pt.x.to_pt_f32() * pt_px - 0.5 * est;
+                        let cy = start_y + (li as f32) * line_step;
+                        super::text_render::render_text_run_styled_rotated(
+                            canvas,
+                            page,
+                            line_txt,
+                            cx,
+                            cy,
+                            fsz,
+                            "HelveticaNeue",
+                            bold_ln,
+                            false,
+                            false,
+                            if li == 0 { primary_col } else { secondary_col },
+                            cfg.force_procedural_glyphs,
+                            rot_opt,
+                            budget,
+                        )?;
+                    }
                 }
             }
         }

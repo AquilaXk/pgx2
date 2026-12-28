@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Lifted R11 advanced real-world fixture rendering parity across chart geometry/ticks/SVG emitter, rotated/masked image drawables, multi-column wrap bitgrid & column-break handling, drop-cap optical glyph sizing, and native TOC level style overrides — raising 27-fixture macOS parity to `SSIM8 0.9561` (`fgSSIM8 0.7583`, `InkIoU 0.7823`, `Whole w16 94.88%`, `FG w16 37.85%`, `MAE 3.60`, floors `0.8622 / 0.2892 / 0.4077`) and 26-fixture Linux OFL parity to `SSIM8 0.9374` (`fgSSIM8 0.6466`, `InkIoU 0.6926`, floors `0.8103 / 0.1937 / 0.3573`), restoring `.github/workflows/regression.yml` macOS `--min-doc-ink-iou` to `0.270`, and rebuilding `web/dist/pgx2_wasm.wasm` with synchronized `web/PROVENANCE.json` (`100.000%` `0-LSB` parity).
+
 ## [1.1.3] - 2026-12-28
 
 ### Added

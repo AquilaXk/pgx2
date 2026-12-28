@@ -521,6 +521,7 @@ pub struct CachedDocMetadata {
     pub section_masters: Vec<SectionMasterSet>,
     pub linked_threads: LinkedTextThreadGraph,
     pub toc_definitions: Vec<TocDefinition>,
+    pub(crate) toc_level_overrides: BTreeMap<u8, (Option<String>, Option<f32>)>,
     pub footnote_policy: FootnoteLayoutPolicy,
     pub break_policies: BTreeMap<ObjectId, ParagraphBreakPolicy>,
     pub style_map: BTreeMap<ObjectId, ParagraphStyleSummary>,

@@ -296,22 +296,42 @@ impl DrawableWrapSpec {
     pub fn decode_exterior_wrap_bytes(bytes: &[u8]) -> Result<Self, WireError> {
         let msg = RawMessage::decode(bytes)?;
         let kind = msg.get_varint(1).unwrap_or(1);
-        let side_policy = WrapSidePolicy::from_u64(msg.get_varint(2).unwrap_or(0));
+        let is_native_tsd = msg.get_varint(6).is_some();
+        let side_policy = if is_native_tsd {
+            match msg.get_varint(2).unwrap_or(2) {
+                0 => WrapSidePolicy::LeftOnly,
+                1 => WrapSidePolicy::RightOnly,
+                _ => WrapSidePolicy::BothSides,
+            }
+        } else {
+            WrapSidePolicy::from_u64(msg.get_varint(2).unwrap_or(0))
+        };
         let fit_sub = msg.get_varint(3).unwrap_or(0);
         let margin_pt = msg.get_f32(4).unwrap_or(12.0).max(0.0);
         let alpha_norm = msg.get_f32(5).unwrap_or(0.5).clamp(0.01, 0.99);
         let alpha_threshold = (alpha_norm * 255.0).round() as u8;
 
-        let fit_mode = match kind {
-            0 | 5 => WrapFitMode::NoneOverlay,
-            2 => WrapFitMode::AroundContour,
-            3 => WrapFitMode::AroundAlphaChannel { alpha_threshold },
-            4 => WrapFitMode::AboveAndBelow,
-            _ => match fit_sub {
-                1 => WrapFitMode::AroundContour,
-                2 => WrapFitMode::AroundAlphaChannel { alpha_threshold },
-                _ => WrapFitMode::AroundBoundingBox,
-            },
+        let fit_mode = if is_native_tsd {
+            match kind {
+                0 | 3 | 5 => WrapFitMode::NoneOverlay,
+                2 => WrapFitMode::AboveAndBelow,
+                _ => match fit_sub {
+                    0 => WrapFitMode::AroundBoundingBox,
+                    _ => WrapFitMode::AroundContour,
+                },
+            }
+        } else {
+            match kind {
+                0 | 5 => WrapFitMode::NoneOverlay,
+                2 => WrapFitMode::AroundContour,
+                3 => WrapFitMode::AroundAlphaChannel { alpha_threshold },
+                4 => WrapFitMode::AboveAndBelow,
+                _ => match fit_sub {
+                    1 => WrapFitMode::AroundContour,
+                    2 => WrapFitMode::AroundAlphaChannel { alpha_threshold },
+                    _ => WrapFitMode::AroundBoundingBox,
+                },
+            }
         };
         Ok(Self {
             fit_mode,
@@ -1029,7 +1049,7 @@ fn decode_base_envelope(
 ) -> Result<DecodedBaseEnvelope, DrawableError> {
     let dr = RawMessage::decode(dr_bytes).map_err(|_| DrawableError::WireDecode("drawable_env"))?;
     let mut inner_dr: Option<RawMessage> = None;
-    let transform = match dr.get_bytes(1) {
+    let mut transform = match dr.get_bytes(1) {
         Some(gb) => {
             if let Some(t) = try_decode_geometry_strict(gb) {
                 t
@@ -1055,6 +1075,17 @@ fn decode_base_envelope(
         }
         None => DrawableTransformSpec::default(),
     };
+    let is_native_drawable =
+        dr.get_bytes(2).is_some() || dr.get_bytes(3).is_some() || inner_dr.is_some();
+    if is_native_drawable && transform.rotation_deg.abs() > 1.0e-4 {
+        let mut cw = (-transform.rotation_deg) % 360.0;
+        if cw > 180.0 {
+            cw -= 360.0;
+        } else if cw <= -180.0 {
+            cw += 360.0;
+        }
+        transform.rotation_deg = cw;
+    }
     let wrap_bytes = dr
         .get_bytes(4)
         .or_else(|| dr.get_bytes(3))
@@ -1182,12 +1213,11 @@ fn decode_native_path_source(bytes: &[u8], frame_w: f32, frame_h: f32) -> Option
         if let Ok(sm) = RawMessage::decode(sb) {
             let kind = sm.get_varint(1).unwrap_or(0);
             let scalar = sm.get_f32(2).unwrap_or(0.0);
-            let min_dim = frame_w.min(frame_h).max(1.0);
             if kind == 0 && scalar > 0.1 {
                 let mut spec = ParametricPresetSpec::for_kind(
                     crate::presets::PresetShapeKind::RoundedRectangle,
                 );
-                spec.scalar_a = (scalar / min_dim).clamp(0.0, 0.5);
+                spec.scalar_a = scalar.max(0.0);
                 return Some(VectorPathSource::Preset(spec));
             }
             return Some(VectorPathSource::Preset(ParametricPresetSpec::for_kind(

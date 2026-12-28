@@ -932,6 +932,59 @@ impl PagesDocument {
         Ok(out)
     }
 
+    /// Maps each TOC level (`heading_level`) to native `(font_family, right_tab_stop_pt)` overrides.
+    #[doc(hidden)]
+    #[allow(clippy::type_complexity)]
+    pub fn native_toc_level_overrides(
+        &mut self,
+    ) -> Result<BTreeMap<u8, (Option<String>, Option<f32>)>, ModelError> {
+        let native_settings = self.native_toc_settings()?;
+        let entry_styles = self.native_toc_entry_styles()?;
+        let para_styles = self.paragraph_styles()?;
+        let para_by_id: BTreeMap<ObjectId, &ParagraphStyleSummary> =
+            para_styles.iter().map(|s| (s.id, s)).collect();
+        let mut out = BTreeMap::new();
+        for ns in &native_settings {
+            for (idx, ent) in ns.entries.iter().enumerate() {
+                if !ent.show_in_toc {
+                    continue;
+                }
+                let lvl = para_by_id
+                    .get(&ent.paragraph_style_id)
+                    .and_then(|ps| {
+                        let name_l = ps.name.to_ascii_lowercase();
+                        let id_l = ps.identifier.to_ascii_lowercase();
+                        if id_l.contains("heading 1")
+                            || id_l.ends_with("heading1")
+                            || name_l == "머리말"
+                        {
+                            Some(1u8)
+                        } else if id_l.contains("heading 2")
+                            || id_l.ends_with("heading2")
+                            || name_l == "머리말 2"
+                        {
+                            Some(2u8)
+                        } else if id_l.contains("heading 3")
+                            || id_l.ends_with("heading3")
+                            || name_l == "머리말 3"
+                        {
+                            Some(3u8)
+                        } else if id_l.contains("heading 4") || id_l.ends_with("heading4") {
+                            Some(4u8)
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(idx.saturating_add(1).clamp(1, 6) as u8);
+                if let Some(es) = ent.entry_style_id.and_then(|eid| entry_styles.get(&eid)) {
+                    out.entry(lvl)
+                        .or_insert_with(|| (es.font_family.clone(), es.right_tab_stop_pt));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn upsert_toc_definition(&mut self, toc: &TocDefinition) -> Result<ObjectId, ModelError> {
         let mut copy = toc.clone();
         if copy.toc_id.0 == 0 {

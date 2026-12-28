@@ -13,7 +13,8 @@ use pgx2_chart::{
 };
 use pgx2_contracts::SecurityBudget;
 use pgx2_equation::{
-    compile_latex_equation, compile_mathml_equation, EquationError, TypesetEquation,
+    compile_latex_equation, compile_mathml_equation, parse_mathml_equation, typeset_math_node,
+    EquationError, TypesetEquation,
 };
 use pgx2_wire::{decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage};
 use std::collections::{BTreeMap, BTreeSet};
@@ -117,21 +118,54 @@ impl PagesEquation {
 
     pub fn typeset(&self, budget: &SecurityBudget) -> Result<TypesetEquation, EquationError> {
         budget.validate()?;
-        if !self.latex_source.trim().is_empty() {
-            Ok(compile_latex_equation(
-                &self.latex_source,
-                self.font_size_pt,
-                self.display_mode,
-                self.color_rgba,
-                budget,
-            )?
-            .typeset)
-        } else {
-            Ok(
-                compile_mathml_equation(&self.mathml, self.font_size_pt, self.color_rgba, budget)?
-                    .typeset,
-            )
+        let compile_at = |fs_pt: f32| -> Result<TypesetEquation, EquationError> {
+            if !self.latex_source.trim().is_empty() {
+                Ok(compile_latex_equation(
+                    &self.latex_source,
+                    fs_pt,
+                    self.display_mode,
+                    self.color_rgba,
+                    budget,
+                )?
+                .typeset)
+            } else {
+                let (ast, tex_opt, parsed_disp) = parse_mathml_equation(&self.mathml, budget)?;
+                let eff_disp = self.display_mode || parsed_disp;
+                if let Some(ref tex) = tex_opt {
+                    if !tex.trim().is_empty() {
+                        return Ok(compile_latex_equation(
+                            tex,
+                            fs_pt,
+                            eff_disp,
+                            self.color_rgba,
+                            budget,
+                        )?
+                        .typeset);
+                    }
+                }
+                Ok(typeset_math_node(&ast, fs_pt, eff_disp, self.color_rgba))
+            }
+        };
+        let t0 = compile_at(self.font_size_pt)?;
+        let target_h = self.ascent_pt + self.descent_pt;
+        if self.display_mode
+            && target_h > 18.0
+            && t0.total_height_pt > 4.0
+            && (t0.total_height_pt < target_h * 0.88 || t0.width_pt < self.width_pt * 0.80)
+        {
+            let h_scale = target_h / t0.total_height_pt;
+            let w_scale = if self.width_pt > 8.0 && t0.width_pt > 4.0 {
+                self.width_pt / t0.width_pt
+            } else {
+                h_scale
+            };
+            let scale = h_scale.min(w_scale * 1.15).clamp(1.0, 1.48);
+            if scale > 1.04 {
+                let scaled_fs = (self.font_size_pt * scale).clamp(8.0, 28.0);
+                return compile_at(scaled_fs);
+            }
         }
+        Ok(t0)
     }
 }
 
@@ -851,7 +885,16 @@ pub fn decode_all_equations(
         let display_mode = metrics_opt
             .as_ref()
             .and_then(|mm| mm.get_bool(1))
-            .or_else(|| if is_3005_eq { None } else { m.get_bool(3) })
+            .or_else(|| {
+                if is_3005_eq {
+                    Some(
+                        mathml.contains("display=\"block\"")
+                            || eq_size_3005.is_some_and(|(_, h)| h >= 20.0),
+                    )
+                } else {
+                    m.get_bool(3)
+                }
+            })
             .unwrap_or(false);
         let font_size_pt = metrics_opt
             .as_ref()
@@ -902,15 +945,11 @@ pub fn decode_all_equations(
             .or_else(|| eq_size_3005.map(|(w, _)| w))
             .or_else(|| m.get_f64(6).map(|v| v as f32))
             .unwrap_or(24.0);
-        let ascent_pt = metrics_opt
-            .as_ref()
-            .and_then(|mm| mm.get_f64(5))
-            .map(|v| v as f32)
-            .or_else(|| eq_size_3005.map(|(_, h)| h * 0.78))
-            .or_else(|| m.get_f64(7).map(|v| v as f32))
-            .unwrap_or(10.0);
         let descent_pt = if is_3005_eq {
-            eq_size_3005.map(|(_, h)| h * 0.22).unwrap_or(3.0)
+            m.get_f32(EXT_EQUATION_MATHML)
+                .filter(|v| v.is_finite() && *v >= 0.0 && *v <= 64.0)
+                .or_else(|| eq_size_3005.map(|(_, h)| h * 0.22))
+                .unwrap_or(3.0)
         } else {
             m.get_f32(EXT_EQUATION_DESCENT)
                 .or_else(|| {
@@ -922,6 +961,13 @@ pub fn decode_all_equations(
                 .or_else(|| m.get_f64(8).map(|v| v as f32))
                 .unwrap_or(3.0)
         };
+        let ascent_pt = metrics_opt
+            .as_ref()
+            .and_then(|mm| mm.get_f64(5))
+            .map(|v| v as f32)
+            .or_else(|| eq_size_3005.map(|(_, h)| (h - descent_pt).max(h * 0.55)))
+            .or_else(|| m.get_f64(7).map(|v| v as f32))
+            .unwrap_or(10.0);
         let baseline_shift_pt = metrics_opt
             .as_ref()
             .and_then(|mm| mm.get_f64(7))

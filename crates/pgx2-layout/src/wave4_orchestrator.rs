@@ -1198,7 +1198,7 @@ pub fn enhance_word_processing_scene(
             let box_w = FpPt(
                 (ref_p.width.0 - ref_p.left_margin.0 - ref_p.right_margin.0).max(FpPt::SCALE * 80),
             );
-            let slices = TocFixedPointSolver::layout_toc_into_page_slices(
+            let slices = TocFixedPointSolver::layout_toc_into_page_slices_with_overrides(
                 toc,
                 &resolved,
                 next_toc_page_cursor,
@@ -1209,6 +1209,7 @@ pub fn enhance_word_processing_scene(
                 top_m,
                 bot_lim,
                 true,
+                &meta.toc_level_overrides,
                 cfg,
             );
             next_toc_page_cursor += slices.len();
@@ -1257,8 +1258,19 @@ pub fn enhance_word_processing_scene(
                         bot_lim,
                     )
                 };
-                let islices = TocFixedPointSolver::layout_toc_into_page_slices(
-                    itoc, &resolved, p_idx, bx, by, bw, blim, top_m, bot_lim, false, cfg,
+                let islices = TocFixedPointSolver::layout_toc_into_page_slices_with_overrides(
+                    itoc,
+                    &resolved,
+                    p_idx,
+                    bx,
+                    by,
+                    bw,
+                    blim,
+                    top_m,
+                    bot_lim,
+                    false,
+                    &meta.toc_level_overrides,
+                    cfg,
                 );
                 canvas_spanned += islices.len();
                 for sl in islices {
@@ -1290,8 +1302,19 @@ pub fn enhance_word_processing_scene(
                         )
                     }
                 };
-                let cslices = TocFixedPointSolver::layout_toc_into_page_slices(
-                    ctoc, &resolved, p_idx, bx, by, bw, blim, by, blim, false, cfg,
+                let cslices = TocFixedPointSolver::layout_toc_into_page_slices_with_overrides(
+                    ctoc,
+                    &resolved,
+                    p_idx,
+                    bx,
+                    by,
+                    bw,
+                    blim,
+                    by,
+                    blim,
+                    false,
+                    &meta.toc_level_overrides,
+                    cfg,
                 );
                 canvas_spanned += cslices.len();
                 for sl in cslices {

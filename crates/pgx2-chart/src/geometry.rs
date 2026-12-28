@@ -6,7 +6,8 @@ use crate::model::{
 };
 use crate::scale_ticks::{
     compute_axis_value_bounds, decimate_lttb_with_extrema_bitset, solve_log10_axis,
-    solve_nice_linear_axis, solve_synchronized_dual_y_axes, ResolvedAxisScale,
+    solve_native_4step_axis, solve_nice_linear_axis, solve_synchronized_dual_y_axes,
+    ResolvedAxisScale,
 };
 use crate::stats_trend::{
     build_curve_svg_path, compute_error_bar_intervals, solve_series_trendline,
@@ -294,6 +295,12 @@ pub struct ChartLayoutPlan {
     pub culls_avoided_by_nudge: usize,
 }
 
+fn is_native_tsch_overrides(overrides: Option<&ChartStyleOverrides>) -> bool {
+    overrides
+        .and_then(|ov| ov.border_stroke.as_ref())
+        .is_some_and(|st| st.width_pt == 0.0 && st.color_rgba == 0)
+}
+
 fn init_chart_plan(
     spec: &ChartSpec,
     overrides: Option<&ChartStyleOverrides>,
@@ -303,6 +310,7 @@ fn init_chart_plan(
 ) -> (ChartLayoutPlan, LabelOccupancyBitGrid) {
     let w = spec.width_pt.max(120.0);
     let h = spec.height_pt.max(90.0);
+    let is_native_tsch = is_native_tsch_overrides(overrides);
     let top_title_h = if !spec.title.is_empty() {
         if !spec.subtitle.is_empty() {
             36.0
@@ -323,31 +331,55 @@ fn init_chart_plan(
 
     let is_radial = spec.kind.is_circular() || spec.kind.is_polar_radar();
     let title_pad = |s: &str| if s.is_empty() { 0.0 } else { 14.0 };
-    let pad_left = if is_radial {
-        4.0 + leg_left
+    let plot_box = if is_native_tsch && spec.kind.is_circular() {
+        let right_reserve = if spec.legend == LegendPlacement::Right {
+            188.0
+        } else {
+            16.0
+        };
+        let diam = (h - 44.0).min(w - right_reserve).max(64.0);
+        ChartBoxF32::new(0.0, 40.0, diam, diam)
+    } else if is_native_tsch && !is_radial {
+        let pad_left = 34.0 + leg_left + title_pad(&spec.primary_y_axis.title);
+        let pad_right = if has_secondary {
+            48.0 + leg_right + title_pad(&spec.secondary_y_axis.title)
+        } else {
+            14.0 + leg_right
+        };
+        let pad_top = top_title_h + leg_top;
+        let pad_bottom = 24.0 + leg_bottom + extra_pad_bottom + title_pad(&spec.x_axis.title);
+        ChartBoxF32::new(
+            pad_left,
+            pad_top,
+            (w - pad_left - pad_right).max(48.0),
+            (h - pad_top - pad_bottom).max(42.0),
+        )
     } else {
-        48.0 + leg_left + title_pad(&spec.primary_y_axis.title)
+        let pad_left = if is_radial {
+            4.0 + leg_left
+        } else {
+            48.0 + leg_left + title_pad(&spec.primary_y_axis.title)
+        };
+        let pad_right = if is_radial {
+            16.0 + leg_right
+        } else if has_secondary {
+            48.0 + leg_right + title_pad(&spec.secondary_y_axis.title)
+        } else {
+            18.0 + leg_right
+        };
+        let pad_top = top_title_h + leg_top + 6.0;
+        let pad_bottom = if is_radial {
+            14.0 + leg_bottom
+        } else {
+            28.0 + leg_bottom + extra_pad_bottom + title_pad(&spec.x_axis.title)
+        };
+        ChartBoxF32::new(
+            pad_left,
+            pad_top,
+            (w - pad_left - pad_right).max(48.0),
+            (h - pad_top - pad_bottom).max(42.0),
+        )
     };
-    let pad_right = if is_radial {
-        16.0 + leg_right
-    } else if has_secondary {
-        48.0 + leg_right + title_pad(&spec.secondary_y_axis.title)
-    } else {
-        18.0 + leg_right
-    };
-    let pad_top = top_title_h + leg_top + 6.0;
-    let pad_bottom = if is_radial {
-        14.0 + leg_bottom
-    } else {
-        28.0 + leg_bottom + extra_pad_bottom + title_pad(&spec.x_axis.title)
-    };
-
-    let plot_box = ChartBoxF32::new(
-        pad_left,
-        pad_top,
-        (w - pad_left - pad_right).max(48.0),
-        (h - pad_top - pad_bottom).max(42.0),
-    );
     let occ = LabelOccupancyBitGrid::new(w, h, 4.0);
     let plan = ChartLayoutPlan {
         digest,
@@ -526,41 +558,78 @@ fn build_legend_items(
             .collect()
     };
 
+    let is_native_tsch = is_native_tsch_overrides(overrides);
     let mut out = Vec::with_capacity(entries.len());
     match spec.legend {
         LegendPlacement::Top | LegendPlacement::Bottom => {
             let y = if spec.legend == LegendPlacement::Top {
                 top_title_h + 4.0
             } else {
-                spec.height_pt - 16.0
+                spec.height_pt - 15.0
             };
-            let step_x = (plot_box.w / (entries.len().max(1) as f32)).clamp(56.0, 120.0);
-            let total_w = step_x * (entries.len() as f32);
-            let start_x = (plot_box.x + (plot_box.w - total_w) * 0.5).max(12.0);
-            for (i, (label, col)) in entries.into_iter().enumerate() {
-                let x = start_x + (i as f32) * step_x;
-                out.push(LegendItemPrimitive {
-                    swatch_rect: ChartBoxF32::new(x, y, 9.0, 9.0),
-                    label_pos: (x + 13.0, y + 8.0),
-                    text: label,
-                    color_rgba: col,
-                });
+            if is_native_tsch {
+                let gap = 10.0f32;
+                let widths: Vec<f32> = entries
+                    .iter()
+                    .map(|(lbl, _)| (lbl.chars().count() as f32) * 4.5 + 14.0)
+                    .collect();
+                let total_w: f32 =
+                    widths.iter().sum::<f32>() + gap * (entries.len().saturating_sub(1) as f32);
+                let mut cur_x = (plot_box.x + (plot_box.w - total_w) * 0.5).max(8.0);
+                for ((label, col), iw) in entries.into_iter().zip(widths) {
+                    out.push(LegendItemPrimitive {
+                        swatch_rect: ChartBoxF32::new(cur_x, y, 8.0, 8.0),
+                        label_pos: (cur_x + 12.0, y + 7.2),
+                        text: label,
+                        color_rgba: col,
+                    });
+                    cur_x += iw + gap;
+                }
+            } else {
+                let step_x = (plot_box.w / (entries.len().max(1) as f32)).clamp(56.0, 120.0);
+                let total_w = step_x * (entries.len() as f32);
+                let start_x = (plot_box.x + (plot_box.w - total_w) * 0.5).max(12.0);
+                for (i, (label, col)) in entries.into_iter().enumerate() {
+                    let x = start_x + (i as f32) * step_x;
+                    out.push(LegendItemPrimitive {
+                        swatch_rect: ChartBoxF32::new(x, y, 9.0, 9.0),
+                        label_pos: (x + 13.0, y + 8.0),
+                        text: label,
+                        color_rgba: col,
+                    });
+                }
             }
         }
         LegendPlacement::Left | LegendPlacement::Right => {
-            let x = if spec.legend == LegendPlacement::Left {
-                8.0
+            if is_native_tsch && spec.kind.is_circular() && spec.legend == LegendPlacement::Right {
+                let x = (plot_box.x + plot_box.w + 116.0).min(spec.width_pt - 56.0);
+                let row_step = 13.0f32;
+                let total_h = (entries.len() as f32) * row_step;
+                let start_y = plot_box.y + (plot_box.h - total_h) * 0.5;
+                for (i, (label, col)) in entries.into_iter().enumerate() {
+                    let y = start_y + (i as f32) * row_step;
+                    out.push(LegendItemPrimitive {
+                        swatch_rect: ChartBoxF32::new(x, y, 7.2, 7.2),
+                        label_pos: (x + 11.0, y + 6.4),
+                        text: label,
+                        color_rgba: col,
+                    });
+                }
             } else {
-                plot_box.x + plot_box.w + 14.0
-            };
-            for (i, (label, col)) in entries.into_iter().enumerate() {
-                let y = plot_box.y + 6.0 + (i as f32) * 16.0;
-                out.push(LegendItemPrimitive {
-                    swatch_rect: ChartBoxF32::new(x, y, 9.0, 9.0),
-                    label_pos: (x + 13.0, y + 8.0),
-                    text: label,
-                    color_rgba: col,
-                });
+                let x = if spec.legend == LegendPlacement::Left {
+                    8.0
+                } else {
+                    plot_box.x + plot_box.w + 14.0
+                };
+                for (i, (label, col)) in entries.into_iter().enumerate() {
+                    let y = plot_box.y + 6.0 + (i as f32) * 16.0;
+                    out.push(LegendItemPrimitive {
+                        swatch_rect: ChartBoxF32::new(x, y, 9.0, 9.0),
+                        label_pos: (x + 13.0, y + 8.0),
+                        text: label,
+                        color_rgba: col,
+                    });
+                }
             }
         }
         LegendPlacement::Hidden => {}
@@ -587,7 +656,12 @@ fn layout_pie_or_donut(
 
     let cx = plan.plot_box.x + plan.plot_box.w * 0.5;
     let cy = plan.plot_box.y + plan.plot_box.h * 0.5;
-    let outer_r = (plan.plot_box.w.min(plan.plot_box.h) * 0.46).max(24.0);
+    let rad_ratio = if is_native_tsch_overrides(overrides) {
+        0.50
+    } else {
+        0.46
+    };
+    let outer_r = (plan.plot_box.w.min(plan.plot_box.h) * rad_ratio).max(24.0);
     let inner_r = if spec.kind == ChartKind::Donut {
         outer_r * spec.donut_inner_ratio.clamp(0.2, 0.85)
     } else {
@@ -1125,6 +1199,7 @@ fn layout_cartesian_vertical_core(
         compute_axis_value_bounds(spec.kind, &spec.series, ChartAxisRole::PrimaryY)
     };
 
+    let is_native_tsch = is_native_tsch_overrides(overrides);
     let (p_scale, s_scale_opt) = if has_secondary {
         let (s_lo, s_hi) =
             compute_axis_value_bounds(ChartKind::Line, &spec.series, ChartAxisRole::SecondaryY);
@@ -1140,6 +1215,11 @@ fn layout_cartesian_vertical_core(
         (ps, Some(ss))
     } else if spec.primary_y_axis.log10_scale {
         (solve_log10_axis(p_lo, p_hi, &spec.primary_y_axis), None)
+    } else if is_native_tsch {
+        (
+            solve_native_4step_axis(p_lo, p_hi, true, &spec.primary_y_axis),
+            None,
+        )
     } else {
         (
             solve_nice_linear_axis(p_lo, p_hi, 6, true, &spec.primary_y_axis),
@@ -1304,9 +1384,14 @@ fn layout_cartesian_vertical_core(
         .collect();
 
     if !bar_series_indices.is_empty() {
-        let gap = spec.bar_gap_ratio.clamp(0.10, 0.55);
+        let gap = if is_native_tsch {
+            0.42
+        } else {
+            spec.bar_gap_ratio.clamp(0.10, 0.55)
+        };
         let band_w = (slot_w * (1.0 - gap)).max(3.0);
         let sub_w = (band_w / (bar_series_indices.len() as f32)).max(1.5);
+        let inner_gap = if is_native_tsch { 0.0 } else { 1.0 };
         for (bi, &si) in bar_series_indices.iter().enumerate() {
             let ser = &spec.series[si];
             let scale: &ResolvedAxisScale = match (&ser.axis_role, s_scale_opt.as_ref()) {
@@ -1327,7 +1412,7 @@ fn layout_cartesian_vertical_core(
                 let rect = ChartBoxF32::new(
                     x,
                     base_y.min(vy),
-                    (sub_w - 1.0).max(1.0),
+                    (sub_w - inner_gap).max(1.0),
                     (base_y - vy).abs().max(0.5),
                 );
                 occ.mark_rect(rect);

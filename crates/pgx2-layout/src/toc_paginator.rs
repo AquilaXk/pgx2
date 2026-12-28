@@ -93,15 +93,20 @@ pub struct TocNavigationHit {
 }
 
 #[inline]
-fn measure_char_toc_q26(ch: char, font_fp: FpPt, bold: bool, cfg: &LayoutConfig) -> i32 {
+fn measure_char_toc_family_q26(
+    ch: char,
+    font_fp: FpPt,
+    font_family: &str,
+    bold: bool,
+    cfg: &LayoutConfig,
+) -> i32 {
     let q_size = Q26Pt(font_fp.0);
     let font_pt = font_fp.to_f32();
-    if let Some((_, face)) = cfg.resolve_face_for_style("HelveticaNeue", bold, false, false) {
+    if let Some((_, face)) = cfg.resolve_face_for_style(font_family, bold, false, false) {
         let gid = face.glyph_id(ch);
         if gid != 0 {
             let raw = face.glyph_advance_q26(gid, q_size);
-            if let Some(sub) =
-                pgx2_font::substitute_font_metrics("HelveticaNeue", face, font_pt, false)
+            if let Some(sub) = pgx2_font::substitute_font_metrics(font_family, face, font_pt, false)
             {
                 return sub.scale_char_advance_q26(ch, raw, q_size).0;
             }
@@ -118,31 +123,44 @@ fn measure_char_toc_q26(ch: char, font_fp: FpPt, bold: bool, cfg: &LayoutConfig)
 }
 
 #[inline]
-fn measure_str_q26(s: &str, font_fp: FpPt, bold: bool, cfg: &LayoutConfig) -> i32 {
+fn measure_str_family_q26(
+    s: &str,
+    font_fp: FpPt,
+    font_family: &str,
+    bold: bool,
+    cfg: &LayoutConfig,
+) -> i32 {
     let mut acc = 0i32;
     for ch in s.chars() {
-        acc = acc.saturating_add(measure_char_toc_q26(ch, font_fp, bold, cfg));
+        acc = acc.saturating_add(measure_char_toc_family_q26(
+            ch,
+            font_fp,
+            font_family,
+            bold,
+            cfg,
+        ));
     }
     acc
 }
 
-fn clip_title_to_width(
+fn clip_title_to_width_family(
     title: &str,
     max_width_q26: i32,
     font_fp: FpPt,
+    font_family: &str,
     bold: bool,
     cfg: &LayoutConfig,
 ) -> (String, i32) {
-    let full_w = measure_str_q26(title, font_fp, bold, cfg);
+    let full_w = measure_str_family_q26(title, font_fp, font_family, bold, cfg);
     if full_w <= max_width_q26 {
         return (title.to_string(), full_w);
     }
-    let ellipsis_w = measure_char_toc_q26('…', font_fp, bold, cfg);
+    let ellipsis_w = measure_char_toc_family_q26('…', font_fp, font_family, bold, cfg);
     let budget = (max_width_q26 - ellipsis_w).max(font_fp.0);
     let mut acc = 0i32;
     let mut out = String::new();
     for ch in title.chars() {
-        let cw = measure_char_toc_q26(ch, font_fp, bold, cfg);
+        let cw = measure_char_toc_family_q26(ch, font_fp, font_family, bold, cfg);
         if !out.is_empty() && acc + cw > budget {
             break;
         }
@@ -289,6 +307,38 @@ impl TocFixedPointSolver {
         allow_multi_page_overflow: bool,
         cfg: &LayoutConfig,
     ) -> Vec<LaidOutTocPageSlice> {
+        let empty = std::collections::BTreeMap::new();
+        Self::layout_toc_into_page_slices_with_overrides(
+            toc,
+            entries,
+            start_page_index,
+            box_x,
+            box_y_top,
+            box_width,
+            box_y_limit,
+            next_page_y_top,
+            next_page_y_limit,
+            allow_multi_page_overflow,
+            &empty,
+            cfg,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn layout_toc_into_page_slices_with_overrides(
+        toc: &TocDefinition,
+        entries: &[TocResolvedEntry],
+        start_page_index: usize,
+        box_x: FpPt,
+        box_y_top: FpPt,
+        box_width: FpPt,
+        box_y_limit: FpPt,
+        next_page_y_top: FpPt,
+        next_page_y_limit: FpPt,
+        allow_multi_page_overflow: bool,
+        level_overrides: &std::collections::BTreeMap<u8, (Option<String>, Option<f32>)>,
+        cfg: &LayoutConfig,
+    ) -> Vec<LaidOutTocPageSlice> {
         let my_entries: Vec<&TocResolvedEntry> =
             entries.iter().filter(|e| e.toc_id == toc.toc_id).collect();
         if my_entries.is_empty() && toc.title.trim().is_empty() {
@@ -307,7 +357,7 @@ impl TocFixedPointSolver {
             let tfp = FpPt::from_f32(toc.title_font_size_pt.max(10.0));
             let tlh = ((tfp.0 * 102) >> 6).max(tfp.0);
             let tbo = (tfp.0 * 84) / 100;
-            let tw = measure_str_q26(toc.title.trim(), tfp, true, cfg);
+            let tw = measure_str_family_q26(toc.title.trim(), tfp, "HelveticaNeue", true, cfg);
             let seg = InlineSegment::plain(
                 toc.title.trim().to_string(),
                 true,
@@ -340,12 +390,26 @@ impl TocFixedPointSolver {
             cur_y += tlh + FpPt::from_f32(8.0).0;
         }
 
-        let right_edge = box_x.0 + box_width.0;
+        let box_right_edge = box_x.0 + box_width.0;
 
         for ent in my_entries {
+            let ov = level_overrides.get(&ent.heading_level);
+            let font_family = ov
+                .and_then(|(ff, _)| ff.as_deref())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("HelveticaNeue");
+            let right_edge = ov
+                .and_then(|(_, rt)| *rt)
+                .map(|rt_pt| (box_x.0 + FpPt::from_f32(rt_pt).0).min(box_right_edge))
+                .unwrap_or(box_right_edge);
             let font_fp = FpPt::from_f32(ent.font_size_pt.max(7.5));
             let lh = ((font_fp.0 * 78) >> 6).max(font_fp.0);
-            let bo = (font_fp.0 * 84) / 100;
+            let is_apple_sd = font_family.contains("AppleSDGothic");
+            let bo = if is_apple_sd {
+                (font_fp.0 * 105) / 100
+            } else {
+                (font_fp.0 * 84) / 100
+            };
             let sb = FpPt::from_f32(ent.space_before_pt.max(0.0)).0;
             let sa = FpPt::from_f32(ent.space_after_pt.max(0.0)).0;
 
@@ -382,7 +446,13 @@ impl TocFixedPointSolver {
             let num_w = match ent.number_position {
                 TocNumberPosition::Hidden => 0,
                 TocNumberPosition::RightAlignedWithLeader | TocNumberPosition::InlineAfterTitle => {
-                    measure_str_q26(&ent.formatted_page_label, font_fp, ent.bold, cfg)
+                    measure_str_family_q26(
+                        &ent.formatted_page_label,
+                        font_fp,
+                        font_family,
+                        ent.bold,
+                        cfg,
+                    )
                 }
             };
 
@@ -397,17 +467,24 @@ impl TocFixedPointSolver {
                 TocNumberPosition::Hidden => (right_edge - row_x0).max(FpPt::SCALE * 32),
             };
 
-            let (clipped_title, title_w) =
-                clip_title_to_width(&ent.display_title, max_title_w, font_fp, ent.bold, cfg);
+            let (clipped_title, title_w) = clip_title_to_width_family(
+                &ent.display_title,
+                max_title_w,
+                font_fp,
+                font_family,
+                ent.bold,
+                cfg,
+            );
 
             let baseline_y = FpPt(cur_y + bo);
-            let title_seg = InlineSegment::plain(
+            let mut title_seg = InlineSegment::plain(
                 clipped_title.clone(),
                 ent.bold,
                 ent.italic,
                 false,
                 color_hex.clone(),
             );
+            title_seg.font_family = Some(font_family.to_string());
             let title_line = PositionedLine {
                 text: clipped_title,
                 utf16_start: toc.anchor_utf16,
@@ -424,7 +501,7 @@ impl TocFixedPointSolver {
                 italic: ent.italic,
                 underline: false,
                 color_hex: color_hex.clone(),
-                font_family: "HelveticaNeue".to_string(),
+                font_family: font_family.to_string(),
                 tracked_change_bar_hex: None,
                 list_marker: None,
                 segments: vec![title_seg],
@@ -435,13 +512,14 @@ impl TocFixedPointSolver {
                 TocNumberPosition::Hidden => (None, FpPt(0), FpPt(0), TocLeaderKind::None),
                 TocNumberPosition::InlineAfterTitle => {
                     let nx = (row_x0 + title_w + gap_pad).min(right_edge - num_w);
-                    let nseg = InlineSegment::plain(
+                    let mut nseg = InlineSegment::plain(
                         ent.formatted_page_label.clone(),
                         ent.bold,
                         false,
                         false,
                         color_hex.clone(),
                     );
+                    nseg.font_family = Some(font_family.to_string());
                     let nl = PositionedLine {
                         text: ent.formatted_page_label.clone(),
                         utf16_start: toc.anchor_utf16,
@@ -458,7 +536,7 @@ impl TocFixedPointSolver {
                         italic: false,
                         underline: false,
                         color_hex: color_hex.clone(),
-                        font_family: "HelveticaNeue".to_string(),
+                        font_family: font_family.to_string(),
                         tracked_change_bar_hex: None,
                         list_marker: None,
                         segments: vec![nseg],
@@ -470,13 +548,14 @@ impl TocFixedPointSolver {
                     let nx = (right_edge - num_w).max(row_x0 + title_w + gap_pad);
                     let lx0 = row_x0 + title_w + FpPt::from_f32(6.0).0;
                     let lx1 = (nx - FpPt::from_f32(6.0).0).max(lx0);
-                    let nseg = InlineSegment::plain(
+                    let mut nseg = InlineSegment::plain(
                         ent.formatted_page_label.clone(),
                         ent.bold,
                         false,
                         false,
                         color_hex.clone(),
                     );
+                    nseg.font_family = Some(font_family.to_string());
                     let nl = PositionedLine {
                         text: ent.formatted_page_label.clone(),
                         utf16_start: toc.anchor_utf16,
@@ -493,7 +572,7 @@ impl TocFixedPointSolver {
                         italic: false,
                         underline: false,
                         color_hex: color_hex.clone(),
-                        font_family: "HelveticaNeue".to_string(),
+                        font_family: font_family.to_string(),
                         tracked_change_bar_hex: None,
                         list_marker: None,
                         segments: vec![nseg],

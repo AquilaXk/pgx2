@@ -44,6 +44,7 @@ pub struct NativeTocEntryStyle {
     pub space_after_pt: Option<f32>,
     pub show_page_number: bool,
     pub leader: TocLeaderKind,
+    pub right_tab_stop_pt: Option<f32>,
 }
 
 /// Single style-mapping entry inside a native `TSWP.TOCSettingsArchive` (`2051`).
@@ -93,6 +94,7 @@ pub fn decode_toc_entry_style_2026(
     let mut space_after_pt: Option<f32> = None;
     let mut show_page_number = true;
     let mut leader = TocLeaderKind::Dots;
+    let mut right_tab_stop_pt: Option<f32> = None;
 
     let mut cur_msg_opt = Some(msg);
     let mut visited = Vec::with_capacity(MAX_NATIVE_TOC_STYLE_HOPS);
@@ -181,6 +183,14 @@ pub fn decode_toc_entry_style_2026(
                             let mut matched_leader = None;
                             for tb in tab_entries.into_iter().take(8) {
                                 if let Ok(t) = RawMessage::decode(tb) {
+                                    if right_tab_stop_pt.is_none() && t.get_varint(2) == Some(2) {
+                                        if let Some(pos) = t
+                                            .get_f32(1)
+                                            .filter(|v| v.is_finite() && *v > 32.0 && *v < 2000.0)
+                                        {
+                                            right_tab_stop_pt = Some(pos);
+                                        }
+                                    }
                                     if let Ok(Some(ldr)) = t.get_str(3) {
                                         if ldr.contains('·') {
                                             matched_leader = Some(TocLeaderKind::MidDots);
@@ -231,6 +241,7 @@ pub fn decode_toc_entry_style_2026(
         space_after_pt,
         show_page_number,
         leader,
+        right_tab_stop_pt,
     }))
 }
 

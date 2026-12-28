@@ -119,7 +119,7 @@ jobs:
             --min-fg-w16 24.2 \
             --min-doc-ssim 0.665 \
             --min-doc-fg-ssim 0.185 \
-            --min-doc-ink-iou 0.250 \
+            --min-doc-ink-iou 0.270 \
             --min-page-ssim 0.655 \
             --max-aspect-delta-pct 2.5 \
             --require-distinct-tika-variants

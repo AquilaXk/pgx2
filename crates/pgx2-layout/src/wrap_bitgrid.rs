@@ -17,6 +17,18 @@ pub enum BandPlacement {
     BlockedJump { next_y_q26: i32 },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BandSpansPlacement {
+    Unobstructed,
+    Spans {
+        spans: [(i32, i32); 12],
+        count: usize,
+    },
+    BlockedJump {
+        next_y_q26: i32,
+    },
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct WrapObstacle {
     pub shape_id: ObjectId,
@@ -438,6 +450,129 @@ impl FloatingWrapBitGrid {
                     earliest_jump_y.max(y_top_q26 + 64)
                 },
             },
+        }
+    }
+
+    pub(crate) fn resolve_band_spans(
+        &self,
+        col_x_q26: i32,
+        col_width_q26: i32,
+        y_top_q26: i32,
+        line_h_q26: i32,
+        min_span_width_q26: i32,
+    ) -> BandSpansPlacement {
+        if !self.intersects_vertical_span(y_top_q26, line_h_q26) {
+            return BandSpansPlacement::Unobstructed;
+        }
+
+        let y_bot_q26 = y_top_q26 + line_h_q26;
+        let col_r_q26 = col_x_q26 + col_width_q26;
+        let mut intervals: [(i32, i32); 12] = [(0, 0); 12];
+        let mut iv_len = 0usize;
+        let mut touched = false;
+        let mut earliest_jump_y = i32::MAX;
+
+        if let Some(cg) = &self.contour_grid {
+            match cg.resolve_band(
+                col_x_q26,
+                col_width_q26,
+                y_top_q26,
+                line_h_q26,
+                min_span_width_q26,
+            ) {
+                ContourBandPlacement::Unobstructed => {
+                    intervals[0] = (col_x_q26, col_r_q26);
+                    iv_len = 1;
+                }
+                ContourBandPlacement::Available {
+                    all_spans,
+                    span_count,
+                    ..
+                } => {
+                    touched = true;
+                    for sp in &all_spans[..span_count.min(12)] {
+                        intervals[iv_len] = (sp.x_left_q26, sp.x_right_q26);
+                        iv_len += 1;
+                    }
+                }
+                ContourBandPlacement::BlockedJump { next_y_q26 } => {
+                    return BandSpansPlacement::BlockedJump { next_y_q26 };
+                }
+            }
+        } else {
+            intervals[0] = (col_x_q26, col_r_q26);
+            iv_len = 1;
+        }
+
+        for obs in &self.obstacles {
+            if obs.y_bottom_q26 <= y_top_q26 || obs.y_top_q26 >= y_bot_q26 {
+                continue;
+            }
+            if obs.full_width_barrier {
+                touched = true;
+                earliest_jump_y = earliest_jump_y.min(obs.y_bottom_q26);
+                iv_len = 0;
+                break;
+            }
+            if obs.x_right_q26 <= col_x_q26 || obs.x_left_q26 >= col_r_q26 {
+                continue;
+            }
+            touched = true;
+            earliest_jump_y = earliest_jump_y.min(obs.y_bottom_q26);
+
+            let mut next_ivs: [(i32, i32); 12] = [(0, 0); 12];
+            let mut next_len = 0usize;
+            for &(a, b) in &intervals[..iv_len] {
+                if obs.x_right_q26 <= a || obs.x_left_q26 >= b {
+                    if next_len < 12 {
+                        next_ivs[next_len] = (a, b);
+                        next_len += 1;
+                    }
+                } else {
+                    if obs.x_left_q26 > a && next_len < 12 {
+                        next_ivs[next_len] = (a, obs.x_left_q26);
+                        next_len += 1;
+                    }
+                    if obs.x_right_q26 < b && next_len < 12 {
+                        next_ivs[next_len] = (obs.x_right_q26, b);
+                        next_len += 1;
+                    }
+                }
+            }
+            intervals = next_ivs;
+            iv_len = next_len;
+            if iv_len == 0 {
+                break;
+            }
+        }
+
+        if !touched {
+            return BandSpansPlacement::Unobstructed;
+        }
+
+        let mut out_spans: [(i32, i32); 12] = [(0, 0); 12];
+        let mut count = 0usize;
+        for &(a, b) in &intervals[..iv_len] {
+            let w = b - a;
+            if w >= min_span_width_q26 && count < 12 {
+                out_spans[count] = (a, w);
+                count += 1;
+            }
+        }
+        if count == 0 {
+            BandSpansPlacement::BlockedJump {
+                next_y_q26: if earliest_jump_y == i32::MAX {
+                    y_bot_q26
+                } else {
+                    earliest_jump_y.max(y_top_q26 + 64)
+                },
+            }
+        } else {
+            out_spans[..count].sort_by_key(|&(x, _)| x);
+            BandSpansPlacement::Spans {
+                spans: out_spans,
+                count,
+            }
         }
     }
 }

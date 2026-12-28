@@ -213,13 +213,22 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 if is_ios_helv_sub && style.font_size_pt >= 12.5 {
                     ((font_size.0 as i64 * 79) >> 6) as i32
                 } else {
+                    let has_multi_spacing =
+                        matches!(
+                            ext_style.and_then(|e| e.line_spacing),
+                            Some(LineSpacingMode::Multiple(m)) if m > 1.08
+                        ) || style.line_spacing_multiple.is_some_and(|m| m > 1.08);
                     let lead_x64 = if is_lucida {
                         67
                     } else if (style.font_family == "HelveticaNeue"
                         || style.font_family == "Helvetica Neue")
                         && style.font_size_pt <= 12.5
                     {
-                        59
+                        if has_multi_spacing {
+                            58
+                        } else {
+                            59
+                        }
                     } else if helv_no_gap {
                         if style.font_size_pt >= 13.5 {
                             78
@@ -1268,6 +1277,7 @@ pub(crate) fn ensure_doc_metadata<'a>(
         let section_masters = doc.resolved_section_masters()?;
         let linked_threads = doc.linked_thread_graph()?;
         let toc_definitions = doc.toc_definitions()?;
+        let toc_level_overrides = doc.native_toc_level_overrides().unwrap_or_default();
         let footnote_policy = doc.footnote_layout_policy()?;
         let break_policies = doc.paragraph_break_policies()?;
         let styles = doc.paragraph_styles()?;
@@ -1399,6 +1409,7 @@ pub(crate) fn ensure_doc_metadata<'a>(
             section_masters,
             linked_threads,
             toc_definitions,
+            toc_level_overrides,
             footnote_policy,
             break_policies,
             style_map,

@@ -1316,6 +1316,7 @@ pub fn decode_chart_archive_5021(
     let mut modern_x_title: Option<String> = None;
     let mut modern_legend_override: Option<LegendPlacement> = None;
     let mut modern_show_data_labels = true;
+    let mut modern_hide_y_grid = false;
 
     if let Some(m10k_bytes) = msg.get_bytes(10_000) {
         let m10k = WireMsg::decode(m10k_bytes, 2, budget)?;
@@ -1399,6 +1400,29 @@ pub fn decode_chart_archive_5021(
                                     if !t.is_empty() {
                                         title = t.to_string();
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for ax_ref in m10k.get_all_bytes(13) {
+            if let Ok(ax_id) = decode_ref_id(ax_ref, 3, budget) {
+                if let Some((MSG_TSCH_AXIS_STYLE, raw)) = store.get(ax_id) {
+                    if let Ok(ax_msg) = WireMsg::decode(raw, 2, budget) {
+                        if let Some(p_b) = ax_msg.get_bytes(10_000) {
+                            if let Ok(pm) = WireMsg::decode(p_b, 3, budget) {
+                                let grid_disabled = pm.get_bool(28) == Some(false);
+                                let grid_stroke_none = pm
+                                    .get_bytes(4)
+                                    .and_then(|sb| WireMsg::decode(sb, 4, budget).ok())
+                                    .and_then(|sm| sm.get_bytes(6))
+                                    .and_then(|pb| WireMsg::decode(pb, 5, budget).ok())
+                                    .and_then(|pat| pat.get_varint(1))
+                                    == Some(2);
+                                if grid_disabled || grid_stroke_none {
+                                    modern_hide_y_grid = true;
                                 }
                             }
                         }
@@ -1501,11 +1525,13 @@ pub fn decode_chart_archive_5021(
         }
         if matches!(kind, ChartKind::Pie | ChartKind::Donut) {
             if modern_legend_override == Some(LegendPlacement::Right) {
-                width_pt = (width_pt + 150.0).min(480.0);
+                width_pt = (width_pt + 188.0).min(460.0);
             }
             height_pt = (height_pt + 44.0).min(340.0);
         } else {
-            height_pt = (height_pt + 88.0).min(340.0);
+            let y_left = if modern_y_title.is_some() { 48.0 } else { 34.0 };
+            width_pt = (width_pt + y_left + 14.0).min(480.0);
+            height_pt = (height_pt + 84.0).min(340.0);
         }
     }
 
@@ -1575,6 +1601,9 @@ pub fn decode_chart_archive_5021(
     if let Some(xt) = modern_x_title {
         spec.x_axis.title = xt;
     }
+    if modern_hide_y_grid {
+        spec.primary_y_axis.show_major_grid = false;
+    }
     for (idx, col_opt) in modern_series_colors.iter().enumerate() {
         if let Some(col) = *col_opt {
             if let Some(ser) = spec.series.get_mut(idx) {
@@ -1592,6 +1621,9 @@ pub fn decode_chart_archive_5021(
     let mut overrides = ChartStyleOverrides::new();
     if msg.get_bytes(10_000).is_some() {
         overrides.border_stroke = Some(ChartStrokeStyle::solid(0x0000_0000, 0.0));
+        if modern_hide_y_grid {
+            overrides.gridline_stroke = Some(ChartStrokeStyle::solid(0x0000_0000, 0.0));
+        }
     }
     for (idx, col_opt) in modern_series_colors.into_iter().enumerate() {
         if col_opt.is_some() || !modern_show_data_labels {
