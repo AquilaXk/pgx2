@@ -6,25 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-28
+
 ### Added
 - Permissive static TTF font pack under `assets/fonts/` with family-aware routing and Hangul subset (`NotoSansKR-Subset`) for deterministic headless Linux and WASM rendering.
 - GPOS pair kerning, macOS system weight selection, native `TSCH` chart and `TST`/`TSCE` binary table decoders with style overrides, ZIP64/Deflate/plist hardening, equation environments, rich editing operations, and compressed save/interop upgrades.
 - Expanded the real fixture corpus from 23 to 30 documents (`27` parity-eligible fixtures) with 7 native v14.5 advanced fixtures (`native_advanced_chart`, `native_advanced_dropcap`, `native_advanced_equation`, `native_advanced_image_mask_rotate`, `native_advanced_merged_table`, `native_advanced_multicolumn`, `native_advanced_toc`), optional `--srgb-convert` and `--pdf-engine coregraphics` visual parity flags, and lifted rendering across charts, drop caps, MathML equations, masked/rotated images, merged tables, multi-column sections, and multi-level TOCs.
 - Upgraded `pgx2-wasm` runtime and local WebAssembly studio to 1:1 editing parity with rebuilt `web/dist/pgx2_wasm.wasm` (`5,601,769` bytes) and synchronized `web/PROVENANCE.json` (`100.000%` `0-LSB` Native CLI == Browser WASM parity).
-
-### Changed
-- Upgraded `pgx2-raster` from 4x4 POPCNT coverage to 256-level analytic area-coverage antialiasing, gamma-correct optical stem blending, low-DPI (`<7.5px`) stem attenuation, border/decoration snapping, and damped integer baseline snapping (`alpha = 0.56`).
-- Upgraded `pgx2-pdf` with improved TrueType font subsetting, vector tables, Type 3 shading gradients, and document outlines, plus CoW `FontRegistry` hot-path optimizations.
-- Calibrated `LucidaGrande` integer natural line height, tight-header/footer offsets, CJK fallback line-gap caps, Linux OFL substitute metrics, and advanced native feature decoding/layout — recording 27-fixture macOS parity at `SSIM8 0.9428` (`fgSSIM8 0.7137`, `InkIoU 0.7341`, `Whole w16 94.36%`, `FG w16 36.52%`, `27/27` phys size, `17/17` uncompared integrity) and 26-fixture Linux bundled-font parity at `SSIM8 0.9279` (`fgSSIM8 0.6184`, `InkIoU 0.6546`, `Whole w16 93.56%`, `FG w16 28.18%`, `27/27` phys size, `17/17` uncompared integrity), including `native_advanced_merged_table` (`SSIM8 0.9524` / `InkIoU 0.9118`), `native_advanced_equation` (`0.9357` / `0.3904`), `native_advanced_chart` (`0.8988` / `0.4486`), `native_advanced_toc` (`0.8959` / `0.4344`), `native_advanced_dropcap` (`0.8754` / `0.4474`), `native_advanced_multicolumn` (`0.8123` / `0.2678`), and `native_advanced_image_mask_rotate` (`0.7111` / `0.3118`).
-- Refreshed `docs/visual-baseline.json`, `docs/FEATURE_SAMPLE_MATRIX.md`, `docs/feature-sample-matrix.json` (`100.00%` IWA coverage across 30 real docs, `28/28` validated), `docs/PIXEL_PARITY_REPORT.md`, and `docs/QUALITY_QUEUE.md` (including the 3-way mixed-oracle physics ceiling and unified sRGB+CoreGraphics audit).
-
-### Security
-- Hardened untrusted ZIP/Snappy/wire/image/font decoders, enforced `SecurityBudget` bounds across parsers, and tightened WASM host entropy validation.
-
-## [1.1.3] - 2026-12-27
-
-### Added
-- Explicit fail-closed uncompared-page integrity gate in `scripts/visual_parity_apple_pages.py` verifying every generated page beyond single-page embedded previews (`15/15`) for exact page-1 pixel dimension match, archive physical `pt` match (`<= 2.0pt`), non-blank finite ink content, and deterministic SHA-256 pixel digest.
+- Explicit fail-closed uncompared-page integrity gate in `scripts/visual_parity_apple_pages.py` verifying every generated page beyond single-page embedded previews for exact page-1 pixel dimension match, archive physical `pt` match (`<= 2.0pt`), non-blank finite ink content, and deterministic SHA-256 pixel digest.
 - Standalone `scripts/compare_real_app_oracle.py` (`--self-test` verified) for 1:1 fixed-DPI (`FG Exact` / `fgSSIM8` / `InkIoU` / `SSIM8`) comparisons against desktop-app-exported PDF oracles with physical page-size verification and triptych diffs.
 
 ### Fixed
@@ -35,8 +24,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Fixed 1D horizontal/vertical line shapes (`width <= 1.5pt` or `height <= 1.5pt`) in `pgx2-raster` to stroke open line paths instead of hollow 4px rectangles, lifting `native_page_layout.pages` `fgSSIM8` from `0.4688 -> 0.5386` on macOS and `0.3661 -> 0.4994` on Linux.
 
 ### Changed
-- Raised `.github/workflows/regression.yml` visual parity floors on both Linux CI (`SSIM8 >= 0.875`, `fgSSIM8 >= 0.425`, `InkIoU >= 0.515`, `min_doc_SSIM >= 0.660`, `min_doc_fgSSIM >= 0.075`, `min_doc_InkIoU >= 0.260`) and macOS CI (`SSIM8 >= 0.895`, `fgSSIM8 >= 0.560`, `InkIoU >= 0.625`, `min_doc_SSIM >= 0.665`, `min_doc_fgSSIM >= 0.185`, `min_doc_InkIoU >= 0.270`) and refreshed dual-platform `docs/visual-baseline.json`.
-- Documented honest macOS desktop TCC/Automation constraints for non-interactive AppleEvents reopen, `compare_real_app_oracle.py` usage, and the `2.0.0` API surface consolidation roadmap (`2,653` public items across 22 published `1.1.x` crates on crates.io).
+- Upgraded `pgx2-raster` from 4x4 POPCNT coverage to 256-level analytic area-coverage antialiasing, gamma-correct optical stem blending, low-DPI (`<7.5px`) stem attenuation, border/decoration snapping, and damped integer baseline snapping (`alpha = 0.56`).
+- Upgraded `pgx2-pdf` with improved TrueType font subsetting, vector tables, Type 3 shading gradients, and document outlines, plus CoW `FontRegistry` hot-path optimizations.
+- Calibrated `LucidaGrande` integer natural line height, tight-header/footer offsets, CJK fallback line-gap caps, Linux OFL substitute metrics, and advanced native feature decoding/layout — recording 27-fixture macOS parity at `SSIM8 0.9428` (`fgSSIM8 0.7137`, `InkIoU 0.7341`, `Whole w16 94.36%`, `FG w16 36.52%`, `27/27` phys size, `17/17` uncompared integrity) and 26-fixture Linux bundled-font parity at `SSIM8 0.9279` (`fgSSIM8 0.6184`, `InkIoU 0.6546`, `Whole w16 93.56%`, `FG w16 28.18%`, `27/27` phys size, `17/17` uncompared integrity), including `native_advanced_merged_table` (`SSIM8 0.9524` / `InkIoU 0.9118`), `native_advanced_equation` (`0.9357` / `0.3904`), `native_advanced_chart` (`0.8988` / `0.4486`), `native_advanced_toc` (`0.8959` / `0.4344`), `native_advanced_dropcap` (`0.8754` / `0.4474`), `native_advanced_multicolumn` (`0.8123` / `0.2678`), and `native_advanced_image_mask_rotate` (`0.7111` / `0.3118`).
+- Refreshed `docs/visual-baseline.json`, `docs/FEATURE_SAMPLE_MATRIX.md`, `docs/feature-sample-matrix.json` (`100.00%` IWA coverage across 30 real docs, `28/28` validated), `docs/PIXEL_PARITY_REPORT.md`, and `docs/QUALITY_QUEUE.md` (including the 3-way mixed-oracle physics ceiling and unified sRGB+CoreGraphics audit).
+- Updated `.github/workflows/regression.yml` visual parity floors on both Linux CI and macOS CI and documented honest macOS desktop TCC/Automation constraints for non-interactive AppleEvents reopen, `compare_real_app_oracle.py` usage, and the `2.0.0` API surface consolidation roadmap (`2,653` public items across 22 published `1.1.x` crates on crates.io).
+
+### Security
+- Hardened untrusted ZIP/Snappy/wire/image/font decoders, enforced `SecurityBudget` bounds across parsers, and tightened WASM host entropy validation.
 
 ## [1.1.2] - 2026-12-26
 
