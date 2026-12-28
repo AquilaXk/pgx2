@@ -16,9 +16,9 @@
     "documents_with_headers_footers": 5,
     "documents_with_comments": 1,
     "total_iwa_objects": 12926,
-    "known_iwa_objects": 12892,
-    "unknown_iwa_objects": 34,
-    "aggregate_iwa_coverage_pct": 99.74
+    "known_iwa_objects": 12926,
+    "unknown_iwa_objects": 0,
+    "aggregate_iwa_coverage_pct": 100.0
   },
   "documents": [
     {
@@ -391,10 +391,10 @@
       "headers_footers": false,
       "cjk_or_unicode": false,
       "iwa_total_objects": 712,
-      "iwa_known_objects": 695,
-      "iwa_unknown_objects": 17,
-      "iwa_unknown_types": 5,
-      "iwa_coverage_pct": 97.61
+      "iwa_known_objects": 712,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/native_pages/native_advanced_dropcap.pages",
@@ -458,7 +458,7 @@
       "pages": 1,
       "document_mode": "WordProcessing",
       "tables": 0,
-      "drawables": 2,
+      "drawables": 3,
       "footnotes": 0,
       "comments": 0,
       "charts": 0,
@@ -491,10 +491,10 @@
       "headers_footers": false,
       "cjk_or_unicode": false,
       "iwa_total_objects": 668,
-      "iwa_known_objects": 667,
-      "iwa_unknown_objects": 1,
-      "iwa_unknown_types": 1,
-      "iwa_coverage_pct": 99.85
+      "iwa_known_objects": 668,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/native_pages/native_advanced_multicolumn.pages",
@@ -505,7 +505,7 @@
       "container": "iwa13-flat-zip",
       "encrypted": false,
       "validate_ok": true,
-      "pages": 5,
+      "pages": 2,
       "document_mode": "WordProcessing",
       "tables": 0,
       "drawables": 0,
@@ -541,10 +541,10 @@
       "headers_footers": false,
       "cjk_or_unicode": false,
       "iwa_total_objects": 698,
-      "iwa_known_objects": 682,
-      "iwa_unknown_objects": 16,
-      "iwa_unknown_types": 2,
-      "iwa_coverage_pct": 97.71
+      "iwa_known_objects": 698,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/native_pages/native_custom.template",
