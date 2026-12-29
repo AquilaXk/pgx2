@@ -730,6 +730,7 @@ fn suite_67_query_optimizer_media_lazy_header_scan_and_contour_wrap_bitgrid_plan
 #[test]
 fn suite_68_wave3_full_roundtrip_modern_iwa_encrypted_iwpv2_pages09_and_multi_dpi_svg() {
     let badge = synthetic_circle_rgba(48, 48).to_png_bytes().unwrap();
+    let inline_badge = synthetic_circle_rgba(32, 32).to_png_bytes().unwrap();
     let mut ed = DocumentBuilder::a4_korean()
         .heading1("Wave 3 통합 미디어 및 벡터 도형 왕복 검증")
         .section_break_columns("2단 본문", SectionStartKind::ContinuousSamePage, 2, 18.0, true)
@@ -748,7 +749,7 @@ fn suite_68_wave3_full_roundtrip_modern_iwa_encrypted_iwpv2_pages09_and_multi_dp
         .floating_masked_image(
             0,
             "Data/avatar.png",
-            badge.clone(),
+            badge,
             420.0,
             280.0,
             96.0,
@@ -761,7 +762,7 @@ fn suite_68_wave3_full_roundtrip_modern_iwa_encrypted_iwpv2_pages09_and_multi_dp
             }),
             DrawableWrapSpec::alpha_channel(6.0, 64),
         )
-        .inline_image("Data/inline-chart.png", badge, 160.0, 60.0)
+        .inline_image("Data/inline-chart.png", inline_badge, 160.0, 60.0)
         .paragraph_justified(
             "별 모양 윤곽선 둘러싸기와 원형 벡터 클리핑 PNG 이미지, 인라인 이미지가 모두 포함된 2단 문서입니다. "
                 .repeat(12)

@@ -1101,3 +1101,205 @@ fn native_toc_2051_256_entries_does_not_overflow_u8() {
     let levels: Vec<u8> = def.level_rules.iter().map(|r| r.heading_level).collect();
     assert_eq!(levels, vec![1, 2, 3, 4, 5, 6]);
 }
+
+#[test]
+fn table_style_6003_strokes_visibility_and_sidecar_6246_decode_accurately() {
+    use pgx2_table::{BorderLineStyle, BorderStroke};
+    use pgx2_wire::{encode_reference, ArchiveObject, RawMessage};
+
+    let mk_stroke = |w: f32, rgba: u32| {
+        encode_tsd_stroke_archive(BorderStroke {
+            style: BorderLineStyle::Solid,
+            width_pt: w,
+            rgba,
+        })
+    };
+
+    let mut style_props = RawMessage::default();
+    style_props.set_varint(33, 1);
+    style_props.set_varint(34, 0);
+    style_props.set_varint(35, 1);
+    style_props.set_varint(36, 1);
+    style_props.set_varint(37, 1);
+    style_props.set_varint(38, 1);
+    style_props.set_varint(39, 1);
+    style_props.set_varint(42, 1);
+    style_props.set_varint(43, 1);
+    style_props.set_varint(44, 1);
+    style_props.set_bytes(46, mk_stroke(1.5, 0x1122_33FF));
+    style_props.set_bytes(47, mk_stroke(0.5, 0x2233_44FF));
+    style_props.set_bytes(48, mk_stroke(0.4, 0x3344_55FF));
+    style_props.set_bytes(49, mk_stroke(0.4, 0x3344_55FF));
+    style_props.set_bytes(50, mk_stroke(0.6, 0x4455_66FF));
+    style_props.set_bytes(51, mk_stroke(1.25, 0x5566_77FF));
+    style_props.set_bytes(52, mk_stroke(0.4, 0x6677_88FF));
+    style_props.set_bytes(53, mk_stroke(0.4, 0x6677_88FF));
+    style_props.set_bytes(54, mk_stroke(1.75, 0x7788_99FF));
+    style_props.set_bytes(55, mk_stroke(0.5, 0x8899_AAFF));
+    style_props.set_bytes(56, mk_stroke(0.4, 0x99AA_BBFF));
+    style_props.set_bytes(57, mk_stroke(0.4, 0x99AA_BBFF));
+    style_props.set_bytes(58, mk_stroke(0.75, 0xAABB_CCFF));
+    style_props.set_bytes(59, mk_stroke(0.75, 0xBBCC_DDFF));
+    style_props.set_bytes(60, mk_stroke(0.5, 0xCCDD_EEFF));
+    style_props.set_bytes(61, mk_stroke(0.5, 0xDDEE_FFFF));
+    let mut style_msg = RawMessage::default();
+    style_msg.set_bytes(11, style_props.encode());
+    let style_id = ObjectId(9201);
+    let style_obj = ArchiveObject::new_single(style_id, MSG_TABLE_STYLE, vec![1, 0, 5], style_msg);
+
+    let mut run_lo = RawMessage::default();
+    run_lo.set_varint(1, 1);
+    run_lo.set_varint(2, 2);
+    run_lo.set_bytes(3, mk_stroke(1.0, 0x00FF_00FF));
+    run_lo.set_varint(4, 1);
+    let mut run_hi = RawMessage::default();
+    run_hi.set_varint(1, 1);
+    run_hi.set_varint(2, 1);
+    run_hi.set_bytes(3, mk_stroke(2.25, 0xFF00_00FF));
+    run_hi.set_varint(4, 3);
+    let mut top_layer_msg = RawMessage::default();
+    top_layer_msg.set_varint(1, 2);
+    top_layer_msg.replace_repeated_bytes(2, vec![run_lo.encode(), run_hi.encode()]);
+    let top_layer_id = ObjectId(9202);
+    let top_layer_obj = ArchiveObject::new_single(top_layer_id, 6201, vec![1, 0, 5], top_layer_msg);
+
+    let mut sidecar_msg = RawMessage::default();
+    sidecar_msg.set_varint(1, 3);
+    sidecar_msg.set_varint(2, 3);
+    sidecar_msg.set_varint(3, 4);
+    sidecar_msg.replace_repeated_bytes(6, vec![encode_reference(top_layer_id)]);
+    let sidecar_id = ObjectId(9203);
+    let sidecar_obj = ArchiveObject::new_single(sidecar_id, 6246, vec![1, 0, 5], sidecar_msg);
+
+    let base_tbl = PagesTable {
+        attachment_id: ObjectId(9200),
+        table_info_id: ObjectId(9205),
+        table_model_id: ObjectId(9204),
+        tile_id: ObjectId(9206),
+        string_table_id: ObjectId(9207),
+        anchor_utf16: 0,
+        name: "StyledTable".to_string(),
+        rows: 4,
+        cols: 3,
+        header_rows: 1,
+        repeat_header_rows: true,
+        col_widths_pt: vec![100.0, 100.0, 100.0],
+        default_row_height_pt: 22.0,
+        cells: BTreeMap::new(),
+        ext: TableRichMetadata {
+            header_cols: 1,
+            footer_rows: 1,
+            ..TableRichMetadata::default()
+        },
+    };
+    let mut base_objs = encode_table_archive_objects(&base_tbl);
+    for obj in &mut base_objs {
+        if obj.id == ObjectId(9204) {
+            let mm = obj.primary_message_mut().unwrap();
+            mm.set_bytes(3, encode_reference(style_id));
+            mm.set_bytes(49, encode_reference(sidecar_id));
+        }
+    }
+
+    let mut all_objs: BTreeMap<ObjectId, &ArchiveObject> = BTreeMap::new();
+    all_objs.insert(style_id, &style_obj);
+    all_objs.insert(top_layer_id, &top_layer_obj);
+    all_objs.insert(sidecar_id, &sidecar_obj);
+    for obj in &base_objs {
+        all_objs.insert(obj.id, obj);
+    }
+
+    let tbl = decode_table_from_info_object(ObjectId(9200), ObjectId(9205), 0, None, &all_objs)
+        .unwrap()
+        .expect("decoded table");
+
+    let hdr_body_sep = tbl.resolved_cell_visual(1, 1);
+    assert_eq!(hdr_body_sep.borders.top.unwrap().rgba, 0x1122_33FF);
+    assert_eq!(hdr_body_sep.borders.left.unwrap().rgba, 0x5566_77FF);
+    assert_eq!(
+        hdr_body_sep.borders.bottom.unwrap().style,
+        BorderLineStyle::None
+    );
+
+    let hdr_row_cell = tbl.resolved_cell_visual(0, 1);
+    assert_eq!(hdr_row_cell.borders.left.unwrap().rgba, 0x3344_55FF);
+
+    let sidecar_hi = tbl.resolved_cell_visual(2, 1);
+    assert_eq!(sidecar_hi.borders.top.unwrap().rgba, 0xFF00_00FF);
+    assert!((sidecar_hi.borders.top.unwrap().width_pt - 2.25).abs() < 1e-4);
+
+    let sidecar_lo = tbl.resolved_cell_visual(2, 2);
+    assert_eq!(sidecar_lo.borders.top.unwrap().rgba, 0x00FF_00FF);
+
+    let footer_sep = tbl.resolved_cell_visual(3, 1);
+    assert_eq!(footer_sep.borders.top.unwrap().rgba, 0x7788_99FF);
+}
+
+#[test]
+fn register_media_asset_computes_sha1_and_deduplicates_and_nan_attachment_is_safe() {
+    use pgx2_wire::{encode_reference, ArchiveObject, RawMessage};
+
+    let mut doc = PagesDocument::new_blank_korean_a4("Hello").unwrap();
+    let id1 = doc
+        .register_media_asset("dup_a.bin", b"abc".to_vec())
+        .unwrap();
+    let id2 = doc
+        .register_media_asset("dup_b.bin", b"abc".to_vec())
+        .unwrap();
+    let id3 = doc
+        .register_media_asset("other.bin", b"abcd".to_vec())
+        .unwrap();
+    assert_eq!(
+        id1, id2,
+        "identical media bytes must deduplicate to same data_id"
+    );
+    assert_ne!(id1, id3, "distinct media bytes must allocate a new data_id");
+
+    let meta_objs = doc
+        .package
+        .iwa_components
+        .get_mut("Index/Metadata.iwa")
+        .unwrap()
+        .ensure_decoded()
+        .unwrap();
+    let meta = meta_objs
+        .iter()
+        .find(|o| o.primary_type() == Some(MSG_PACKAGE_METADATA))
+        .unwrap();
+    let entries = meta.primary_message().unwrap().get_all_bytes(4);
+    assert_eq!(
+        entries.len(),
+        2,
+        "PackageMetadata #4 must not duplicate entries"
+    );
+    let first = RawMessage::decode(entries[0]).unwrap();
+    let expected_sha1_abc: [u8; 20] = [
+        0xA9, 0x99, 0x3E, 0x36, 0x47, 0x06, 0x81, 0x6A, 0xBA, 0x3E, 0x25, 0x71, 0x78, 0x50, 0xC2,
+        0x6C, 0x9C, 0xD0, 0xD8, 0x9D,
+    ];
+    assert_eq!(first.get_bytes(2), Some(&expected_sha1_abc[..]));
+
+    let att_id = ObjectId(9301);
+    let target_id = ObjectId(9302);
+    let mut am = RawMessage::default();
+    am.set_bytes(1, encode_reference(target_id));
+    am.set_f32(3, f32::NAN);
+    am.set_varint(4, 0);
+    am.set_f32(5, f32::NAN);
+    let att_obj = ArchiveObject::new_single(att_id, MSG_DRAWABLE_ATTACHMENT, vec![1, 0, 5], am);
+    doc.upsert_document_objects(vec![att_obj]).unwrap();
+    let mut snap = doc.read_body_snapshot().unwrap();
+    snap.text = "\u{FFFC}".to_string();
+    snap.attachment_runs = vec![StyleRun {
+        utf16_index: 0,
+        style_id: Some(att_id),
+    }];
+    doc.write_body_snapshot(&snap).unwrap();
+
+    let offsets = doc.anchored_drawable_para_offsets().unwrap();
+    let &(_, v_off) = offsets.get(&target_id).expect("target offset entry");
+    assert!(
+        v_off.is_finite(),
+        "NaN attachment offset must not propagate"
+    );
+}

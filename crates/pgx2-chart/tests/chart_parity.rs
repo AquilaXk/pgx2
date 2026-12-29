@@ -77,7 +77,7 @@ fn encode_tsd_stroke(r: f32, g: f32, b: f32, width_pt: f32, dashes: &[f32]) -> V
     if dashes.is_empty() {
         push_varint(&mut pat, 1, 1);
     } else {
-        push_varint(&mut pat, 1, 2);
+        push_varint(&mut pat, 1, 0);
         let mut raw = Vec::new();
         for &d in dashes {
             raw.extend_from_slice(&d.to_le_bytes());
@@ -663,4 +663,149 @@ fn test_modern_tsch_paragraph_styles_legend_geometry_and_greedy_pie_title() {
     assert!(svg.contains(">Pipeline CPU Share by<"));
     assert!(svg.contains(">Subsystem<"));
     assert!(svg.contains("font-family=\"Cambria\""));
+}
+
+#[test]
+fn test_tsch_wave2_chart_types_stroke_pattern_2d_fills_and_nonstyle_flags() {
+    let budget = SecurityBudget::strict_default();
+    let mut store = TschStyleObjectStore::new();
+
+    let mut parent_ser_10k = Vec::new();
+    let mut grad_stop_col = Vec::new();
+    push_varint(&mut grad_stop_col, 1, 3);
+    push_f32(&mut grad_stop_col, 11, 0.5);
+    push_f32(&mut grad_stop_col, 6, 1.0);
+    let mut grad_stop = Vec::new();
+    push_bytes(&mut grad_stop, 1, &grad_stop_col);
+    push_f32(&mut grad_stop, 2, 0.0);
+    let mut grad = Vec::new();
+    push_varint(&mut grad, 1, 0);
+    push_bytes(&mut grad, 2, &grad_stop);
+    let mut grad_fill = Vec::new();
+    push_bytes(&mut grad_fill, 2, &grad);
+    push_bytes(&mut parent_ser_10k, 13, &grad_fill);
+    let mut parent_ser = Vec::new();
+    push_bytes(
+        &mut parent_ser,
+        1,
+        &encode_style_header("BaseSer", "bs", None),
+    );
+    push_bytes(&mut parent_ser, 10_000, &parent_ser_10k);
+    store.insert(300, MSG_TSCH_SERIES_STYLE, parent_ser);
+
+    let mut child_ser = Vec::new();
+    push_bytes(
+        &mut child_ser,
+        1,
+        &encode_style_header("ChildSer", "cs", Some(300)),
+    );
+    push_bytes(&mut child_ser, 10_000, &[]);
+    store.insert(301, MSG_TSCH_SERIES_STYLE, child_ser);
+
+    let mut theme_ser_10k = Vec::new();
+    push_bytes(&mut theme_ser_10k, 17, &encode_tsd_fill(0.2, 0.6, 0.8, 1.0));
+    let mut theme_ser = Vec::new();
+    push_bytes(&mut theme_ser, 10_000, &theme_ser_10k);
+    store.insert(302, MSG_TSCH_SERIES_STYLE, theme_ser);
+
+    let mut empty_pat = Vec::new();
+    push_varint(&mut empty_pat, 1, 2);
+    let mut empty_stroke = Vec::new();
+    push_bytes(&mut empty_stroke, 1, &encode_tsp_color(0.0, 0.0, 0.0, 1.0));
+    push_f32(&mut empty_stroke, 2, 1.0);
+    push_bytes(&mut empty_stroke, 6, &empty_pat);
+    let mut ax_style_10k = Vec::new();
+    push_bytes(&mut ax_style_10k, 17, &empty_stroke);
+    let mut ax_style = Vec::new();
+    push_bytes(&mut ax_style, 10_000, &ax_style_10k);
+    store.insert(303, MSG_TSCH_AXIS_STYLE, ax_style);
+
+    let mut ax_ns_10k = Vec::new();
+    push_varint(&mut ax_ns_10k, 14, 0);
+    push_bytes(&mut ax_ns_10k, 16, b"Hidden Y Title");
+    push_f64(&mut ax_ns_10k, 17, 200.0);
+    push_f64(&mut ax_ns_10k, 18, 10.0);
+    let mut ax_ns = Vec::new();
+    push_bytes(&mut ax_ns, 10_000, &ax_ns_10k);
+    store.insert(304, 5027, ax_ns);
+
+    let mut cns_10k = Vec::new();
+    push_varint(&mut cns_10k, 20, 0);
+    push_varint(&mut cns_10k, 21, 0);
+    push_bytes(&mut cns_10k, 23, b"Suppressed Title");
+    push_f32(&mut cns_10k, 27, 0.55);
+    let mut cns = Vec::new();
+    push_bytes(&mut cns, 10_000, &cns_10k);
+    store.insert(305, 5023, cns);
+
+    let mut cs_10k = Vec::new();
+    push_bytes(&mut cs_10k, 8, &encode_tsd_fill(0.95, 0.96, 0.98, 1.0));
+    push_bytes(&mut cs_10k, 14, &encode_tsd_fill(1.0, 1.0, 1.0, 1.0));
+    push_f32(&mut cs_10k, 17, 140.0);
+    let mut cs = Vec::new();
+    push_bytes(&mut cs, 10_000, &cs_10k);
+    store.insert(306, MSG_TSCH_CHART_STYLE, cs);
+
+    let mut grid = Vec::new();
+    for rn in ["RowA", "RowB"] {
+        push_bytes(&mut grid, 1, rn.as_bytes());
+    }
+    for cn in ["Col1", "Col2"] {
+        push_bytes(&mut grid, 2, cn.as_bytes());
+    }
+    for vals in [[10.0, 20.0], [30.0, 40.0]] {
+        let mut row = Vec::new();
+        for v in vals {
+            let mut cell = Vec::new();
+            push_f64(&mut cell, 1, v);
+            push_bytes(&mut row, 1, &cell);
+        }
+        push_bytes(&mut grid, 3, &row);
+    }
+
+    let mut ent0 = Vec::new();
+    push_varint(&mut ent0, 1, 0);
+    push_bytes(&mut ent0, 2, &encode_ref(301));
+    let mut f18 = Vec::new();
+    push_bytes(&mut f18, 2, &ent0);
+
+    let build_chart = |chart_type: u64, dir: u64| {
+        let mut m10k = Vec::new();
+        push_varint(&mut m10k, 1, chart_type);
+        push_varint(&mut m10k, 5, dir);
+        push_bytes(&mut m10k, 7, &grid);
+        push_bytes(&mut m10k, 9, &encode_ref(306));
+        push_bytes(&mut m10k, 10, &encode_ref(305));
+        push_bytes(&mut m10k, 13, &encode_ref(303));
+        push_bytes(&mut m10k, 14, &encode_ref(304));
+        push_bytes(&mut m10k, 17, &encode_ref(302));
+        push_bytes(&mut m10k, 17, &encode_ref(302));
+        push_bytes(&mut m10k, 18, &f18);
+        let mut chart = Vec::new();
+        push_bytes(&mut chart, 10_000, &m10k);
+        chart
+    };
+
+    let col3d = decode_chart_archive_5021(&build_chart(12, 1), &store, &budget).unwrap();
+    assert_eq!(col3d.spec.kind, ChartKind::ColumnClustered);
+    assert_eq!(col3d.spec.categories, vec!["Col1", "Col2"]);
+    assert_eq!(col3d.spec.series[0].name, "RowA");
+    assert_eq!(col3d.spec.series[0].color_override_rgba, Some(0x8080_80FF));
+    assert_eq!(col3d.spec.series[1].color_override_rgba, Some(0x3399_CCFF));
+    assert_eq!(col3d.spec.legend, LegendPlacement::Hidden);
+    assert!(col3d.spec.title.is_empty());
+    assert!(col3d.spec.primary_y_axis.title.is_empty());
+    assert_eq!(col3d.spec.primary_y_axis.min_override, Some(10.0));
+    assert_eq!(col3d.spec.primary_y_axis.max_override, Some(200.0));
+    assert!(!col3d.spec.primary_y_axis.show_major_grid);
+    assert!(col3d.overrides.background_fill_rgba.is_some());
+    assert!(col3d.overrides.plot_background_fill_rgba.is_some());
+
+    let bubble = decode_chart_archive_5021(&build_chart(22, 2), &store, &budget).unwrap();
+    assert_eq!(bubble.spec.kind, ChartKind::Bubble);
+    let donut = decode_chart_archive_5021(&build_chart(25, 2), &store, &budget).unwrap();
+    assert_eq!(donut.spec.kind, ChartKind::Donut);
+    assert!((donut.spec.donut_inner_ratio - 0.55).abs() < 1e-4);
+    let radar = decode_chart_archive_5021(&build_chart(27, 2), &store, &budget).unwrap();
+    assert_eq!(radar.spec.kind, ChartKind::Radar);
 }

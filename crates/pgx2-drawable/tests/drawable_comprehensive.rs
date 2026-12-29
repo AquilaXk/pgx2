@@ -454,3 +454,205 @@ fn media_style_3016_and_drawables_zorder_10015_decode_and_sort_nodes() {
     assert!((layer.nodes[1].style.opacity - 0.75).abs() < 1e-4);
     assert!(layer.nodes[1].style.stroke.is_some());
 }
+
+#[test]
+fn wave2_tsd_empty_stroke_transform_gradient_cmyk_p3_path_sources_and_group_decode() {
+    use pgx2_wire::{encode_reference, ArchiveObject, RawMessage};
+
+    let mut cmyk = RawMessage::default();
+    cmyk.set_varint(1, 2);
+    cmyk.set_f32(7, 1.0);
+    cmyk.set_f32(8, 0.0);
+    cmyk.set_f32(9, 0.0);
+    cmyk.set_f32(10, 0.0);
+    cmyk.set_f32(6, 1.0);
+    assert_eq!(
+        ColorRgba8::from_tsp_color_bytes(&cmyk.encode()).unwrap(),
+        ColorRgba8::rgba(0, 255, 255, 255)
+    );
+
+    let mut p3_red = RawMessage::default();
+    p3_red.set_varint(1, 1);
+    p3_red.set_f32(3, 0.8);
+    p3_red.set_f32(4, 0.2);
+    p3_red.set_f32(5, 0.2);
+    p3_red.set_f32(6, 1.0);
+    p3_red.set_varint(12, 2);
+    let p3_conv = ColorRgba8::from_tsp_color_bytes(&p3_red.encode()).unwrap();
+    assert!(
+        p3_conv.r > 204,
+        "Display P3 red should expand slightly in sRGB: {:?}",
+        p3_conv
+    );
+
+    let mut pat_empty_with_residual = RawMessage::default();
+    pat_empty_with_residual.set_varint(1, 2);
+    pat_empty_with_residual.set_varint(3, 2);
+    let mut residual = Vec::new();
+    residual.extend_from_slice(&4.0f32.to_le_bytes());
+    residual.extend_from_slice(&2.0f32.to_le_bytes());
+    pat_empty_with_residual.set_bytes(4, residual);
+    let mut stroke_empty = RawMessage::default();
+    stroke_empty.set_bytes(1, ColorRgba8::BLACK.to_tsp_color_bytes());
+    stroke_empty.set_f32(2, 2.0);
+    stroke_empty.set_bytes(6, pat_empty_with_residual.encode());
+    assert!(
+        DrawableStroke::decode_tsd_stroke_bytes(&stroke_empty.encode())
+            .unwrap()
+            .is_none(),
+        "StrokePatternType=2 must unconditionally decode as None"
+    );
+
+    let mut start_pt = RawMessage::default();
+    start_pt.set_f32(1, 30.0);
+    start_pt.set_f32(2, 40.0);
+    let mut end_pt = RawMessage::default();
+    end_pt.set_f32(1, 80.0);
+    end_pt.set_f32(2, 40.0);
+    let mut base_sz = RawMessage::default();
+    base_sz.set_f32(1, 100.0);
+    base_sz.set_f32(2, 100.0);
+    let mut tg = RawMessage::default();
+    tg.set_bytes(1, start_pt.encode());
+    tg.set_bytes(2, end_pt.encode());
+    tg.set_bytes(3, base_sz.encode());
+    let mut stop0 = RawMessage::default();
+    stop0.set_bytes(1, ColorRgba8::WHITE.to_tsp_color_bytes());
+    stop0.set_f32(2, 0.0);
+    let mut grad_m = RawMessage::default();
+    grad_m.set_varint(1, 1);
+    grad_m.replace_repeated_bytes(2, vec![stop0.encode()]);
+    grad_m.set_bytes(6, tg.encode());
+    let mut fill_m = RawMessage::default();
+    fill_m.set_bytes(2, grad_m.encode());
+    match DrawableFill::decode_tsd_fill_bytes(&fill_m.encode()).unwrap() {
+        DrawableFill::RadialGradient {
+            center_norm,
+            radius_scale,
+            ..
+        } => {
+            assert!((center_norm.x - 0.3).abs() < 1e-3);
+            assert!((center_norm.y - 0.4).abs() < 1e-3);
+            assert!((radius_scale - (50.0 / 100.0f32.hypot(100.0))).abs() < 1e-3);
+        }
+        other => panic!("expected RadialGradient, got {:?}", other),
+    }
+
+    let mk_geom = |x: f32, y: f32, w: f32, h: f32| {
+        let mut p = RawMessage::default();
+        p.set_f32(1, x);
+        p.set_f32(2, y);
+        let mut s = RawMessage::default();
+        s.set_f32(1, w);
+        s.set_f32(2, h);
+        let mut g = RawMessage::default();
+        g.set_bytes(1, p.encode());
+        g.set_bytes(2, s.encode());
+        g.encode()
+    };
+
+    let mut img_dr = RawMessage::default();
+    img_dr.set_bytes(1, mk_geom(10.0, 20.0, 80.0, 60.0));
+    img_dr.set_bool(5, true);
+    img_dr.set_str(8, "RotatedMaskedImage");
+    let mut dref_orig = RawMessage::default();
+    dref_orig.set_varint(1, 100);
+    let mut dref_enh = RawMessage::default();
+    dref_enh.set_varint(1, 200);
+    let mut adj = RawMessage::default();
+    adj.set_f32(1, 0.25);
+    adj.set_f32(3, 0.15);
+    let mut img_msg = RawMessage::default();
+    img_msg.set_bytes(1, img_dr.encode());
+    img_msg.set_bytes(11, dref_orig.encode());
+    img_msg.set_bytes(14, adj.encode());
+    img_msg.set_bytes(17, dref_enh.encode());
+    let img_obj = ArchiveObject::new_single(ObjectId(9501), MSG_TSD_IMAGE, vec![1, 0, 5], img_msg);
+
+    let mut grp_dr = RawMessage::default();
+    grp_dr.set_bytes(1, mk_geom(100.0, 50.0, 120.0, 90.0));
+    let mut grp_msg = RawMessage::default();
+    grp_msg.set_bytes(1, grp_dr.encode());
+    grp_msg.replace_repeated_bytes(2, vec![encode_reference(ObjectId(9501))]);
+    let grp_obj = ArchiveObject::new_single(ObjectId(9502), MSG_TSD_GROUP, vec![1, 0, 5], grp_msg);
+
+    let scene = DrawableSceneLayer::decode_from_iwa_objects(&[img_obj, grp_obj]).unwrap();
+    let grp = scene
+        .nodes
+        .iter()
+        .find(|n| n.id == ObjectId(9502))
+        .expect("group node");
+    match &grp.content {
+        DrawableContent::Group { children } => {
+            assert_eq!(children.len(), 1);
+            let ch = &children[0];
+            assert!(ch.locked);
+            assert_eq!(ch.accessibility_description, "RotatedMaskedImage");
+            assert!((ch.transform.frame.min_x - 110.0).abs() < 1e-3);
+            assert!((ch.transform.frame.min_y - 70.0).abs() < 1e-3);
+            match &ch.content {
+                DrawableContent::RasterMedia(rm) => {
+                    assert_eq!(rm.data_id, 200);
+                    assert!((rm.adjustments.exposure_ev - 0.25).abs() < 1e-4);
+                    assert!((rm.adjustments.contrast - 0.15).abs() < 1e-4);
+                }
+                other => panic!("expected RasterMedia child, got {:?}", other),
+            }
+        }
+        other => panic!("expected Group, got {:?}", other),
+    }
+
+    let mut style_tsd_props = RawMessage::default();
+    style_tsd_props.set_bytes(
+        2,
+        DrawableStroke::solid(ColorRgba8::BLACK, 1.5).encode_tsd_stroke_bytes(),
+    );
+    let mut refl = RawMessage::default();
+    refl.set_f32(1, 0.35);
+    style_tsd_props.set_bytes(5, refl.encode());
+    let mut le_head = RawMessage::default();
+    le_head.set_str(4, "TSDLineEndCircle");
+    let mut le_tail = RawMessage::default();
+    le_tail.set_str(4, "TSDLineEndInvertedArrow");
+    style_tsd_props.set_bytes(6, le_head.encode());
+    style_tsd_props.set_bytes(7, le_tail.encode());
+    let mut style_tsd = RawMessage::default();
+    style_tsd.set_bytes(11, style_tsd_props.encode());
+    let mut style_2025 = RawMessage::default();
+    style_2025.set_bytes(1, style_tsd.encode());
+    let style_obj = ArchiveObject::new_single(ObjectId(9503), 2025, vec![1, 0, 5], style_2025);
+
+    let mut p_star = RawMessage::default();
+    p_star.set_varint(1, 100);
+    let mut star_pt = RawMessage::default();
+    star_pt.set_f32(1, 6.0);
+    star_pt.set_f32(2, 0.42);
+    p_star.set_bytes(2, star_pt.encode());
+    let mut ps_star = RawMessage::default();
+    ps_star.set_bool(1, true);
+    ps_star.set_bytes(3, p_star.encode());
+    let mut sh_dr = RawMessage::default();
+    sh_dr.set_bytes(1, mk_geom(20.0, 30.0, 90.0, 90.0));
+    let mut sh_super = RawMessage::default();
+    sh_super.set_bytes(1, sh_dr.encode());
+    sh_super.set_bytes(2, encode_reference(ObjectId(9503)));
+    sh_super.set_bytes(3, ps_star.encode());
+    let mut sh_2011 = RawMessage::default();
+    sh_2011.set_bytes(1, sh_super.encode());
+    let sh_obj = ArchiveObject::new_single(ObjectId(9504), 2011, vec![1, 0, 5], sh_2011);
+
+    let scene2 = DrawableSceneLayer::decode_from_iwa_objects(&[style_obj, sh_obj]).unwrap();
+    assert_eq!(scene2.nodes.len(), 1);
+    let n = &scene2.nodes[0];
+    assert!(n.style.reflection.is_some());
+    let st = n.style.stroke.as_ref().expect("shape stroke");
+    assert_eq!(st.start_arrow, ArrowheadKind::Circle);
+    assert_eq!(st.end_arrow, ArrowheadKind::StealthBarb);
+    assert!(matches!(
+        n.content,
+        DrawableContent::VectorShape {
+            path_source: VectorPathSource::CustomBezier { .. },
+            ..
+        }
+    ));
+}

@@ -615,7 +615,7 @@ fn decode_tsp_color_rgba(
     let model = msg.get_varint(1).unwrap_or(1);
     let a = conv(msg.get_f32(6).unwrap_or(1.0));
     if model == 3 {
-        let w = conv(msg.get_f32(12).or_else(|| msg.get_f32(3)).unwrap_or(0.0));
+        let w = conv(msg.get_f32(11).or_else(|| msg.get_f32(3)).unwrap_or(0.0));
         return Ok(Some((w << 24) | (w << 16) | (w << 8) | a));
     }
     if model == 2 {
@@ -657,7 +657,9 @@ fn decode_tsd_fill_rgba(
     }
     if let Some(grad_bytes) = fill.get_bytes(2) {
         let grad = WireMsg::decode(grad_bytes, depth + 1, budget)?;
-        if let Some(stop_bytes) = grad.get_all_bytes(1).first() {
+        let stops = grad.get_all_bytes(2);
+        let first_stop = stops.first().copied();
+        if let Some(stop_bytes) = first_stop {
             let stop = WireMsg::decode(stop_bytes, depth + 2, budget)?;
             if let Some(cb) = stop.get_bytes(1) {
                 return decode_tsp_color_rgba(cb, depth + 3, budget);
@@ -682,8 +684,8 @@ fn decode_tsd_stroke(
     if let Some(pat_bytes) = msg.get_bytes(6) {
         let pat = WireMsg::decode(pat_bytes, depth + 1, budget)?;
         match pat.get_varint(1) {
-            Some(0) => return Ok(None),
-            Some(2) => {
+            Some(2) => return Ok(None),
+            Some(0) => {
                 let raw_pat = pat.get_all_f32(4);
                 if raw_pat.is_empty() {
                     dash_pattern.push(4.0);
@@ -1321,6 +1323,19 @@ pub fn decode_chart_archive_5021(
     let mut modern_title_col: Option<u32> = None;
     let mut modern_axis_fs: Option<f32> = None;
     let mut modern_legend_fs: Option<f32> = None;
+    let mut modern_bg_fill: Option<u32> = None;
+    let mut modern_plot_bg_fill: Option<u32> = None;
+    let mut modern_interset_gap_pct: Option<f32> = None;
+    let mut modern_interbar_gap_pct: Option<f32> = None;
+    let mut modern_donut_inner_ratio: Option<f32> = None;
+    let mut modern_gridline_stroke: Option<ChartStrokeStyle> = None;
+    let mut modern_x_tick_angle_deg: Option<f32> = None;
+    let mut modern_y_min_override: Option<f64> = None;
+    let mut modern_y_max_override: Option<f64> = None;
+    let mut modern_show_x_title = true;
+    let mut modern_show_y_title = true;
+    let mut modern_show_title = true;
+    let mut modern_show_legend = true;
     let mut modern_show_data_labels = true;
     let mut modern_hide_y_grid = false;
 
@@ -1329,22 +1344,23 @@ pub fn decode_chart_archive_5021(
         if let Some(tc) = m10k.get_varint(1) {
             chart_type_code = tc as u32;
             (kind, percent_stacked_100) = match chart_type_code {
-                1 => (ChartKind::ColumnClustered, false),
-                2 => (ChartKind::BarHorizontal, false),
-                3 => (ChartKind::Line, false),
-                4 => (ChartKind::LineArea, false),
-                5 => (ChartKind::Pie, false),
-                6 => (ChartKind::ColumnStacked, false),
-                7 => (ChartKind::BarStacked, false),
-                8 => (ChartKind::AreaStacked, false),
+                1 | 12 => (ChartKind::ColumnClustered, false),
+                2 | 13 => (ChartKind::BarHorizontal, false),
+                3 | 14 => (ChartKind::Line, false),
+                4 | 15 => (ChartKind::LineArea, false),
+                5 | 16 => (ChartKind::Pie, false),
+                6 | 17 => (ChartKind::ColumnStacked, false),
+                7 | 18 => (ChartKind::BarStacked, false),
+                8 | 19 => (ChartKind::AreaStacked, false),
                 9 => (ChartKind::Scatter, false),
                 10 | 11 => (ChartKind::DualAxisCombo, false),
-                12 => (ChartKind::Bubble, false),
-                13 => (ChartKind::Donut, false),
-                14 => (ChartKind::Radar, false),
+                22 => (ChartKind::Bubble, false),
+                25 | 26 => (ChartKind::Donut, false),
+                27 => (ChartKind::Radar, false),
                 other => map_native_chart_type(other),
             };
         }
+        let series_direction = m10k.get_varint(5).unwrap_or(2);
         if let Some(leg_geom_b) = m10k.get_bytes(3) {
             if let Ok(lg) = WireMsg::decode(leg_geom_b, 3, budget) {
                 let lx = lg
@@ -1395,6 +1411,25 @@ pub fn decode_chart_archive_5021(
                     .cloned()
                     .unwrap_or_else(|| "Series 1".to_string());
                 series.push(ChartSeries::new(ser_name, vals));
+            } else if series_direction == 1
+                && !matches!(kind, ChartKind::Pie | ChartKind::Donut)
+                && !grid.row_names.is_empty()
+                && !grid.column_names.is_empty()
+            {
+                categories = grid.column_names;
+                for (ri, rname) in grid.row_names.into_iter().enumerate() {
+                    let vals: Vec<f64> = grid
+                        .series_values
+                        .iter()
+                        .map(|col_vals| col_vals.get(ri).copied().unwrap_or(0.0))
+                        .collect();
+                    let name = if rname.is_empty() {
+                        format!("Series {}", ri + 1)
+                    } else {
+                        rname
+                    };
+                    series.push(ChartSeries::new(name, vals));
+                }
             } else {
                 categories = grid.row_names;
                 for (si, vals) in grid.series_values.into_iter().enumerate() {
@@ -1413,9 +1448,20 @@ pub fn decode_chart_archive_5021(
                     if let Ok(cns_msg) = WireMsg::decode(raw, 2, budget) {
                         if let Some(p_b) = cns_msg.get_bytes(10_000) {
                             if let Ok(pm) = WireMsg::decode(p_b, 3, budget) {
+                                if let Some(show_l) = pm.get_bool(20) {
+                                    modern_show_legend = show_l;
+                                }
+                                if let Some(show_t) = pm.get_bool(21) {
+                                    modern_show_title = show_t;
+                                }
                                 if let Ok(Some(t)) = pm.get_str(23) {
                                     if !t.is_empty() {
                                         title = t.to_string();
+                                    }
+                                }
+                                if let Some(inner_r) = pm.get_f32(27) {
+                                    if inner_r.is_finite() && inner_r > 0.05 && inner_r < 0.95 {
+                                        modern_donut_inner_ratio = Some(inner_r);
                                     }
                                 }
                             }
@@ -1432,7 +1478,8 @@ pub fn decode_chart_archive_5021(
                             if let Ok(pm) = WireMsg::decode(p_b, 3, budget) {
                                 let grid_disabled = pm.get_bool(28) == Some(false);
                                 let grid_stroke_none = pm
-                                    .get_bytes(4)
+                                    .get_bytes(17)
+                                    .or_else(|| pm.get_bytes(4))
                                     .and_then(|sb| WireMsg::decode(sb, 4, budget).ok())
                                     .and_then(|sm| sm.get_bytes(6))
                                     .and_then(|pb| WireMsg::decode(pb, 5, budget).ok())
@@ -1440,6 +1487,13 @@ pub fn decode_chart_archive_5021(
                                     == Some(2);
                                 if grid_disabled || grid_stroke_none {
                                     modern_hide_y_grid = true;
+                                } else if modern_gridline_stroke.is_none() {
+                                    if let Some(gsb) = pm.get_bytes(17).or_else(|| pm.get_bytes(16))
+                                    {
+                                        if let Ok(Some(st)) = decode_tsd_stroke(gsb, 4, budget) {
+                                            modern_gridline_stroke = Some(st);
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1453,9 +1507,30 @@ pub fn decode_chart_archive_5021(
                     if let Ok(ax_msg) = WireMsg::decode(raw, 2, budget) {
                         if let Some(p_b) = ax_msg.get_bytes(10_000) {
                             if let Ok(pm) = WireMsg::decode(p_b, 3, budget) {
+                                if pm.get_bool(14) == Some(false) {
+                                    modern_show_y_title = false;
+                                }
                                 if let Ok(Some(t)) = pm.get_str(16) {
                                     if !t.is_empty() && modern_y_title.is_none() {
                                         modern_y_title = Some(t.to_string());
+                                    }
+                                }
+                                if modern_y_max_override.is_none() {
+                                    if let Some(v) =
+                                        pm.get_f64(17).or_else(|| pm.get_f32(17).map(f64::from))
+                                    {
+                                        if v.is_finite() {
+                                            modern_y_max_override = Some(v);
+                                        }
+                                    }
+                                }
+                                if modern_y_min_override.is_none() {
+                                    if let Some(v) =
+                                        pm.get_f64(18).or_else(|| pm.get_f32(18).map(f64::from))
+                                    {
+                                        if v.is_finite() {
+                                            modern_y_min_override = Some(v);
+                                        }
                                     }
                                 }
                             }
@@ -1470,6 +1545,9 @@ pub fn decode_chart_archive_5021(
                     if let Ok(ax_msg) = WireMsg::decode(raw, 2, budget) {
                         if let Some(p_b) = ax_msg.get_bytes(10_000) {
                             if let Ok(pm) = WireMsg::decode(p_b, 3, budget) {
+                                if pm.get_bool(13) == Some(false) {
+                                    modern_show_x_title = false;
+                                }
                                 if let Ok(Some(t)) = pm.get_str(15) {
                                     if !t.is_empty() && modern_x_title.is_none() {
                                         modern_x_title = Some(t.to_string());
@@ -1481,6 +1559,22 @@ pub fn decode_chart_archive_5021(
                 }
             }
         }
+        for (idx, tref) in m10k
+            .get_all_bytes(17)
+            .into_iter()
+            .take(MAX_TSCH_STYLE_ENTRIES)
+            .enumerate()
+        {
+            if let Ok(sid) = decode_ref_id(tref, 3, budget) {
+                let col = resolve_modern_series_fill(sid, kind, store, budget);
+                if col.is_some() {
+                    if modern_series_colors.len() <= idx {
+                        modern_series_colors.resize(idx + 1, None);
+                    }
+                    modern_series_colors[idx] = col;
+                }
+            }
+        }
         if let Some(f18_b) = m10k.get_bytes(18) {
             if let Ok(f18) = WireMsg::decode(f18_b, 3, budget) {
                 for ent_b in f18.get_all_bytes(2) {
@@ -1488,28 +1582,12 @@ pub fn decode_chart_archive_5021(
                         let idx = ent.get_varint(1).unwrap_or(0) as usize;
                         if let Some(sref) = ent.get_bytes(2) {
                             if let Ok(sid) = decode_ref_id(sref, 5, budget) {
-                                if let Some((MSG_TSCH_SERIES_STYLE, raw)) = store.get(sid) {
-                                    if let Ok(sm) = WireMsg::decode(raw, 2, budget) {
-                                        let col = sm.get_bytes(10_000).and_then(|pb| {
-                                            let pm = WireMsg::decode(pb, 3, budget).ok()?;
-                                            for fld in [6u32, 7, 8, 9, 10, 1] {
-                                                if let Some(fb) = pm.get_bytes(fld) {
-                                                    if let Ok(Some(c)) =
-                                                        decode_tsd_fill_rgba(fb, 4, budget)
-                                                    {
-                                                        return Some(c);
-                                                    }
-                                                }
-                                            }
-                                            None
-                                        });
-                                        if idx < MAX_TSCH_STYLE_ENTRIES {
-                                            if modern_series_colors.len() <= idx {
-                                                modern_series_colors.resize(idx + 1, None);
-                                            }
-                                            modern_series_colors[idx] = col;
-                                        }
+                                let col = resolve_modern_series_fill(sid, kind, store, budget);
+                                if idx < MAX_TSCH_STYLE_ENTRIES && col.is_some() {
+                                    if modern_series_colors.len() <= idx {
+                                        modern_series_colors.resize(idx + 1, None);
                                     }
+                                    modern_series_colors[idx] = col;
                                 }
                             }
                         }
@@ -1557,6 +1635,43 @@ pub fn decode_chart_archive_5021(
                     if let Ok(csm) = WireMsg::decode(raw, 2, budget) {
                         if let Some(pb) = csm.get_bytes(10_000) {
                             if let Ok(pm) = WireMsg::decode(pb, 3, budget) {
+                                if let Some(bg_b) = pm.get_bytes(8) {
+                                    if !bg_b.is_empty() {
+                                        if let Ok(Some(c)) = decode_tsd_fill_rgba(bg_b, 4, budget) {
+                                            if (c & 0xFF) > 0 {
+                                                modern_bg_fill = Some(c);
+                                            }
+                                        }
+                                    }
+                                }
+                                if let Some(pbg_b) = pm.get_bytes(14) {
+                                    if !pbg_b.is_empty() {
+                                        if let Ok(Some(c)) = decode_tsd_fill_rgba(pbg_b, 4, budget)
+                                        {
+                                            if (c & 0xFF) > 0 {
+                                                modern_plot_bg_fill = Some(c);
+                                            }
+                                        }
+                                    }
+                                }
+                                if let Some(ib) = pm.get_f32(16) {
+                                    if ib.is_finite() && (0.0..=500.0).contains(&ib) {
+                                        modern_interbar_gap_pct = Some(ib);
+                                    }
+                                }
+                                if let Some(isg) = pm.get_f32(17) {
+                                    if isg.is_finite() && (0.0..=500.0).contains(&isg) {
+                                        modern_interset_gap_pct = Some(isg);
+                                    }
+                                }
+                                if let Some(tc_b) = pm.get_bytes(19) {
+                                    if !tc_b.is_empty() {
+                                        if let Ok(Some(c)) = decode_tsp_color_rgba(tc_b, 4, budget)
+                                        {
+                                            modern_title_col = Some(c);
+                                        }
+                                    }
+                                }
                                 if let Some(t_idx) = pm.get_varint(20) {
                                     if let Some((fam, fs, col)) =
                                         para_style_table.get(t_idx as usize)
@@ -1621,6 +1736,17 @@ pub fn decode_chart_archive_5021(
                                             }
                                             if modern_axis_fs.is_none() && fs.is_some() {
                                                 modern_axis_fs = *fs;
+                                            }
+                                        }
+                                    }
+                                }
+                                if modern_x_tick_angle_deg.is_none() {
+                                    for ang_f in [9u32, 10, 11] {
+                                        if let Some(rad) = pm.get_f32(ang_f) {
+                                            if rad.is_finite() && rad.abs() > 1.0e-3 {
+                                                let deg = rad.to_degrees().clamp(-90.0, 90.0);
+                                                modern_x_tick_angle_deg = Some(deg);
+                                                break;
                                             }
                                         }
                                     }
@@ -1700,14 +1826,43 @@ pub fn decode_chart_archive_5021(
     spec.subtitle = subtitle;
     spec.categories = categories;
     spec.series = series;
-    if let Some(leg) = modern_legend_override {
+    if !modern_show_title {
+        spec.title.clear();
+    }
+    if !modern_show_legend {
+        spec.legend = LegendPlacement::Hidden;
+    } else if let Some(leg) = modern_legend_override {
         spec.legend = leg;
     }
-    if let Some(yt) = modern_y_title {
-        spec.primary_y_axis.title = yt;
+    if modern_show_y_title {
+        if let Some(yt) = modern_y_title {
+            spec.primary_y_axis.title = yt;
+        }
     }
-    if let Some(xt) = modern_x_title {
-        spec.x_axis.title = xt;
+    if modern_show_x_title {
+        if let Some(xt) = modern_x_title {
+            spec.x_axis.title = xt;
+        }
+    }
+    if let Some(ymin) = modern_y_min_override {
+        spec.primary_y_axis.min_override = Some(ymin);
+    }
+    if let Some(ymax) = modern_y_max_override {
+        spec.primary_y_axis.max_override = Some(ymax);
+    }
+    if let Some(inner_r) = modern_donut_inner_ratio {
+        spec.donut_inner_ratio = inner_r;
+    }
+    if let Some(isg_pct) = modern_interset_gap_pct {
+        let n_ser = spec.series.len().max(1) as f32;
+        let ib_frac = modern_interbar_gap_pct.unwrap_or(0.0) / 100.0;
+        let isg_frac = (isg_pct / 100.0) * 1.04;
+        let denom = n_ser + (n_ser - 1.0).max(0.0) * ib_frac + isg_frac;
+        if denom > 0.1 {
+            spec.bar_gap_ratio = (isg_frac / denom).clamp(0.08, 0.70);
+        }
+    } else if msg.get_bytes(10_000).is_some() {
+        spec.bar_gap_ratio = 0.42;
     }
     if modern_hide_y_grid {
         spec.primary_y_axis.show_major_grid = false;
@@ -1729,8 +1884,19 @@ pub fn decode_chart_archive_5021(
     let mut overrides = ChartStyleOverrides::new();
     if msg.get_bytes(10_000).is_some() {
         overrides.border_stroke = Some(ChartStrokeStyle::solid(0x0000_0000, 0.0));
+        if let Some(bg) = modern_bg_fill {
+            overrides.background_fill_rgba = Some(bg);
+        }
+        if let Some(pbg) = modern_plot_bg_fill {
+            overrides.plot_background_fill_rgba = Some(pbg);
+        }
         if modern_hide_y_grid {
             overrides.gridline_stroke = Some(ChartStrokeStyle::solid(0x0000_0000, 0.0));
+        } else if let Some(gs) = modern_gridline_stroke {
+            overrides.gridline_stroke = Some(gs);
+        }
+        if let Some(ang) = modern_x_tick_angle_deg {
+            overrides.x_tick_label_angle_deg = ang;
         }
         overrides.legend_geometry_pt = modern_legend_geom;
         if let Some(fam) = modern_font_family {
@@ -1963,6 +2129,57 @@ fn resolve_para_style_typography(
         }
     }
     (family, font_size, color_rgba)
+}
+
+fn resolve_modern_series_fill(
+    start_id: u64,
+    kind: ChartKind,
+    store: &TschStyleObjectStore,
+    budget: &SecurityBudget,
+) -> Option<u32> {
+    let field_order: &[u32] = match kind {
+        ChartKind::Pie | ChartKind::Donut => &[17, 14, 13, 12, 11, 15, 16, 165, 6, 7, 8, 9, 10, 1],
+        ChartKind::ColumnClustered | ChartKind::ColumnStacked | ChartKind::ColumnPercentStacked => {
+            &[13, 14, 12, 11, 15, 16, 17, 165, 6, 7, 8, 9, 10, 1]
+        }
+        ChartKind::BarHorizontal | ChartKind::BarStacked => {
+            &[12, 14, 13, 11, 15, 16, 17, 165, 6, 7, 8, 9, 10, 1]
+        }
+        ChartKind::LineArea | ChartKind::AreaStacked => {
+            &[11, 14, 13, 12, 15, 16, 17, 165, 6, 7, 8, 9, 10, 1]
+        }
+        ChartKind::Radar => &[165, 14, 13, 12, 11, 17, 15, 16, 6, 7, 8, 9, 10, 1],
+        ChartKind::DualAxisCombo => &[16, 15, 13, 14, 12, 11, 17, 165, 6, 7, 8, 9, 10, 1],
+        _ => &[14, 13, 12, 11, 17, 15, 16, 165, 6, 7, 8, 9, 10, 1],
+    };
+    let mut visited = BTreeSet::new();
+    let mut cur = Some(start_id);
+    while let Some(oid) = cur {
+        if !visited.insert(oid) || visited.len() > budget.max_idref_hops() {
+            break;
+        }
+        let Some((MSG_TSCH_SERIES_STYLE, raw)) = store.get(oid) else {
+            break;
+        };
+        let Ok(sm) = WireMsg::decode(raw, 2, budget) else {
+            break;
+        };
+        if let Some(pb) = sm.get_bytes(10_000) {
+            if let Ok(pm) = WireMsg::decode(pb, 3, budget) {
+                for &fld in field_order {
+                    if let Some(fb) = pm.get_bytes(fld) {
+                        if let Ok(Some(c)) = decode_tsd_fill_rgba(fb, 4, budget) {
+                            return Some(c);
+                        }
+                    }
+                }
+            }
+        }
+        cur = decode_style_header(&sm, 3, budget)
+            .ok()
+            .and_then(|h| h.parent_object_id);
+    }
+    None
 }
 
 fn apply_axis_style_to_config(style: &TschAxisStyle, cfg: &mut AxisConfig) {

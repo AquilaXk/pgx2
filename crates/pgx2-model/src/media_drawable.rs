@@ -237,7 +237,8 @@ impl PagesDocument {
                     .get_bytes(1)
                     .and_then(|b| pgx2_wire::decode_reference(b).ok())
                 {
-                    let raw_v_off = am.get_f32(5).unwrap_or(0.0);
+                    let raw_v_off = am.get_f32(5).filter(|v| v.is_finite()).unwrap_or(0.0);
+                    let _ = am.get_f32(3).filter(|v| v.is_finite());
                     let para_fs = snap
                         .para_runs
                         .iter()
@@ -268,7 +269,7 @@ impl PagesDocument {
                                 pgx2_wire::RawMessage::decode(inner_dr.get_bytes(1)?).ok()?
                             };
                             let pt = pgx2_wire::RawMessage::decode(g.get_bytes(1)?).ok()?;
-                            pt.get_f32(2)
+                            pt.get_f32(2).filter(|v| v.is_finite())
                         })
                         .unwrap_or(raw_v_off);
                     let stroke_overhang = (local_min_y - raw_v_off).clamp(0.0, 4.0);

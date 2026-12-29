@@ -31,6 +31,8 @@ pub const MSG_TABLE_STYLE_PRESET: u32 = 6008;
 pub const MSG_TABLE_STYLE_NETWORK: u32 = 6247;
 pub const MSG_TABLE_STROKE_LAYER: u32 = 6305;
 pub const MSG_TABLE_STROKE_PRESET: u32 = 6306;
+const MSG_TST_STROKE_LAYER_6201: u32 = 6201;
+const MSG_TST_STROKE_SIDECAR_6246: u32 = 6246;
 
 pub const TST_TILE_OFFSET_BYTES: usize = BNC_TILE_OFFSET_BYTES;
 pub const TST_EMPTY_CELL_SENTINEL: u16 = BNC_EMPTY_SLOT_SENTINEL;
@@ -537,43 +539,64 @@ pub struct TableStyleProperties {
     pub footer_row_h_stroke: Option<BorderStroke>,
     pub footer_row_v_stroke: Option<BorderStroke>,
     pub table_outline_stroke: Option<BorderStroke>,
+    pub(crate) header_row_separator_stroke: Option<BorderStroke>,
+    pub(crate) header_row_border_stroke: Option<BorderStroke>,
+    pub(crate) header_col_border_stroke: Option<BorderStroke>,
+    pub(crate) header_col_separator_stroke: Option<BorderStroke>,
+    pub(crate) footer_row_separator_stroke: Option<BorderStroke>,
+    pub(crate) footer_row_border_stroke: Option<BorderStroke>,
+    pub(crate) body_h_border_stroke: Option<BorderStroke>,
+    pub(crate) body_v_border_stroke: Option<BorderStroke>,
+    pub(crate) v_strokes_visible: Option<bool>,
+    pub(crate) h_strokes_visible: Option<bool>,
+    pub(crate) hr_separator_visible: Option<bool>,
+    pub(crate) hc_separator_visible: Option<bool>,
+    pub(crate) footer_separator_visible: Option<bool>,
+    pub(crate) table_border_visible: Option<bool>,
+    pub(crate) table_header_border_visible: Option<bool>,
+    pub(crate) hc_divider_visible: Option<bool>,
+    pub(crate) hr_divider_visible: Option<bool>,
+    pub(crate) footer_divider_visible: Option<bool>,
 }
 
 impl TableStyleProperties {
     fn merge_override(&mut self, child: &Self) {
-        if child.alternating_rows_enabled.is_some() {
-            self.alternating_rows_enabled = child.alternating_rows_enabled;
+        macro_rules! ov {
+            ($field:ident) => {
+                if child.$field.is_some() {
+                    self.$field = child.$field;
+                }
+            };
         }
-        if child.alternating_row_fill_rgba.is_some() {
-            self.alternating_row_fill_rgba = child.alternating_row_fill_rgba;
-        }
-        if child.body_h_stroke.is_some() {
-            self.body_h_stroke = child.body_h_stroke;
-        }
-        if child.body_v_stroke.is_some() {
-            self.body_v_stroke = child.body_v_stroke;
-        }
-        if child.header_row_h_stroke.is_some() {
-            self.header_row_h_stroke = child.header_row_h_stroke;
-        }
-        if child.header_row_v_stroke.is_some() {
-            self.header_row_v_stroke = child.header_row_v_stroke;
-        }
-        if child.header_col_h_stroke.is_some() {
-            self.header_col_h_stroke = child.header_col_h_stroke;
-        }
-        if child.header_col_v_stroke.is_some() {
-            self.header_col_v_stroke = child.header_col_v_stroke;
-        }
-        if child.footer_row_h_stroke.is_some() {
-            self.footer_row_h_stroke = child.footer_row_h_stroke;
-        }
-        if child.footer_row_v_stroke.is_some() {
-            self.footer_row_v_stroke = child.footer_row_v_stroke;
-        }
-        if child.table_outline_stroke.is_some() {
-            self.table_outline_stroke = child.table_outline_stroke;
-        }
+        ov!(alternating_rows_enabled);
+        ov!(alternating_row_fill_rgba);
+        ov!(body_h_stroke);
+        ov!(body_v_stroke);
+        ov!(header_row_h_stroke);
+        ov!(header_row_v_stroke);
+        ov!(header_col_h_stroke);
+        ov!(header_col_v_stroke);
+        ov!(footer_row_h_stroke);
+        ov!(footer_row_v_stroke);
+        ov!(table_outline_stroke);
+        ov!(header_row_separator_stroke);
+        ov!(header_row_border_stroke);
+        ov!(header_col_border_stroke);
+        ov!(header_col_separator_stroke);
+        ov!(footer_row_separator_stroke);
+        ov!(footer_row_border_stroke);
+        ov!(body_h_border_stroke);
+        ov!(body_v_border_stroke);
+        ov!(v_strokes_visible);
+        ov!(h_strokes_visible);
+        ov!(hr_separator_visible);
+        ov!(hc_separator_visible);
+        ov!(footer_separator_visible);
+        ov!(table_border_visible);
+        ov!(table_header_border_visible);
+        ov!(hc_divider_visible);
+        ov!(hr_divider_visible);
+        ov!(footer_divider_visible);
     }
 }
 
@@ -785,41 +808,51 @@ fn decode_table_style_props_6003(
                         }
                     }
                 }
+                layer.v_strokes_visible = props.get_varint(33).map(|v| v != 0);
+                layer.h_strokes_visible = props.get_varint(34).map(|v| v != 0);
+                layer.hr_separator_visible = props.get_varint(35).map(|v| v != 0);
+                layer.hc_separator_visible = props.get_varint(36).map(|v| v != 0);
+                layer.footer_separator_visible = props.get_varint(37).map(|v| v != 0);
+                layer.table_border_visible = props.get_varint(38).map(|v| v != 0);
+                layer.table_header_border_visible = props.get_varint(39).map(|v| v != 0);
+                layer.hc_divider_visible = props.get_varint(42).map(|v| v != 0);
+                layer.hr_divider_visible = props.get_varint(43).map(|v| v != 0);
+                layer.footer_divider_visible = props.get_varint(44).map(|v| v != 0);
+
+                layer.header_row_separator_stroke =
+                    props.get_bytes(46).and_then(decode_tsd_stroke_archive);
+                layer.header_row_border_stroke =
+                    props.get_bytes(47).and_then(decode_tsd_stroke_archive);
+                layer.header_row_h_stroke = props.get_bytes(48).and_then(decode_tsd_stroke_archive);
+                layer.header_row_v_stroke = props.get_bytes(49).and_then(decode_tsd_stroke_archive);
+                layer.header_col_border_stroke =
+                    props.get_bytes(50).and_then(decode_tsd_stroke_archive);
+                layer.header_col_separator_stroke =
+                    props.get_bytes(51).and_then(decode_tsd_stroke_archive);
+                layer.header_col_h_stroke = props.get_bytes(52).and_then(decode_tsd_stroke_archive);
+                layer.header_col_v_stroke = props.get_bytes(53).and_then(decode_tsd_stroke_archive);
+                layer.footer_row_separator_stroke =
+                    props.get_bytes(54).and_then(decode_tsd_stroke_archive);
+                layer.footer_row_border_stroke =
+                    props.get_bytes(55).and_then(decode_tsd_stroke_archive);
+                layer.footer_row_h_stroke = props.get_bytes(56).and_then(decode_tsd_stroke_archive);
+                layer.footer_row_v_stroke = props.get_bytes(57).and_then(decode_tsd_stroke_archive);
+                layer.body_h_border_stroke =
+                    props.get_bytes(58).and_then(decode_tsd_stroke_archive);
+                layer.body_v_border_stroke =
+                    props.get_bytes(59).and_then(decode_tsd_stroke_archive);
                 layer.body_h_stroke = props
-                    .get_bytes(47)
-                    .or_else(|| props.get_bytes(46))
+                    .get_bytes(60)
+                    .or_else(|| props.get_bytes(58))
                     .and_then(decode_tsd_stroke_archive);
                 layer.body_v_stroke = props
-                    .get_bytes(48)
-                    .or_else(|| props.get_bytes(49))
-                    .and_then(decode_tsd_stroke_archive);
-                layer.header_row_h_stroke = props
-                    .get_bytes(50)
-                    .or_else(|| props.get_bytes(51))
-                    .and_then(decode_tsd_stroke_archive);
-                layer.header_row_v_stroke = props
-                    .get_bytes(52)
-                    .or_else(|| props.get_bytes(53))
-                    .and_then(decode_tsd_stroke_archive);
-                layer.header_col_h_stroke = props
-                    .get_bytes(55)
-                    .or_else(|| props.get_bytes(54))
-                    .and_then(decode_tsd_stroke_archive);
-                layer.header_col_v_stroke = props
-                    .get_bytes(56)
-                    .or_else(|| props.get_bytes(57))
-                    .and_then(decode_tsd_stroke_archive);
-                layer.footer_row_h_stroke = props
-                    .get_bytes(58)
+                    .get_bytes(61)
                     .or_else(|| props.get_bytes(59))
                     .and_then(decode_tsd_stroke_archive);
-                layer.footer_row_v_stroke = props
-                    .get_bytes(60)
-                    .or_else(|| props.get_bytes(61))
-                    .and_then(decode_tsd_stroke_archive);
                 layer.table_outline_stroke = props
-                    .get_bytes(62)
-                    .or_else(|| props.get_bytes(46))
+                    .get_bytes(58)
+                    .or_else(|| props.get_bytes(59))
+                    .or_else(|| props.get_bytes(47))
                     .and_then(decode_tsd_stroke_archive);
                 chain.push(layer);
             }
@@ -949,6 +982,81 @@ fn decode_stroke_layers_into_borders(
     all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
     borders: &mut BTreeMap<(u32, u32), CellBorderBox>,
 ) {
+    if let Some(sc_ref) = model_msg.get_bytes(49) {
+        if let Ok(sc_id) = decode_reference(sc_ref) {
+            if let Some(sc_obj) = all_objs.get(&sc_id) {
+                if matches!(
+                    sc_obj.primary_type(),
+                    Some(MSG_TST_STROKE_SIDECAR_6246 | MSG_TABLE_STROKE_LAYER)
+                ) {
+                    if let Some(sc_msg) = sc_obj.primary_message() {
+                        let mut edge_orders: BTreeMap<(u32, u32, u8), u32> = BTreeMap::new();
+                        for (side_field, side_idx, is_col_layer) in [
+                            (4u32, 3u8, true),
+                            (5u32, 1u8, true),
+                            (6u32, 0u8, false),
+                            (7u32, 2u8, false),
+                        ] {
+                            for lref in sc_msg.get_all_bytes(side_field).into_iter().take(4_096) {
+                                let Ok(lid) = decode_reference(lref) else {
+                                    continue;
+                                };
+                                let Some(lobj) = all_objs.get(&lid) else {
+                                    continue;
+                                };
+                                if !matches!(
+                                    lobj.primary_type(),
+                                    Some(MSG_TST_STROKE_LAYER_6201 | MSG_TABLE_STROKE_LAYER)
+                                ) {
+                                    continue;
+                                }
+                                let Some(lmsg) = lobj.primary_message() else {
+                                    continue;
+                                };
+                                let rc_idx = lmsg.get_varint(1).unwrap_or(0) as u32;
+                                for run_b in lmsg.get_all_bytes(2).into_iter().take(4_096) {
+                                    let Ok(run) = RawMessage::decode(run_b) else {
+                                        continue;
+                                    };
+                                    let origin = run.get_varint(1).unwrap_or(0) as u32;
+                                    let len = run.get_varint(2).unwrap_or(0) as u32;
+                                    let Some(st) =
+                                        run.get_bytes(3).and_then(decode_tsd_stroke_archive)
+                                    else {
+                                        continue;
+                                    };
+                                    let order = run.get_varint(4).unwrap_or(0) as u32;
+                                    for off in 0..len.min(512) {
+                                        let idx = origin.saturating_add(off);
+                                        let (r, c) = if is_col_layer {
+                                            (idx, rc_idx)
+                                        } else {
+                                            (rc_idx, idx)
+                                        };
+                                        if r < rows && c < cols {
+                                            let key = (r, c, side_idx);
+                                            let prev_ord = edge_orders.get(&key).copied();
+                                            if prev_ord.is_none_or(|p| order >= p) {
+                                                edge_orders.insert(key, order);
+                                                let entry = borders.entry((r, c)).or_default();
+                                                match side_idx {
+                                                    0 => entry.top = Some(st),
+                                                    1 => entry.right = Some(st),
+                                                    2 => entry.bottom = Some(st),
+                                                    _ => entry.left = Some(st),
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let mut layer_ids: Vec<ObjectId> = Vec::new();
     for f in &model_msg.fields {
         if matches!(f.field_number, 38..=45 | 60..=66) {
@@ -957,7 +1065,11 @@ fn decode_stroke_layers_into_borders(
                     if let Some(o) = all_objs.get(&oid) {
                         if matches!(
                             o.primary_type(),
-                            Some(MSG_TABLE_STROKE_LAYER | MSG_TABLE_STROKE_PRESET)
+                            Some(
+                                MSG_TABLE_STROKE_LAYER
+                                    | MSG_TABLE_STROKE_PRESET
+                                    | MSG_TST_STROKE_LAYER_6201
+                            )
                         ) {
                             layer_ids.push(oid);
                         }
@@ -1231,29 +1343,156 @@ impl PagesTable {
             merge_border_box_missing(&mut borders, &rc.borders);
         }
         if let Some(ts) = net.and_then(|n| n.table_style.as_ref()) {
-            let (h_st, v_st) = if is_header_row {
-                (
-                    ts.header_row_h_stroke.or(ts.body_h_stroke),
-                    ts.header_row_v_stroke.or(ts.body_v_stroke),
-                )
+            let footer_start = self.rows.saturating_sub(self.ext.footer_rows);
+            let outer_border_on = ts.table_border_visible.unwrap_or(true);
+            let header_outer_on = ts.table_header_border_visible.unwrap_or(outer_border_on);
+            let h_on = ts.h_strokes_visible.unwrap_or(true);
+            let v_on = ts.v_strokes_visible.unwrap_or(true);
+            let hr_sep_on = ts.hr_separator_visible.unwrap_or(true);
+            let hc_sep_on = ts.hc_separator_visible.unwrap_or(true);
+            let footer_sep_on = ts.footer_separator_visible.unwrap_or(true);
+            let hr_div_on = ts.hr_divider_visible.unwrap_or(h_on);
+            let hc_div_on = ts.hc_divider_visible.unwrap_or(v_on);
+            let footer_div_on = ts.footer_divider_visible.unwrap_or(h_on);
+
+            let region_h = if is_header_row {
+                ts.header_row_h_stroke.or(ts.body_h_stroke)
             } else if is_footer_row {
-                (
-                    ts.footer_row_h_stroke.or(ts.body_h_stroke),
-                    ts.footer_row_v_stroke.or(ts.body_v_stroke),
-                )
+                ts.footer_row_h_stroke.or(ts.body_h_stroke)
             } else if is_header_col {
-                (
-                    ts.header_col_h_stroke.or(ts.body_h_stroke),
-                    ts.header_col_v_stroke.or(ts.body_v_stroke),
-                )
+                ts.header_col_h_stroke.or(ts.body_h_stroke)
             } else {
-                (ts.body_h_stroke, ts.body_v_stroke)
+                ts.body_h_stroke
             };
+            let region_v = if is_header_row {
+                ts.header_row_v_stroke.or(ts.body_v_stroke)
+            } else if is_footer_row {
+                ts.footer_row_v_stroke.or(ts.body_v_stroke)
+            } else if is_header_col {
+                ts.header_col_v_stroke.or(ts.body_v_stroke)
+            } else {
+                ts.body_v_stroke
+            };
+
+            let gate = |vis: bool, st: Option<BorderStroke>| -> Option<BorderStroke> {
+                if vis {
+                    st
+                } else {
+                    Some(BorderStroke::none())
+                }
+            };
+
+            let top = if row == 0 {
+                let border_st = if is_header_row {
+                    ts.header_row_border_stroke
+                        .or(ts.body_h_border_stroke)
+                        .or(region_h)
+                } else {
+                    ts.body_h_border_stroke.or(region_h)
+                };
+                gate(
+                    if is_header_row {
+                        header_outer_on
+                    } else {
+                        outer_border_on
+                    },
+                    border_st,
+                )
+            } else if self.header_rows > 0 && row == self.header_rows {
+                gate(hr_sep_on, ts.header_row_separator_stroke.or(region_h))
+            } else if self.ext.footer_rows > 0 && row == footer_start {
+                gate(footer_sep_on, ts.footer_row_separator_stroke.or(region_h))
+            } else {
+                let vis = if is_header_row {
+                    hr_div_on
+                } else if is_footer_row {
+                    footer_div_on
+                } else {
+                    h_on
+                };
+                gate(vis, region_h)
+            };
+
+            let bottom = if row + 1 >= self.rows {
+                let border_st = if is_footer_row {
+                    ts.footer_row_border_stroke
+                        .or(ts.body_h_border_stroke)
+                        .or(region_h)
+                } else if is_header_row {
+                    ts.header_row_border_stroke
+                        .or(ts.body_h_border_stroke)
+                        .or(region_h)
+                } else {
+                    ts.body_h_border_stroke.or(region_h)
+                };
+                gate(outer_border_on, border_st)
+            } else if is_header_row && row + 1 == self.header_rows {
+                gate(hr_sep_on, ts.header_row_separator_stroke.or(region_h))
+            } else if self.ext.footer_rows > 0 && row + 1 == footer_start {
+                gate(footer_sep_on, ts.footer_row_separator_stroke.or(region_h))
+            } else {
+                let vis = if is_header_row {
+                    hr_div_on
+                } else if is_footer_row {
+                    footer_div_on
+                } else {
+                    h_on
+                };
+                gate(vis, region_h)
+            };
+
+            let left = if col == 0 {
+                let border_st = if is_header_col {
+                    ts.header_col_border_stroke
+                        .or(ts.body_v_border_stroke)
+                        .or(region_v)
+                } else if is_header_row {
+                    ts.header_row_border_stroke
+                        .or(ts.body_v_border_stroke)
+                        .or(region_v)
+                } else {
+                    ts.body_v_border_stroke.or(region_v)
+                };
+                gate(
+                    if is_header_col || is_header_row {
+                        header_outer_on
+                    } else {
+                        outer_border_on
+                    },
+                    border_st,
+                )
+            } else if !is_header_row && self.ext.header_cols > 0 && col == self.ext.header_cols {
+                gate(hc_sep_on, ts.header_col_separator_stroke.or(region_v))
+            } else {
+                let vis = if is_header_col { hc_div_on } else { v_on };
+                gate(vis, region_v)
+            };
+
+            let right = if col + 1 >= self.cols {
+                let border_st = if is_header_row {
+                    ts.header_row_border_stroke
+                        .or(ts.body_v_border_stroke)
+                        .or(region_v)
+                } else if is_footer_row {
+                    ts.footer_row_border_stroke
+                        .or(ts.body_v_border_stroke)
+                        .or(region_v)
+                } else {
+                    ts.body_v_border_stroke.or(region_v)
+                };
+                gate(outer_border_on, border_st)
+            } else if !is_header_row && is_header_col && col + 1 == self.ext.header_cols {
+                gate(hc_sep_on, ts.header_col_separator_stroke.or(region_v))
+            } else {
+                let vis = if is_header_col { hc_div_on } else { v_on };
+                gate(vis, region_v)
+            };
+
             let ts_box = CellBorderBox {
-                top: h_st,
-                bottom: h_st,
-                left: v_st,
-                right: v_st,
+                top,
+                bottom,
+                left,
+                right,
             };
             merge_border_box_missing(&mut borders, &ts_box);
         }

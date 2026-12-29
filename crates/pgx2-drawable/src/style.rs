@@ -102,18 +102,58 @@ impl ColorRgba8 {
         let msg = RawMessage::decode(bytes)?;
         let model = msg.get_varint(1).unwrap_or(1);
         let to_u8 = |v: f32| -> u8 { (v.clamp(0.0, 1.0) * 255.0).round() as u8 };
+        let a = to_u8(msg.get_f32(6).unwrap_or(1.0));
         if model == 3 {
             let w = to_u8(msg.get_f32(11).unwrap_or(0.0));
-            let a = to_u8(msg.get_f32(6).unwrap_or(1.0));
             Ok(Self::rgba(w, w, w, a))
-        } else {
-            let r = to_u8(msg.get_f32(3).unwrap_or(0.0));
-            let g = to_u8(msg.get_f32(4).unwrap_or(0.0));
-            let b = to_u8(msg.get_f32(5).unwrap_or(0.0));
-            let a = to_u8(msg.get_f32(6).unwrap_or(1.0));
+        } else if model == 2 {
+            let c = msg.get_f32(7).unwrap_or(0.0).clamp(0.0, 1.0);
+            let m = msg.get_f32(8).unwrap_or(0.0).clamp(0.0, 1.0);
+            let y = msg.get_f32(9).unwrap_or(0.0).clamp(0.0, 1.0);
+            let k = msg.get_f32(10).unwrap_or(0.0).clamp(0.0, 1.0);
+            let r = to_u8((1.0 - c) * (1.0 - k));
+            let g = to_u8((1.0 - m) * (1.0 - k));
+            let b = to_u8((1.0 - y) * (1.0 - k));
             Ok(Self::rgba(r, g, b, a))
+        } else {
+            let rf = msg.get_f32(3).unwrap_or(0.0).clamp(0.0, 1.0);
+            let gf = msg.get_f32(4).unwrap_or(0.0).clamp(0.0, 1.0);
+            let bf = msg.get_f32(5).unwrap_or(0.0).clamp(0.0, 1.0);
+            let (sr, sg, sb) = if msg.get_varint(12) == Some(2) {
+                display_p3_to_srgb(rf, gf, bf)
+            } else {
+                (rf, gf, bf)
+            };
+            Ok(Self::rgba(to_u8(sr), to_u8(sg), to_u8(sb), a))
         }
     }
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(c: f32) -> f32 {
+    let clamped = c.clamp(0.0, 1.0);
+    if clamped <= 0.0031308 {
+        clamped * 12.92
+    } else {
+        1.055 * clamped.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn display_p3_to_srgb(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let lr = srgb_to_linear(r);
+    let lg = srgb_to_linear(g);
+    let lb = srgb_to_linear(b);
+    let sr = 1.2249401 * lr - 0.2249402 * lg;
+    let sg = -0.0420569 * lr + 1.0420571 * lg;
+    let sb = -0.0196376 * lr - 0.0786361 * lg + 1.0982737 * lb;
+    (linear_to_srgb(sr), linear_to_srgb(sg), linear_to_srgb(sb))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -340,7 +380,39 @@ impl DrawableFill {
                 });
             }
             stops.sort_by(|a, b| a.fraction.total_cmp(&b.fraction));
+            let transform_grad = gm.get_bytes(6).and_then(|tb| {
+                let tm = RawMessage::decode(tb).ok()?;
+                let sp = tm.get_bytes(1).and_then(|b| RawMessage::decode(b).ok())?;
+                let ep = tm.get_bytes(2).and_then(|b| RawMessage::decode(b).ok())?;
+                let sx = sp.get_f32(1)?;
+                let sy = sp.get_f32(2)?;
+                let ex = ep.get_f32(1)?;
+                let ey = ep.get_f32(2)?;
+                let (bw, bh) = tm
+                    .get_bytes(3)
+                    .and_then(|b| RawMessage::decode(b).ok())
+                    .and_then(|sz| Some((sz.get_f32(1)?, sz.get_f32(2)?)))
+                    .filter(|&(w, h)| w.is_finite() && h.is_finite() && w > 0.5 && h > 0.5)
+                    .unwrap_or((100.0, 100.0));
+                if sx.is_finite() && sy.is_finite() && ex.is_finite() && ey.is_finite() {
+                    Some((sx, sy, ex, ey, bw, bh))
+                } else {
+                    None
+                }
+            });
             if kind == 1 {
+                if let Some((sx, sy, ex, ey, bw, bh)) = transform_grad {
+                    let center =
+                        PointF32::new((sx / bw).clamp(0.0, 1.0), (sy / bh).clamp(0.0, 1.0));
+                    let radius_scale = ((ex - sx).hypot(ey - sy) / bw.hypot(bh)).clamp(0.05, 2.0);
+                    return Ok(Self::RadialGradient {
+                        center_norm: center,
+                        focal_norm: center,
+                        radius_scale,
+                        stops,
+                        opacity,
+                    });
+                }
                 let is_native_tsd = gm.get_bytes(5).is_some() || gm.get_varint(4).is_some();
                 return Ok(Self::RadialGradient {
                     center_norm: PointF32::new(
@@ -368,6 +440,10 @@ impl DrawableFill {
                         .and_then(|b| RawMessage::decode(b).ok())
                         .and_then(|am| am.get_f32(2))
                         .map(|rad| -rad.to_degrees())
+                })
+                .or_else(|| {
+                    transform_grad
+                        .map(|(sx, sy, ex, ey, _, _)| (ey - sy).atan2(ex - sx).to_degrees())
                 })
                 .unwrap_or(90.0);
             return Ok(Self::LinearGradient {
@@ -731,14 +807,7 @@ impl DrawableStroke {
                         DashPattern::Custom(scaled)
                     }
                     1 => DashPattern::Solid,
-                    2 => {
-                        if dashes.is_empty() {
-                            return Ok(None);
-                        }
-                        let norm = width_pt.max(0.75);
-                        let scaled = dashes.into_iter().map(|d| d / norm).collect();
-                        DashPattern::Custom(scaled)
-                    }
+                    2 => return Ok(None),
                     _ => DashPattern::Solid,
                 }
             } else {

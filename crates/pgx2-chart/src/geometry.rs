@@ -1417,7 +1417,7 @@ fn layout_cartesian_vertical_core(
 
     if !bar_series_indices.is_empty() {
         let gap = if is_native_tsch {
-            0.42
+            spec.bar_gap_ratio.clamp(0.08, 0.70)
         } else {
             spec.bar_gap_ratio.clamp(0.10, 0.55)
         };
