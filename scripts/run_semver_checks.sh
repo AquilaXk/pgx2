@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BASELINE_FILE="${REPO_ROOT}/docs/api/semver-baseline.txt"
-FROZEN_V1_BASELINE_REV="8e058fc194b7ba99a7a4585d8fe5b576de860e9d"
+FROZEN_V2_BASELINE_REV="fb34e4ecdd47a91cf48d9d2b46dc1018d74b3f66"
 
 PRINT_PLAN=0
 while [[ $# -gt 0 ]]; do
@@ -18,7 +18,7 @@ while [[ $# -gt 0 ]]; do
 Usage: scripts/run_semver_checks.sh [--print-plan]
 
 Runs cargo-semver-checks across all publishable library crates in the pgx2
-workspace (enforcing 1.0.0 SemVer compatibility).
+workspace (enforcing 2.0.0 SemVer compatibility).
 
 Options:
   --print-plan   Discover crates, detect crates.io status and git baseline,
@@ -119,14 +119,14 @@ validate_semver_baseline_governance() {
     exit 1
   fi
 
-  if [[ "${WORKSPACE_MAJOR}" -eq 1 ]]; then
-    if [[ "${rev}" != "${FROZEN_V1_BASELINE_REV}" ]]; then
-      echo "ERROR: 1.0.0 API Freeze Violation: workspace version is ${WORKSPACE_VERSION} (major=1), so advancing docs/api/semver-baseline.txt from frozen 1.0.0 baseline (${FROZEN_V1_BASELINE_REV}) to '${rev}' is FORBIDDEN. Breaking changes require bumping workspace version to 2.0.0 with a '### Breaking Changes' section in CHANGELOG.md." >&2
+  if [[ "${WORKSPACE_MAJOR}" -eq 2 ]]; then
+    if [[ "${rev}" != "${FROZEN_V2_BASELINE_REV}" ]]; then
+      echo "ERROR: 2.0.0 API Freeze Violation: workspace version is ${WORKSPACE_VERSION} (major=2), so advancing docs/api/semver-baseline.txt from frozen 2.0.0 baseline (${FROZEN_V2_BASELINE_REV}) to '${rev}' is FORBIDDEN. Breaking changes require bumping workspace version to 3.0.0 with a '### Breaking Changes' section in CHANGELOG.md." >&2
       exit 1
     fi
     if [[ -n "${GITHUB_BASE_REF:-}" ]] && git rev-parse --verify --quiet "origin/${GITHUB_BASE_REF}^{commit}" >/dev/null; then
       if ! git diff --quiet "origin/${GITHUB_BASE_REF}" -- docs/api/semver-baseline.txt; then
-        echo "ERROR: 1.0.0 API Freeze Violation: docs/api/semver-baseline.txt cannot be modified while workspace major version is 1 (${WORKSPACE_VERSION})." >&2
+        echo "ERROR: 2.0.0 API Freeze Violation: docs/api/semver-baseline.txt cannot be modified while workspace major version is 2 (${WORKSPACE_VERSION})." >&2
         exit 1
       fi
     fi
@@ -177,7 +177,7 @@ resolve_unpublished_baseline() {
       latest_tag="${tag}"
       break
     fi
-  done < <(git tag --list 'v*' --sort=-v:refname)
+  done < <(git tag --list "v${WORKSPACE_MAJOR}.*" --sort=-v:refname)
 
   if [[ -n "${latest_tag}" ]]; then
     local tag_sha head_sha
@@ -221,7 +221,7 @@ if [[ "${#UNPUBLISHED_CRATES[@]}" -gt 0 ]]; then
 fi
 
 echo "pgx2 SemVer check plan:"
-echo "  workspace_version: ${WORKSPACE_VERSION} (1.0.x API freeze active: $([[ "${WORKSPACE_MAJOR}" -eq 1 ]] && echo yes || echo no))"
+echo "  workspace_version: ${WORKSPACE_VERSION} (2.0.x API freeze active: $([[ "${WORKSPACE_MAJOR}" -eq 2 ]] && echo yes || echo no))"
 echo "  publishable_crates (${#PUBLISHABLE_CRATES[@]}): ${PUBLISHABLE_CRATES[*]}"
 echo "  published_on_crates_io (${#PUBLISHED_CRATES[@]}): ${PUBLISHED_CRATES[*]:-<none>}"
 echo "  unpublished_on_crates_io (${#UNPUBLISHED_CRATES[@]}): ${UNPUBLISHED_CRATES[*]:-<none>}"
@@ -266,7 +266,7 @@ if [[ "${#PUBLISHED_CMD[@]}" -gt 0 ]]; then
 fi
 
 if [[ "${#UNPUBLISHED_CMD[@]}" -gt 0 ]]; then
-  echo "Running 1.0.0 strict SemVer checks against ${BASELINE_REV} (${BASELINE_SOURCE}) for ${#UNPUBLISHED_CRATES[@]} unpublished crate(s)..."
+  echo "Running 2.0.0 strict SemVer checks against ${BASELINE_REV} (${BASELINE_SOURCE}) for ${#UNPUBLISHED_CRATES[@]} unpublished crate(s)..."
   "${UNPUBLISHED_CMD[@]}"
 fi
 
