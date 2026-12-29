@@ -536,3 +536,88 @@ fn legacy09_preserves_lnbr_soft_breaks_and_table_explicit_left_and_row_heights()
     assert!(vis.explicit_left);
     assert_eq!(vis.align, pgx2_model::CellAlign::Auto);
 }
+
+#[test]
+fn legacy09_inherits_char_cell_tabular_styles_resolves_refs_and_guards_cycles() {
+    let xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<sl:document xmlns:sl=\"http://developer.apple.com/namespaces/sl\" ",
+        "xmlns:sf=\"http://developer.apple.com/namespaces/sf\" ",
+        "xmlns:sfa=\"http://developer.apple.com/namespaces/sfa\">",
+        "<sf:stylesheet>",
+        "<sf:characterstyle sfa:ID=\"CS-BASE\" sf:ident=\"cs-base\">",
+        "<sf:property-map>",
+        "<sf:bold><sf:number sfa:number=\"1\" sfa:type=\"c\"/></sf:bold>",
+        "<sf:superscript><sf:number sfa:number=\"2\" sfa:type=\"i\"/></sf:superscript>",
+        "</sf:property-map></sf:characterstyle>",
+        "<sf:characterstyle sfa:ID=\"CS-CHILD\" sf:ident=\"cs-child\" sf:parent-ident=\"cs-base\">",
+        "<sf:property-map>",
+        "<sf:italic><sf:number sfa:number=\"1\" sfa:type=\"c\"/></sf:italic>",
+        "</sf:property-map></sf:characterstyle>",
+        "<sf:characterstyle sfa:ID=\"CS-CYC-A\" sf:ident=\"cs-cyc-a\" sf:parent-ident=\"cs-cyc-b\">",
+        "<sf:property-map><sf:underline><sf:number sfa:number=\"1\" sfa:type=\"c\"/></sf:underline></sf:property-map></sf:characterstyle>",
+        "<sf:characterstyle sfa:ID=\"CS-CYC-B\" sf:ident=\"cs-cyc-b\" sf:parent-ident=\"cs-cyc-a\">",
+        "<sf:property-map/></sf:characterstyle>",
+        "<sf:paragraphstyle sfa:ID=\"PS-HDR\" sf:ident=\"ps-hdr\"><sf:property-map>",
+        "<sf:alignment><sf:number sfa:number=\"2\" sfa:type=\"i\"/></sf:alignment>",
+        "<sf:bold><sf:number sfa:number=\"0\" sfa:type=\"c\"/></sf:bold>",
+        "</sf:property-map></sf:paragraphstyle>",
+        "<sf:cell-style sfa:ID=\"CELL-HDR-BASE\" sf:ident=\"cell-hdr-base\"><sf:property-map>",
+        "<sf:fill><sf:color sfa:ID=\"COL-HDR\" xsi:type=\"sfa:calibrated-rgb-color-type\" sfa:r=\"0.8\" sfa:g=\"0.8\" sfa:b=\"0.9\" sfa:a=\"1\"/></sf:fill>",
+        "</sf:property-map></sf:cell-style>",
+        "<sf:cell-style sfa:ID=\"CELL-HDR\" sf:ident=\"cell-hdr\" sf:parent-ident=\"cell-hdr-base\"><sf:property-map>",
+        "<sf:SFTCellStylePropertyParagraphStyle><sf:paragraphstyle-ref sfa:IDREF=\"PS-HDR\"/></sf:SFTCellStylePropertyParagraphStyle>",
+        "</sf:property-map></sf:cell-style>",
+        "<sf:tabular-style sfa:ID=\"TS-BASE\" sf:ident=\"ts-base\"><sf:property-map>",
+        "<sf:SFTDefaultHeaderRowCellStyleProperty><sf:cell-style-ref sfa:IDREF=\"CELL-HDR\"/></sf:SFTDefaultHeaderRowCellStyleProperty>",
+        "</sf:property-map></sf:tabular-style>",
+        "<sf:tabular-style sfa:ID=\"TS-CHILD\" sf:ident=\"ts-child\" sf:parent-ident=\"ts-base\"><sf:property-map/></sf:tabular-style>",
+        "<sf:graphic-style sfa:ID=\"GS-WRAP\" sf:ident=\"gs-wrap\"><sf:property-map>",
+        "<sf:stroke><sf:stroke sfa:ID=\"STK-1\" sf:width=\"2\"><sf:color-ref sfa:IDREF=\"COL-HDR\"/></sf:stroke></sf:stroke>",
+        "<sf:shadow><sf:shadow sfa:ID=\"SH-1\" sf:opacity=\"0.5\"/></sf:shadow>",
+        "<sf:externalTextWrap><sf:external-text-wrap sf:floating-wrap-enabled=\"true\" sf:inline-wrap-enabled=\"true\" sf:floating-wrap-type=\"neither\" sf:margin=\"12\"/></sf:externalTextWrap>",
+        "</sf:property-map></sf:graphic-style>",
+        "<sf:graphic-style sfa:ID=\"GS-REF\" sf:ident=\"gs-ref\"><sf:property-map>",
+        "<sf:stroke><sf:stroke-ref sfa:IDREF=\"STK-1\"/></sf:stroke>",
+        "<sf:shadow><sf:shadow-ref sfa:IDREF=\"SH-1\"/></sf:shadow>",
+        "<sf:externalTextWrap><sf:external-text-wrap sf:floating-wrap-enabled=\"true\" sf:inline-wrap-enabled=\"true\" sf:wrap-style=\"tight\" sf:margin=\"9\"/></sf:externalTextWrap>",
+        "</sf:property-map></sf:graphic-style>",
+        "</sf:stylesheet>",
+        "<sf:text-storage><sf:attachments>",
+        "<sf:attachment sfa:ID=\"ATT-T\"><sf:tabular-info><sf:style><sf:tabular-style-ref sfa:IDREF=\"TS-CHILD\"/></sf:style>",
+        "<sf:tabular-model sf:name=\"Inherited\" sf:num-header-rows=\"1\"><sf:grid sf:numcols=\"1\" sf:numrows=\"2\">",
+        "<sf:columns><sf:grid-column sf:width=\"120\"/></sf:columns>",
+        "<sf:rows><sf:grid-row sf:height=\"22\"/><sf:grid-row sf:height=\"22\"/></sf:rows>",
+        "<sf:datasource><sf:t sf:ct=\"0\"><sf:ct sfa:s=\"H\"/></sf:t><sf:t sf:ct=\"256\"><sf:ct sfa:s=\"B\"/></sf:t></sf:datasource>",
+        "</sf:grid></sf:tabular-model></sf:tabular-info></sf:attachment>",
+        "</sf:attachments><sf:text-body><sf:section><sf:layout>",
+        "<sf:p><sf:span sf:style=\"CS-CHILD\">sub</sf:span><sf:attachment-ref sfa:IDREF=\"ATT-T\"/></sf:p>",
+        "</sf:layout></sf:section></sf:text-body></sf:text-storage>",
+        "</sl:document>"
+    );
+    let parsed = parse_pages09_xml(xml, &SecurityBudget::strict_default()).unwrap();
+    let child_cs = parsed.char_styles.get("CS-CHILD").expect("CS-CHILD");
+    assert!(child_cs.bold && child_cs.italic && !child_cs.superscript);
+    let cyc_cs = parsed.char_styles.get("CS-CYC-A").expect("CS-CYC-A");
+    assert!(cyc_cs.underline);
+
+    let gs_wrap = parsed.graphic_styles.get("GS-WRAP").expect("GS-WRAP");
+    assert_eq!(
+        gs_wrap.wrap_mode,
+        pgx2_model::TextWrapMode::AboveAndBelow { margin_pt: 12.0 }
+    );
+    let gs_ref = parsed.graphic_styles.get("GS-REF").expect("GS-REF");
+    assert!((gs_ref.stroke_width_pt - 2.0).abs() < 1e-3);
+    assert!(gs_ref.stroke_color.is_some());
+    assert!(gs_ref.has_shadow);
+    assert_eq!(
+        gs_ref.wrap_mode,
+        pgx2_model::TextWrapMode::AroundContour { margin_pt: 9.0 }
+    );
+
+    let tbl = parsed.tables.get("ATT-T").expect("ATT-T");
+    let hdr = tbl.cells.get(&(0, 0)).expect("hdr cell");
+    assert!(hdr.bg_rgba.is_some());
+    assert_eq!(hdr.align, pgx2_model::CellAlign::Center);
+    assert!(!hdr.bold);
+}

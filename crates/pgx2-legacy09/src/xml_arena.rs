@@ -239,6 +239,11 @@ impl XmlArena {
             if let Some(id_str) = sfa_id_val {
                 sfa_id_index.insert(id_str, nid);
             }
+            for a in &attrs[(attr_start as usize)..(attr_end as usize)] {
+                if a.local == "ident" && !a.value.is_empty() {
+                    sfa_id_index.entry(a.value.clone()).or_insert(nid);
+                }
+            }
             if !self_closing {
                 stack.push((nid, qname.to_string()));
             }

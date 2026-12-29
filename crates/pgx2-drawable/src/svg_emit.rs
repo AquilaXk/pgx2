@@ -269,7 +269,14 @@ impl<'a> DrawableSvgEmitter<'a> {
 
         let clip_attr = if let Some(mask) = &media.mask {
             let cid = format!("clip-{}", uid);
-            let (mpath, rule) = mask.mask_shape.resolve_local_path(frame);
+            let c = mask.crop_norm_rect;
+            let mask_frame = RectF32::from_xywh(
+                frame.min_x + c.min_x * frame.width(),
+                frame.min_y + c.min_y * frame.height(),
+                (c.width() * frame.width()).max(1.0),
+                (c.height() * frame.height()).max(1.0),
+            );
+            let (mpath, rule) = mask.mask_shape.resolve_local_path(mask_frame);
             let spath = mpath.map_points(|p| PointF32::new(p.x * scale, p.y * scale));
             let rule_str = if rule == FillRule::EvenOdd {
                 " clip-rule=\"evenodd\""
@@ -318,7 +325,16 @@ impl<'a> DrawableSvgEmitter<'a> {
 
         if let Some(st) = &node.style.stroke {
             let border_path = match &media.mask {
-                Some(m) => m.mask_shape.resolve_local_path(frame).0,
+                Some(m) => {
+                    let c = m.crop_norm_rect;
+                    let mask_frame = RectF32::from_xywh(
+                        frame.min_x + c.min_x * frame.width(),
+                        frame.min_y + c.min_y * frame.height(),
+                        (c.width() * frame.width()).max(1.0),
+                        (c.height() * frame.height()).max(1.0),
+                    );
+                    m.mask_shape.resolve_local_path(mask_frame).0
+                }
                 None => crate::bezier::BezierPath::rect(frame),
             };
             let sp = border_path.map_points(|p| PointF32::new(p.x * scale, p.y * scale));

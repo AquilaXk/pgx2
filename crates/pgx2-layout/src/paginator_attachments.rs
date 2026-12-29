@@ -366,7 +366,7 @@ pub(crate) fn try_paginate_inline_attachment(
             } else {
                 FpPt(base_col_x)
             };
-            let ey = *cur_y + FpPt::from_f32(3.0).0;
+            let ey = *cur_y + FpPt::from_f32(3.5).0;
             let esvg = pgx2_equation::render_equation_group_svg(&tset, 0.0, 0.0, 96);
             cur_prims.push(PagePrimitive::EquationBox {
                 equation_id: eq_item.equation_id,
@@ -381,7 +381,7 @@ pub(crate) fn try_paginate_inline_attachment(
             });
             let eq_sa_pt = para_st.map_or(0.0f32, |s| s.space_after_pt.max(0.0));
             let eq_sa_q26 = FpPt::from_f32(eq_sa_pt).0;
-            *cur_y = ey + eh.0 + FpPt::from_f32(6.0).0 + eq_sa_q26;
+            *cur_y = ey + eh.0 + FpPt::from_f32(5.1).0 + eq_sa_q26;
             st.prev_space_after = eq_sa_q26;
             *col_max_y = (*col_max_y).max(*cur_y);
             block_metrics.push(BlockLayoutMetric {

@@ -273,7 +273,7 @@ impl PagesDocument {
                         })
                         .unwrap_or(raw_v_off);
                     let stroke_overhang = (local_min_y - raw_v_off).clamp(0.0, 4.0);
-                    let v_off = raw_v_off + stroke_overhang + para_fs * 0.56;
+                    let v_off = raw_v_off + stroke_overhang + para_fs * 0.50;
                     out.insert(tid, (run.utf16_index, v_off));
                 }
             }

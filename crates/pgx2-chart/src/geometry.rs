@@ -338,16 +338,16 @@ fn init_chart_plan(
             16.0
         };
         let diam = (h - 44.0).min(w - right_reserve).max(64.0);
-        ChartBoxF32::new(0.0, 38.5, diam, diam)
+        ChartBoxF32::new(-0.3, 38.2, diam, diam)
     } else if is_native_tsch && !is_radial {
-        let pad_left = 34.0 + leg_left + title_pad(&spec.primary_y_axis.title);
+        let pad_left = 35.2 + leg_left + title_pad(&spec.primary_y_axis.title);
         let pad_right = if has_secondary {
             48.0 + leg_right + title_pad(&spec.secondary_y_axis.title)
         } else {
             14.0 + leg_right
         };
-        let pad_top = top_title_h + leg_top;
-        let pad_bottom = 24.0 + leg_bottom + extra_pad_bottom + title_pad(&spec.x_axis.title);
+        let pad_top = (top_title_h - 1.4f32).max(6.0) + leg_top;
+        let pad_bottom = 25.4 + leg_bottom + extra_pad_bottom + title_pad(&spec.x_axis.title);
         ChartBoxF32::new(
             pad_left,
             pad_top,
@@ -578,7 +578,7 @@ fn build_legend_items(
                 let (mut cur_x, y) = if let Some((lx, ly, _, _)) = leg_geom {
                     if lx.is_finite() && ly.is_finite() {
                         let gx = (plot_box.x + plot_box.w * 0.5 + lx + 7.5).max(8.0);
-                        let gy = (plot_box.y + plot_box.h * 0.5 + ly - 0.5)
+                        let gy = (plot_box.y + plot_box.h * 0.5 + ly + 1.2)
                             .clamp(4.0, (spec.height_pt - sw_sz - 1.0).max(4.0));
                         (gx, gy)
                     } else {
@@ -630,17 +630,17 @@ fn build_legend_items(
         }
         LegendPlacement::Left | LegendPlacement::Right => {
             if is_native_tsch && spec.kind.is_circular() && spec.legend == LegendPlacement::Right {
-                let sw_sz = (leg_fs * 0.82).clamp(7.2, 9.5);
+                let sw_sz = (leg_fs * 0.90).clamp(7.5, 10.0);
                 let (x, start_y, row_step) = if let Some((lx, ly, _, lh)) = leg_geom {
                     let lo = plot_box.x + plot_box.w + 8.0;
                     let hi = (spec.width_pt - 40.0).max(lo);
                     let gx = if lx.is_finite() {
-                        (plot_box.x + plot_box.w * 0.5 + lx + 5.0).clamp(lo, hi)
+                        (plot_box.x + plot_box.w * 0.5 + lx + 5.8).clamp(lo, hi)
                     } else {
                         lo
                     };
                     let gy = if ly.is_finite() {
-                        (plot_box.y + plot_box.h * 0.5 + ly + 0.3).max(4.0)
+                        (plot_box.y + plot_box.h * 0.5 + ly + 1.0).max(4.0)
                     } else {
                         (plot_box.y + 4.0).max(4.0)
                     };
@@ -708,7 +708,7 @@ fn layout_pie_or_donut(
     let cx = plan.plot_box.x + plan.plot_box.w * 0.5;
     let cy = plan.plot_box.y + plan.plot_box.h * 0.5;
     let rad_ratio = if is_native_tsch_overrides(overrides) {
-        0.50
+        0.495
     } else {
         0.46
     };

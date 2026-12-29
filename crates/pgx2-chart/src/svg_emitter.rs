@@ -591,20 +591,10 @@ pub fn render_styled_chart_group_svg(
             plan.width_pt * 0.5
         };
         let title_weight = if is_native_tsch { "400" } else { "600" };
-        let cambria_metric_scale = if is_native_tsch
-            && ov
-                .font_family
-                .as_deref()
-                .is_some_and(|f| f.eq_ignore_ascii_case("cambria"))
-        {
-            1.05
-        } else {
-            1.0
-        };
         let eff_title_fs = if is_native_tsch && ov.title_font_size_pt.is_none() {
             10.5
         } else {
-            title_fs * cambria_metric_scale
+            title_fs
         };
         if is_native_tsch && plan.kind.is_circular() && plan.title.chars().count() > 20 {
             let words: Vec<&str> = plan.title.split_whitespace().collect();
@@ -651,7 +641,7 @@ pub fn render_styled_chart_group_svg(
                 );
             }
         } else {
-            let ty = if is_native_tsch { 8.8 } else { 17.0 };
+            let ty = if is_native_tsch { 9.3 } else { 17.0 };
             let _ = writeln!(
                 g,
                 "    <text x=\"{:.2}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",

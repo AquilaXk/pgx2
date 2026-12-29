@@ -177,3 +177,59 @@ fn table_roundtrip_emits_and_decodes_tst_cell_style_properties_without_private_b
     assert_eq!(b21.left, Some(BorderStroke::solid(2.0, 0x0077_22FF)));
     assert_eq!(b21.right, Some(BorderStroke::solid(2.0, 0x0077_22FF)));
 }
+
+#[test]
+fn cell_style_f3_text_wrap_does_not_override_f8_valign_and_deprecated_f4_f7_strokes_decode() {
+    let mut tsp_col = RawMessage::default();
+    tsp_col.set_varint(1, 1);
+    tsp_col.set_f32(3, 0.2);
+    tsp_col.set_f32(4, 0.4);
+    tsp_col.set_f32(5, 0.6);
+    tsp_col.set_f32(6, 1.0);
+    let mut stroke = RawMessage::default();
+    stroke.set_bytes(1, tsp_col.encode());
+    stroke.set_f32(2, 1.5);
+    let mut dep_wrap = RawMessage::default();
+    dep_wrap.set_bytes(1, stroke.encode());
+
+    let mut props_msg = RawMessage::default();
+    props_msg.set_varint(3, 1);
+    props_msg.set_varint(8, 2);
+    props_msg.set_bytes(4, dep_wrap.encode());
+    props_msg.set_bytes(6, dep_wrap.encode());
+
+    let decoded = decode_cell_style_properties_message(&props_msg);
+    assert_eq!(decoded.vert_align, Some(BncVertAlign::Bottom));
+    assert!(decoded.borders.top.is_some());
+    assert!(decoded.borders.bottom.is_some());
+
+    let mut wrap_only = RawMessage::default();
+    wrap_only.set_varint(3, 1);
+    let decoded_wrap_only = decode_cell_style_properties_message(&wrap_only);
+    assert_eq!(decoded_wrap_only.vert_align, None);
+
+    let mut tbl = PagesTable {
+        attachment_id: ObjectId(301),
+        table_info_id: ObjectId(302),
+        table_model_id: ObjectId(303),
+        tile_id: ObjectId(304),
+        string_table_id: ObjectId(305),
+        anchor_utf16: 0,
+        name: "ExplicitBoldAndValign".to_string(),
+        rows: 2,
+        cols: 2,
+        header_rows: 1,
+        repeat_header_rows: true,
+        col_widths_pt: vec![100.0, 100.0],
+        default_row_height_pt: 20.0,
+        cells: BTreeMap::new(),
+        ext: TableRichMetadata::default(),
+    };
+    tbl.cells.insert((0, 0), TableCell::text("Hdr"));
+    let mut hdr_ts = pgx2_model::TableTextStyleSpec::default();
+    hdr_ts.bold = Some(false);
+    let mut net = pgx2_model::TableStyleNetwork::default();
+    net.header_row_text = Some(hdr_ts);
+    tbl.ext.style_network = Some(Box::new(net));
+    assert!(!tbl.resolved_cell_visual(0, 0).bold);
+}

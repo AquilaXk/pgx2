@@ -328,6 +328,22 @@ pub fn encode_tsd_stroke_archive(stroke: BorderStroke) -> Vec<u8> {
     msg.encode()
 }
 
+/// Decodes a `Deprecated_TableStrokeArchive` wrapper (`f1 = TSD.StrokeArchive`) or direct
+/// `TSD.StrokeArchive` payload into a [`BorderStroke`].
+fn decode_deprecated_table_stroke(bytes: &[u8]) -> Option<BorderStroke> {
+    if bytes.is_empty() {
+        return None;
+    }
+    if let Ok(wrap) = RawMessage::decode(bytes) {
+        if let Some(inner) = wrap.get_bytes(1) {
+            if let Some(st) = decode_tsd_stroke_archive(inner) {
+                return Some(st);
+            }
+        }
+    }
+    decode_tsd_stroke_archive(bytes)
+}
+
 /// Decodes a single `TST.CellStylePropertiesArchive` wire message.
 pub fn decode_cell_style_properties_message(props: &RawMessage) -> CellStyleProperties {
     let fill_rgba = props
@@ -338,17 +354,29 @@ pub fn decode_cell_style_properties_message(props: &RawMessage) -> CellStyleProp
         .filter(|c| c.a > 0)
         .map(pack_rgba_u32);
 
-    let vert_align = props.get_varint(3).map(|v| match v {
+    let vert_align = props.get_varint(8).map(|v| match v {
         0 => BncVertAlign::Top,
         2 => BncVertAlign::Bottom,
         _ => BncVertAlign::Middle,
     });
 
     let borders = CellBorderBox {
-        top: props.get_bytes(5).and_then(decode_tsd_stroke_archive),
-        right: props.get_bytes(6).and_then(decode_tsd_stroke_archive),
-        bottom: props.get_bytes(7).and_then(decode_tsd_stroke_archive),
-        left: props.get_bytes(8).and_then(decode_tsd_stroke_archive),
+        top: props
+            .get_bytes(10)
+            .and_then(decode_tsd_stroke_archive)
+            .or_else(|| props.get_bytes(4).and_then(decode_deprecated_table_stroke)),
+        right: props
+            .get_bytes(11)
+            .and_then(decode_tsd_stroke_archive)
+            .or_else(|| props.get_bytes(5).and_then(decode_deprecated_table_stroke)),
+        bottom: props
+            .get_bytes(12)
+            .and_then(decode_tsd_stroke_archive)
+            .or_else(|| props.get_bytes(6).and_then(decode_deprecated_table_stroke)),
+        left: props
+            .get_bytes(13)
+            .and_then(decode_tsd_stroke_archive)
+            .or_else(|| props.get_bytes(7).and_then(decode_deprecated_table_stroke)),
     };
 
     CellStyleProperties {
@@ -372,19 +400,19 @@ pub fn encode_cell_style_properties_archive(props: &CellStyleProperties) -> RawM
             BncVertAlign::Middle => 1u64,
             BncVertAlign::Bottom => 2u64,
         };
-        msg.set_varint(3, code);
+        msg.set_varint(8, code);
     }
     if let Some(st) = props.borders.top {
-        msg.set_bytes(5, encode_tsd_stroke_archive(st));
+        msg.set_bytes(10, encode_tsd_stroke_archive(st));
     }
     if let Some(st) = props.borders.right {
-        msg.set_bytes(6, encode_tsd_stroke_archive(st));
+        msg.set_bytes(11, encode_tsd_stroke_archive(st));
     }
     if let Some(st) = props.borders.bottom {
-        msg.set_bytes(7, encode_tsd_stroke_archive(st));
+        msg.set_bytes(12, encode_tsd_stroke_archive(st));
     }
     if let Some(st) = props.borders.left {
-        msg.set_bytes(8, encode_tsd_stroke_archive(st));
+        msg.set_bytes(13, encode_tsd_stroke_archive(st));
     }
     msg
 }
@@ -1314,9 +1342,9 @@ impl PagesTable {
             .unwrap_or(if self.ext.legacy_style { 12.0 } else { 10.0 })
             .clamp(6.0, 96.0);
         let mut bold = cell.bold
-            || is_header_row
-            || is_footer_row
-            || region_text.and_then(|t| t.bold).unwrap_or(false);
+            || region_text
+                .and_then(|t| t.bold)
+                .unwrap_or(is_header_row || is_footer_row);
         let mut italic = rich.map(|r| r.italic).unwrap_or(false)
             || region_text.and_then(|t| t.italic).unwrap_or(false);
         let mut fg_rgba = rich
@@ -1368,7 +1396,6 @@ impl PagesTable {
 
         let vert_align = rich
             .map(|r| r.vert_align)
-            .filter(|&v| v != BncVertAlign::Middle)
             .or_else(|| region_cell.and_then(|c| c.vert_align))
             .unwrap_or(BncVertAlign::Middle);
 
@@ -2383,6 +2410,7 @@ fn apply_decoded_bnc_record(
     text_style_map_f7: &BTreeMap<u32, TableTextStyleSpec>,
     out_cells: &mut BTreeMap<(u32, u32), TableCell>,
     out_ext: &mut TableRichMetadata,
+    explicit_va_cells: &mut std::collections::BTreeSet<(u32, u32)>,
 ) {
     if !matches!(rec.value, CalcValue::Empty) {
         out_ext
@@ -2456,18 +2484,17 @@ fn apply_decoded_bnc_record(
     let bg_rgba = rec
         .bg_rgba
         .or_else(|| style_props.and_then(|s| s.fill_rgba));
+    let style_va = style_props.and_then(|s| s.vert_align);
+    let has_explicit_va = rec.vert_align != BncVertAlign::Middle || style_va.is_some();
     let vert_align = if rec.vert_align != BncVertAlign::Middle {
         rec.vert_align
     } else {
-        style_props
-            .and_then(|s| s.vert_align)
-            .unwrap_or(rec.vert_align)
+        style_va.unwrap_or(rec.vert_align)
     };
-    if rec.italic
-        || bg_rgba.is_some()
-        || rec.fg_rgba.is_some()
-        || vert_align != BncVertAlign::Middle
-    {
+    if has_explicit_va {
+        explicit_va_cells.insert((row_idx, col_u32));
+    }
+    if rec.italic || bg_rgba.is_some() || rec.fg_rgba.is_some() || has_explicit_va {
         out_ext.rich_styles.insert(
             (row_idx, col_u32),
             TableRichCellStyle {
@@ -2509,6 +2536,7 @@ fn decode_tile_row_into_table(
     text_style_map_f7: &BTreeMap<u32, TableTextStyleSpec>,
     out_cells: &mut BTreeMap<(u32, u32), TableCell>,
     out_ext: &mut TableRichMetadata,
+    explicit_va_cells: &mut std::collections::BTreeSet<(u32, u32)>,
 ) -> Result<(), WireError> {
     let row_msg = RawMessage::decode(row_bytes)?;
     let row_idx = row_base_offset + (row_msg.get_varint(1).unwrap_or(0) as u32);
@@ -2555,6 +2583,7 @@ fn decode_tile_row_into_table(
                     text_style_map_f7,
                     out_cells,
                     out_ext,
+                    explicit_va_cells,
                 );
                 continue;
             }
@@ -2588,6 +2617,7 @@ fn decode_tile_row_into_table(
                     text_style_map_f7,
                     out_cells,
                     out_ext,
+                    explicit_va_cells,
                 );
                 continue;
             }
@@ -3163,6 +3193,7 @@ pub fn decode_table_from_info_object(
         }
     }
 
+    let mut explicit_va_cells = std::collections::BTreeSet::new();
     for (row_base, tid) in &tile_refs {
         if let Some(tile_obj) = all_objs.get(tid) {
             if let Some(t_msg) = tile_obj.primary_message() {
@@ -3183,6 +3214,7 @@ pub fn decode_table_from_info_object(
                         &text_style_map_f7,
                         &mut cells,
                         &mut ext,
+                        &mut explicit_va_cells,
                     )?;
                 }
             }
@@ -3201,11 +3233,9 @@ pub fn decode_table_from_info_object(
             }
         }
         if let Some(va) = sp.vert_align {
-            if va != BncVertAlign::Middle {
+            if !explicit_va_cells.contains(&(r, c)) {
                 let entry = ext.rich_styles.entry((r, c)).or_default();
-                if entry.vert_align == BncVertAlign::Middle {
-                    entry.vert_align = va;
-                }
+                entry.vert_align = va;
             }
         }
         if sp.borders.top.is_some()

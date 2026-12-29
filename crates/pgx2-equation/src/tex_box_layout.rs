@@ -319,7 +319,7 @@ pub fn typeset_math_node(
 
     let mbox = layout_node(root, ctx);
     let pad_x = 1.5f32;
-    let pad_y = 1.0f32;
+    let pad_y = 0.5f32;
     let ascent = mbox.ascent.max(base_pt * 0.72) + pad_y;
     let descent = mbox.descent.max(base_pt * 0.20) + pad_y;
     let width = (mbox.width + pad_x * 2.0).max(4.0);
@@ -468,32 +468,40 @@ fn measure_text_advance(text: &str, font_size_pt: f32, bold: bool, monospace: bo
         let adv = if monospace {
             0.60
         } else if ch.is_ascii_digit() {
-            0.55
+            0.52
         } else if matches!(
             ch,
             'i' | 'j' | 'l' | 't' | 'f' | 'I' | '.' | ',' | ':' | ';' | '\'' | '′'
         ) {
-            0.31
+            0.30
+        } else if matches!(ch, '(' | ')' | '[' | ']' | '|' | '!') {
+            0.33
         } else if matches!(ch, 'm' | 'w' | 'M' | 'W') {
-            0.82
+            0.78
         } else if ch.is_ascii_uppercase() {
-            0.67
+            0.65
         } else if ch.is_ascii_lowercase() {
-            0.52
+            0.50
+        } else if matches!(ch, '−' | '-') {
+            0.60
         } else if matches!(
             ch,
-            '+' | '-' | '=' | '±' | '∓' | '×' | '÷' | '≤' | '≥' | '≠' | '≈' | '≡'
+            '+' | '=' | '±' | '∓' | '×' | '÷' | '≤' | '≥' | '≠' | '≈' | '≡' | '<' | '>'
         ) {
             0.66
+        } else if ch == '∞' {
+            0.72
+        } else if ('\u{03B1}'..='\u{03C9}').contains(&ch) {
+            0.50
         } else if matches!(ch, '∑' | '∏' | '∐' | '⋃' | '⋂' | '⨁' | '⨂') {
-            0.92
+            0.88
         } else if matches!(ch, '∫' | '∬' | '∭' | '∮') {
-            0.64
+            0.35
         } else if ('\u{AC00}'..='\u{D7AF}').contains(&ch) || ('\u{4E00}'..='\u{9FFF}').contains(&ch)
         {
             1.00
         } else {
-            0.58
+            0.54
         };
         ems += adv;
     }
@@ -517,9 +525,9 @@ fn layout_node(node: &MathNode, ctx: TypesetCtx) -> MathBox {
                     && matches!(text.as_str(), "∑" | "∏" | "∐" | "⋃" | "⋂" | "⨁" | "⨂"));
             let big_mul = if is_integral {
                 if ctx.style.level == MathStyleLevel::Display {
-                    2.65
+                    2.20
                 } else {
-                    1.35
+                    1.32
                 }
             } else if is_big_op {
                 if ctx.style.level == MathStyleLevel::Display {
@@ -533,6 +541,7 @@ fn layout_node(node: &MathNode, ctx: TypesetCtx) -> MathBox {
             let fs = ctx.font_size() * big_mul;
             let mapped = match ctx.variant {
                 Some(v) => map_styled_unicode_string(text, v),
+                None if text == "-" && (*upright || *class == AtomClass::Bin) => "−".to_string(),
                 None => text.clone(),
             };
             let (italic, bold, monospace, sans_serif) = match ctx.variant {
@@ -548,7 +557,7 @@ fn layout_node(node: &MathNode, ctx: TypesetCtx) -> MathBox {
                 None => (!*upright, false, false, false),
             };
             let w = measure_text_advance(&mapped, fs, bold, monospace);
-            let italic_corr = if italic { fs * 0.08 } else { 0.0 };
+            let italic_corr = if italic { fs * 0.04 } else { 0.0 };
             let (asc, desc, y_shift) = if is_integral {
                 let half = fs * 0.50;
                 let axis = ctx.math_axis();
@@ -857,15 +866,24 @@ fn layout_subsup(
         desc = desc.max((sp.descent - u).max(0.0));
     }
     if let Some(sb) = sub_box {
-        let sx = (b_box.width - b_box.italic_corr * 0.6).max(0.0) + script_pad;
+        let sx = if base_is_integral {
+            (b_box.width - fs * 0.16).max(0.0)
+        } else {
+            (b_box.width - b_box.italic_corr * 0.6).max(0.0) + script_pad
+        };
         shift_cmds(&sb.cmds, sx, v, &mut cmds);
         right_edge = right_edge.max(sx + sb.width);
         desc = desc.max(v + sb.descent);
         asc = asc.max((sb.ascent - v).max(0.0));
     }
 
+    let trail_pad = if base_is_integral {
+        0.0
+    } else {
+        ctx.mu_to_pt(1)
+    };
     MathBox {
-        width: right_edge + ctx.mu_to_pt(1),
+        width: right_edge + trail_pad,
         ascent: asc,
         descent: desc,
         class: b_box.class,
@@ -954,8 +972,8 @@ fn layout_radical(degree: Option<&MathNode>, radicand: &MathNode, ctx: TypesetCt
     let clr = theta + ctx.font_size() * 0.10;
     let top_rel = -(r_box.ascent + clr + theta);
     let bot_rel = r_box.descent + theta * 0.6;
-    let hook_w = (ctx.font_size() * 0.58).max(5.0);
-    let rad_pad = ctx.mu_to_pt(2);
+    let hook_w = (ctx.font_size() * 0.50).max(4.5);
+    let rad_pad = ctx.mu_to_pt(1);
 
     let mut cmds = Vec::new();
     let mut x_hook = 0.0f32;
@@ -1339,8 +1357,8 @@ fn layout_matrix(env: MatrixEnvKind, rows: &[Vec<MathNode>], ctx: TypesetCtx) ->
     let num_cols = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1);
     let mut grid: Vec<Vec<MathBox>> = Vec::with_capacity(num_rows);
     let mut col_widths = vec![0.0f32; num_cols];
-    let mut row_asc = vec![cell_ctx.font_size() * 0.70; num_rows];
-    let mut row_desc = vec![cell_ctx.font_size() * 0.22; num_rows];
+    let mut row_asc = vec![cell_ctx.font_size() * 0.65; num_rows];
+    let mut row_desc = vec![cell_ctx.font_size() * 0.18; num_rows];
 
     for (ri, r) in rows.iter().enumerate() {
         let mut r_boxes = Vec::with_capacity(num_cols);
@@ -1360,14 +1378,14 @@ fn layout_matrix(env: MatrixEnvKind, rows: &[Vec<MathNode>], ctx: TypesetCtx) ->
     let col_gap = if matches!(env, MatrixEnvKind::Aligned) {
         cell_ctx.mu_to_pt(4)
     } else if matches!(env, MatrixEnvKind::Cases | MatrixEnvKind::RightCases) {
-        cell_ctx.font_size() * 0.95
+        cell_ctx.font_size() * 0.80
     } else {
-        cell_ctx.font_size() * 0.84
+        cell_ctx.font_size() * 0.72
     };
     let row_gap = if matches!(env, MatrixEnvKind::Gathered | MatrixEnvKind::Aligned) {
-        cell_ctx.font_size() * 0.42
-    } else {
         cell_ctx.font_size() * 0.34
+    } else {
+        cell_ctx.font_size() * 0.20
     };
 
     let inner_w: f32 =

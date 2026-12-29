@@ -427,7 +427,7 @@ impl DrawableFill {
                     ),
                     radius_scale: gm
                         .get_f32(10)
-                        .unwrap_or(if is_native_tsd { 0.36 } else { 0.65 })
+                        .unwrap_or(if is_native_tsd { 0.50 } else { 0.65 })
                         .max(0.05),
                     stops,
                     opacity,

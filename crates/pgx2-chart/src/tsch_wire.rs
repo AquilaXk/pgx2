@@ -1334,6 +1334,7 @@ pub fn decode_chart_archive_5021(
     let mut modern_show_legend = true;
     let mut modern_show_data_labels = true;
     let mut modern_hide_y_grid = false;
+    let mut modern_wedge_explosion: Option<f32> = None;
 
     if let Some(m10k_bytes) = msg.get_bytes(10_000) {
         let m10k = WireMsg::decode(m10k_bytes, 2, budget)?;
@@ -1603,8 +1604,35 @@ pub fn decode_chart_archive_5021(
                                     if let Ok(sm) = WireMsg::decode(raw, 2, budget) {
                                         if let Some(pb) = sm.get_bytes(10_000) {
                                             if let Ok(pm) = WireMsg::decode(pb, 3, budget) {
-                                                if pm.get_bool(31) == Some(false) {
+                                                let show_lbl_opt = match kind {
+                                                    ChartKind::Pie | ChartKind::Donut => {
+                                                        match (pm.get_bool(31), pm.get_bool(44)) {
+                                                            (Some(a), Some(b)) => Some(a || b),
+                                                            (Some(a), None) => Some(a),
+                                                            (None, Some(b)) => Some(b),
+                                                            (None, None) => None,
+                                                        }
+                                                    }
+                                                    ChartKind::Bubble => pm.get_bool(65),
+                                                    ChartKind::Scatter => pm.get_bool(67),
+                                                    _ => {
+                                                        pm.get_bool(39).or_else(|| pm.get_bool(31))
+                                                    }
+                                                };
+                                                if show_lbl_opt == Some(false) {
                                                     modern_show_data_labels = false;
+                                                } else if show_lbl_opt == Some(true) {
+                                                    modern_show_data_labels = true;
+                                                }
+                                                if let Some(we) = pm.get_f32(63) {
+                                                    if we.is_finite() && we > 0.0 {
+                                                        let norm = if we > 1.0 {
+                                                            (we / 100.0).clamp(0.0, 0.35)
+                                                        } else {
+                                                            we.clamp(0.0, 0.35)
+                                                        };
+                                                        modern_wedge_explosion = Some(norm);
+                                                    }
                                                 }
                                             }
                                         }
@@ -1724,7 +1752,7 @@ pub fn decode_chart_archive_5021(
                     if let Ok(ax_msg) = WireMsg::decode(raw, 2, budget) {
                         if let Some(p_b) = ax_msg.get_bytes(10_000) {
                             if let Ok(pm) = WireMsg::decode(p_b, 3, budget) {
-                                for fld in [6u32, 7, 8] {
+                                for fld in [6u32, 7, 8, 39] {
                                     if let Some(a_idx) = pm.get_varint(fld) {
                                         if let Some((fam, fs, _)) =
                                             para_style_table.get(a_idx as usize)
@@ -1761,7 +1789,7 @@ pub fn decode_chart_archive_5021(
             }
             height_pt = (height_pt + 44.0).min(340.0);
         } else {
-            let y_left = if modern_y_title.is_some() { 48.0 } else { 34.0 };
+            let y_left = if modern_y_title.is_some() { 49.2 } else { 35.2 };
             width_pt = (width_pt + y_left + 14.0).min(480.0);
             height_pt = (height_pt + 84.0).min(340.0);
         }
@@ -1861,6 +1889,11 @@ pub fn decode_chart_archive_5021(
         }
     } else if msg.get_bytes(10_000).is_some() {
         spec.bar_gap_ratio = 0.42;
+    }
+    if let Some(we) = modern_wedge_explosion {
+        for s in &mut spec.series {
+            s.explode_pie_ratio = we;
+        }
     }
     if modern_hide_y_grid {
         spec.primary_y_axis.show_major_grid = false;

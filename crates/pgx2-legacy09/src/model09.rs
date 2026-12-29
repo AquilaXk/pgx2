@@ -648,18 +648,48 @@ pub(crate) fn extract_prop_string(arena: &XmlArena, prop_node: NodeId) -> Option
     }
 }
 
-pub(crate) fn extract_prop_color(arena: &XmlArena, prop_node: NodeId) -> Option<RgbaColor> {
-    if arena.is_element(prop_node, "color") {
-        return decode_sfa_color(arena, prop_node);
+pub(crate) fn collect_style_parent_chain(
+    arena: &XmlArena,
+    start_node: NodeId,
+    budget: &SecurityBudget,
+) -> Vec<NodeId> {
+    let max_hops = budget.max_idref_hops().clamp(1, 16);
+    let mut chain = Vec::new();
+    let mut cur = Some(start_node);
+    while let Some(nid) = cur {
+        if chain.len() >= max_hops || chain.contains(&nid) {
+            break;
+        }
+        let resolved = arena.resolve_ref_node(nid, budget).unwrap_or(nid);
+        if chain.contains(&resolved) {
+            break;
+        }
+        chain.push(resolved);
+        cur = arena
+            .attr(resolved, "parent-ident")
+            .and_then(|pident| arena.lookup_id(pident));
     }
-    for c in arena.children(prop_node) {
-        if arena.is_element(c, "color") {
-            if let Some(col) = decode_sfa_color(arena, c) {
+    chain.reverse();
+    chain
+}
+
+pub(crate) fn extract_prop_color(arena: &XmlArena, prop_node: NodeId) -> Option<RgbaColor> {
+    let budget = SecurityBudget::strict_default();
+    let prop_res = arena
+        .resolve_ref_node(prop_node, &budget)
+        .unwrap_or(prop_node);
+    if arena.is_element(prop_res, "color") {
+        return decode_sfa_color(arena, prop_res);
+    }
+    for c in arena.children(prop_res) {
+        let rc = arena.resolve_ref_node(c, &budget).unwrap_or(c);
+        if arena.is_element(rc, "color") {
+            if let Some(col) = decode_sfa_color(arena, rc) {
                 return Some(col);
             }
         }
-        if arena.is_element(c, "angle-gradient") {
-            if let Some(stops) = arena.first_child_element(c, "stops") {
+        if arena.is_element(rc, "angle-gradient") {
+            if let Some(stops) = arena.first_child_element(rc, "stops") {
                 if let Some(st0) = arena.first_child_element(stops, "gradient-stop") {
                     if let Some(col_node) = arena.first_child_element(st0, "color") {
                         return decode_sfa_color(arena, col_node);
@@ -849,28 +879,57 @@ fn parse_char_style(arena: &XmlArena, node: NodeId) -> Pages09CharStyle {
         ..Pages09CharStyle::default()
     };
 
-    if let Some(pm) = arena.first_child_element(node, "property-map") {
-        for prop in arena.children(pm) {
-            let plocal = match arena.element_names(prop) {
-                Some((_, l)) => l,
-                None => continue,
-            };
-            match plocal {
-                "bold" => cs.bold = extract_prop_number(arena, prop).unwrap_or(0.0) != 0.0,
-                "italic" => cs.italic = extract_prop_number(arena, prop).unwrap_or(0.0) != 0.0,
-                "underline" => {
-                    cs.underline = extract_prop_number(arena, prop).unwrap_or(0.0) != 0.0
+    let budget = SecurityBudget::strict_default();
+    for st_node in collect_style_parent_chain(arena, node, &budget) {
+        if let Some(pm) = arena.first_child_element(st_node, "property-map") {
+            for prop in arena.children(pm) {
+                let plocal = match arena.element_names(prop) {
+                    Some((_, l)) => l,
+                    None => continue,
+                };
+                match plocal {
+                    "bold" => {
+                        if let Some(v) = extract_prop_number(arena, prop) {
+                            cs.bold = v != 0.0;
+                        }
+                    }
+                    "italic" => {
+                        if let Some(v) = extract_prop_number(arena, prop) {
+                            cs.italic = v != 0.0;
+                        }
+                    }
+                    "underline" => {
+                        if let Some(v) = extract_prop_number(arena, prop) {
+                            cs.underline = v != 0.0;
+                        }
+                    }
+                    "strikethru" | "word_strikethrough" => {
+                        if let Some(v) = extract_prop_number(arena, prop) {
+                            cs.strikethru = v != 0.0;
+                        }
+                    }
+                    "superscript" => {
+                        if let Some(v) = extract_prop_number(arena, prop) {
+                            cs.superscript = (v.round() as i32) == 1;
+                        }
+                    }
+                    "fontName" => {
+                        if let Some(f) = extract_prop_string(arena, prop) {
+                            cs.font_name = Some(f);
+                        }
+                    }
+                    "fontSize" => {
+                        if let Some(sz) = extract_prop_number(arena, prop) {
+                            cs.font_size_pt = Some(sz);
+                        }
+                    }
+                    "fontColor" => {
+                        if let Some(c) = extract_prop_color(arena, prop) {
+                            cs.color = Some(c);
+                        }
+                    }
+                    _ => {}
                 }
-                "strikethru" | "word_strikethrough" => {
-                    cs.strikethru = extract_prop_number(arena, prop).unwrap_or(0.0) != 0.0
-                }
-                "superscript" => {
-                    cs.superscript = extract_prop_number(arena, prop).unwrap_or(0.0) > 0.0
-                }
-                "fontName" => cs.font_name = extract_prop_string(arena, prop),
-                "fontSize" => cs.font_size_pt = extract_prop_number(arena, prop),
-                "fontColor" => cs.color = extract_prop_color(arena, prop),
-                _ => {}
             }
         }
     }
@@ -1052,10 +1111,12 @@ fn parse_graphic_style(
             match plocal {
                 "fill" => gs.fill_color = extract_prop_color(arena, prop),
                 "stroke" => {
-                    for sc in arena.children(prop) {
+                    for sc_raw in arena.children(prop) {
+                        let sc = arena.resolve_ref_node(sc_raw, budget).unwrap_or(sc_raw);
                         if arena.is_element(sc, "stroke") {
                             let mut is_empty_pattern = false;
-                            for pc in arena.children(sc) {
+                            for pc_raw in arena.children(sc) {
+                                let pc = arena.resolve_ref_node(pc_raw, budget).unwrap_or(pc_raw);
                                 if arena.is_element(pc, "pattern")
                                     && arena.attr(pc, "type") == Some("empty")
                                 {
@@ -1076,14 +1137,16 @@ fn parse_graphic_style(
                     }
                 }
                 "tailLineEnd" => {
-                    for tc in arena.children(prop) {
+                    for tc_raw in arena.children(prop) {
+                        let tc = arena.resolve_ref_node(tc_raw, budget).unwrap_or(tc_raw);
                         if arena.is_element(tc, "line-end") {
                             gs.has_tail_arrow = true;
                         }
                     }
                 }
                 "shadow" => {
-                    for sh in arena.children(prop) {
+                    for sh_raw in arena.children(prop) {
+                        let sh = arena.resolve_ref_node(sh_raw, budget).unwrap_or(sh_raw);
                         if arena.is_element(sh, "shadow") {
                             let op = arena.attr_f32(sh, "opacity").unwrap_or(0.0);
                             if op > 0.01 {
@@ -1098,15 +1161,24 @@ fn parse_graphic_style(
                     }
                 }
                 "external-text-wrap" | "externalTextWrap" => {
-                    for wc in arena.children(prop) {
+                    for wc_raw in arena.children(prop) {
+                        let wc = arena.resolve_ref_node(wc_raw, budget).unwrap_or(wc_raw);
+                        let floating_enabled =
+                            arena.attr_bool(wc, "floating-wrap-enabled").unwrap_or(true);
                         let inline_wrap =
                             arena.attr_bool(wc, "inline-wrap-enabled").unwrap_or(true);
-                        let margin = arena.attr_f32(wc, "margin").unwrap_or(10.0);
-                        let wrap_dir = arena.attr(wc, "type").unwrap_or("around");
-                        if !inline_wrap || wrap_dir == "none" {
+                        let margin = arena.attr_f32(wc, "margin").unwrap_or(10.0).max(0.0);
+                        let wrap_type = arena
+                            .attr(wc, "floating-wrap-type")
+                            .or_else(|| arena.attr(wc, "type"))
+                            .unwrap_or("around");
+                        let wrap_style = arena.attr(wc, "wrap-style").unwrap_or("regular");
+                        if !floating_enabled || !inline_wrap || wrap_type == "none" {
                             gs.wrap_mode = TextWrapMode::NoneOverlay;
-                        } else if wrap_dir == "above-below" || wrap_dir == "largest" {
+                        } else if wrap_type == "neither" || wrap_type == "above-below" {
                             gs.wrap_mode = TextWrapMode::AboveAndBelow { margin_pt: margin };
+                        } else if wrap_style == "tight" {
+                            gs.wrap_mode = TextWrapMode::AroundContour { margin_pt: margin };
                         } else {
                             gs.wrap_mode = TextWrapMode::AroundBoundingBox { margin_pt: margin };
                         }

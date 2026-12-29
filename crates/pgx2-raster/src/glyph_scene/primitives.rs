@@ -1431,14 +1431,19 @@ fn draw_table_border_edge(
                 let lx = x0.min(x1);
                 let rx = x0.max(x1);
                 let (rx0, ry0, rw, rh) = if eff_w >= 0.95 {
-                    let top = (y0 - 0.5 * eff_w).round();
-                    let mut bot = (y0 + 0.5 * eff_w).round();
-                    if bot <= top {
-                        bot = top + 1.0;
+                    if eff_w < 1.28 {
+                        let thick = eff_w.round().max(1.0);
+                        let top = (y0 - 0.5 * thick).round();
+                        let sx0 = (lx - 0.5 * thick).round();
+                        let sx1 = (rx + 0.5 * thick).round();
+                        (sx0, top, (sx1 - sx0).max(1.0), thick)
+                    } else {
+                        let top = (y0 - 0.5 * eff_w).round();
+                        let bot = (y0 + 0.5 * eff_w).round().max(top + 1.0);
+                        let sx0 = (lx - 0.5 * eff_w).round();
+                        let sx1 = (rx + 0.5 * eff_w).round().max(sx0 + 1.0);
+                        (sx0, top, sx1 - sx0, bot - top)
                     }
-                    let sx0 = (lx - 0.5 * eff_w).round();
-                    let sx1 = (rx + 0.5 * eff_w).round();
-                    (sx0, top, (sx1 - sx0).max(1.0), bot - top)
                 } else {
                     (lx, y0 - 0.5 * eff_w, (rx - lx).max(0.5), eff_w)
                 };
@@ -1454,14 +1459,19 @@ fn draw_table_border_edge(
                 let ty = y0.min(y1);
                 let by = y0.max(y1);
                 let (rx0, ry0, rw, rh) = if eff_w >= 0.95 {
-                    let left = (x0 - 0.5 * eff_w).round();
-                    let mut right = (x0 + 0.5 * eff_w).round();
-                    if right <= left {
-                        right = left + 1.0;
+                    if eff_w < 1.28 {
+                        let thick = eff_w.round().max(1.0);
+                        let left = (x0 - 0.5 * thick).round();
+                        let sy0 = (ty - 0.5 * thick).round();
+                        let sy1 = (by + 0.5 * thick).round();
+                        (left, sy0, thick, (sy1 - sy0).max(1.0))
+                    } else {
+                        let left = (x0 - 0.5 * eff_w).round();
+                        let right = (x0 + 0.5 * eff_w).round().max(left + 1.0);
+                        let sy0 = (ty - 0.5 * eff_w).round();
+                        let sy1 = (by + 0.5 * eff_w).round().max(sy0 + 1.0);
+                        (left, sy0, right - left, sy1 - sy0)
                     }
-                    let sy0 = (ty - 0.5 * eff_w).round();
-                    let sy1 = (by + 0.5 * eff_w).round();
-                    (left, sy0, right - left, (sy1 - sy0).max(1.0))
                 } else {
                     (x0 - 0.5 * eff_w, ty, eff_w, (by - ty).max(0.5))
                 };
@@ -1797,7 +1807,7 @@ fn render_table_slice(
         let block_h = (vis_count as f32) * line_step;
         let v_align = vis.map(|v| v.v_align).unwrap_or(BncVertAlign::Middle);
         let first_base = match v_align {
-            BncVertAlign::Top => cur_ry + pad_t + 0.93 * fsz,
+            BncVertAlign::Top => cur_ry + pad_t + 1.01 * fsz,
             BncVertAlign::Bottom => {
                 (cur_ry + eff_rh - pad_b - block_h + 0.88 * fsz).max(cur_ry + 0.88 * fsz)
             }

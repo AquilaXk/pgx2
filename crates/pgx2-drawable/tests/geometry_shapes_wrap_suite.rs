@@ -261,7 +261,7 @@ fn native_tsd_shadow_radial_gradient_and_contour_leading_behavior() {
     let decoded_fill = DrawableFill::decode_tsd_fill_bytes(&fill_msg.encode()).unwrap();
     match decoded_fill {
         DrawableFill::RadialGradient { radius_scale, .. } => {
-            assert!((radius_scale - 0.36).abs() < 1e-3);
+            assert!((radius_scale - 0.50).abs() < 1e-3);
         }
         other => panic!("expected radial gradient, got {:?}", other),
     }
@@ -389,4 +389,108 @@ fn vector_shape_stroke_pad_and_non_finite_path_source_guard() {
             }
         }
     }
+}
+
+#[test]
+fn group_bbox_wrap_raster_stroke_pad_and_masked_svg_clip_use_mask_frame() {
+    use pgx2_drawable::{
+        DrawableSceneLayer, DrawableWrapSpec, ImageMaskSpec, RasterMediaSpec, WrapFitMode,
+        WrapSidePolicy,
+    };
+
+    let frames = BTreeMap::new();
+    let mut media = RasterMediaSpec::new("sample.png", 7);
+    media.natural_pixel_size = Some((200, 100));
+    media.mask = Some(ImageMaskSpec {
+        crop_norm_rect: RectF32::from_xywh(0.25, 0.25, 0.50, 0.50),
+        mask_shape: VectorPathSource::Preset(ParametricPresetSpec::for_kind(
+            PresetShapeKind::Ellipse,
+        )),
+    });
+    let mut img_node = DrawableNode {
+        id: ObjectId(901),
+        page_index: 0,
+        z_order: 1,
+        transform: DrawableTransformSpec::from_xywh(100.0, 100.0, 200.0, 100.0),
+        style: DrawableGraphicStyle {
+            fill: DrawableFill::None,
+            stroke: Some(DrawableStroke::solid(ColorRgba8::BLACK, 4.0)),
+            opacity: 1.0,
+            shadow: None,
+            reflection: None,
+            text_inset_ltrb_pt: [0.0; 4],
+        },
+        wrap: DrawableWrapSpec {
+            fit_mode: WrapFitMode::AroundContour,
+            side_policy: WrapSidePolicy::BothSides,
+            margin_pt: 8.0,
+        },
+        accessibility_description: String::new(),
+        locked: false,
+        content: DrawableContent::RasterMedia(media),
+    };
+    let mut obs_img = Vec::new();
+    img_node.append_wrap_obstacles(Affine2DQ26::IDENTITY, &|_, _| None, &frames, &mut obs_img);
+    assert_eq!(obs_img.len(), 1);
+    assert!((obs_img[0].margin_pt - 10.0).abs() < 1e-3);
+
+    let mut layer = DrawableSceneLayer::new();
+    layer.push_node(img_node.clone());
+    let budget = pgx2_contracts::SecurityBudget::strict_default();
+    let lookup = |_: &str| -> Option<&[u8]> { None };
+    let emitter = pgx2_drawable::DrawableSvgEmitter::new(72, &budget, &lookup);
+    let mut defs = String::new();
+    let mut body = String::new();
+    emitter.emit_page_layer(&layer, 0, &mut defs, &mut body);
+    assert!(defs.contains("clipPath"));
+    assert!(
+        defs.contains("250") && defs.contains("125") && !defs.contains("300"),
+        "masked clipPath must use mask_frame (150..250, 125..175), got: {}",
+        defs
+    );
+    assert!(
+        body.contains("250") && body.contains("125"),
+        "masked stroke path must use mask_frame, got: {}",
+        body
+    );
+
+    img_node.wrap = DrawableWrapSpec::none_overlay();
+    let child_shape = DrawableNode {
+        id: ObjectId(902),
+        page_index: 0,
+        z_order: 2,
+        transform: DrawableTransformSpec::from_xywh(10.0, 10.0, 80.0, 40.0),
+        style: DrawableGraphicStyle {
+            stroke: Some(DrawableStroke::solid(ColorRgba8::BLACK, 6.0)),
+            ..DrawableGraphicStyle::default()
+        },
+        wrap: DrawableWrapSpec::none_overlay(),
+        accessibility_description: String::new(),
+        locked: false,
+        content: DrawableContent::VectorShape {
+            path_source: VectorPathSource::Preset(ParametricPresetSpec::with_corner_radius(10.0)),
+            text_caption: String::new(),
+        },
+    };
+    let grp = DrawableNode {
+        id: ObjectId(903),
+        page_index: 0,
+        z_order: 3,
+        transform: DrawableTransformSpec::from_xywh(50.0, 50.0, 120.0, 60.0),
+        style: DrawableGraphicStyle::default(),
+        wrap: DrawableWrapSpec {
+            fit_mode: WrapFitMode::AroundBoundingBox,
+            side_policy: WrapSidePolicy::BothSides,
+            margin_pt: 6.0,
+        },
+        accessibility_description: String::new(),
+        locked: false,
+        content: DrawableContent::Group {
+            children: vec![child_shape],
+        },
+    };
+    let mut obs_grp = Vec::new();
+    grp.append_wrap_obstacles(Affine2DQ26::IDENTITY, &|_, _| None, &frames, &mut obs_grp);
+    assert_eq!(obs_grp.len(), 1);
+    assert!((obs_grp[0].margin_pt - 9.0).abs() < 1e-3);
 }

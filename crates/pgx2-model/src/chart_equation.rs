@@ -971,6 +971,7 @@ pub fn decode_all_equations(
                     .as_ref()
                     .and_then(|sm| sm.get_f32(3))
                     .filter(|v| v.is_finite() && *v >= 5.0 && *v <= 72.0)
+                    .map(|v| (v * 1.18).clamp(6.0, 72.0))
             })
             .or_else(|| {
                 if is_3005_eq {
@@ -985,16 +986,22 @@ pub fn decode_all_equations(
             .and_then(|mm| mm.get_varint(3))
             .map(|v| v as u32)
             .or_else(|| {
-                eq_style_3005
-                    .as_ref()
-                    .and_then(|sm| sm.get_bytes(7))
-                    .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(cb).ok())
-                    .map(|c| {
-                        ((c.r as u32) << 24)
-                            | ((c.g as u32) << 16)
-                            | ((c.b as u32) << 8)
-                            | (c.a as u32)
-                    })
+                eq_style_3005.as_ref().and_then(|sm| {
+                    sm.get_bytes(7)
+                        .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(cb).ok())
+                        .or_else(|| {
+                            sm.get_bytes(46)
+                                .and_then(|fb| RawMessage::decode(fb).ok())
+                                .and_then(|fm| fm.get_bytes(1).map(|b| b.to_vec()))
+                                .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(&cb).ok())
+                        })
+                        .map(|c| {
+                            ((c.r as u32) << 24)
+                                | ((c.g as u32) << 16)
+                                | ((c.b as u32) << 8)
+                                | (c.a as u32)
+                        })
+                })
             })
             .or_else(|| {
                 if is_3005_eq {
@@ -1012,7 +1019,7 @@ pub fn decode_all_equations(
             .or_else(|| m.get_f64(6).map(|v| v as f32))
             .unwrap_or(24.0);
         let width_pt = if is_3005_eq && !display_mode && raw_width_pt > 8.0 {
-            raw_width_pt * 1.12
+            raw_width_pt * 1.22
         } else {
             raw_width_pt
         };

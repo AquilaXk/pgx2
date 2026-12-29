@@ -544,6 +544,12 @@ impl DrawableNode {
                 ));
             }
             DrawableContent::RasterMedia(media) => {
+                let stroke_pad = self
+                    .style
+                    .stroke
+                    .as_ref()
+                    .filter(|s| s.width_pt > 0.0 && s.color.a > 0)
+                    .map_or(0.0, |s| s.width_pt * 0.5);
                 if let Some(mask) = &media.mask {
                     let f = self.transform.frame;
                     let c = mask.crop_norm_rect;
@@ -562,7 +568,7 @@ impl DrawableNode {
                         self.id,
                         &mask_path,
                         world_xf,
-                        self.wrap.margin_pt,
+                        self.wrap.margin_pt + stroke_pad,
                         mode,
                         self.wrap.side_policy,
                         fill_rule,
@@ -576,7 +582,7 @@ impl DrawableNode {
                             &grid,
                             self.transform.frame.to_q26(),
                             world_xf,
-                            self.wrap.margin_pt,
+                            self.wrap.margin_pt + stroke_pad,
                             alpha_threshold,
                             self.wrap.side_policy,
                         ));
@@ -586,18 +592,37 @@ impl DrawableNode {
                 out.push(ContourObstacle::from_bounding_box(
                     self.id,
                     world_xf.transformed_aabb(self.transform.frame.to_q26()),
-                    self.wrap.margin_pt,
+                    self.wrap.margin_pt + stroke_pad,
                     self.wrap.fit_mode == WrapFitMode::AboveAndBelow,
                     self.wrap.side_policy,
                 ));
             }
             DrawableContent::Group { children } => {
-                for child in children {
-                    let mut inherited = child.clone();
-                    if inherited.wrap.fit_mode == WrapFitMode::NoneOverlay {
-                        inherited.wrap = self.wrap;
+                if matches!(
+                    self.wrap.fit_mode,
+                    WrapFitMode::AroundBoundingBox | WrapFitMode::AboveAndBelow
+                ) {
+                    let max_stroke_pad = children
+                        .iter()
+                        .filter_map(|c| c.style.stroke.as_ref())
+                        .filter(|s| s.width_pt > 0.0 && s.color.a > 0)
+                        .map(|s| s.width_pt * 0.5)
+                        .fold(0.0f32, f32::max);
+                    out.push(ContourObstacle::from_bounding_box(
+                        self.id,
+                        world_xf.transformed_aabb(self.transform.frame.to_q26()),
+                        self.wrap.margin_pt + max_stroke_pad,
+                        self.wrap.fit_mode == WrapFitMode::AboveAndBelow,
+                        self.wrap.side_policy,
+                    ));
+                } else {
+                    for child in children {
+                        let mut inherited = child.clone();
+                        if inherited.wrap.fit_mode == WrapFitMode::NoneOverlay {
+                            inherited.wrap = self.wrap;
+                        }
+                        inherited.append_wrap_obstacles(world_xf, alpha_lookup, node_frames, out);
                     }
-                    inherited.append_wrap_obstacles(world_xf, alpha_lookup, node_frames, out);
                 }
             }
             DrawableContent::ConnectionLine { start, end, curve } => {

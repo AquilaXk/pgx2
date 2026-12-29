@@ -9,10 +9,10 @@ use pgx2_model::{CellAlign, CellValue, SectionStartKind};
 use std::collections::BTreeMap;
 
 use crate::model09::{
-    extract_prop_color, extract_prop_number, parse_annotations_container,
-    parse_single_drawable_shape, Pages09Cell, Pages09Chart, Pages09Document, Pages09Equation,
-    Pages09Footnote, Pages09Inline, Pages09InlineImage, Pages09LayoutBlock, Pages09Paragraph,
-    Pages09Section, Pages09Table,
+    collect_style_parent_chain, extract_prop_color, extract_prop_number,
+    parse_annotations_container, parse_single_drawable_shape, Pages09Cell, Pages09Chart,
+    Pages09Document, Pages09Equation, Pages09Footnote, Pages09Inline, Pages09InlineImage,
+    Pages09LayoutBlock, Pages09Paragraph, Pages09Section, Pages09Table,
 };
 
 pub(crate) fn parse_body_text_storage(
@@ -300,30 +300,62 @@ pub(crate) fn parse_tabular_attachment(
 
     let mut banded_rows_enabled = false;
     let mut banded_fill_rgba: Option<u32> = None;
+    let mut default_body_cell_style: Option<NodeId> = None;
+    let mut default_hdr_row_cell_style: Option<NodeId> = None;
+    let mut default_hdr_col_cell_style: Option<NodeId> = None;
+    let mut default_ftr_row_cell_style: Option<NodeId> = None;
     if let Some(style_wrap) = arena
         .first_child_element(node, "style")
         .or_else(|| arena.first_child_element(model_node, "style"))
     {
         for sc in arena.children(style_wrap) {
-            if let Ok(ts_node) = arena.resolve_ref_node(sc, budget) {
-                if let Some(pm) = arena.first_child_element(ts_node, "property-map") {
-                    if let Some(br) = arena.first_child_element(pm, "SFTTableBandedRowsProperty") {
-                        if let Some(n) = extract_prop_number(arena, br) {
-                            banded_rows_enabled = n >= 0.5;
-                        }
-                    }
-                    if let Some(bf) =
-                        arena.first_child_element(pm, "SFTTableBandedCellFillProperty")
-                    {
-                        if let Some(col) = extract_prop_color(arena, bf) {
-                            if col.a > 0 {
-                                banded_fill_rgba = Some(
-                                    ((col.r as u32) << 24)
-                                        | ((col.g as u32) << 16)
-                                        | ((col.b as u32) << 8)
-                                        | (col.a as u32),
-                                );
+            if let Ok(ts_root) = arena.resolve_ref_node(sc, budget) {
+                for ts_node in collect_style_parent_chain(arena, ts_root, budget) {
+                    if let Some(pm) = arena.first_child_element(ts_node, "property-map") {
+                        if let Some(br) =
+                            arena.first_child_element(pm, "SFTTableBandedRowsProperty")
+                        {
+                            if let Some(n) = extract_prop_number(arena, br) {
+                                banded_rows_enabled = n >= 0.5;
                             }
+                        }
+                        if let Some(bf) =
+                            arena.first_child_element(pm, "SFTTableBandedCellFillProperty")
+                        {
+                            if let Some(col) = extract_prop_color(arena, bf) {
+                                if col.a > 0 {
+                                    banded_fill_rgba = Some(
+                                        ((col.r as u32) << 24)
+                                            | ((col.g as u32) << 16)
+                                            | ((col.b as u32) << 8)
+                                            | (col.a as u32),
+                                    );
+                                }
+                            }
+                        }
+                        let resolve_first_child_ref = |prop_name: &str| -> Option<NodeId> {
+                            let p = arena.first_child_element(pm, prop_name)?;
+                            let ch = arena.children(p).next()?;
+                            arena.resolve_ref_node(ch, budget).ok()
+                        };
+                        if let Some(n) = resolve_first_child_ref("SFTDefaultBodyCellStyleProperty")
+                        {
+                            default_body_cell_style = Some(n);
+                        }
+                        if let Some(n) =
+                            resolve_first_child_ref("SFTDefaultHeaderRowCellStyleProperty")
+                        {
+                            default_hdr_row_cell_style = Some(n);
+                        }
+                        if let Some(n) =
+                            resolve_first_child_ref("SFTDefaultHeaderColumnCellStyleProperty")
+                        {
+                            default_hdr_col_cell_style = Some(n);
+                        }
+                        if let Some(n) =
+                            resolve_first_child_ref("SFTDefaultFooterRowCellStyleProperty")
+                        {
+                            default_ftr_row_cell_style = Some(n);
                         }
                     }
                 }
@@ -369,55 +401,84 @@ pub(crate) fn parse_tabular_attachment(
         rows = row_count_seen.max(1);
     }
 
-    let resolve_cell_style_info = |style_id: &str| -> (Option<u32>, Option<(CellAlign, bool)>) {
-        let Some(cs_node) = arena.lookup_id(style_id) else {
-            return (None, None);
-        };
-        let Some(pm) = arena.first_child_element(cs_node, "property-map") else {
-            return (None, None);
-        };
-        let mut bg_rgba = None;
-        let mut align_info: Option<(CellAlign, bool)> = None;
-        for prop in arena.children(pm) {
-            let Some((_, plocal)) = arena.element_names(prop) else {
+    let apply_para_style_props = |ps_root: NodeId,
+                                  align_info: &mut Option<(CellAlign, bool)>,
+                                  bold_opt: &mut Option<bool>| {
+        for ps_node in collect_style_parent_chain(arena, ps_root, budget) {
+            let Some(ppm) = arena.first_child_element(ps_node, "property-map") else {
                 continue;
             };
-            if plocal == "fill" {
-                if let Some(col) = extract_prop_color(arena, prop) {
-                    if col.a > 0 {
-                        bg_rgba = Some(
-                            ((col.r as u32) << 24)
-                                | ((col.g as u32) << 16)
-                                | ((col.b as u32) << 8)
-                                | (col.a as u32),
-                        );
-                    }
+            if let Some(al) = arena.first_child_element(ppm, "alignment") {
+                if let Some(n) = extract_prop_number(arena, al) {
+                    let code = n.max(0.0) as u32;
+                    *align_info = Some(match code {
+                        0 => (CellAlign::Auto, true),
+                        1 => (CellAlign::Right, false),
+                        2 => (CellAlign::Center, false),
+                        _ => (CellAlign::Auto, false),
+                    });
+                } else if arena.children(al).next().is_none() {
+                    *align_info = Some((CellAlign::Auto, true));
                 }
-            } else if plocal == "SFTCellStylePropertyLayoutStyle" {
-                for lc in arena.children(prop) {
-                    let Ok(ls_node) = arena.resolve_ref_node(lc, budget) else {
+            }
+            if let Some(bl) = arena.first_child_element(ppm, "bold") {
+                if let Some(v) = extract_prop_number(arena, bl) {
+                    *bold_opt = Some(v != 0.0);
+                }
+            }
+        }
+    };
+    let resolve_cell_style_node =
+        |cs_root: NodeId| -> (Option<u32>, Option<(CellAlign, bool)>, Option<bool>) {
+            let mut bg_rgba = None;
+            let mut align_info: Option<(CellAlign, bool)> = None;
+            let mut bold_opt: Option<bool> = None;
+            for cs_node in collect_style_parent_chain(arena, cs_root, budget) {
+                let Some(pm) = arena.first_child_element(cs_node, "property-map") else {
+                    continue;
+                };
+                for prop in arena.children(pm) {
+                    let Some((_, plocal)) = arena.element_names(prop) else {
                         continue;
                     };
-                    let Some(lpm) = arena.first_child_element(ls_node, "property-map") else {
-                        continue;
-                    };
-                    if let Some(lps) = arena.first_child_element(lpm, "layoutParagraphStyle") {
-                        for pc in arena.children(lps) {
-                            let Ok(ps_node) = arena.resolve_ref_node(pc, budget) else {
+                    if plocal == "fill" {
+                        if let Some(col) = extract_prop_color(arena, prop) {
+                            if col.a > 0 {
+                                bg_rgba = Some(
+                                    ((col.r as u32) << 24)
+                                        | ((col.g as u32) << 16)
+                                        | ((col.b as u32) << 8)
+                                        | (col.a as u32),
+                                );
+                            }
+                        }
+                    } else if plocal == "SFTCellStylePropertyParagraphStyle" {
+                        for pc in arena.children(prop) {
+                            if let Ok(ps_root) = arena.resolve_ref_node(pc, budget) {
+                                apply_para_style_props(ps_root, &mut align_info, &mut bold_opt);
+                            }
+                        }
+                    } else if plocal == "SFTCellStylePropertyLayoutStyle" {
+                        for lc in arena.children(prop) {
+                            let Ok(ls_root) = arena.resolve_ref_node(lc, budget) else {
                                 continue;
                             };
-                            if let Some(ppm) = arena.first_child_element(ps_node, "property-map") {
-                                if let Some(al) = arena.first_child_element(ppm, "alignment") {
-                                    if let Some(n) = extract_prop_number(arena, al) {
-                                        let code = n.max(0.0) as u32;
-                                        align_info = Some(match code {
-                                            0 => (CellAlign::Auto, true),
-                                            1 => (CellAlign::Right, false),
-                                            2 => (CellAlign::Center, false),
-                                            _ => (CellAlign::Auto, false),
-                                        });
-                                    } else if arena.children(al).next().is_none() {
-                                        align_info = Some((CellAlign::Auto, true));
+                            for ls_node in collect_style_parent_chain(arena, ls_root, budget) {
+                                let Some(lpm) = arena.first_child_element(ls_node, "property-map")
+                                else {
+                                    continue;
+                                };
+                                if let Some(lps) =
+                                    arena.first_child_element(lpm, "layoutParagraphStyle")
+                                {
+                                    for pc in arena.children(lps) {
+                                        if let Ok(ps_root) = arena.resolve_ref_node(pc, budget) {
+                                            apply_para_style_props(
+                                                ps_root,
+                                                &mut align_info,
+                                                &mut bold_opt,
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -425,9 +486,19 @@ pub(crate) fn parse_tabular_attachment(
                     }
                 }
             }
-        }
-        (bg_rgba, align_info)
-    };
+            (bg_rgba, align_info, bold_opt)
+        };
+    let resolve_cell_style_info =
+        |style_id: &str| -> (Option<u32>, Option<(CellAlign, bool)>, Option<bool>) {
+            let Some(cs_node) = arena.lookup_id(style_id) else {
+                return (None, None, None);
+            };
+            resolve_cell_style_node(cs_node)
+        };
+    let region_body_info = default_body_cell_style.map(resolve_cell_style_node);
+    let region_hdr_row_info = default_hdr_row_cell_style.map(resolve_cell_style_node);
+    let region_hdr_col_info = default_hdr_col_cell_style.map(resolve_cell_style_node);
+    let region_ftr_row_info = default_ftr_row_cell_style.map(resolve_cell_style_node);
 
     let mut cells = BTreeMap::new();
     if let Some(ds) = arena.first_child_element(grid_node, "datasource") {
@@ -487,10 +558,22 @@ pub(crate) fn parse_tabular_attachment(
                     .or_else(|| arena.attr_u32(cell_el, "cspan"))
                     .unwrap_or(1)
                     .clamp(1, 256) as u16;
-                let (mut style_bg, style_align) = arena
+                let region_fallback = if is_hdr_row {
+                    region_hdr_row_info
+                } else if is_ftr_row {
+                    region_ftr_row_info
+                } else if is_hdr_col {
+                    region_hdr_col_info
+                } else {
+                    region_body_info
+                };
+                let (cell_bg, cell_align, cell_bold) = arena
                     .attr(cell_el, "s")
                     .map(resolve_cell_style_info)
-                    .unwrap_or((None, None));
+                    .unwrap_or((None, None, None));
+                let mut style_bg = cell_bg.or_else(|| region_fallback.and_then(|t| t.0));
+                let style_align = cell_align.or_else(|| region_fallback.and_then(|t| t.1));
+                let style_bold = cell_bold.or_else(|| region_fallback.and_then(|t| t.2));
                 if style_bg.is_none()
                     && banded_rows_enabled
                     && !is_hdr_row
@@ -582,7 +665,7 @@ pub(crate) fn parse_tabular_attachment(
                         value: val,
                         align,
                         is_header: is_hdr,
-                        bold: is_hdr || is_ftr_row,
+                        bold: style_bold.unwrap_or(is_hdr || is_ftr_row),
                         row_span,
                         col_span,
                         bg_rgba: style_bg,

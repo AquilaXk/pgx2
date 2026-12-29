@@ -902,3 +902,72 @@ fn narrow_pie_chart_and_non_finite_legend_geometry_do_not_panic() {
     let nan_svg = render_styled_chart_standalone_svg(&nan_plan, 96);
     assert!(!nan_svg.contains("NaN") && !nan_svg.contains("inf"));
 }
+
+#[test]
+fn series_nonstyle_5029_decodes_wedge_explosion_and_kind_specific_label_visibility() {
+    let budget = SecurityBudget::strict_default();
+    let mut store = TschStyleObjectStore::new();
+
+    let mut base_cp = Vec::new();
+    push_f32(&mut base_cp, 3, 11.0);
+    push_bytes(&mut base_cp, 5, b"HelveticaNeue");
+    let mut base_ps = Vec::new();
+    push_bytes(&mut base_ps, 1, &encode_style_header("Axis", "ax0", None));
+    push_bytes(&mut base_ps, 11, &base_cp);
+    store.insert(400, 2022, base_ps);
+
+    let mut ax_10k = Vec::new();
+    push_varint(&mut ax_10k, 39, 0);
+    let mut ax = Vec::new();
+    push_bytes(&mut ax, 10_000, &ax_10k);
+    store.insert(401, MSG_TSCH_AXIS_STYLE, ax);
+
+    let mut sns_pie_10k = Vec::new();
+    push_varint(&mut sns_pie_10k, 31, 0);
+    push_varint(&mut sns_pie_10k, 44, 1);
+    push_f32(&mut sns_pie_10k, 63, 12.0);
+    let mut sns_pie = Vec::new();
+    push_bytes(&mut sns_pie, 10_000, &sns_pie_10k);
+    store.insert(402, 5029, sns_pie);
+
+    let mut sns_bar_10k = Vec::new();
+    push_varint(&mut sns_bar_10k, 39, 0);
+    push_f32(&mut sns_bar_10k, 63, f32::NAN);
+    let mut sns_bar = Vec::new();
+    push_bytes(&mut sns_bar, 10_000, &sns_bar_10k);
+    store.insert(403, 5029, sns_bar);
+
+    let mut grid = Vec::new();
+    push_bytes(&mut grid, 1, b"A");
+    push_bytes(&mut grid, 2, b"S1");
+    let mut cell = Vec::new();
+    push_f64(&mut cell, 1, 50.0);
+    let mut row = Vec::new();
+    push_bytes(&mut row, 1, &cell);
+    push_bytes(&mut grid, 3, &row);
+
+    let build = |ctype: u64, sns_id: u64| {
+        let mut ent = Vec::new();
+        push_varint(&mut ent, 1, 0);
+        push_bytes(&mut ent, 2, &encode_ref(sns_id));
+        let mut f19 = Vec::new();
+        push_bytes(&mut f19, 2, &ent);
+        let mut m10k = Vec::new();
+        push_varint(&mut m10k, 1, ctype);
+        push_bytes(&mut m10k, 7, &grid);
+        push_bytes(&mut m10k, 13, &encode_ref(401));
+        push_bytes(&mut m10k, 19, &f19);
+        push_bytes(&mut m10k, 20, &encode_ref(400));
+        let mut ch = Vec::new();
+        push_bytes(&mut ch, 10_000, &m10k);
+        ch
+    };
+
+    let pie = decode_chart_archive_5021(&build(5, 402), &store, &budget).unwrap();
+    assert!((pie.spec.series[0].explode_pie_ratio - 0.12).abs() < 1e-4);
+    assert_eq!(pie.overrides.axis_label_font_size_pt, Some(11.0));
+
+    let bar = decode_chart_archive_5021(&build(1, 403), &store, &budget).unwrap();
+    assert!(!bar.spec.series[0].show_data_labels);
+    assert!((bar.spec.series[0].explode_pie_ratio).abs() < 1e-6);
+}

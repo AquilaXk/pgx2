@@ -274,3 +274,24 @@ fn mathml_empty_base_superscript_merges_and_display_integral_scales_tall() {
     assert!(svg.contains("STIXGeneral"));
     assert!(svg.contains('∫'));
 }
+
+#[test]
+fn ascii_minus_renders_as_unicode_math_minus_and_integral_limits_stay_compact() {
+    let budget = SecurityBudget::strict_default();
+    let compiled = compile_latex_equation(
+        r"\int_{-\infty}^{\infty} e^{-x^2} dx = \sqrt{\pi}",
+        11.0,
+        true,
+        0x0000_00FF,
+        &budget,
+    )
+    .unwrap();
+    let svg = render_equation_standalone_svg(&compiled.typeset, None, 96);
+    assert!(svg.contains('\u{2212}'));
+    assert!(compiled.typeset.width_pt < 95.0);
+
+    let paren = compile_latex_equation(r"f(x) = -x", 11.0, false, 0x0000_00FF, &budget).unwrap();
+    let paren_svg = render_equation_standalone_svg(&paren.typeset, None, 96);
+    assert!(paren_svg.contains('\u{2212}'));
+    assert!(paren.typeset.width_pt < 55.0);
+}
