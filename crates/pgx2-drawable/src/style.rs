@@ -355,7 +355,7 @@ impl DrawableFill {
                     ),
                     radius_scale: gm
                         .get_f32(10)
-                        .unwrap_or(if is_native_tsd { 0.52 } else { 0.65 })
+                        .unwrap_or(if is_native_tsd { 0.36 } else { 0.65 })
                         .max(0.05),
                     stops,
                     opacity,
@@ -830,9 +830,15 @@ impl DropShadowSpec {
             .map(ColorRgba8::from_tsp_color_bytes)
             .transpose()?
             .unwrap_or(ColorRgba8::rgba(15, 23, 42, 64));
+        let raw_angle = msg.get_f32(2).unwrap_or(315.0);
+        let angle_deg = if msg.get_varint(7).is_some() {
+            -raw_angle
+        } else {
+            raw_angle
+        };
         Ok(Some(Self {
             color,
-            angle_deg: msg.get_f32(2).unwrap_or(315.0),
+            angle_deg,
             offset_pt: msg.get_f32(3).unwrap_or(4.0).max(0.0),
             blur_radius_pt: (msg.get_varint(4).unwrap_or(6) as f32).max(0.0),
             opacity: msg.get_f32(5).unwrap_or(0.22).clamp(0.0, 1.0),

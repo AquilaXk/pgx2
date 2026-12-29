@@ -98,7 +98,7 @@ pub fn render_equation_group_svg(
                 } else if *sans_serif {
                     "Helvetica Neue, Apple SD Gothic Neo, sans-serif"
                 } else {
-                    "STIX Two Math, Cambria Math, Times New Roman, Apple SD Gothic Neo, serif"
+                    "STIXGeneral, STIX Two Math, Cambria Math, Times New Roman, Apple SD Gothic Neo, serif"
                 };
                 let style_attr = if *italic {
                     " font-style=\"italic\""

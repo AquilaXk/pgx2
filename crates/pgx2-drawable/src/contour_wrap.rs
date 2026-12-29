@@ -240,6 +240,7 @@ struct BandBlockedChord {
     y_top_q26: i32,
     y_bottom_q26: i32,
     full_width_barrier: bool,
+    is_contour: bool,
     side_policy: WrapSidePolicy,
     anchor_center_x_q26: i32,
 }
@@ -312,6 +313,7 @@ impl ContourWrapBitGrid {
                         y_top_q26: y_top,
                         y_bottom_q26: y_bot,
                         full_width_barrier: true,
+                        is_contour: false,
                         side_policy: obs.side_policy,
                         anchor_center_x_q26: center_x_q26,
                     });
@@ -326,28 +328,23 @@ impl ContourWrapBitGrid {
                         y_top_q26: y_top,
                         y_bottom_q26: y_bot,
                         full_width_barrier: false,
+                        is_contour: false,
                         side_policy: obs.side_policy,
                         anchor_center_x_q26: center_x_q26,
                     });
                     continue;
                 }
 
-                let sample_ys_pt = [
-                    (band_y0_q26 as f32 + 4.0) / (Q26_SCALE as f32),
-                    (0.5 * ((band_y0_q26 + band_y1_q26) as f32)) / (Q26_SCALE as f32),
-                    ((band_y1_q26 - 4).max(band_y0_q26) as f32) / (Q26_SCALE as f32),
-                ];
+                let mid_y_pt = (0.5 * ((band_y0_q26 + band_y1_q26) as f32)) / (Q26_SCALE as f32);
 
                 let mut merged_chords: Vec<(i32, i32)> = Vec::new();
-                for sy in sample_ys_pt {
-                    for (xl, xr) in
-                        scanline_x_chords_for_polygons(&obs.expanded_polygons, sy, obs.fill_rule)
-                    {
-                        let l_q26 = Q26Pt::from_pt_f32(xl).0;
-                        let r_q26 = Q26Pt::from_pt_f32(xr).0;
-                        if r_q26 > l_q26 {
-                            merged_chords.push((l_q26, r_q26));
-                        }
+                for (xl, xr) in
+                    scanline_x_chords_for_polygons(&obs.expanded_polygons, mid_y_pt, obs.fill_rule)
+                {
+                    let l_q26 = Q26Pt::from_pt_f32(xl).0;
+                    let r_q26 = Q26Pt::from_pt_f32(xr).0;
+                    if r_q26 > l_q26 {
+                        merged_chords.push((l_q26, r_q26));
                     }
                 }
 
@@ -376,6 +373,7 @@ impl ContourWrapBitGrid {
                         y_top_q26: band_y0_q26,
                         y_bottom_q26: band_y1_q26,
                         full_width_barrier: false,
+                        is_contour: true,
                         side_policy: obs.side_policy,
                         anchor_center_x_q26: center_x_q26,
                     });
@@ -500,8 +498,14 @@ impl ContourWrapBitGrid {
             }
             let start = self.band_offsets[b] as usize;
             let end = self.band_offsets[b + 1] as usize;
+            let contour_y_bot_q26 = contour_effective_bottom_q26(y_top_q26, line_h_q26);
             for chord in &self.band_chords[start..end] {
-                if chord.y_bottom_q26 <= y_top_q26 || chord.y_top_q26 >= y_bot_q26 {
+                let eff_bot = if chord.is_contour {
+                    contour_y_bot_q26
+                } else {
+                    y_bot_q26
+                };
+                if chord.y_bottom_q26 <= y_top_q26 || chord.y_top_q26 >= eff_bot {
                     continue;
                 }
                 if chord.full_width_barrier {
@@ -603,6 +607,14 @@ impl ContourWrapBitGrid {
     }
 }
 
+fn contour_effective_bottom_q26(y_top_q26: i32, line_h_q26: i32) -> i32 {
+    if line_h_q26 >= 8 * Q26_SCALE {
+        y_top_q26 + (line_h_q26 * 93) / 100
+    } else {
+        y_top_q26 + line_h_q26
+    }
+}
+
 pub fn naive_polygon_line_wrap(
     obstacles: &[ContourObstacle],
     col_x_q26: i32,
@@ -612,24 +624,24 @@ pub fn naive_polygon_line_wrap(
     min_line_width_q26: i32,
 ) -> ContourBandPlacement {
     let y_bot_q26 = y_top_q26 + line_h_q26;
+    let contour_y_bot_q26 = contour_effective_bottom_q26(y_top_q26, line_h_q26);
     let col_r_q26 = col_x_q26 + col_width_q26;
     let mut intervals = vec![WrapChordQ26::new(col_x_q26, col_r_q26)];
     let mut touched = false;
     let mut earliest_jump_y = i32::MAX;
 
-    let sample_ys_pt = [
-        (y_top_q26 as f32 + 4.0) / (Q26_SCALE as f32),
-        (0.5 * ((y_top_q26 + y_bot_q26) as f32)) / (Q26_SCALE as f32),
-        ((y_bot_q26 - 4).max(y_top_q26) as f32) / (Q26_SCALE as f32),
-    ];
-
     for obs in obstacles {
         if obs.fit_mode == WrapFitMode::NoneOverlay {
             continue;
         }
+        let eff_bot = if obs.fit_mode == WrapFitMode::AroundContour {
+            contour_y_bot_q26
+        } else {
+            y_bot_q26
+        };
         let oy0 = obs.expanded_bounds_q26.min_y.0;
         let oy1 = obs.expanded_bounds_q26.max_y.0;
-        if oy1 <= y_top_q26 || oy0 >= y_bot_q26 {
+        if oy1 <= y_top_q26 || oy0 >= eff_bot {
             continue;
         }
         if obs.fit_mode == WrapFitMode::AboveAndBelow {
@@ -638,6 +650,11 @@ pub fn naive_polygon_line_wrap(
             intervals.clear();
             break;
         }
+        let sample_ys_pt = [
+            (y_top_q26 as f32 + 4.0) / (Q26_SCALE as f32),
+            (0.5 * ((y_top_q26 + eff_bot) as f32)) / (Q26_SCALE as f32),
+            ((eff_bot - 4).max(y_top_q26) as f32) / (Q26_SCALE as f32),
+        ];
         for sy in sample_ys_pt {
             let chords = scanline_x_chords_for_polygons(&obs.expanded_polygons, sy, obs.fill_rule);
             for (xl, xr) in chords {

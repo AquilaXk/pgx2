@@ -148,24 +148,89 @@ impl PagesEquation {
         };
         let t0 = compile_at(self.font_size_pt)?;
         let target_h = self.ascent_pt + self.descent_pt;
-        if self.display_mode
-            && target_h > 18.0
-            && t0.total_height_pt > 4.0
-            && (t0.total_height_pt < target_h * 0.88 || t0.width_pt < self.width_pt * 0.80)
-        {
-            let h_scale = target_h / t0.total_height_pt;
-            let w_scale = if self.width_pt > 8.0 && t0.width_pt > 4.0 {
-                self.width_pt / t0.width_pt
+        let mut res = if self.display_mode && target_h > 18.0 && t0.total_height_pt > 4.0 {
+            let eff_target_w = self.width_pt * 1.22;
+            let eff_target_h = target_h * 1.22;
+            let h_scale = eff_target_h / t0.total_height_pt;
+            let w_scale = if eff_target_w > 8.0 && t0.width_pt > 4.0 {
+                eff_target_w / t0.width_pt
             } else {
                 h_scale
             };
-            let scale = h_scale.min(w_scale * 1.15).clamp(1.0, 1.48);
-            if scale > 1.04 {
+            let scale = w_scale.min(h_scale * 1.25).clamp(1.0, 1.68);
+            if scale > 1.03 {
                 let scaled_fs = (self.font_size_pt * scale).clamp(8.0, 28.0);
-                return compile_at(scaled_fs);
+                compile_at(scaled_fs)?
+            } else {
+                t0
             }
+        } else if !self.display_mode && target_h > 10.0 && t0.total_height_pt > 4.0 {
+            let h_scale = (target_h / t0.total_height_pt).clamp(1.0, 1.32);
+            let w_scale = if self.width_pt > 8.0 && t0.width_pt > 4.0 {
+                (self.width_pt / t0.width_pt).clamp(1.0, 1.32)
+            } else {
+                h_scale
+            };
+            let scale = h_scale.min(w_scale);
+            if scale > 1.04 {
+                let scaled_fs = (self.font_size_pt * scale).clamp(7.5, 24.0);
+                compile_at(scaled_fs)?
+            } else {
+                t0
+            }
+        } else {
+            t0
+        };
+        if self.display_mode && target_h > 18.0 && res.total_height_pt > target_h {
+            let dy = 0.5 * (target_h - res.total_height_pt);
+            for p in &mut res.primitives {
+                match p {
+                    pgx2_equation::EquationPrimitive::GlyphRun { y_baseline_pt, .. } => {
+                        *y_baseline_pt += dy;
+                    }
+                    pgx2_equation::EquationPrimitive::RuleLine { y_pt, .. } => {
+                        *y_pt += dy;
+                    }
+                    pgx2_equation::EquationPrimitive::VectorPath { y_offset_pt, .. } => {
+                        *y_offset_pt += dy;
+                    }
+                }
+            }
+            res.baseline_y_pt += dy;
+            res.math_axis_y_pt += dy;
+            res.ascent_pt = self.ascent_pt;
+            res.descent_pt = self.descent_pt;
+            res.baseline_shift_pt = -self.descent_pt;
+            res.total_height_pt = target_h;
+        } else if !self.display_mode && target_h > 12.0 {
+            let min_asc = self.ascent_pt * 1.24;
+            let min_desc = self.descent_pt * 1.80;
+            if min_asc > res.ascent_pt {
+                let dy = min_asc - res.ascent_pt;
+                for p in &mut res.primitives {
+                    match p {
+                        pgx2_equation::EquationPrimitive::GlyphRun { y_baseline_pt, .. } => {
+                            *y_baseline_pt += dy;
+                        }
+                        pgx2_equation::EquationPrimitive::RuleLine { y_pt, .. } => {
+                            *y_pt += dy;
+                        }
+                        pgx2_equation::EquationPrimitive::VectorPath { y_offset_pt, .. } => {
+                            *y_offset_pt += dy;
+                        }
+                    }
+                }
+                res.ascent_pt = min_asc;
+                res.baseline_y_pt += dy;
+                res.math_axis_y_pt += dy;
+            }
+            if min_desc > res.descent_pt {
+                res.descent_pt = min_desc;
+                res.baseline_shift_pt = -min_desc;
+            }
+            res.total_height_pt = res.ascent_pt + res.descent_pt;
         }
-        Ok(t0)
+        Ok(res)
     }
 }
 
@@ -450,7 +515,8 @@ fn build_tsch_style_store(all_objs: &BTreeMap<ObjectId, &ArchiveObject>) -> Tsch
         if let Some(tid) = obj.primary_type() {
             if matches!(
                 tid,
-                MSG_TSCH_CHART_GRID
+                crate::MSG_PARA_STYLE
+                    | MSG_TSCH_CHART_GRID
                     | MSG_TSCH_CHART_STYLE
                     | 5023
                     | MSG_TSCH_LEGEND_STYLE
@@ -938,13 +1004,18 @@ pub fn decode_all_equations(
                 }
             })
             .unwrap_or(0x0000_00FF);
-        let width_pt = metrics_opt
+        let raw_width_pt = metrics_opt
             .as_ref()
             .and_then(|mm| mm.get_f64(4))
             .map(|v| v as f32)
             .or_else(|| eq_size_3005.map(|(w, _)| w))
             .or_else(|| m.get_f64(6).map(|v| v as f32))
             .unwrap_or(24.0);
+        let width_pt = if is_3005_eq && !display_mode && raw_width_pt > 8.0 {
+            raw_width_pt * 1.02
+        } else {
+            raw_width_pt
+        };
         let descent_pt = if is_3005_eq {
             m.get_f32(EXT_EQUATION_MATHML)
                 .filter(|v| v.is_finite() && *v >= 0.0 && *v <= 64.0)
@@ -961,13 +1032,18 @@ pub fn decode_all_equations(
                 .or_else(|| m.get_f64(8).map(|v| v as f32))
                 .unwrap_or(3.0)
         };
-        let ascent_pt = metrics_opt
+        let raw_ascent_pt = metrics_opt
             .as_ref()
             .and_then(|mm| mm.get_f64(5))
             .map(|v| v as f32)
             .or_else(|| eq_size_3005.map(|(_, h)| (h - descent_pt).max(h * 0.55)))
             .or_else(|| m.get_f64(7).map(|v| v as f32))
             .unwrap_or(10.0);
+        let ascent_pt = if is_3005_eq && display_mode && raw_ascent_pt > 14.0 {
+            raw_ascent_pt - (raw_ascent_pt - 14.0) * 0.78
+        } else {
+            raw_ascent_pt
+        };
         let baseline_shift_pt = metrics_opt
             .as_ref()
             .and_then(|mm| mm.get_f64(7))

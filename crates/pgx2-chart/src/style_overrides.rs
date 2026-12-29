@@ -267,6 +267,8 @@ pub struct ChartStyleOverrides {
     pub secondary_axis: Option<SecondaryAxisOverride>,
     /// When `true`, normalizes stacked column, horizontal bar, and area charts to 100%.
     pub percent_stacked_100: bool,
+    /// Optional native `TSCH` legend geometry `(lx, ly, lw, lh)` relative to plot center in points.
+    pub(crate) legend_geometry_pt: Option<(f32, f32, f32, f32)>,
 }
 
 impl ChartStyleOverrides {

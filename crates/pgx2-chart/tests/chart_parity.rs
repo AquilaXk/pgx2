@@ -552,3 +552,115 @@ fn test_tsch_wire_rejects_malformed_cyclic_and_overbudget_inputs() {
         Err(TschWireError::Budget(_))
     ));
 }
+
+#[test]
+fn test_modern_tsch_paragraph_styles_legend_geometry_and_greedy_pie_title() {
+    let budget = SecurityBudget::strict_default();
+    let mut store = TschStyleObjectStore::new();
+
+    let mut base_cp = Vec::new();
+    push_f32(&mut base_cp, 3, 18.0);
+    push_bytes(&mut base_cp, 5, b"Cambria");
+    let mut base_ps = Vec::new();
+    push_bytes(&mut base_ps, 1, &encode_style_header("Base", "p0", None));
+    push_bytes(&mut base_ps, 11, &base_cp);
+    store.insert(100, 2022, base_ps);
+
+    let mut title_cp = Vec::new();
+    push_f32(&mut title_cp, 3, 13.0);
+    let mut title_ps = Vec::new();
+    push_bytes(
+        &mut title_ps,
+        1,
+        &encode_style_header("Title", "p1", Some(100)),
+    );
+    push_bytes(&mut title_ps, 11, &title_cp);
+    store.insert(101, 2022, title_ps);
+
+    let mut label_cp = Vec::new();
+    push_f32(&mut label_cp, 3, 10.0);
+    let mut label_ps = Vec::new();
+    push_bytes(
+        &mut label_ps,
+        1,
+        &encode_style_header("Label", "p2", Some(100)),
+    );
+    push_bytes(&mut label_ps, 11, &label_cp);
+    store.insert(102, 2022, label_ps);
+
+    let mut cs_props = Vec::new();
+    push_varint(&mut cs_props, 20, 1);
+    let mut cs_msg = Vec::new();
+    push_bytes(&mut cs_msg, 1, &encode_style_header("CS", "cs", None));
+    push_bytes(&mut cs_msg, 10_000, &cs_props);
+    store.insert(200, MSG_TSCH_CHART_STYLE, cs_msg);
+
+    let mut ls_props = Vec::new();
+    push_varint(&mut ls_props, 2, 2);
+    let mut ls_msg = Vec::new();
+    push_bytes(&mut ls_msg, 1, &encode_style_header("LS", "ls", None));
+    push_bytes(&mut ls_msg, 10_000, &ls_props);
+    store.insert(201, MSG_TSCH_LEGEND_STYLE, ls_msg);
+
+    let mut cns_props = Vec::new();
+    push_bytes(&mut cns_props, 23, b"Pipeline CPU Share by Subsystem");
+    let mut cns_msg = Vec::new();
+    push_bytes(&mut cns_msg, 10_000, &cns_props);
+    store.insert(202, 5023, cns_msg);
+
+    let mut grid = Vec::new();
+    push_bytes(&mut grid, 1, b"Share");
+    for col in [b"Layout".as_slice(), b"Raster", b"Parser", b"PDF"] {
+        push_bytes(&mut grid, 2, col);
+    }
+    let mut row = Vec::new();
+    for v in [36.0, 29.0, 21.0, 14.0] {
+        let mut cell = Vec::new();
+        push_f64(&mut cell, 1, v);
+        push_bytes(&mut row, 1, &cell);
+    }
+    push_bytes(&mut grid, 3, &row);
+
+    let mut lpos = Vec::new();
+    push_f32(&mut lpos, 1, 192.5);
+    push_f32(&mut lpos, 2, -43.5);
+    let mut lsz = Vec::new();
+    push_f32(&mut lsz, 1, 48.0);
+    push_f32(&mut lsz, 2, 60.0);
+    let mut lgeom = Vec::new();
+    push_bytes(&mut lgeom, 1, &lpos);
+    push_bytes(&mut lgeom, 2, &lsz);
+
+    let mut m10k = Vec::new();
+    push_varint(&mut m10k, 1, 5);
+    push_bytes(&mut m10k, 3, &lgeom);
+    push_bytes(&mut m10k, 7, &grid);
+    push_bytes(&mut m10k, 9, &encode_ref(200));
+    push_bytes(&mut m10k, 10, &encode_ref(202));
+    push_bytes(&mut m10k, 11, &encode_ref(201));
+    push_bytes(&mut m10k, 20, &encode_ref(100));
+    push_bytes(&mut m10k, 20, &encode_ref(101));
+    push_bytes(&mut m10k, 20, &encode_ref(102));
+
+    let mut sz = Vec::new();
+    push_f32(&mut sz, 1, 163.4);
+    push_f32(&mut sz, 2, 163.4);
+    let mut geom = Vec::new();
+    push_bytes(&mut geom, 2, &sz);
+    let mut dr = Vec::new();
+    push_bytes(&mut dr, 1, &geom);
+    let mut chart = Vec::new();
+    push_bytes(&mut chart, 1, &dr);
+    push_bytes(&mut chart, 10_000, &m10k);
+
+    let decoded = decode_chart_archive_5021(&chart, &store, &budget).unwrap();
+    assert_eq!(decoded.overrides.font_family.as_deref(), Some("Cambria"));
+    assert_eq!(decoded.overrides.title_font_size_pt, Some(13.0));
+    assert_eq!(decoded.overrides.legend_font_size_pt, Some(10.0));
+    let plan =
+        solve_chart_layout_with_overrides(&decoded.spec, &decoded.overrides, &budget).unwrap();
+    let svg = render_styled_chart_standalone_svg(&plan, 96);
+    assert!(svg.contains(">Pipeline CPU Share by<"));
+    assert!(svg.contains(">Subsystem<"));
+    assert!(svg.contains("font-family=\"Cambria\""));
+}

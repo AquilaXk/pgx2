@@ -1315,6 +1315,12 @@ pub fn decode_chart_archive_5021(
     let mut modern_y_title: Option<String> = None;
     let mut modern_x_title: Option<String> = None;
     let mut modern_legend_override: Option<LegendPlacement> = None;
+    let mut modern_legend_geom: Option<(f32, f32, f32, f32)> = None;
+    let mut modern_font_family: Option<String> = None;
+    let mut modern_title_fs: Option<f32> = None;
+    let mut modern_title_col: Option<u32> = None;
+    let mut modern_axis_fs: Option<f32> = None;
+    let mut modern_legend_fs: Option<f32> = None;
     let mut modern_show_data_labels = true;
     let mut modern_hide_y_grid = false;
 
@@ -1351,6 +1357,17 @@ pub fn decode_chart_archive_5021(
                     .and_then(|b| WireMsg::decode(b, 4, budget).ok())
                     .and_then(|p| p.get_f32(2))
                     .unwrap_or(0.0);
+                let lw = lg
+                    .get_bytes(2)
+                    .and_then(|b| WireMsg::decode(b, 4, budget).ok())
+                    .and_then(|s| s.get_f32(1))
+                    .unwrap_or(0.0);
+                let lh = lg
+                    .get_bytes(2)
+                    .and_then(|b| WireMsg::decode(b, 4, budget).ok())
+                    .and_then(|s| s.get_f32(2))
+                    .unwrap_or(0.0);
+                modern_legend_geom = Some((lx, ly, lw, lh));
                 if lx > width_pt * 0.55 {
                     modern_legend_override = Some(LegendPlacement::Right);
                 } else if ly < -10.0 {
@@ -1523,6 +1540,97 @@ pub fn decode_chart_archive_5021(
                 }
             }
         }
+        let mut para_style_table: Vec<(Option<String>, Option<f32>, Option<u32>)> = Vec::new();
+        for ps_ref in m10k.get_all_bytes(20) {
+            if para_style_table.len() >= MAX_TSCH_STYLE_ENTRIES {
+                break;
+            }
+            let resolved = decode_ref_id(ps_ref, 3, budget)
+                .ok()
+                .map(|pid| resolve_para_style_typography(pid, store, budget))
+                .unwrap_or((None, None, None));
+            para_style_table.push(resolved);
+        }
+        if let Some(cs_ref) = m10k.get_bytes(9) {
+            if let Ok(cs_id) = decode_ref_id(cs_ref, 3, budget) {
+                if let Some((MSG_TSCH_CHART_STYLE, raw)) = store.get(cs_id) {
+                    if let Ok(csm) = WireMsg::decode(raw, 2, budget) {
+                        if let Some(pb) = csm.get_bytes(10_000) {
+                            if let Ok(pm) = WireMsg::decode(pb, 3, budget) {
+                                if let Some(t_idx) = pm.get_varint(20) {
+                                    if let Some((fam, fs, col)) =
+                                        para_style_table.get(t_idx as usize)
+                                    {
+                                        if fam.is_some() && modern_font_family.is_none() {
+                                            modern_font_family = fam.clone();
+                                        }
+                                        if let Some(sz) = *fs {
+                                            modern_title_fs = Some(sz);
+                                        }
+                                        if col.is_some() {
+                                            modern_title_col = *col;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(ls_ref) = m10k.get_bytes(11) {
+            if let Ok(ls_id) = decode_ref_id(ls_ref, 3, budget) {
+                if let Some((MSG_TSCH_LEGEND_STYLE, raw)) = store.get(ls_id) {
+                    if let Ok(lsm) = WireMsg::decode(raw, 2, budget) {
+                        if let Some(pb) = lsm.get_bytes(10_000) {
+                            if let Ok(pm) = WireMsg::decode(pb, 3, budget) {
+                                if let Some(l_idx) = pm.get_varint(2) {
+                                    if let Some((fam, fs, _)) = para_style_table.get(l_idx as usize)
+                                    {
+                                        if fam.is_some() && modern_font_family.is_none() {
+                                            modern_font_family = fam.clone();
+                                        }
+                                        if let Some(sz) = *fs {
+                                            modern_legend_fs = Some(sz);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for ax_ref in m10k
+            .get_all_bytes(13)
+            .into_iter()
+            .chain(m10k.get_all_bytes(15))
+        {
+            if let Ok(ax_id) = decode_ref_id(ax_ref, 3, budget) {
+                if let Some((MSG_TSCH_AXIS_STYLE, raw)) = store.get(ax_id) {
+                    if let Ok(ax_msg) = WireMsg::decode(raw, 2, budget) {
+                        if let Some(p_b) = ax_msg.get_bytes(10_000) {
+                            if let Ok(pm) = WireMsg::decode(p_b, 3, budget) {
+                                for fld in [6u32, 7, 8] {
+                                    if let Some(a_idx) = pm.get_varint(fld) {
+                                        if let Some((fam, fs, _)) =
+                                            para_style_table.get(a_idx as usize)
+                                        {
+                                            if fam.is_some() && modern_font_family.is_none() {
+                                                modern_font_family = fam.clone();
+                                            }
+                                            if modern_axis_fs.is_none() && fs.is_some() {
+                                                modern_axis_fs = *fs;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if matches!(kind, ChartKind::Pie | ChartKind::Donut) {
             if modern_legend_override == Some(LegendPlacement::Right) {
                 width_pt = (width_pt + 188.0).min(460.0);
@@ -1623,6 +1731,22 @@ pub fn decode_chart_archive_5021(
         overrides.border_stroke = Some(ChartStrokeStyle::solid(0x0000_0000, 0.0));
         if modern_hide_y_grid {
             overrides.gridline_stroke = Some(ChartStrokeStyle::solid(0x0000_0000, 0.0));
+        }
+        overrides.legend_geometry_pt = modern_legend_geom;
+        if let Some(fam) = modern_font_family {
+            overrides.font_family = Some(fam);
+        }
+        if let Some(tfs) = modern_title_fs {
+            overrides.title_font_size_pt = Some(tfs);
+        }
+        if let Some(tcol) = modern_title_col {
+            overrides.title_color_rgba = Some(tcol);
+        }
+        if let Some(afs) = modern_axis_fs {
+            overrides.axis_label_font_size_pt = Some(afs);
+        }
+        if let Some(lfs) = modern_legend_fs {
+            overrides.legend_font_size_pt = Some(lfs);
         }
     }
     for (idx, col_opt) in modern_series_colors.into_iter().enumerate() {
@@ -1783,6 +1907,62 @@ pub fn decode_chart_archive_5021(
         series_style_ids,
         reference_line_ids,
     })
+}
+
+fn resolve_para_style_typography(
+    start_id: u64,
+    store: &TschStyleObjectStore,
+    budget: &SecurityBudget,
+) -> (Option<String>, Option<f32>, Option<u32>) {
+    let mut chain = Vec::new();
+    let mut visited = BTreeSet::new();
+    let mut cur = Some(start_id);
+    while let Some(oid) = cur {
+        if !visited.insert(oid) || chain.len() >= budget.max_idref_hops() {
+            break;
+        }
+        let Some((msg_type, raw)) = store.get(oid) else {
+            break;
+        };
+        if msg_type != 2022 {
+            break;
+        }
+        let Ok(m) = WireMsg::decode(raw, 2, budget) else {
+            break;
+        };
+        let parent_id = m
+            .get_bytes(1)
+            .and_then(|sb| WireMsg::decode(sb, 3, budget).ok())
+            .and_then(|sm| sm.get_bytes(3))
+            .and_then(|rb| decode_ref_id(rb, 4, budget).ok());
+        chain.push(m);
+        cur = parent_id;
+    }
+    let mut family: Option<String> = None;
+    let mut font_size: Option<f32> = None;
+    let mut color_rgba: Option<u32> = None;
+    for m in chain.into_iter().rev() {
+        if let Some(cb) = m.get_bytes(11) {
+            if let Ok(cp) = WireMsg::decode(cb, 3, budget) {
+                if let Ok(Some(f)) = cp.get_str(5) {
+                    if !f.trim().is_empty() {
+                        family = Some(f.to_string());
+                    }
+                }
+                if let Some(fs) = cp.get_f32(3) {
+                    if (5.0..=64.0).contains(&fs) {
+                        font_size = Some(fs);
+                    }
+                }
+                if let Some(col_b) = cp.get_bytes(7) {
+                    if let Ok(Some(c)) = decode_tsp_color_rgba(col_b, 4, budget) {
+                        color_rgba = Some(c);
+                    }
+                }
+            }
+        }
+    }
+    (family, font_size, color_rgba)
 }
 
 fn apply_axis_style_to_config(style: &TschAxisStyle, cfg: &mut AxisConfig) {

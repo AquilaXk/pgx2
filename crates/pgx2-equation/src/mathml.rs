@@ -555,9 +555,35 @@ fn convert_mathml_elem(
                     }
                 }
             } else {
-                let mut items = Vec::with_capacity(elem.children.len());
+                let mut items: Vec<MathNode> = Vec::with_capacity(elem.children.len());
                 for ch in &elem.children {
-                    items.push(convert_mathml_elem(ch, out_tex, depth + 1, budget)?);
+                    let parsed = convert_mathml_elem(ch, out_tex, depth + 1, budget)?;
+                    let attached = match parsed {
+                        MathNode::SubSup {
+                            base,
+                            sub,
+                            sup,
+                            limits_override,
+                        } if matches!(&*base, MathNode::Row(v) if v.is_empty()) => {
+                            if let Some(prev) = items.pop() {
+                                MathNode::SubSup {
+                                    base: Box::new(prev),
+                                    sub,
+                                    sup,
+                                    limits_override,
+                                }
+                            } else {
+                                MathNode::SubSup {
+                                    base,
+                                    sub,
+                                    sup,
+                                    limits_override,
+                                }
+                            }
+                        }
+                        other => other,
+                    };
+                    items.push(attached);
                 }
                 if items.len() == 1 {
                     items.pop().unwrap_or_else(|| MathNode::Row(Vec::new()))

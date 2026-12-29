@@ -591,23 +591,40 @@ pub fn render_styled_chart_group_svg(
             plan.width_pt * 0.5
         };
         let title_weight = if is_native_tsch { "400" } else { "600" };
+        let cambria_metric_scale = if is_native_tsch
+            && ov
+                .font_family
+                .as_deref()
+                .is_some_and(|f| f.eq_ignore_ascii_case("cambria"))
+        {
+            1.05
+        } else {
+            1.0
+        };
         let eff_title_fs = if is_native_tsch && ov.title_font_size_pt.is_none() {
             10.5
         } else {
-            title_fs
+            title_fs * cambria_metric_scale
         };
         if is_native_tsch && plan.kind.is_circular() && plan.title.chars().count() > 20 {
             let words: Vec<&str> = plan.title.split_whitespace().collect();
             let split_at = if words.len() >= 2 {
-                let total_len: usize = words.iter().map(|w| w.len() + 1).sum();
-                let mut acc = 0usize;
-                let mut best = words.len() / 2;
+                let max_line_pt = plan.plot_box.w.max(80.0);
+                let char_w_pt = eff_title_fs * 0.48;
+                let mut acc_pt = 0.0f32;
+                let mut best = words.len() - 1;
                 for (idx, w) in words.iter().enumerate() {
-                    acc += w.len() + 1;
-                    if acc * 2 >= total_len {
-                        best = (idx + 1).min(words.len() - 1);
+                    let word_pt = (w.chars().count() as f32) * char_w_pt;
+                    let add = if idx == 0 {
+                        word_pt
+                    } else {
+                        char_w_pt * 0.6 + word_pt
+                    };
+                    if idx > 0 && acc_pt + add > max_line_pt {
+                        best = idx;
                         break;
                     }
+                    acc_pt += add;
                 }
                 best
             } else {
@@ -618,23 +635,23 @@ pub fn render_styled_chart_group_svg(
                 let l2 = words[split_at..].join(" ");
                 let _ = writeln!(
                     g,
-                    "    <text x=\"{:.2}\" y=\"14.0\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
+                    "    <text x=\"{:.2}\" y=\"9.5\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
                     title_cx, font_family, eff_title_fs, title_weight, title_hex, escape_xml(&l1)
                 );
                 let _ = writeln!(
                     g,
-                    "    <text x=\"{:.2}\" y=\"27.5\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
+                    "    <text x=\"{:.2}\" y=\"23.8\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
                     title_cx, font_family, eff_title_fs, title_weight, title_hex, escape_xml(&l2)
                 );
             } else {
                 let _ = writeln!(
                     g,
-                    "    <text x=\"{:.2}\" y=\"15.0\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
+                    "    <text x=\"{:.2}\" y=\"11.0\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
                     title_cx, font_family, eff_title_fs, title_weight, title_hex, escape_xml(&plan.title)
                 );
             }
         } else {
-            let ty = if is_native_tsch { 12.5 } else { 17.0 };
+            let ty = if is_native_tsch { 8.8 } else { 17.0 };
             let _ = writeln!(
                 g,
                 "    <text x=\"{:.2}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
@@ -712,7 +729,7 @@ pub fn render_styled_chart_group_svg(
                 );
             }
         } else {
-            let y_lbl_fill = if is_native_tsch { "#1E293B" } else { "#475569" };
+            let y_lbl_fill = if is_native_tsch { "#000000" } else { "#475569" };
             for yt in &plan.primary_y_ticks {
                 let gy = snap_hairline_pt(yt.pos_pt, eff_ppi);
                 if hide_gridlines {
@@ -740,11 +757,16 @@ pub fn render_styled_chart_group_svg(
                         px0, gy, px1, gy, line_attrs
                     );
                 }
+                let y_lbl_x = if is_native_tsch {
+                    px0 - 14.5
+                } else {
+                    px0 - 6.0
+                };
                 let _ = writeln!(
                     g,
                     "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"end\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"{}\">{}</text>",
-                    px0 - 6.0,
-                    gy + 3.0,
+                    y_lbl_x,
+                    gy + 3.2,
                     font_family,
                     axis_fs,
                     y_lbl_fill,
@@ -764,14 +786,27 @@ pub fn render_styled_chart_group_svg(
                 );
             }
             let rot = styled.x_tick_angle_deg;
+            if is_native_tsch && hide_gridlines && !plan.x_ticks.is_empty() {
+                let n_cats = plan.x_ticks.len();
+                let step = plan.plot_box.w / (n_cats as f32);
+                for ci in 0..=n_cats {
+                    let tx = snap_hairline_pt(plan.plot_box.x + (ci as f32) * step, eff_ppi);
+                    let _ = writeln!(
+                        g,
+                        "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#64748B\" stroke-width=\"0.75\"/>",
+                        tx, py1, tx, py1 + 3.5
+                    );
+                }
+            }
+            let x_lbl_fill = if is_native_tsch { "#000000" } else { "#334155" };
             for xt in &plan.x_ticks {
                 let gx = snap_pt_to_ppi(xt.pos_pt, eff_ppi);
-                let gy = py1 + 12.0;
+                let gy = py1 + if is_native_tsch { 16.0 } else { 12.0 };
                 if rot.abs() > 0.5 {
                     let anchor = if rot < 0.0 { "end" } else { "start" };
                     let _ = writeln!(
                         g,
-                        "    <text class=\"pgx2-chart-xtick-rotated\" x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"{}\" transform=\"rotate({:.1} {:.2} {:.2})\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#334155\">{}</text>",
+                        "    <text class=\"pgx2-chart-xtick-rotated\" x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"{}\" transform=\"rotate({:.1} {:.2} {:.2})\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"{}\">{}</text>",
                         gx,
                         gy,
                         anchor,
@@ -780,16 +815,18 @@ pub fn render_styled_chart_group_svg(
                         gy,
                         font_family,
                         axis_fs,
+                        x_lbl_fill,
                         escape_xml(&xt.label)
                     );
                 } else {
                     let _ = writeln!(
                         g,
-                        "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#334155\">{}</text>",
+                        "    <text x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"{}\">{}</text>",
                         gx,
                         gy,
                         font_family,
                         axis_fs,
+                        x_lbl_fill,
                         escape_xml(&xt.label)
                     );
                 }
@@ -1036,10 +1073,15 @@ pub fn render_styled_chart_group_svg(
     }
 
     let axis_title_weight = if is_native_tsch { "400" } else { "500" };
-    let axis_title_fill = if is_native_tsch { "#0F172A" } else { "#334155" };
+    let axis_title_fill = if is_native_tsch { "#000000" } else { "#334155" };
+    let axis_title_fs = if is_native_tsch {
+        axis_fs
+    } else {
+        axis_fs + 0.6
+    };
     if !plan.x_axis_title.is_empty() {
         let title_y =
-            (plan.plot_box.y + plan.plot_box.h + if is_native_tsch { 25.0 } else { 24.0 })
+            (plan.plot_box.y + plan.plot_box.h + if is_native_tsch { 33.5 } else { 24.0 })
                 .min(plan.height_pt - 4.0);
         let _ = writeln!(
             g,
@@ -1047,7 +1089,7 @@ pub fn render_styled_chart_group_svg(
             plan.plot_box.x + plan.plot_box.w * 0.5,
             title_y,
             font_family,
-            axis_fs + 0.6,
+            axis_title_fs,
             axis_title_weight,
             axis_title_fill,
             escape_xml(&plan.x_axis_title)
@@ -1055,7 +1097,7 @@ pub fn render_styled_chart_group_svg(
     }
     if !plan.primary_y_title.is_empty() {
         let ty = plan.plot_box.y + plan.plot_box.h * 0.5;
-        let tx = if is_native_tsch { 10.0 } else { 12.0 };
+        let tx = if is_native_tsch { 9.0 } else { 12.0 };
         let _ = writeln!(
             g,
             "    <text x=\"{:.1}\" y=\"{:.2}\" text-anchor=\"middle\" transform=\"rotate(-90 {:.1} {:.2})\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
@@ -1064,7 +1106,7 @@ pub fn render_styled_chart_group_svg(
             tx,
             ty,
             font_family,
-            axis_fs + 0.6,
+            axis_title_fs,
             axis_title_weight,
             axis_title_fill,
             escape_xml(&plan.primary_y_title)
@@ -1105,7 +1147,7 @@ pub fn render_styled_chart_group_svg(
                 leg.swatch_rect.x, leg.swatch_rect.y, leg.swatch_rect.w, leg.swatch_rect.h, sw_rx, hex
             );
         }
-        let leg_fill = if is_native_tsch { "#0F172A" } else { "#334155" };
+        let leg_fill = if is_native_tsch { "#000000" } else { "#334155" };
         let _ = writeln!(
             g,
             "    <text x=\"{:.2}\" y=\"{:.2}\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"{}\">{}</text>",

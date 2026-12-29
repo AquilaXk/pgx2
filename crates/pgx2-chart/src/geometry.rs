@@ -559,33 +559,51 @@ fn build_legend_items(
     };
 
     let is_native_tsch = is_native_tsch_overrides(overrides);
+    let leg_geom = overrides.and_then(|ov| ov.legend_geometry_pt);
+    let leg_fs = overrides
+        .and_then(|ov| ov.legend_font_size_pt)
+        .unwrap_or(8.2);
     let mut out = Vec::with_capacity(entries.len());
     match spec.legend {
         LegendPlacement::Top | LegendPlacement::Bottom => {
-            let y = if spec.legend == LegendPlacement::Top {
-                top_title_h + 4.0
-            } else {
-                spec.height_pt - 15.0
-            };
             if is_native_tsch {
+                let sw_sz = (leg_fs * 0.96).clamp(8.0, 11.0);
                 let gap = 10.0f32;
                 let widths: Vec<f32> = entries
                     .iter()
-                    .map(|(lbl, _)| (lbl.chars().count() as f32) * 4.5 + 14.0)
+                    .map(|(lbl, _)| (lbl.chars().count() as f32) * (leg_fs * 0.51) + sw_sz + 6.0)
                     .collect();
                 let total_w: f32 =
                     widths.iter().sum::<f32>() + gap * (entries.len().saturating_sub(1) as f32);
-                let mut cur_x = (plot_box.x + (plot_box.w - total_w) * 0.5).max(8.0);
+                let (mut cur_x, y) = if let Some((lx, ly, _, _)) = leg_geom {
+                    let gx = (plot_box.x + plot_box.w * 0.5 + lx + 7.5).max(8.0);
+                    let gy = (plot_box.y + plot_box.h * 0.5 + ly - 0.5)
+                        .clamp(4.0, (spec.height_pt - sw_sz - 1.0).max(4.0));
+                    (gx, gy)
+                } else {
+                    let gx = (plot_box.x + (plot_box.w - total_w) * 0.5).max(8.0);
+                    let gy = if spec.legend == LegendPlacement::Top {
+                        top_title_h + 4.0
+                    } else {
+                        spec.height_pt - 15.0
+                    };
+                    (gx, gy)
+                };
                 for ((label, col), iw) in entries.into_iter().zip(widths) {
                     out.push(LegendItemPrimitive {
-                        swatch_rect: ChartBoxF32::new(cur_x, y, 8.0, 8.0),
-                        label_pos: (cur_x + 12.0, y + 7.2),
+                        swatch_rect: ChartBoxF32::new(cur_x, y, sw_sz, sw_sz),
+                        label_pos: (cur_x + sw_sz + 4.0, y + sw_sz * 0.88),
                         text: label,
                         color_rgba: col,
                     });
                     cur_x += iw + gap;
                 }
             } else {
+                let y = if spec.legend == LegendPlacement::Top {
+                    top_title_h + 4.0
+                } else {
+                    spec.height_pt - 15.0
+                };
                 let step_x = (plot_box.w / (entries.len().max(1) as f32)).clamp(56.0, 120.0);
                 let total_w = step_x * (entries.len() as f32);
                 let start_x = (plot_box.x + (plot_box.w - total_w) * 0.5).max(12.0);
@@ -602,15 +620,29 @@ fn build_legend_items(
         }
         LegendPlacement::Left | LegendPlacement::Right => {
             if is_native_tsch && spec.kind.is_circular() && spec.legend == LegendPlacement::Right {
-                let x = (plot_box.x + plot_box.w + 116.0).min(spec.width_pt - 56.0);
-                let row_step = 13.0f32;
-                let total_h = (entries.len() as f32) * row_step;
-                let start_y = plot_box.y + (plot_box.h - total_h) * 0.5;
+                let sw_sz = (leg_fs * 0.82).clamp(7.2, 9.5);
+                let (x, start_y, row_step) = if let Some((lx, ly, _, lh)) = leg_geom {
+                    let gx = (plot_box.x + plot_box.w * 0.5 + lx + 5.0)
+                        .clamp(plot_box.x + plot_box.w + 8.0, spec.width_pt - 40.0);
+                    let gy = (plot_box.y + plot_box.h * 0.5 + ly - 1.2).max(4.0);
+                    let rs = if !entries.is_empty() && lh > 12.0 {
+                        ((lh * 0.82) / (entries.len() as f32)).clamp(10.5, 13.8)
+                    } else {
+                        12.2
+                    };
+                    (gx, gy, rs)
+                } else {
+                    let gx = (plot_box.x + plot_box.w + 116.0).min(spec.width_pt - 56.0);
+                    let rs = 13.0f32;
+                    let total_h = (entries.len() as f32) * rs;
+                    let gy = plot_box.y + (plot_box.h - total_h) * 0.5;
+                    (gx, gy, rs)
+                };
                 for (i, (label, col)) in entries.into_iter().enumerate() {
                     let y = start_y + (i as f32) * row_step;
                     out.push(LegendItemPrimitive {
-                        swatch_rect: ChartBoxF32::new(x, y, 7.2, 7.2),
-                        label_pos: (x + 11.0, y + 6.4),
+                        swatch_rect: ChartBoxF32::new(x, y, sw_sz, sw_sz),
+                        label_pos: (x + sw_sz + 5.8, y + sw_sz * 0.90),
                         text: label,
                         color_rgba: col,
                     });

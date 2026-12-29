@@ -203,6 +203,11 @@ impl PagesDocument {
         &mut self,
     ) -> Result<BTreeMap<pgx2_wire::ObjectId, (u32, f32)>, ModelError> {
         let snap = self.read_body_snapshot()?;
+        let para_styles = self.paragraph_styles().unwrap_or_default();
+        let style_fs: BTreeMap<pgx2_wire::ObjectId, f32> = para_styles
+            .into_iter()
+            .map(|s| (s.id, s.font_size_pt))
+            .collect();
         let doc_objs = self
             .package
             .iwa_components
@@ -232,7 +237,42 @@ impl PagesDocument {
                     .get_bytes(1)
                     .and_then(|b| pgx2_wire::decode_reference(b).ok())
                 {
-                    let v_off = am.get_f32(5).unwrap_or(0.0);
+                    let raw_v_off = am.get_f32(5).unwrap_or(0.0);
+                    let para_fs = snap
+                        .para_runs
+                        .iter()
+                        .rev()
+                        .find(|r| r.utf16_index <= run.utf16_index && r.style_id.is_some())
+                        .and_then(|r| r.style_id)
+                        .and_then(|sid| style_fs.get(&sid).copied())
+                        .unwrap_or(10.5);
+                    let local_min_y = by_id
+                        .get(&tid)
+                        .and_then(|to| to.primary_message())
+                        .and_then(|tm| {
+                            let dr_b = tm.get_bytes(1)?;
+                            let dr = pgx2_wire::RawMessage::decode(dr_b).ok()?;
+                            let geom_b = dr.get_bytes(1).and_then(|b| {
+                                let m = pgx2_wire::RawMessage::decode(b).ok()?;
+                                if m.get_bytes(2).is_some() {
+                                    Some(b)
+                                } else {
+                                    None
+                                }
+                            });
+                            let g = if let Some(gb) = geom_b {
+                                pgx2_wire::RawMessage::decode(gb).ok()?
+                            } else {
+                                let inner_dr =
+                                    pgx2_wire::RawMessage::decode(dr.get_bytes(1)?).ok()?;
+                                pgx2_wire::RawMessage::decode(inner_dr.get_bytes(1)?).ok()?
+                            };
+                            let pt = pgx2_wire::RawMessage::decode(g.get_bytes(1)?).ok()?;
+                            pt.get_f32(2)
+                        })
+                        .unwrap_or(raw_v_off);
+                    let stroke_overhang = (local_min_y - raw_v_off).clamp(0.0, 4.0);
+                    let v_off = raw_v_off + stroke_overhang + para_fs * 0.56;
                     out.insert(tid, (run.utf16_index, v_off));
                 }
             }

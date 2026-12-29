@@ -79,9 +79,22 @@ fn resolve_svg_font_family<'a>(tag: &'a str, page: &PageScene) -> (&'a str, bool
         if matches!(lc.as_str(), "sans-serif" | "serif" | "monospace") {
             continue;
         }
+        let norm_cand: String = lc.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         if let Some(reg) = &page.font_registry {
-            if reg.resolve_font_style(name, false, false, false).is_some() {
-                return (name, false);
+            if let Some((_, face)) = reg.resolve_font_style(name, false, false, false) {
+                let ps: String = face
+                    .names
+                    .postscript_name
+                    .to_ascii_lowercase()
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .collect();
+                if !norm_cand.is_empty()
+                    && !ps.is_empty()
+                    && (ps.contains(&norm_cand) || norm_cand.contains(&ps))
+                {
+                    return (name, false);
+                }
             }
         }
     }

@@ -251,3 +251,26 @@ fn display_style_fractions_are_taller_than_inline_text_style() {
     let inl = compile_latex_equation(tex, 12.0, false, 0xFF00_0000, &budget).unwrap();
     assert!(disp.typeset.total_height_pt >= inl.typeset.total_height_pt);
 }
+
+#[test]
+fn mathml_empty_base_superscript_merges_and_display_integral_scales_tall() {
+    let budget = SecurityBudget::strict_default();
+    let mml = r#"<math display="block">
+      <mrow>
+        <msubsup>
+          <mo stretchy="false">∫</mo>
+          <mrow><mo>-</mo><mi>∞</mi></mrow>
+          <mrow><mi>∞</mi></mrow>
+        </msubsup>
+        <msup>
+          <mi>e</mi>
+          <mrow><mo>-</mo><mi>x</mi><msup><mrow/><mrow><mn>2</mn></mrow></msup></mrow>
+        </msup>
+      </mrow>
+    </math>"#;
+    let compiled = compile_mathml_equation(mml, 11.0, 0x0000_00FF, &budget).unwrap();
+    assert!(compiled.typeset.total_height_pt > 24.0);
+    let svg = render_equation_standalone_svg(&compiled.typeset, None, 96);
+    assert!(svg.contains("STIXGeneral"));
+    assert!(svg.contains('∫'));
+}

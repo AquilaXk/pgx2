@@ -802,10 +802,27 @@ fn render_drawable_node(
                     );
                     canvas.pop_clip();
                 }
-            } else if let Some(shader) =
-                PaintShader::from_drawable_fill(&node.style.fill, bounds_px, eff_opacity)
-            {
-                canvas.fill_path(&rpath, fill_rule, &shader, BlendMode::SrcOver, budget)?;
+            } else {
+                let effective_fill = match &node.style.fill {
+                    DrawableFill::LinearGradient {
+                        angle_deg,
+                        stops,
+                        opacity,
+                    } if node.transform.rotation_deg.abs() > 1.0e-3 => {
+                        Some(DrawableFill::LinearGradient {
+                            angle_deg: angle_deg + node.transform.rotation_deg,
+                            stops: stops.clone(),
+                            opacity: *opacity,
+                        })
+                    }
+                    _ => None,
+                };
+                let fill_ref = effective_fill.as_ref().unwrap_or(&node.style.fill);
+                if let Some(shader) =
+                    PaintShader::from_drawable_fill(fill_ref, bounds_px, eff_opacity)
+                {
+                    canvas.fill_path(&rpath, fill_rule, &shader, BlendMode::SrcOver, budget)?;
+                }
             }
 
             if let Some(st) = &node.style.stroke {
@@ -974,12 +991,17 @@ fn render_drawable_node(
                 budget,
             ) {
                 canvas.push_clip_path(&clip_path, fill_rule, budget)?;
+                let technique = if media.mask.is_some() {
+                    ImageFillTechnique::Stretch
+                } else {
+                    ImageFillTechnique::ScaleToFill
+                };
                 canvas.blit_rgba_image_affine(
                     img,
                     node.transform.frame,
                     world_xf,
                     crop_opt,
-                    ImageFillTechnique::ScaleToFill,
+                    technique,
                     eff_opacity,
                     node.style.reflection,
                 );

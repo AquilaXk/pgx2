@@ -770,3 +770,78 @@ fn merged_table_omits_interior_borders_and_toc_renders_dot_leaders() {
         leader_dots
     );
 }
+
+#[test]
+fn rotated_linear_gradient_and_svg_serif_family_fallback_render_cleanly() {
+    use pgx2_drawable::{
+        DrawableContent, DrawableFill, DrawableGraphicStyle, DrawableNode, DrawableSceneLayer,
+        DrawableStroke, DrawableTransformSpec, DrawableWrapSpec, VectorPathSource,
+    };
+    use pgx2_layout::{FpPt, PagePrimitive};
+    use pgx2_wire::ObjectId;
+
+    let budget = SecurityBudget::strict_default();
+    let mut doc = PagesDocument::new_blank_korean_a4("").unwrap();
+    let mut scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
+    let mut dscene = DrawableSceneLayer::new();
+    let node = DrawableNode {
+        id: ObjectId(701),
+        page_index: 0,
+        z_order: 1,
+        transform: DrawableTransformSpec::from_xywh(40.0, 40.0, 140.0, 60.0).with_rotation(8.0),
+        style: DrawableGraphicStyle {
+            fill: DrawableFill::two_stop_linear(
+                135.0,
+                ColorRgba8::rgb(29, 78, 216),
+                ColorRgba8::rgb(16, 185, 129),
+            ),
+            stroke: Some(DrawableStroke::solid(ColorRgba8::rgb(15, 23, 42), 1.5)),
+            opacity: 1.0,
+            shadow: None,
+            reflection: None,
+            text_inset_ltrb_pt: [4.0; 4],
+        },
+        wrap: DrawableWrapSpec::none_overlay(),
+        accessibility_description: String::new(),
+        locked: false,
+        content: DrawableContent::VectorShape {
+            path_source: VectorPathSource::Preset(ParametricPresetSpec::with_corner_radius(10.0)),
+            text_caption: String::new(),
+        },
+    };
+    dscene.push_node(node);
+    scene.pages[0].drawable_scene = dscene;
+    scene.pages[0].primitives.push(PagePrimitive::EquationBox {
+        equation_id: ObjectId(702),
+        x: FpPt::from_f32(40.0),
+        y: FpPt::from_f32(130.0),
+        width: FpPt::from_f32(120.0),
+        ascent: FpPt::from_f32(14.0),
+        descent: FpPt::from_f32(4.0),
+        baseline_shift: FpPt::from_f32(-4.0),
+        display_mode: false,
+        svg_group_pt: "<g><text x=\"0\" y=\"12\" font-family=\"NonExistentSerif, Cambria, Times New Roman, serif\" font-size=\"12\" fill=\"#000000\">Chart Title</text></g>".to_string(),
+    });
+
+    let pngs = render_scene_pages_png_parallel(&scene, &RasterConfig::default(), &budget).unwrap();
+    let img = decode_png(&pngs[0].0, &budget).unwrap();
+    let mid = img.pixel_rgba(145, 92);
+    assert!(
+        mid[2] > 100 || mid[1] > 100,
+        "rotated linear gradient should paint colored interior, got {:?}",
+        mid
+    );
+    let mut text_ink = 0usize;
+    for y in 168..210u32 {
+        for x in 48..190u32 {
+            let p = img.pixel_rgba(x, y);
+            if p[0] < 180 && p[1] < 180 && p[2] < 180 {
+                text_ink += 1;
+            }
+        }
+    }
+    assert!(
+        text_ink > 25,
+        "SVG serif fallback text should paint visible ink pixels (ink={text_ink})"
+    );
+}

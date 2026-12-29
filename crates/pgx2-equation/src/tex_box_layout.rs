@@ -291,7 +291,7 @@ impl TypesetCtx {
     }
 
     fn rule_thickness(self) -> f32 {
-        (self.base_size_pt * 0.048).max(0.55)
+        (self.base_size_pt * 0.060).max(0.70)
     }
 
     fn mu_to_pt(self, mu: i16) -> f32 {
@@ -510,12 +510,18 @@ fn layout_node(node: &MathNode, ctx: TypesetCtx) -> MathBox {
             upright,
             ..
         } => {
-            let is_big_op = *class == AtomClass::Op
-                && matches!(
-                    text.as_str(),
-                    "∑" | "∏" | "∐" | "∫" | "∬" | "∭" | "∮" | "⋃" | "⋂" | "⨁" | "⨂"
-                );
-            let big_mul = if is_big_op {
+            let is_integral =
+                *class == AtomClass::Op && matches!(text.as_str(), "∫" | "∬" | "∭" | "∮");
+            let is_big_op = is_integral
+                || (*class == AtomClass::Op
+                    && matches!(text.as_str(), "∑" | "∏" | "∐" | "⋃" | "⋂" | "⨁" | "⨂"));
+            let big_mul = if is_integral {
+                if ctx.style.level == MathStyleLevel::Display {
+                    2.65
+                } else {
+                    1.35
+                }
+            } else if is_big_op {
                 if ctx.style.level == MathStyleLevel::Display {
                     1.55
                 } else {
@@ -543,7 +549,15 @@ fn layout_node(node: &MathNode, ctx: TypesetCtx) -> MathBox {
             };
             let w = measure_text_advance(&mapped, fs, bold, monospace);
             let italic_corr = if italic { fs * 0.08 } else { 0.0 };
-            let (asc, desc, y_shift) = if is_big_op {
+            let (asc, desc, y_shift) = if is_integral {
+                let half = fs * 0.50;
+                let axis = ctx.math_axis();
+                (
+                    axis + half,
+                    (half - axis).max(fs * 0.30),
+                    half - axis - fs * 0.14,
+                )
+            } else if is_big_op {
                 let half = fs * 0.46;
                 let axis = ctx.math_axis();
                 (
@@ -791,13 +805,25 @@ fn layout_subsup(
     }
 
     let fs = ctx.font_size();
+    let base_is_integral = matches!(
+        base,
+        MathNode::Symbol { text, .. } if matches!(text.as_str(), "∫" | "∬" | "∭" | "∮")
+    );
     let mut u = if ctx.style.cramped {
         fs * 0.34
     } else {
         fs * 0.42
     };
-    u = u.max(b_box.ascent - fs * 0.28);
-    let mut v = (fs * 0.22).max(b_box.descent + fs * 0.10);
+    u = if base_is_integral {
+        u.max(b_box.ascent - fs * 0.32)
+    } else {
+        u.max(b_box.ascent - fs * 0.28)
+    };
+    let mut v = if base_is_integral {
+        (fs * 0.22).max(b_box.descent - fs * 0.18)
+    } else {
+        (fs * 0.22).max(b_box.descent + fs * 0.10)
+    };
 
     if let (Some(ref sp), Some(ref sb)) = (&sup_box, &sub_box) {
         let min_clr = ctx.rule_thickness() * 4.0;
@@ -814,7 +840,11 @@ fn layout_subsup(
     let mut cmds = Vec::new();
     shift_cmds(&b_box.cmds, 0.0, 0.0, &mut cmds);
 
-    let script_pad = ctx.mu_to_pt(1);
+    let script_pad = if base_is_integral {
+        0.0
+    } else {
+        ctx.mu_to_pt(1)
+    };
     let mut right_edge = b_box.width;
     let mut asc = b_box.ascent;
     let mut desc = b_box.descent;
@@ -1329,8 +1359,10 @@ fn layout_matrix(env: MatrixEnvKind, rows: &[Vec<MathNode>], ctx: TypesetCtx) ->
 
     let col_gap = if matches!(env, MatrixEnvKind::Aligned) {
         cell_ctx.mu_to_pt(4)
+    } else if matches!(env, MatrixEnvKind::Cases | MatrixEnvKind::RightCases) {
+        cell_ctx.font_size() * 0.95
     } else {
-        cell_ctx.font_size() * 0.72
+        cell_ctx.font_size() * 0.84
     };
     let row_gap = if matches!(env, MatrixEnvKind::Gathered | MatrixEnvKind::Aligned) {
         cell_ctx.font_size() * 0.42

@@ -10,10 +10,10 @@ use pgx2_drawable::{
     offset_closed_polygon_outward, path_contains_point, path_hits_stroke, polygon_area_abs_f32,
     polygon_centroid_f32, render_standalone_drawable_svg, solve_connector_route, BezierPath,
     ColorRgba8, ConnectorCurveKind, ConnectorEndpoint, ContourBandPlacement, ContourObstacle,
-    ContourWrapBitGrid, DrawableContent, DrawableGraphicStyle, DrawableNode, DrawableSceneLayer,
-    DrawableStroke, DrawableTransformSpec, DrawableWrapSpec, FillRule, MagnetAnchor,
-    OffsetJoinStyle, PagesMaskPreset7, ParametricPresetSpec, PointF32, PresetShapeKind, RectF32,
-    VectorPathSource, WrapFitMode, WrapSidePolicy,
+    ContourWrapBitGrid, DrawableContent, DrawableFill, DrawableGraphicStyle, DrawableNode,
+    DrawableSceneLayer, DrawableStroke, DrawableTransformSpec, DrawableWrapSpec, DropShadowSpec,
+    FillRule, MagnetAnchor, OffsetJoinStyle, PagesMaskPreset7, ParametricPresetSpec, PointF32,
+    PresetShapeKind, RectF32, VectorPathSource, WrapFitMode, WrapSidePolicy,
 };
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
@@ -218,4 +218,72 @@ fn connectors_mask_presets_scene_hit_testing_and_svg_emission() {
     assert!(svg.contains("<svg") && svg.contains("</svg>") && svg.contains("<path"));
 
     assert!(BezierPath::parse_svg_d("M 10 20 Q 10").is_err());
+}
+
+#[test]
+fn native_tsd_shadow_radial_gradient_and_contour_leading_behavior() {
+    use pgx2_wire::RawMessage;
+
+    let mut sh_msg = RawMessage::default();
+    sh_msg.set_bytes(1, ColorRgba8::rgba(15, 23, 42, 255).to_tsp_color_bytes());
+    sh_msg.set_f32(2, 51.34);
+    sh_msg.set_f32(3, 6.4031);
+    sh_msg.set_varint(4, 1);
+    sh_msg.set_f32(5, 0.45);
+    sh_msg.set_bool(6, true);
+    sh_msg.set_varint(7, 0);
+    let native_shadow = DropShadowSpec::decode_tsd_shadow_bytes(&sh_msg.encode())
+        .unwrap()
+        .expect("native shadow");
+    let (dx, dy) = native_shadow.dx_dy_pt();
+    assert!(dx > 3.5 && dx < 4.5, "expected dx~4.0, got {}", dx);
+    assert!(dy > 4.5 && dy < 5.5, "expected dy~5.0, got {}", dy);
+
+    let synth = DropShadowSpec::default();
+    let rt = DropShadowSpec::decode_tsd_shadow_bytes(&synth.encode_tsd_shadow_bytes())
+        .unwrap()
+        .expect("synthetic shadow");
+    assert!((rt.angle_deg - synth.angle_deg).abs() < 1e-3);
+
+    let mut fill_msg = RawMessage::default();
+    let mut grad_msg = RawMessage::default();
+    grad_msg.set_varint(1, 1);
+    let mut stop0 = RawMessage::default();
+    stop0.set_bytes(1, ColorRgba8::rgb(217, 119, 6).to_tsp_color_bytes());
+    stop0.set_f32(2, 0.0);
+    let mut stop1 = RawMessage::default();
+    stop1.set_bytes(1, ColorRgba8::rgb(254, 240, 138).to_tsp_color_bytes());
+    stop1.set_f32(2, 1.0);
+    grad_msg.replace_repeated_bytes(2, vec![stop0.encode(), stop1.encode()]);
+    grad_msg.set_f32(3, 1.0);
+    grad_msg.set_varint(4, 0);
+    fill_msg.set_bytes(2, grad_msg.encode());
+    let decoded_fill = DrawableFill::decode_tsd_fill_bytes(&fill_msg.encode()).unwrap();
+    match decoded_fill {
+        DrawableFill::RadialGradient { radius_scale, .. } => {
+            assert!((radius_scale - 0.36).abs() < 1e-3);
+        }
+        other => panic!("expected radial gradient, got {:?}", other),
+    }
+
+    let circle = ParametricPresetSpec::for_kind(PresetShapeKind::Ellipse)
+        .build_bezier_path(RectF32::from_xywh(200.0, 200.0, 100.0, 100.0));
+    let obs = ContourObstacle::from_bezier_path(
+        ObjectId(42),
+        &circle,
+        Affine2DQ26::IDENTITY,
+        4.0,
+        WrapFitMode::AroundContour,
+        WrapSidePolicy::BothSides,
+        FillRule::NonZero,
+    );
+    let grid = ContourWrapBitGrid::build_from_obstacles(&[obs]);
+    let placement = grid.resolve_band(
+        Q26Pt::from_pt_f32(72.0).0,
+        Q26Pt::from_pt_f32(468.0).0,
+        Q26Pt::from_pt_f32(240.0).0,
+        Q26Pt::from_pt_f32(14.0).0,
+        Q26Pt::from_pt_f32(24.0).0,
+    );
+    assert!(matches!(placement, ContourBandPlacement::Available { .. }));
 }
