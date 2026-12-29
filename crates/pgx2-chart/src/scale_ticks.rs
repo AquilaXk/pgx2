@@ -177,15 +177,36 @@ pub(crate) fn solve_native_4step_axis(
         std::mem::swap(&mut lo, &mut hi);
     }
     let intervals = 4usize;
-    let raw_step = (hi - lo) / (intervals as f64);
-    let exp = raw_step.log10().floor();
-    let base = 10.0f64.powf(exp);
-    let frac = raw_step / base;
-    let nice_mult = [1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]
-        .into_iter()
-        .find(|&m| m >= frac - 1e-9)
-        .unwrap_or(10.0);
-    let step = (nice_mult * base).max(1e-9);
+    let span = hi - lo;
+    if !span.is_finite() || span <= 1e-9 {
+        return solve_nice_linear_axis(raw_min, raw_max, 5, force_zero_baseline, cfg);
+    }
+    let step = if lo == 0.0 && cfg.min_override.is_none() && cfg.max_override.is_none() && hi > 0.0
+    {
+        let order = 10.0f64.powf(hi.log10().floor());
+        let norm = hi / order;
+        let max_quantum = if norm <= 3.0 {
+            0.2 * order
+        } else if norm <= 6.0 {
+            0.5 * order
+        } else if norm <= 8.0 {
+            1.0 * order
+        } else {
+            2.0 * order
+        };
+        let nice_max = ((hi / max_quantum).ceil() * max_quantum).max(hi);
+        (nice_max / (intervals as f64)).max(1e-9)
+    } else {
+        let raw_step = span / (intervals as f64);
+        let exp = raw_step.log10().floor();
+        let base = 10.0f64.powf(exp);
+        let frac = raw_step / base;
+        let nice_mult = [1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]
+            .into_iter()
+            .find(|&m| m >= frac - 1e-9)
+            .unwrap_or(10.0);
+        (nice_mult * base).max(1e-9)
+    };
     let graph_min = if cfg.min_override.is_some() {
         lo
     } else {

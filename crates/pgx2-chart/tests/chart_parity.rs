@@ -971,3 +971,177 @@ fn series_nonstyle_5029_decodes_wedge_explosion_and_kind_specific_label_visibili
     assert!(!bar.spec.series[0].show_data_labels);
     assert!((bar.spec.series[0].explode_pie_ratio).abs() < 1e-6);
 }
+
+#[test]
+fn native_stacked_bar_gap_line_markers_edge_alignment_and_4step_fractional_ticks() {
+    let budget = SecurityBudget::strict_default();
+    let mut store = TschStyleObjectStore::new();
+
+    let mut cs_10k = Vec::new();
+    push_f32(&mut cs_10k, 16, 0.0);
+    push_f32(&mut cs_10k, 17, 120.0);
+    let mut cs = Vec::new();
+    push_bytes(&mut cs, 10_000, &cs_10k);
+    store.insert(500, MSG_TSCH_CHART_STYLE, cs);
+
+    let mut cns_10k = Vec::new();
+    push_varint(&mut cns_10k, 20, 1);
+    push_varint(&mut cns_10k, 21, 1);
+    push_bytes(&mut cns_10k, 23, b"Workload");
+    let mut cns = Vec::new();
+    push_bytes(&mut cns, 10_000, &cns_10k);
+    store.insert(501, 5023, cns);
+
+    let mut ss_parent_10k = Vec::new();
+    push_varint(&mut ss_parent_10k, 62, 1);
+    let mut ss_parent = Vec::new();
+    push_bytes(
+        &mut ss_parent,
+        1,
+        &encode_style_header("Parent", "ser-p", None),
+    );
+    push_bytes(&mut ss_parent, 10_000, &ss_parent_10k);
+    store.insert(502, MSG_TSCH_SERIES_STYLE, ss_parent);
+
+    let mut ss_child_10k = Vec::new();
+    push_bytes(
+        &mut ss_child_10k,
+        13,
+        &encode_tsd_fill(0.86, 0.15, 0.15, 1.0),
+    );
+    push_bytes(
+        &mut ss_child_10k,
+        48,
+        &encode_tsd_stroke(0.86, 0.15, 0.15, 2.0, &[]),
+    );
+    push_varint(&mut ss_child_10k, 62, 0);
+    let mut ss_child = Vec::new();
+    push_bytes(
+        &mut ss_child,
+        1,
+        &encode_style_header("Child", "ser-c", Some(502)),
+    );
+    push_bytes(&mut ss_child, 10_000, &ss_child_10k);
+    store.insert(503, MSG_TSCH_SERIES_STYLE, ss_child);
+
+    let mut pos = Vec::new();
+    push_f32(&mut pos, 1, 33.0);
+    push_f32(&mut pos, 2, 38.0);
+    let mut sz = Vec::new();
+    push_f32(&mut sz, 1, 331.0);
+    push_f32(&mut sz, 2, 94.0);
+    let mut geom = Vec::new();
+    push_bytes(&mut geom, 1, &pos);
+    push_bytes(&mut geom, 2, &sz);
+    let mut dr = Vec::new();
+    push_bytes(&mut dr, 1, &geom);
+
+    let mut lpos = Vec::new();
+    push_f32(&mut lpos, 1, -100.0);
+    push_f32(&mut lpos, 2, 71.0);
+    let mut lsz = Vec::new();
+    push_f32(&mut lsz, 1, 190.0);
+    push_f32(&mut lsz, 2, 12.0);
+    let mut lgeom = Vec::new();
+    push_bytes(&mut lgeom, 1, &lpos);
+    push_bytes(&mut lgeom, 2, &lsz);
+
+    let mut stacked_grid = Vec::new();
+    for rn in ["Q1", "Q2", "Q3", "Q4"] {
+        push_bytes(&mut stacked_grid, 1, rn.as_bytes());
+    }
+    for cn in ["S1", "S2", "S3"] {
+        push_bytes(&mut stacked_grid, 2, cn.as_bytes());
+    }
+    for row_vals in [
+        [44.0, 26.0, 18.0],
+        [58.0, 33.0, 21.0],
+        [63.0, 41.0, 25.0],
+        [79.0, 48.0, 29.0],
+    ] {
+        let mut row = Vec::new();
+        for v in row_vals {
+            let mut cell = Vec::new();
+            push_f64(&mut cell, 1, v);
+            push_bytes(&mut row, 1, &cell);
+        }
+        push_bytes(&mut stacked_grid, 3, &row);
+    }
+
+    let mut m10k_stacked = Vec::new();
+    push_varint(&mut m10k_stacked, 1, 6);
+    push_bytes(&mut m10k_stacked, 3, &lgeom);
+    push_bytes(&mut m10k_stacked, 7, &stacked_grid);
+    push_bytes(&mut m10k_stacked, 9, &encode_ref(500));
+    push_bytes(&mut m10k_stacked, 10, &encode_ref(501));
+    let mut ch_stacked = Vec::new();
+    push_bytes(&mut ch_stacked, 1, &dr);
+    push_bytes(&mut ch_stacked, 10_000, &m10k_stacked);
+
+    let dec_stacked = decode_chart_archive_5021(&ch_stacked, &store, &budget).unwrap();
+    assert_eq!(dec_stacked.spec.kind, ChartKind::ColumnStacked);
+    assert!(
+        dec_stacked.spec.bar_gap_ratio > 0.50,
+        "stacked bar gap must use 1 bar per set, got {}",
+        dec_stacked.spec.bar_gap_ratio
+    );
+    let plan_stacked =
+        solve_chart_layout_with_overrides(&dec_stacked.spec, &dec_stacked.overrides, &budget)
+            .unwrap();
+    assert!(
+        (plan_stacked.base.plot_box.h - 94.0).abs() < 0.5,
+        "plot height should match body height 94pt, got {}",
+        plan_stacked.base.plot_box.h
+    );
+
+    let mut line_grid = Vec::new();
+    for rn in ["Jan", "Feb", "Mar", "Apr"] {
+        push_bytes(&mut line_grid, 1, rn.as_bytes());
+    }
+    push_bytes(&mut line_grid, 2, b"Baseline");
+    for v in [24.5, 21.8, 19.2, 16.4] {
+        let mut cell = Vec::new();
+        push_f64(&mut cell, 1, v);
+        let mut row = Vec::new();
+        push_bytes(&mut row, 1, &cell);
+        push_bytes(&mut line_grid, 3, &row);
+    }
+    let mut ent0 = Vec::new();
+    push_varint(&mut ent0, 1, 0);
+    push_bytes(&mut ent0, 2, &encode_ref(503));
+    let mut f18 = Vec::new();
+    push_bytes(&mut f18, 2, &ent0);
+    let mut m10k_line = Vec::new();
+    push_varint(&mut m10k_line, 1, 3);
+    push_bytes(&mut m10k_line, 3, &lgeom);
+    push_bytes(&mut m10k_line, 7, &line_grid);
+    push_bytes(&mut m10k_line, 10, &encode_ref(501));
+    push_bytes(&mut m10k_line, 18, &f18);
+    let mut ch_line = Vec::new();
+    push_bytes(&mut ch_line, 1, &dr);
+    push_bytes(&mut ch_line, 10_000, &m10k_line);
+
+    let dec_line = decode_chart_archive_5021(&ch_line, &store, &budget).unwrap();
+    assert_eq!(dec_line.spec.kind, ChartKind::Line);
+    assert_eq!(dec_line.spec.series[0].marker, MarkerSymbol::None);
+    let plan_line =
+        solve_chart_layout_with_overrides(&dec_line.spec, &dec_line.overrides, &budget).unwrap();
+    let y_labels: Vec<&str> = plan_line
+        .base
+        .primary_y_ticks
+        .iter()
+        .map(|t| t.label.as_str())
+        .collect();
+    assert_eq!(y_labels, vec!["0", "6.5", "13", "19.5", "26"]);
+    assert!((plan_line.base.x_ticks[0].pos_pt - plan_line.base.plot_box.x).abs() < 0.05);
+    assert!(
+        (plan_line.base.x_ticks[3].pos_pt
+            - (plan_line.base.plot_box.x + plan_line.base.plot_box.w))
+            .abs()
+            < 0.05
+    );
+    assert!(plan_line.base.lines_and_areas[0].markers.is_empty());
+    let svg_line = render_styled_chart_standalone_svg(&plan_line, 96);
+    assert!(svg_line.contains("<line"));
+    assert!(!svg_line.contains("NaN") && !svg_line.contains("inf"));
+}

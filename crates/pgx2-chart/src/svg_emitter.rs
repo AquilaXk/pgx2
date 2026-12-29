@@ -777,15 +777,30 @@ pub fn render_styled_chart_group_svg(
             }
             let rot = styled.x_tick_angle_deg;
             if is_native_tsch && hide_gridlines && !plan.x_ticks.is_empty() {
-                let n_cats = plan.x_ticks.len();
-                let step = plan.plot_box.w / (n_cats as f32);
-                for ci in 0..=n_cats {
-                    let tx = snap_hairline_pt(plan.plot_box.x + (ci as f32) * step, eff_ppi);
-                    let _ = writeln!(
-                        g,
-                        "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#64748B\" stroke-width=\"0.75\"/>",
-                        tx, py1, tx, py1 + 3.5
-                    );
+                let is_edge_aligned = matches!(
+                    plan.kind,
+                    ChartKind::Line | ChartKind::LineArea | ChartKind::AreaStacked
+                );
+                if is_edge_aligned {
+                    for xt in &plan.x_ticks {
+                        let tx = snap_hairline_pt(xt.pos_pt, eff_ppi);
+                        let _ = writeln!(
+                            g,
+                            "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#64748B\" stroke-width=\"0.75\"/>",
+                            tx, py1, tx, py1 + 3.5
+                        );
+                    }
+                } else {
+                    let n_cats = plan.x_ticks.len();
+                    let step = plan.plot_box.w / (n_cats as f32);
+                    for ci in 0..=n_cats {
+                        let tx = snap_hairline_pt(plan.plot_box.x + (ci as f32) * step, eff_ppi);
+                        let _ = writeln!(
+                            g,
+                            "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#64748B\" stroke-width=\"0.75\"/>",
+                            tx, py1, tx, py1 + 3.5
+                        );
+                    }
                 }
             }
             let x_lbl_fill = if is_native_tsch { "#000000" } else { "#334155" };
@@ -1128,6 +1143,17 @@ pub fn render_styled_chart_group_svg(
                 g,
                 "    <circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"{:.2}\" fill=\"{}\"/>",
                 cx, cy, r, hex
+            );
+        } else if is_native_tsch && plan.kind == ChartKind::Line {
+            let ly = leg.swatch_rect.y + leg.swatch_rect.h * 0.55;
+            let _ = writeln!(
+                g,
+                "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"{}\" stroke-width=\"1.8\" stroke-linecap=\"round\"/>",
+                leg.swatch_rect.x,
+                ly,
+                leg.swatch_rect.x + leg.swatch_rect.w,
+                ly,
+                hex
             );
         } else {
             let sw_rx = if is_native_tsch { "0" } else { "2.0" };

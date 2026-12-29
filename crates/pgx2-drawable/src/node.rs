@@ -1596,45 +1596,73 @@ fn decode_native_path_source(bytes: &[u8], frame_w: f32, frame_h: f32) -> Option
     None
 }
 
-fn decode_tsd_line_end_kind(bytes: &[u8]) -> ArrowheadKind {
+fn decode_tsd_line_end_kind(bytes: &[u8]) -> (ArrowheadKind, Option<f32>) {
     let Ok(msg) = RawMessage::decode(bytes) else {
-        return ArrowheadKind::None;
+        return (ArrowheadKind::None, None);
     };
-    let ident = msg.get_str(4).ok().flatten().unwrap_or("");
+    let is_filled = msg.get_bool(4).or_else(|| msg.get_bool(3)).unwrap_or(true);
+    let ident = msg
+        .get_str(5)
+        .ok()
+        .flatten()
+        .or_else(|| msg.get_str(4).ok().flatten())
+        .unwrap_or("");
     let raw_lower = ident.to_ascii_lowercase();
     let lower = raw_lower
         .strip_prefix("tsdlineend")
         .or_else(|| raw_lower.strip_prefix("lineend"))
         .unwrap_or(&raw_lower);
+    let path_scale = msg
+        .get_bytes(1)
+        .and_then(|pb| RawMessage::decode(pb).ok())
+        .and_then(|pm| decode_tsp_path_message(&pm, 1.0, 1.0))
+        .map(|(bp, _)| {
+            let b = bp.exact_bounds();
+            let span = b.width().max(b.height());
+            if span.is_finite() && span > 0.5 {
+                (span / 5.35).clamp(0.45, 2.0)
+            } else {
+                0.80
+            }
+        });
     if lower.contains("none") {
-        return ArrowheadKind::None;
+        return (ArrowheadKind::None, None);
     }
     if lower.contains("circle") {
-        return ArrowheadKind::Circle;
+        return (ArrowheadKind::Circle, path_scale);
     }
     if lower.contains("diamond") {
-        return ArrowheadKind::Diamond;
+        return (ArrowheadKind::Diamond, path_scale);
     }
     if lower.contains("square") {
-        return ArrowheadKind::Square;
+        return (ArrowheadKind::Square, path_scale);
     }
     if lower.contains("inverted") || lower.contains("stealth") || lower.contains("double") {
-        return ArrowheadKind::StealthBarb;
+        return (ArrowheadKind::StealthBarb, path_scale);
     }
-    if lower.contains("open") || lower.contains("simple") {
-        return ArrowheadKind::SimpleOpen;
+    if lower.contains("open") {
+        return (ArrowheadKind::SimpleOpen, path_scale);
     }
-    if lower.contains("bar") || lower.contains("line") {
-        return ArrowheadKind::BarStop;
-    }
-    if msg.get_bytes(1).is_some() {
-        if msg.get_bool(3).unwrap_or(true) {
+    if lower.contains("simple") {
+        let kind = if is_filled {
             ArrowheadKind::FilledTriangle
         } else {
             ArrowheadKind::SimpleOpen
-        }
+        };
+        return (kind, path_scale);
+    }
+    if lower.contains("bar") || lower.contains("line") {
+        return (ArrowheadKind::BarStop, path_scale);
+    }
+    if msg.get_bytes(1).is_some() {
+        let kind = if is_filled {
+            ArrowheadKind::FilledTriangle
+        } else {
+            ArrowheadKind::SimpleOpen
+        };
+        (kind, path_scale)
     } else {
-        ArrowheadKind::None
+        (ArrowheadKind::None, None)
     }
 }
 
@@ -1710,18 +1738,24 @@ fn decode_shape_style_2025(
                             }
                         }
                         if let Some(heb) = props.get_bytes(6) {
-                            let kind = decode_tsd_line_end_kind(heb);
+                            let (kind, scale_opt) = decode_tsd_line_end_kind(heb);
                             if kind != ArrowheadKind::None {
                                 if let Some(ref mut st) = style.stroke {
-                                    st.start_arrow = kind;
+                                    st.end_arrow = kind;
+                                    if let Some(sc) = scale_opt {
+                                        st.arrow_scale = sc;
+                                    }
                                 }
                             }
                         }
                         if let Some(teb) = props.get_bytes(7) {
-                            let kind = decode_tsd_line_end_kind(teb);
+                            let (kind, scale_opt) = decode_tsd_line_end_kind(teb);
                             if kind != ArrowheadKind::None {
                                 if let Some(ref mut st) = style.stroke {
-                                    st.end_arrow = kind;
+                                    st.start_arrow = kind;
+                                    if let Some(sc) = scale_opt {
+                                        st.arrow_scale = sc;
+                                    }
                                 }
                             }
                         }
@@ -1859,6 +1893,42 @@ fn decode_node_recursive(
             && text_caption.trim().is_empty()
         {
             return Ok(None);
+        }
+        if style.fill == DrawableFill::None && text_caption.trim().is_empty() {
+            if let Some(ref st) = style.stroke {
+                if st.start_arrow != ArrowheadKind::None || st.end_arrow != ArrowheadKind::None {
+                    if let Some(children) = build_arrowed_line_children(
+                        obj.id,
+                        page_index,
+                        z_order,
+                        &transform,
+                        &path_source,
+                        &style,
+                        st,
+                        wrap,
+                        locked,
+                    ) {
+                        return Ok(Some(DrawableNode {
+                            id: obj.id,
+                            page_index,
+                            z_order,
+                            transform,
+                            style: DrawableGraphicStyle {
+                                fill: DrawableFill::None,
+                                stroke: None,
+                                opacity: style.opacity,
+                                shadow: None,
+                                reflection: None,
+                                text_inset_ltrb_pt: [0.0; 4],
+                            },
+                            wrap,
+                            accessibility_description,
+                            locked,
+                            content: DrawableContent::Group { children },
+                        }));
+                    }
+                }
+            }
         }
         return Ok(Some(DrawableNode {
             id: obj.id,
@@ -2069,6 +2139,160 @@ fn decode_node_recursive(
         locked,
         content,
     }))
+}
+
+fn extract_open_segment_endpoints(path: &BezierPath) -> Option<(PointF32, PointF32)> {
+    if path.verbs.len() != 2 {
+        return None;
+    }
+    match (path.verbs[0], path.verbs[1]) {
+        (PathVerb::MoveTo(p0), PathVerb::LineTo(p1)) => {
+            if p0.x.is_finite() && p0.y.is_finite() && p1.x.is_finite() && p1.y.is_finite() {
+                let d = p1.sub(p0);
+                if d.length_sq() > 0.25 {
+                    return Some((p0, p1));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_arrowed_line_children(
+    parent_id: ObjectId,
+    page_index: u32,
+    z_order: u32,
+    transform: &DrawableTransformSpec,
+    path_source: &VectorPathSource,
+    style: &DrawableGraphicStyle,
+    st: &DrawableStroke,
+    wrap: DrawableWrapSpec,
+    locked: bool,
+) -> Option<Vec<DrawableNode>> {
+    let (local_path, _) = path_source.resolve_local_path(transform.frame);
+    let (p0, p1) = extract_open_segment_endpoints(&local_path)?;
+    let delta = p1.sub(p0);
+    let seg_len = delta.length_sq().sqrt();
+    if !seg_len.is_finite() || seg_len <= 0.5 {
+        return None;
+    }
+    let dir = PointF32::new(delta.x / seg_len, delta.y / seg_len);
+    let rev_dir = PointF32::new(-dir.x, -dir.y);
+    let start_geom =
+        st.start_arrow
+            .build_oriented_geometry(p0, rev_dir, st.width_pt, st.arrow_scale);
+    let end_geom = st
+        .end_arrow
+        .build_oriented_geometry(p1, dir, st.width_pt, st.arrow_scale);
+    if start_geom.is_none() && end_geom.is_none() {
+        return None;
+    }
+
+    let start_trim = start_geom
+        .as_ref()
+        .map(|(_, _, pull)| *pull)
+        .unwrap_or(0.0)
+        .min(seg_len * 0.45);
+    let end_trim = end_geom
+        .as_ref()
+        .map(|(_, _, pull)| *pull)
+        .unwrap_or(0.0)
+        .min(seg_len * 0.45);
+    let sp0 = p0.add(dir.scale(start_trim));
+    let sp1 = p1.sub(dir.scale(end_trim));
+
+    let mut shaft_path = BezierPath::with_capacity(2);
+    shaft_path.move_to_pt(sp0).line_to_pt(sp1);
+    let shaft_frame = shaft_path.exact_bounds();
+    let mut shaft_stroke = st.clone();
+    shaft_stroke.start_arrow = ArrowheadKind::None;
+    shaft_stroke.end_arrow = ArrowheadKind::None;
+
+    let mut children = Vec::with_capacity(3);
+    children.push(DrawableNode {
+        id: ObjectId(parent_id.0.wrapping_mul(31).wrapping_add(1)),
+        page_index,
+        z_order,
+        transform: DrawableTransformSpec::from_xywh(
+            shaft_frame.min_x,
+            shaft_frame.min_y,
+            shaft_frame.width(),
+            shaft_frame.height(),
+        ),
+        style: DrawableGraphicStyle {
+            fill: DrawableFill::None,
+            stroke: Some(shaft_stroke.clone()),
+            opacity: 1.0,
+            shadow: style.shadow,
+            reflection: None,
+            text_inset_ltrb_pt: [0.0; 4],
+        },
+        wrap,
+        accessibility_description: String::new(),
+        locked,
+        content: DrawableContent::VectorShape {
+            path_source: VectorPathSource::CustomBezier {
+                path: shaft_path,
+                fill_rule: FillRule::NonZero,
+            },
+            text_caption: String::new(),
+        },
+    });
+
+    for (idx, geom_opt) in [start_geom, end_geom].into_iter().enumerate() {
+        let Some((arrow_path, is_filled, _)) = geom_opt else {
+            continue;
+        };
+        let arrow_frame = arrow_path.exact_bounds();
+        if !arrow_frame.is_valid() {
+            continue;
+        }
+        let arrow_style = if is_filled {
+            DrawableGraphicStyle {
+                fill: DrawableFill::Solid(st.color),
+                stroke: None,
+                opacity: 1.0,
+                shadow: style.shadow,
+                reflection: None,
+                text_inset_ltrb_pt: [0.0; 4],
+            }
+        } else {
+            DrawableGraphicStyle {
+                fill: DrawableFill::None,
+                stroke: Some(shaft_stroke.clone()),
+                opacity: 1.0,
+                shadow: style.shadow,
+                reflection: None,
+                text_inset_ltrb_pt: [0.0; 4],
+            }
+        };
+        children.push(DrawableNode {
+            id: ObjectId(parent_id.0.wrapping_mul(31).wrapping_add((idx as u64) + 2)),
+            page_index,
+            z_order,
+            transform: DrawableTransformSpec::from_xywh(
+                arrow_frame.min_x,
+                arrow_frame.min_y,
+                arrow_frame.width(),
+                arrow_frame.height(),
+            ),
+            style: arrow_style,
+            wrap,
+            accessibility_description: String::new(),
+            locked,
+            content: DrawableContent::VectorShape {
+                path_source: VectorPathSource::CustomBezier {
+                    path: arrow_path,
+                    fill_rule: FillRule::NonZero,
+                },
+                text_caption: String::new(),
+            },
+        });
+    }
+
+    Some(children)
 }
 
 fn translate_drawable_subtree(node: &mut DrawableNode, dx: f32, dy: f32) {

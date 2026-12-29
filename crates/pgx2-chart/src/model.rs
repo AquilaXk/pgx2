@@ -400,9 +400,18 @@ impl Default for AxisConfig {
 
 impl AxisConfig {
     pub fn format_tick_value(&self, v: f64) -> String {
-        let clean = if v.abs() < 1e-11 { 0.0 } else { v };
-        let num_str = if self.decimals == 0 && (clean - clean.round()).abs() < 1e-6 {
-            format_grouped_i64(clean.round() as i64)
+        let clean = if !v.is_finite() || v.abs() < 1e-11 {
+            0.0
+        } else {
+            v
+        };
+        let num_str = if self.decimals == 0 {
+            if (clean - clean.round()).abs() < 1e-6 {
+                format_grouped_i64(clean.round() as i64)
+            } else {
+                let s = format!("{:.2}", clean);
+                s.trim_end_matches('0').trim_end_matches('.').to_string()
+            }
         } else {
             format!("{:.prec$}", clean, prec = self.decimals as usize)
         };

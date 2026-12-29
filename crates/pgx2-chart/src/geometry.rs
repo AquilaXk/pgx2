@@ -343,11 +343,38 @@ fn init_chart_plan(
         let pad_left = 35.2 + leg_left + title_pad(&spec.primary_y_axis.title);
         let pad_right = if has_secondary {
             48.0 + leg_right + title_pad(&spec.secondary_y_axis.title)
+        } else if matches!(
+            spec.kind,
+            ChartKind::Line | ChartKind::LineArea | ChartKind::AreaStacked
+        ) {
+            10.0 + leg_right
         } else {
-            14.0 + leg_right
+            4.0 + leg_right
         };
         let pad_top = (top_title_h - 1.4f32).max(6.0) + leg_top;
-        let pad_bottom = 25.4 + leg_bottom + extra_pad_bottom + title_pad(&spec.x_axis.title);
+        let default_pad_bottom =
+            25.4 + leg_bottom + extra_pad_bottom + title_pad(&spec.x_axis.title);
+        let pad_bottom = if spec.legend == LegendPlacement::Bottom
+            && spec.x_axis.title.is_empty()
+            && extra_pad_bottom <= 0.0
+        {
+            if let Some((_, ly, _, lh)) = overrides.and_then(|ov| ov.legend_geometry_pt) {
+                if ly.is_finite() && lh.is_finite() && ly > 0.0 && lh > 0.0 {
+                    let solved = 2.0 * (ly + lh) - (h - pad_top);
+                    if solved.is_finite() {
+                        solved.clamp(24.0, default_pad_bottom)
+                    } else {
+                        default_pad_bottom
+                    }
+                } else {
+                    default_pad_bottom
+                }
+            } else {
+                default_pad_bottom
+            }
+        } else {
+            default_pad_bottom
+        };
         ChartBoxF32::new(
             pad_left,
             pad_top,
@@ -1295,11 +1322,25 @@ fn layout_cartesian_vertical_core(
         );
     }
 
+    let plot_box = plan.plot_box;
     let n_cats = category_count(spec, 1);
-    let slot_w = plan.plot_box.w / (n_cats as f32);
+    let slot_w = plot_box.w / (n_cats as f32);
+    let edge_aligned_x = is_native_tsch
+        && n_cats > 1
+        && matches!(
+            spec.kind,
+            ChartKind::Line | ChartKind::LineArea | ChartKind::AreaStacked
+        );
+    let cat_x = |ci_f: f32| -> f32 {
+        if edge_aligned_x {
+            plot_box.x + ci_f * (plot_box.w / ((n_cats - 1) as f32))
+        } else {
+            plot_box.x + (ci_f + 0.5) * slot_w
+        }
+    };
     let tick_stride = (n_cats / 14).max(1);
     for ci in (0..n_cats).step_by(tick_stride) {
-        let cx = plan.plot_box.x + ((ci as f32) + 0.5) * slot_w;
+        let cx = cat_x(ci as f32);
         let lbl = spec
             .categories
             .get(ci)
@@ -1316,7 +1357,11 @@ fn layout_cartesian_vertical_core(
         spec.kind,
         ChartKind::ColumnStacked | ChartKind::ColumnPercentStacked
     ) {
-        let gap = spec.bar_gap_ratio.clamp(0.10, 0.55);
+        let gap = if is_native_tsch {
+            spec.bar_gap_ratio.clamp(0.08, 0.70)
+        } else {
+            spec.bar_gap_ratio.clamp(0.10, 0.55)
+        };
         let band_w = (slot_w * (1.0 - gap)).max(2.0);
         for ci in 0..n_cats {
             let x = plan.plot_box.x + (ci as f32) * slot_w + (slot_w - band_w) * 0.5;
@@ -1371,7 +1416,7 @@ fn layout_cartesian_vertical_core(
             let mut bot_pts = Vec::with_capacity(n_cats);
             let mut markers = Vec::with_capacity(n_cats);
             for (ci, cum_slot) in cumulative.iter_mut().enumerate().take(n_cats) {
-                let cx = plan.plot_box.x + ((ci as f32) + 0.5) * slot_w;
+                let cx = cat_x(ci as f32);
                 let raw_v = ser.values.get(ci).copied().unwrap_or(0.0).max(0.0);
                 let delta = if normalized_100 {
                     let tot = totals[ci];
@@ -1545,7 +1590,7 @@ fn layout_cartesian_vertical_core(
         let mut pts = Vec::with_capacity(decimated.len());
         let mut markers = Vec::with_capacity(decimated.len());
         for &(ci_f, v) in &decimated {
-            let cx = plan.plot_box.x + ((ci_f as f32) + 0.5) * slot_w;
+            let cx = cat_x(ci_f as f32);
             let cy = plan.plot_box.y + (1.0 - (scale.normalize(v) as f32)) * plan.plot_box.h;
             pts.push((cx, cy));
             if ser.marker != MarkerSymbol::None && decimated.len() <= 128 {
@@ -1605,7 +1650,7 @@ fn layout_cartesian_vertical_core(
 
         let err_spans = compute_error_bar_intervals(&ser.values, ser.error_bars);
         for (ci, &(e_lo, e_hi)) in err_spans.iter().enumerate() {
-            let cx = plan.plot_box.x + ((ci as f32) + 0.5) * slot_w;
+            let cx = cat_x(ci as f32);
             let y_lo = plan.plot_box.y + (1.0 - (scale.normalize(e_lo) as f32)) * plan.plot_box.h;
             let y_hi = plan.plot_box.y + (1.0 - (scale.normalize(e_hi) as f32)) * plan.plot_box.h;
             plan.whiskers.push(ErrorWhiskerPrimitive {

@@ -1310,6 +1310,8 @@ pub fn decode_chart_archive_5021(
     let mut categories = Vec::new();
     let mut series = Vec::new();
     let mut modern_series_colors: Vec<Option<u32>> = Vec::new();
+    let mut modern_series_markers: Vec<Option<MarkerSymbol>> = Vec::new();
+    let mut modern_series_strokes: Vec<Option<ChartStrokeStyle>> = Vec::new();
     let mut modern_y_title: Option<String> = None;
     let mut modern_x_title: Option<String> = None;
     let mut modern_legend_override: Option<LegendPlacement> = None;
@@ -1572,6 +1574,19 @@ pub fn decode_chart_archive_5021(
                     }
                     modern_series_colors[idx] = col;
                 }
+                let (mk, st) = resolve_modern_series_marker_and_stroke(sid, kind, store, budget);
+                if mk.is_some() {
+                    if modern_series_markers.len() <= idx {
+                        modern_series_markers.resize(idx + 1, None);
+                    }
+                    modern_series_markers[idx] = mk;
+                }
+                if st.is_some() {
+                    if modern_series_strokes.len() <= idx {
+                        modern_series_strokes.resize(idx + 1, None);
+                    }
+                    modern_series_strokes[idx] = st;
+                }
             }
         }
         if let Some(f18_b) = m10k.get_bytes(18) {
@@ -1587,6 +1602,21 @@ pub fn decode_chart_archive_5021(
                                         modern_series_colors.resize(idx + 1, None);
                                     }
                                     modern_series_colors[idx] = col;
+                                }
+                                let (mk, st) = resolve_modern_series_marker_and_stroke(
+                                    sid, kind, store, budget,
+                                );
+                                if idx < MAX_TSCH_STYLE_ENTRIES && mk.is_some() {
+                                    if modern_series_markers.len() <= idx {
+                                        modern_series_markers.resize(idx + 1, None);
+                                    }
+                                    modern_series_markers[idx] = mk;
+                                }
+                                if idx < MAX_TSCH_STYLE_ENTRIES && st.is_some() {
+                                    if modern_series_strokes.len() <= idx {
+                                        modern_series_strokes.resize(idx + 1, None);
+                                    }
+                                    modern_series_strokes[idx] = st;
                                 }
                             }
                         }
@@ -1789,9 +1819,55 @@ pub fn decode_chart_archive_5021(
             }
             height_pt = (height_pt + 44.0).min(340.0);
         } else {
-            let y_left = if modern_y_title.is_some() { 49.2 } else { 35.2 };
-            width_pt = (width_pt + y_left + 14.0).min(480.0);
-            height_pt = (height_pt + 84.0).min(340.0);
+            let y_left = if modern_show_y_title && modern_y_title.is_some() {
+                49.2
+            } else {
+                35.2
+            };
+            let top_h = if modern_show_title && !title.is_empty() {
+                22.6
+            } else {
+                8.6
+            };
+            let leg_h = if modern_show_legend
+                && matches!(modern_legend_override, Some(LegendPlacement::Bottom) | None)
+            {
+                22.0
+            } else {
+                0.0
+            };
+            let x_title_h = if modern_show_x_title && modern_x_title.is_some() {
+                14.0
+            } else {
+                0.0
+            };
+            let default_bottom_h = 25.4 + leg_h + x_title_h;
+            let bottom_h = if modern_show_legend
+                && matches!(modern_legend_override, Some(LegendPlacement::Bottom) | None)
+                && x_title_h == 0.0
+            {
+                if let Some((_, ly, _, lh)) = modern_legend_geom {
+                    if ly.is_finite() && lh.is_finite() && ly > 0.0 && lh > 0.0 {
+                        (ly + lh - height_pt * 0.5).clamp(24.0, default_bottom_h)
+                    } else {
+                        default_bottom_h
+                    }
+                } else {
+                    default_bottom_h
+                }
+            } else {
+                default_bottom_h
+            };
+            let pad_right = if matches!(
+                kind,
+                ChartKind::Line | ChartKind::LineArea | ChartKind::AreaStacked
+            ) {
+                10.0
+            } else {
+                4.0
+            };
+            width_pt = (width_pt + y_left + pad_right).min(480.0);
+            height_pt = (height_pt + top_h + bottom_h).min(340.0);
         }
     }
 
@@ -1879,11 +1955,23 @@ pub fn decode_chart_archive_5021(
     if let Some(inner_r) = modern_donut_inner_ratio {
         spec.donut_inner_ratio = inner_r;
     }
+    let is_stacked_bar = matches!(
+        kind,
+        ChartKind::ColumnStacked | ChartKind::ColumnPercentStacked | ChartKind::BarStacked
+    );
     if let Some(isg_pct) = modern_interset_gap_pct {
-        let n_ser = spec.series.len().max(1) as f32;
-        let ib_frac = modern_interbar_gap_pct.unwrap_or(0.0) / 100.0;
+        let bars_per_set = if is_stacked_bar {
+            1.0f32
+        } else {
+            spec.series.len().max(1) as f32
+        };
+        let ib_frac = if is_stacked_bar {
+            0.0
+        } else {
+            modern_interbar_gap_pct.unwrap_or(0.0) / 100.0
+        };
         let isg_frac = (isg_pct / 100.0) * 1.04;
-        let denom = n_ser + (n_ser - 1.0).max(0.0) * ib_frac + isg_frac;
+        let denom = bars_per_set + (bars_per_set - 1.0).max(0.0) * ib_frac + isg_frac;
         if denom > 0.1 {
             spec.bar_gap_ratio = (isg_frac / denom).clamp(0.08, 0.70);
         }
@@ -1902,6 +1990,13 @@ pub fn decode_chart_archive_5021(
         if let Some(col) = *col_opt {
             if let Some(ser) = spec.series.get_mut(idx) {
                 ser.color_override_rgba = Some(col);
+            }
+        }
+    }
+    for (idx, mk_opt) in modern_series_markers.iter().enumerate() {
+        if let Some(mk) = *mk_opt {
+            if let Some(ser) = spec.series.get_mut(idx) {
+                ser.marker = mk;
             }
         }
     }
@@ -1946,13 +2041,20 @@ pub fn decode_chart_archive_5021(
             overrides.legend_font_size_pt = Some(lfs);
         }
     }
-    for (idx, col_opt) in modern_series_colors.into_iter().enumerate() {
-        if col_opt.is_some() || !modern_show_data_labels {
+    let modern_series_len = modern_series_colors
+        .len()
+        .max(modern_series_markers.len())
+        .max(modern_series_strokes.len());
+    for idx in 0..modern_series_len {
+        let col_opt = modern_series_colors.get(idx).copied().flatten();
+        let mk_opt = modern_series_markers.get(idx).copied().flatten();
+        let st_opt = modern_series_strokes.get(idx).cloned().flatten();
+        if col_opt.is_some() || mk_opt.is_some() || st_opt.is_some() || !modern_show_data_labels {
             overrides.series_overrides.push(SeriesStyleOverride {
                 series_index: idx,
                 fill_rgba: col_opt,
-                stroke: None,
-                marker: None,
+                stroke: st_opt,
+                marker: mk_opt,
                 marker_size_pt: None,
                 marker_fill_rgba: col_opt,
                 error_bars: None,
@@ -2211,6 +2313,85 @@ fn resolve_modern_series_fill(
             .and_then(|h| h.parent_object_id);
     }
     None
+}
+
+fn map_modern_symbol_type(code: u64) -> MarkerSymbol {
+    match code {
+        0 => MarkerSymbol::None,
+        1 => MarkerSymbol::Circle,
+        2 => MarkerSymbol::Diamond,
+        3 => MarkerSymbol::TriangleUp,
+        4 => MarkerSymbol::Square,
+        5 | 6 => MarkerSymbol::Cross,
+        _ => MarkerSymbol::Circle,
+    }
+}
+
+fn resolve_modern_series_marker_and_stroke(
+    start_id: u64,
+    kind: ChartKind,
+    store: &TschStyleObjectStore,
+    budget: &SecurityBudget,
+) -> (Option<MarkerSymbol>, Option<ChartStrokeStyle>) {
+    let symbol_fields: &[u32] = match kind {
+        ChartKind::Line => &[62, 69],
+        ChartKind::LineArea | ChartKind::AreaStacked => &[60],
+        ChartKind::DualAxisCombo => &[69, 62, 60],
+        _ => &[],
+    };
+    let stroke_fields: &[u32] = match kind {
+        ChartKind::Line => &[48, 51, 47],
+        _ => &[],
+    };
+    if symbol_fields.is_empty() && stroke_fields.is_empty() {
+        return (None, None);
+    }
+    let mut marker: Option<MarkerSymbol> = None;
+    let mut stroke: Option<ChartStrokeStyle> = None;
+    let mut visited = BTreeSet::new();
+    let mut cur = Some(start_id);
+    while let Some(oid) = cur {
+        if !visited.insert(oid) || visited.len() > budget.max_idref_hops() {
+            break;
+        }
+        let Some((MSG_TSCH_SERIES_STYLE, raw)) = store.get(oid) else {
+            break;
+        };
+        let Ok(sm) = WireMsg::decode(raw, 2, budget) else {
+            break;
+        };
+        if let Some(pb) = sm.get_bytes(10_000) {
+            if let Ok(pm) = WireMsg::decode(pb, 3, budget) {
+                if marker.is_none() {
+                    for &fld in symbol_fields {
+                        if let Some(code) = pm.get_varint(fld) {
+                            marker = Some(map_modern_symbol_type(code));
+                            break;
+                        }
+                    }
+                }
+                if stroke.is_none() {
+                    for &fld in stroke_fields {
+                        if let Some(sb) = pm.get_bytes(fld) {
+                            if let Ok(Some(st)) = decode_tsd_stroke(sb, 4, budget) {
+                                stroke = Some(st);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (symbol_fields.is_empty() || marker.is_some())
+            && (stroke_fields.is_empty() || stroke.is_some())
+        {
+            break;
+        }
+        cur = decode_style_header(&sm, 3, budget)
+            .ok()
+            .and_then(|h| h.parent_object_id);
+    }
+    (marker, stroke)
 }
 
 fn apply_axis_style_to_config(style: &TschAxisStyle, cfg: &mut AxisConfig) {

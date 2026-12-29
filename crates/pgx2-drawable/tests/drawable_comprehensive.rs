@@ -646,8 +646,8 @@ fn wave2_tsd_empty_stroke_transform_gradient_cmyk_p3_path_sources_and_group_deco
     let n = &scene2.nodes[0];
     assert!(n.style.reflection.is_some());
     let st = n.style.stroke.as_ref().expect("shape stroke");
-    assert_eq!(st.start_arrow, ArrowheadKind::Circle);
-    assert_eq!(st.end_arrow, ArrowheadKind::StealthBarb);
+    assert_eq!(st.end_arrow, ArrowheadKind::Circle);
+    assert_eq!(st.start_arrow, ArrowheadKind::StealthBarb);
     assert!(matches!(
         n.content,
         DrawableContent::VectorShape {
@@ -655,4 +655,121 @@ fn wave2_tsd_empty_stroke_transform_gradient_cmyk_p3_path_sources_and_group_deco
             ..
         }
     ));
+}
+
+#[test]
+fn native_2011_open_line_with_simple_arrow_expands_into_shaft_and_filled_head_group() {
+    use pgx2_wire::{encode_reference, ArchiveObject, RawMessage};
+    let mut path_el0 = RawMessage::default();
+    path_el0.set_varint(1, 1);
+    let mut pt0 = RawMessage::default();
+    pt0.set_f32(1, 0.0);
+    pt0.set_f32(2, 0.0);
+    path_el0.set_bytes(2, pt0.encode());
+    let mut path_el1 = RawMessage::default();
+    path_el1.set_varint(1, 2);
+    let mut pt1 = RawMessage::default();
+    pt1.set_f32(1, 40.0);
+    pt1.set_f32(2, 0.0);
+    path_el1.set_bytes(2, pt1.encode());
+    let mut tsp_path = RawMessage::default();
+    tsp_path.replace_repeated_bytes(1, vec![path_el0.encode(), path_el1.encode()]);
+    let mut sz = RawMessage::default();
+    sz.set_f32(1, 40.0);
+    sz.set_f32(2, 0.0);
+    let mut bsrc = RawMessage::default();
+    bsrc.set_bytes(2, sz.encode());
+    bsrc.set_bytes(3, tsp_path.encode());
+    let mut psrc = RawMessage::default();
+    psrc.set_bytes(5, bsrc.encode());
+
+    let mut le_head = RawMessage::default();
+    le_head.set_bool(4, true);
+    le_head.set_str(5, "simple arrow");
+    let mut style_tsd_props = RawMessage::default();
+    style_tsd_props.set_bytes(1, Vec::new());
+    style_tsd_props.set_bytes(
+        2,
+        DrawableStroke::solid(ColorRgba8::PAGES_BLUE, 2.0).encode_tsd_stroke_bytes(),
+    );
+    style_tsd_props.set_bytes(6, le_head.encode());
+    let mut style_tsd = RawMessage::default();
+    style_tsd.set_bytes(11, style_tsd_props.encode());
+    let mut style_2025 = RawMessage::default();
+    style_2025.set_bytes(1, style_tsd.encode());
+    let style_obj = ArchiveObject::new_single(ObjectId(9601), 2025, vec![1, 0, 5], style_2025);
+
+    let mut pos = RawMessage::default();
+    pos.set_f32(1, 100.0);
+    pos.set_f32(2, 50.0);
+    let mut gm = RawMessage::default();
+    gm.set_bytes(1, pos.encode());
+    gm.set_bytes(2, sz.encode());
+    let mut dr = RawMessage::default();
+    dr.set_bytes(1, gm.encode());
+    let mut sh_super = RawMessage::default();
+    sh_super.set_bytes(1, dr.encode());
+    sh_super.set_bytes(2, encode_reference(ObjectId(9601)));
+    sh_super.set_bytes(3, psrc.encode());
+    let mut sh_2011 = RawMessage::default();
+    sh_2011.set_bytes(1, sh_super.encode());
+    let sh_obj = ArchiveObject::new_single(ObjectId(9602), 2011, vec![1, 0, 5], sh_2011);
+
+    let scene = DrawableSceneLayer::decode_from_iwa_objects(&[style_obj, sh_obj]).unwrap();
+    assert_eq!(scene.nodes.len(), 1);
+    match &scene.nodes[0].content {
+        DrawableContent::Group { children } => {
+            assert_eq!(children.len(), 2, "expected shaft + arrowhead children");
+            assert!(children[0].style.stroke.is_some());
+            assert_eq!(children[0].style.fill, DrawableFill::None);
+            assert!(
+                children[0].transform.frame.max_x < 140.0,
+                "shaft should pull back from tip"
+            );
+            assert_eq!(
+                children[1].style.fill,
+                DrawableFill::Solid(ColorRgba8::PAGES_BLUE)
+            );
+            assert!(children[1].style.stroke.is_none());
+            assert!((children[1].transform.frame.max_x - 140.0).abs() < 0.2);
+        }
+        other => panic!("expected arrowed line Group, got {:?}", other),
+    }
+
+    let mut deg_pt = RawMessage::default();
+    deg_pt.set_f32(1, f32::NAN);
+    deg_pt.set_f32(2, 0.0);
+    let mut deg_el = RawMessage::default();
+    deg_el.set_varint(1, 2);
+    deg_el.set_bytes(2, deg_pt.encode());
+    let mut deg_path = RawMessage::default();
+    deg_path.replace_repeated_bytes(1, vec![path_el0.encode(), deg_el.encode()]);
+    let mut deg_bsrc = RawMessage::default();
+    deg_bsrc.set_bytes(2, sz.encode());
+    deg_bsrc.set_bytes(3, deg_path.encode());
+    let mut deg_psrc = RawMessage::default();
+    deg_psrc.set_bytes(5, deg_bsrc.encode());
+    let mut deg_super = RawMessage::default();
+    deg_super.set_bytes(1, dr.encode());
+    deg_super.set_bytes(2, encode_reference(ObjectId(9601)));
+    deg_super.set_bytes(3, deg_psrc.encode());
+    let mut deg_2011 = RawMessage::default();
+    deg_2011.set_bytes(1, deg_super.encode());
+    let deg_obj = ArchiveObject::new_single(ObjectId(9603), 2011, vec![1, 0, 5], deg_2011);
+    let deg_scene = DrawableSceneLayer::decode_from_iwa_objects(&[
+        ArchiveObject::new_single(
+            ObjectId(9601),
+            2025,
+            vec![1, 0, 5],
+            RawMessage::decode(&{
+                let mut m = RawMessage::default();
+                m.set_bytes(1, style_tsd.encode());
+                m.encode()
+            })
+            .unwrap(),
+        ),
+        deg_obj,
+    ])
+    .unwrap();
+    assert_eq!(deg_scene.nodes.len(), 1);
 }
