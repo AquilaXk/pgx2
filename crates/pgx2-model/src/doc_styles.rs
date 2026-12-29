@@ -2005,8 +2005,14 @@ impl PagesDocument {
                                         let alignment = TabStopAlignment::from_u64(
                                             t.get_varint(2).unwrap_or(0),
                                         );
-                                        let leader =
-                                            t.get_str(3).ok().flatten().unwrap_or("").to_string();
+                                        let leader: String = t
+                                            .get_str(3)
+                                            .ok()
+                                            .flatten()
+                                            .unwrap_or("")
+                                            .chars()
+                                            .take(4)
+                                            .collect();
                                         parsed_tabs.push(TabStopSpec {
                                             position_pt: pos,
                                             alignment,

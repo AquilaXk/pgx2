@@ -2326,7 +2326,7 @@ pub fn paginate_snapshot_cached(
                             return fallback_txt
                                 .chars()
                                 .map(|c| measure_char_q26(c, font_fp, is_bold, cfg))
-                                .sum();
+                                .fold(0i32, |a, b| a.saturating_add(b));
                         }
                         for sg in segs {
                             let sfp = sg.font_size_override.unwrap_or(font_fp);
@@ -2350,7 +2350,7 @@ pub fn paginate_snapshot_cached(
                                 sg.text
                                     .chars()
                                     .map(|c| measure_char_q26(c, sfp, sg.bold, cfg))
-                                    .sum()
+                                    .fold(0i32, |a, b| a.saturating_add(b))
                             });
                             acc = acc.saturating_add(sw);
                         }
@@ -2389,18 +2389,16 @@ pub fn paginate_snapshot_cached(
                         segments: left_segs,
                         shaped: None,
                     });
-                    let leader_ch = rtab.leader.trim();
+                    let leader_glyph_opt = rtab.leader.trim().chars().next();
                     let gap_w = right_x - (x.0 + left_w) - FpPt::from_f32(5.0).0;
-                    if !leader_ch.is_empty() && gap_w > FpPt::from_f32(6.0).0 {
-                        let dot_w = measure_char_q26(
-                            leader_ch.chars().next().unwrap_or('.'),
-                            font_fp,
-                            false,
-                            cfg,
-                        )
-                        .max(FpPt::from_f32(2.2).0);
+                    if let (Some(leader_glyph), true) =
+                        (leader_glyph_opt, gap_w > FpPt::from_f32(6.0).0)
+                    {
+                        let dot_w = measure_char_q26(leader_glyph, font_fp, false, cfg)
+                            .max(FpPt::from_f32(2.2).0);
                         let n_dots = ((gap_w / dot_w).max(1) as usize).min(240);
-                        let leader_str = leader_ch.repeat(n_dots);
+                        let leader_str: String =
+                            std::iter::repeat_n(leader_glyph, n_dots).collect();
                         let l_seg = InlineSegment::plain(
                             leader_str.clone(),
                             false,

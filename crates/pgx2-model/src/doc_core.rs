@@ -717,14 +717,16 @@ impl PagesDocument {
             styles.into_iter().map(|s| (s.id, s)).collect();
         if let Some(slot) = self.package.iwa_components.get_mut("Index/Document.iwa") {
             let doc_objs = slot.ensure_decoded()?;
+            let doc_obj_map: BTreeMap<ObjectId, &ArchiveObject> =
+                doc_objs.iter().map(|o| (o.id, o)).collect();
             let read_hf_slot =
                 |sid: ObjectId| -> (HeaderFooterSlotSpec, bool, Option<TextAlignment>) {
                     let mut slot_spec = HeaderFooterSlotSpec::default();
                     let mut has_rule = false;
                     let mut para_align = None;
-                    let Some(sobj) = doc_objs
-                        .iter()
-                        .find(|o| o.id == sid && o.primary_type() == Some(MSG_STORAGE))
+                    let Some(&sobj) = doc_obj_map
+                        .get(&sid)
+                        .filter(|o| o.primary_type() == Some(MSG_STORAGE))
                     else {
                         return (slot_spec, false, None);
                     };
@@ -750,12 +752,11 @@ impl PagesDocument {
                                 .find(|r| r.utf16_index == u16_pos)
                                 .and_then(|r| r.style_id)
                                 .and_then(|aid| {
-                                    doc_objs.iter().find(|o| {
-                                        o.id == aid
-                                            && matches!(
-                                                o.primary_type(),
-                                                Some(MSG_NUMBER_ATTACHMENT | 2043)
-                                            )
+                                    doc_obj_map.get(&aid).copied().filter(|o| {
+                                        matches!(
+                                            o.primary_type(),
+                                            Some(MSG_NUMBER_ATTACHMENT | 2043)
+                                        )
                                     })
                                 })
                                 .and_then(|o| {
@@ -814,9 +815,9 @@ impl PagesDocument {
                 let mut hdr = HeaderFooterTriad::default();
                 let mut ftr = HeaderFooterTriad::default();
                 let mut any_rule = false;
-                let Some(fobj) = doc_objs
-                    .iter()
-                    .find(|o| o.id == fid && o.primary_type() == Some(MSG_HEADER_FOOTER_FRAGMENT))
+                let Some(&fobj) = doc_obj_map
+                    .get(&fid)
+                    .filter(|o| o.primary_type() == Some(MSG_HEADER_FOOTER_FRAGMENT))
                 else {
                     return (hdr, ftr, false);
                 };
