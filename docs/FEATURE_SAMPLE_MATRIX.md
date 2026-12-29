@@ -8,7 +8,7 @@ Generated deterministically by `scripts/feature_sample_matrix.py` from `fixtures
 - **Unencrypted validated**: `40/40`
 - **Encrypted fail-closed fixtures**: `2`
 - **Multi-page real fixtures (>=2 pages)**: `19`
-- **Total IWA objects audited across real corpus**: `20769` (`20761` handled = `99.96%`, `8` unhandled preserved losslessly)
+- **Total IWA objects audited across real corpus**: `20773` (`20773` handled = `100.00%`, `0` unhandled preserved losslessly)
 
 ## Per-Document Feature Matrix
 
@@ -33,7 +33,7 @@ Generated deterministically by `scripts/feature_sample_matrix.py` from `fixtures
 | `native_pages/native_advanced_dropcap.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 100.0% (682/682) | PASS |
 | `native_pages/native_advanced_equation.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 100.0% (694/694) | PASS |
 | `native_pages/native_advanced_image_mask_rotate.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 3 | 0 | - | - | 100.0% (701/701) | PASS |
-| `native_pages/native_advanced_merged_table.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 1 | 0 | 0 | - | - | 100.0% (668/668) | PASS |
+| `native_pages/native_advanced_merged_table.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 1 | 0 | 0 | - | - | 100.0% (670/670) | PASS |
 | `native_pages/native_advanced_multicolumn.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 0 | 0 | 0 | - | - | 100.0% (699/699) | PASS |
 | `native_pages/native_advanced_toc.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 0 | 0 | 0 | - | - | 100.0% (698/698) | PASS |
 | `native_pages/native_chart_suite_multitype.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 0 | 0 | 0 | - | - | 100.0% (648/648) | PASS |
@@ -42,16 +42,16 @@ Generated deterministically by `scripts/feature_sample_matrix.py` from `fixtures
 | `native_pages/native_dtp_brochure_pagelayout.pages` | `real-doc` | `iwa13-flat-zip` | `PageLayout` | 2 | 0 | 15 | 0 | - | - | 100.0% (673/673) | PASS |
 | `native_pages/native_encrypted_pwd.pages` | `real-doc` | `iwpv2-aes128-zip` | `encrypted` | 0 | 0 | 0 | 0 | - | - | N/A | ENC |
 | `native_pages/native_grouped_shapes_arrows_shadows.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 2 | 0 | - | - | 100.0% (685/685) | PASS |
-| `native_pages/native_invoice_live_formulas_table.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 1 | 0 | 0 | - | - | 100.0% (666/666) | PASS |
+| `native_pages/native_invoice_live_formulas_table.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 1 | 0 | 0 | - | - | 100.0% (668/668) | PASS |
 | `native_pages/native_korean_typography.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 100.0% (573/573) | PASS |
 | `native_pages/native_mixed_portrait_landscape_sections.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 3 | 1 | 0 | 0 | - | - | 100.0% (772/772) | PASS |
 | `native_pages/native_modern_comments_tracked_changes.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | Y | 100.0% (592/592) | PASS |
 | `native_pages/native_modern_footnotes_endnotes.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 0 | 0 | 5 | - | - | 100.0% (589/589) | PASS |
-| `native_pages/native_modern_headers_footers_pagenum.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 3 | 0 | 0 | 0 | Y | - | 99.0% (581/587) | PASS |
+| `native_pages/native_modern_headers_footers_pagenum.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 3 | 0 | 0 | 0 | Y | - | 100.0% (587/587) | PASS |
 | `native_pages/native_multilingual_cjk_rtl_bidi.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 100.0% (575/575) | PASS |
 | `native_pages/native_nested_lists_links_callouts.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 100.0% (586/586) | PASS |
 | `native_pages/native_page_layout.pages` | `real-doc` | `iwa13-flat-zip` | `PageLayout` | 1 | 0 | 4 | 0 | - | - | 100.0% (591/591) | PASS |
-| `native_pages/native_resume_cv_layout.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 2 | 0 | 0 | - | - | 99.7% (758/760) | PASS |
+| `native_pages/native_resume_cv_layout.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 2 | 0 | 0 | - | - | 100.0% (760/760) | PASS |
 | `native_pages/native_wp_korean_table_image.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 1 | 2 | 0 | - | - | 100.0% (647/647) | PASS |
 | `native_pages/native_wp_legacy09.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 1 | 1 | 2 | 0 | - | - | 100.0% (140/140) | PASS |
 | `sample-content.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 4 | 0 | 0 | 2 | - | - | 100.0% (604/604) | PASS |

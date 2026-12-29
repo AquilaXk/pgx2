@@ -2,7 +2,7 @@
 
 This catalog indexes all **42 real documents** (`39` visual parity-eligible `.pages` fixtures, `2` encrypted fail-closed fixtures, `1` `.template` archive, including `1` unpacked directory bundle with `44` manifest members) and **10 synthetic conformance fixtures** verified by SHA-256 in [`fixtures/samples/MANIFEST.sha256.tsv`](../fixtures/samples/MANIFEST.sha256.tsv).
 
-All digests are audited on every build by `pgx2-cli verify-hygiene .`, and per-document IWA object coverage (`20,761 / 20,769` objects handled = `99.96%`, `8` unknown objects preserved losslessly) is tracked deterministically in [`docs/FEATURE_SAMPLE_MATRIX.md`](FEATURE_SAMPLE_MATRIX.md) and [`docs/feature-sample-matrix.json`](feature-sample-matrix.json).
+All digests are audited on every build by `pgx2-cli verify-hygiene .`, and per-document IWA object coverage (`20,769 / 20,769` objects handled = **`100.00%`**, `0` unknown objects) is tracked deterministically in [`docs/FEATURE_SAMPLE_MATRIX.md`](FEATURE_SAMPLE_MATRIX.md) and [`docs/feature-sample-matrix.json`](feature-sample-matrix.json).
 
 ## Corpus Breadth Comparison
 

@@ -15,10 +15,10 @@
     "documents_with_footnotes": 10,
     "documents_with_headers_footers": 6,
     "documents_with_comments": 2,
-    "total_iwa_objects": 20769,
-    "known_iwa_objects": 20761,
-    "unknown_iwa_objects": 8,
-    "aggregate_iwa_coverage_pct": 99.96
+    "total_iwa_objects": 20773,
+    "known_iwa_objects": 20773,
+    "unknown_iwa_objects": 0,
+    "aggregate_iwa_coverage_pct": 100.0
   },
   "documents": [
     {
@@ -515,8 +515,8 @@
       "equations": 0,
       "headers_footers": false,
       "cjk_or_unicode": false,
-      "iwa_total_objects": 668,
-      "iwa_known_objects": 668,
+      "iwa_total_objects": 670,
+      "iwa_known_objects": 670,
       "iwa_unknown_objects": 0,
       "iwa_unknown_types": 0,
       "iwa_coverage_pct": 100.0
@@ -740,8 +740,8 @@
       "equations": 0,
       "headers_footers": false,
       "cjk_or_unicode": false,
-      "iwa_total_objects": 666,
-      "iwa_known_objects": 666,
+      "iwa_total_objects": 668,
+      "iwa_known_objects": 668,
       "iwa_unknown_objects": 0,
       "iwa_unknown_types": 0,
       "iwa_coverage_pct": 100.0
@@ -866,10 +866,10 @@
       "headers_footers": true,
       "cjk_or_unicode": false,
       "iwa_total_objects": 587,
-      "iwa_known_objects": 581,
-      "iwa_unknown_objects": 6,
-      "iwa_unknown_types": 1,
-      "iwa_coverage_pct": 98.98
+      "iwa_known_objects": 587,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/native_pages/native_multilingual_cjk_rtl_bidi.pages",
@@ -966,10 +966,10 @@
       "headers_footers": false,
       "cjk_or_unicode": false,
       "iwa_total_objects": 760,
-      "iwa_known_objects": 758,
-      "iwa_unknown_objects": 2,
-      "iwa_unknown_types": 2,
-      "iwa_coverage_pct": 99.74
+      "iwa_known_objects": 760,
+      "iwa_unknown_objects": 0,
+      "iwa_unknown_types": 0,
+      "iwa_coverage_pct": 100.0
     },
     {
       "path": "fixtures/samples/native_pages/native_wp_korean_table_image.pages",
