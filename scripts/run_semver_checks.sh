@@ -202,6 +202,8 @@ for crate in "${PUBLISHABLE_CRATES[@]}"; do
   fi
 done
 
+validate_semver_baseline_governance >/dev/null
+
 BASELINE_SOURCE=""
 BASELINE_REV=""
 if [[ "${#UNPUBLISHED_CRATES[@]}" -gt 0 ]]; then

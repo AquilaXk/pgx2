@@ -76,6 +76,15 @@ pub(crate) fn measure_char_q26(ch: char, font_size: FpPt, bold: bool, cfg: &Layo
                     if let Some(fb_face) = reg.face(fb_id) {
                         let adv = fb_face.glyph_advance_q26(fb_gid, q_size).0;
                         if adv > 0 {
+                            let is_arabic = (0x0600..=0x06FF).contains(&cp)
+                                || (0x0750..=0x077F).contains(&cp)
+                                || (0x08A0..=0x08FF).contains(&cp);
+                            if is_arabic
+                                && (fb_face.names.family.contains("DejaVu")
+                                    || fb_face.names.effective_family().contains("DejaVu"))
+                            {
+                                return ((adv as i64 * 64) / 100) as i32;
+                            }
                             return adv;
                         }
                     }
@@ -210,8 +219,17 @@ pub(crate) fn compute_line_metrics_for_style_ext(
             let lh = if cfg.line_height_ratio_x64 == 78 {
                 if is_ios_helv_sub && style.font_size_pt >= 12.5 {
                     ((font_size.0 as i64 * 79) >> 6) as i32
-                } else if is_hn_reg_display || is_helv_small_sub || is_ios_helv_sub || is_lucida_sub
-                {
+                } else if is_helv_small_sub || (is_ios_helv_sub && style.font_size_pt < 12.5) {
+                    let raw = ((font_size.0 as i64 * 77) >> 6) as i32;
+                    let snap_helv_int = (style.font_size_pt - style.font_size_pt.round()).abs()
+                        < 0.05
+                        || style.font_size_pt < 10.0;
+                    if snap_helv_int {
+                        ((raw + (FpPt::SCALE >> 1)) / FpPt::SCALE) * FpPt::SCALE
+                    } else {
+                        raw
+                    }
+                } else if is_hn_reg_display || is_lucida_sub {
                     let raw = sub.line_height_q26(Q26Pt(font_size.0)).0;
                     ((raw + (FpPt::SCALE >> 1)) / FpPt::SCALE) * FpPt::SCALE
                 } else if is_hn_bold_display_multi_sub && style.font_size_pt < 24.0 {
@@ -518,7 +536,10 @@ pub(crate) fn apply_cjk_fallback_line_metrics(
     let fb_face_opt = primary_opt.and_then(|(prim_id, _)| {
         cfg.font_registry
             .as_ref()
-            .and_then(|reg| reg.resolve_char_fallback(prim_id, sample_cjk))
+            .and_then(|reg| {
+                reg.resolve_char_fallback(prim_id, sample_cjk)
+                    .or_else(|| reg.resolve_char_fallback(prim_id, '\u{AC00}'))
+            })
             .and_then(|(fb_id, _)| cfg.font_registry.as_ref().and_then(|r| r.face(fb_id)))
     });
     let Some(fb) = fb_face_opt else {
@@ -1267,6 +1288,12 @@ fn apply_substitute_advances_and_kerning(
                     fb.names.effective_family().contains("Noto Sans KR")
                         || fb.names.postscript_name.contains("NotoSansKR")
                 });
+            let is_dejavu_fb = registry_opt
+                .and_then(|reg| reg.face(g.face_id))
+                .is_some_and(|fb| {
+                    fb.names.effective_family().contains("DejaVu")
+                        || fb.names.postscript_name.contains("DejaVu")
+                });
             let new_adv = if is_noto_kr_fb {
                 if let Some(ch) = glyph_chars[i] {
                     let code = ch as u32;
@@ -1291,6 +1318,18 @@ fn apply_substitute_advances_and_kerning(
                     } else {
                         old_adv
                     }
+                } else {
+                    old_adv
+                }
+            } else if is_dejavu_fb {
+                let is_arabic = glyph_chars[i].is_some_and(|ch| {
+                    let c = ch as u32;
+                    (0x0600..=0x06FF).contains(&c)
+                        || (0x0750..=0x077F).contains(&c)
+                        || (0x08A0..=0x08FF).contains(&c)
+                });
+                if is_arabic && old_adv.0 > 0 {
+                    Q26Pt(((old_adv.0 as i64 * 72) / 100) as i32)
                 } else {
                     old_adv
                 }
@@ -2785,7 +2824,15 @@ pub(crate) fn layout_floating_shape_box(
                     .map(|l| (l.font_size.0 * 9) / 100)
                     .unwrap_or(0)
             } else {
-                0
+                lines
+                    .iter()
+                    .rev()
+                    .find(|l| !l.text.trim().is_empty())
+                    .map(|l| {
+                        let desc = (l.y.0 + l.height.0 - l.baseline_y.0).max(0);
+                        desc / 2 + (l.font_size.0 * 8) / 100
+                    })
+                    .unwrap_or(0)
             };
             ((inner_h - trimmed_h) / 2 + optical_nudge).min(inner_h.saturating_sub(trimmed_h))
         }

@@ -369,7 +369,10 @@ pub(crate) fn try_paginate_inline_attachment(
             };
             let eq_sa_pt = para_st.map_or(0.0f32, |s| s.space_after_pt.max(0.0));
             let eq_sa_q26 = FpPt::from_f32(eq_sa_pt).0;
-            let ey = *cur_y + FpPt::from_f32(3.5).0;
+            let is_tall_frac = eq_item.display_mode
+                && (eq_item.ascent_pt + eq_item.descent_pt) > 30.0
+                && eq_item.descent_pt > 14.0;
+            let ey = *cur_y + FpPt::from_f32(if is_tall_frac { 2.5 } else { 3.5 }).0;
             let esvg = pgx2_equation::render_equation_group_svg(&tset, 0.0, 0.0, 96);
             cur_prims.push(PagePrimitive::EquationBox {
                 equation_id: eq_item.equation_id,
@@ -382,7 +385,8 @@ pub(crate) fn try_paginate_inline_attachment(
                 display_mode: is_centered,
                 svg_group_pt: esvg,
             });
-            *cur_y = ey + eh.0 + FpPt::from_f32(5.1).0 + eq_sa_q26;
+            let eq_post_pt = if is_tall_frac { 4.0 } else { 5.1 };
+            *cur_y = ey + eh.0 + FpPt::from_f32(eq_post_pt).0 + eq_sa_q26;
             st.prev_space_after = eq_sa_q26;
             *col_max_y = (*col_max_y).max(*cur_y);
             block_metrics.push(BlockLayoutMetric {
@@ -524,8 +528,20 @@ pub(crate) fn try_paginate_inline_attachment(
                     *col_max_y = top_m.0;
                 }
             }
-            let active_col_x = FpPt(left_m.0 + cols_geom[*cur_col].0);
-            let cy = *cur_y + FpPt::from_f32(4.0).0;
+            let (active_col_rel_x, active_col_w) = cols_geom[*cur_col];
+            let para_st = maps.para_style_by_u16.get(&att_offset).copied();
+            let active_col_x = match para_st.map(|s| s.alignment) {
+                Some(pgx2_model::TextAlignment::Center) => {
+                    FpPt(left_m.0 + active_col_rel_x + ((active_col_w - ch_w.0).max(0) / 2))
+                }
+                Some(pgx2_model::TextAlignment::Right) => {
+                    FpPt(left_m.0 + active_col_rel_x + (active_col_w - ch_w.0).max(0))
+                }
+                _ => FpPt(left_m.0 + active_col_rel_x),
+            };
+            let is_centered_tight =
+                para_st.is_some_and(|s| s.alignment == pgx2_model::TextAlignment::Center);
+            let cy = *cur_y + FpPt::from_f32(if is_centered_tight { 1.5 } else { 4.0 }).0;
             let budget_c = SecurityBudget::strict_default();
             let (cdigest, csvg) = layout_and_render_chart_svg(
                 ch_item,
@@ -541,7 +557,7 @@ pub(crate) fn try_paginate_inline_attachment(
                 digest_fnv64: cdigest,
                 svg_group_pt: csvg,
             });
-            *cur_y = cy + ch_h.0 + FpPt::from_f32(8.0).0;
+            *cur_y = cy + ch_h.0 + FpPt::from_f32(if is_centered_tight { 6.5 } else { 8.0 }).0;
             *col_max_y = (*col_max_y).max(*cur_y);
             block_metrics.push(BlockLayoutMetric {
                 block_index: b_idx,

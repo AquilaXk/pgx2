@@ -542,7 +542,7 @@ pub fn paginate_snapshot_cached(
                                         pgx2_drawable::DrawableContent::Group { .. }
                                     );
                                     let target_y = if standalone_pre && is_group {
-                                        para_y_pt + 2.0
+                                        para_y_pt + 1.0
                                     } else {
                                         para_y_pt + v_off
                                     };
@@ -590,7 +590,7 @@ pub fn paginate_snapshot_cached(
                                     if standalone_pre && is_group {
                                         let gh = node.transform.frame.height().max(12.0);
                                         pre_inline_group_h =
-                                            pre_inline_group_h.max(FpPt::from_f32(gh + 6.0).0);
+                                            pre_inline_group_h.max(FpPt::from_f32(gh + 2.5).0);
                                     }
                                 }
                             }

@@ -1209,3 +1209,91 @@ fn resume_cv_emits_small_caps_tracked_headings_and_masked_avatar_table() {
         "resume header table must carry masked avatar"
     );
 }
+
+#[test]
+fn centered_chart_box_aligns_horizontally_and_tall_fraction_stays_bounded() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let chart_path =
+        manifest_dir.join("../../fixtures/samples/native_pages/native_chart_suite_multitype.pages");
+    if chart_path.exists() {
+        let mut doc = PagesDocument::open_path(&chart_path).expect("open chart");
+        let scene = paginate_document(&mut doc, &LayoutConfig::with_system_fonts())
+            .expect("paginate chart");
+        let p0 = &scene.pages[0];
+        let chart_x = p0.primitives.iter().find_map(|pr| match pr {
+            PagePrimitive::VectorChartBox { x, width, .. } => Some((x.to_f32(), width.to_f32())),
+            _ => None,
+        });
+        let (cx, cw) = chart_x.expect("centered VectorChartBox");
+        let expected_left = 54.0 + ((504.0 - cw).max(0.0) * 0.5);
+        assert!(
+            (cx - expected_left).abs() < 4.0,
+            "centered chart x={cx} should align near {expected_left}"
+        );
+    }
+
+    let eq = pgx2_model::PagesEquation {
+        equation_id: pgx2_wire::ObjectId(9001),
+        anchor: pgx2_model::ShapeAnchor::PageFloating { page_index: 0 },
+        x_pt: 0.0,
+        y_pt: 0.0,
+        latex_source:
+            r"E(P, Q) = \frac{\sum_{i=1}^{N} (2\mu_i\nu_i + c_1)}{\sqrt{N(\sigma^2 + c_2)}}"
+                .to_string(),
+        mathml: String::new(),
+        display_mode: true,
+        font_size_pt: 10.6,
+        color_rgba: 0x1E29_3BFF,
+        width_pt: 139.0,
+        ascent_pt: 16.0,
+        descent_pt: 22.7,
+        baseline_shift_pt: -22.7,
+    };
+    let ts = eq
+        .typeset(&pgx2_contracts::SecurityBudget::strict_default())
+        .expect("compile tall display fraction");
+    assert!(ts.width_pt.is_finite() && ts.total_height_pt.is_finite());
+    assert!(
+        ts.total_height_pt < 38.0,
+        "tall display fraction must not over-inflate (got {}pt)",
+        ts.total_height_pt
+    );
+}
+
+#[test]
+fn floating_shape_middle_vertical_align_keeps_multiline_text_in_bounds() {
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dtp_path = manifest_dir
+        .join("../../fixtures/samples/native_pages/native_dtp_brochure_pagelayout.pages");
+    if !dtp_path.exists() {
+        return;
+    }
+    let mut doc = PagesDocument::open_path(&dtp_path).expect("open brochure");
+    let scene =
+        paginate_document(&mut doc, &LayoutConfig::with_system_fonts()).expect("paginate brochure");
+    let p0 = &scene.pages[0];
+    let mut checked = 0usize;
+    for pr in &p0.primitives {
+        if let PagePrimitive::FloatingShapeBox {
+            y, height, lines, ..
+        } = pr
+        {
+            if lines.len() >= 3 {
+                let top = y.to_f32();
+                let bot = top + height.to_f32();
+                for ln in lines {
+                    assert!(
+                        ln.y.to_f32() >= top - 1.0
+                            && ln.y.to_f32() + ln.height.to_f32() <= bot + 1.0,
+                        "multiline floating shape line out of vertical bounds"
+                    );
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(
+        checked >= 3,
+        "expected >=3 multiline brochure cards, got {checked}"
+    );
+}

@@ -911,3 +911,98 @@ fn large_text_stem_darkening_mid_contrast_and_thin_space_advance() {
         "U+2009 thin space must advance pen_x right (x1={x1}, x2={x2})"
     );
 }
+
+#[test]
+fn group_textbox_bt601_contrast_and_adversarial_word_wrap_stay_bounded() {
+    use pgx2_drawable::{
+        DrawableContent, DrawableFill, DrawableGraphicStyle, DrawableNode, DrawableTransformSpec,
+        DrawableWrapSpec, ParametricPresetSpec, PresetShapeKind, VectorPathSource,
+    };
+    use pgx2_wire::ObjectId;
+
+    let budget = SecurityBudget::strict_default();
+    let mut doc = PagesDocument::new_blank_korean_a4("").unwrap();
+    let mut scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
+    let long_caption = "token ".repeat(120);
+    let dark_bg = DrawableNode {
+        id: ObjectId(101),
+        page_index: 0,
+        z_order: 1,
+        transform: DrawableTransformSpec::from_xywh(20.0, 20.0, 120.0, 60.0),
+        style: DrawableGraphicStyle {
+            fill: DrawableFill::Solid(ColorRgba8::rgb(24, 58, 128)),
+            stroke: None,
+            opacity: 1.0,
+            shadow: None,
+            reflection: None,
+            text_inset_ltrb_pt: [0.0; 4],
+        },
+        wrap: DrawableWrapSpec::default(),
+        content: DrawableContent::VectorShape {
+            path_source: VectorPathSource::Preset(ParametricPresetSpec::for_kind(
+                PresetShapeKind::Rectangle,
+            )),
+            text_caption: String::new(),
+        },
+        accessibility_description: String::new(),
+        locked: false,
+    };
+    let overlay_txt = DrawableNode {
+        id: ObjectId(102),
+        page_index: 0,
+        z_order: 2,
+        transform: DrawableTransformSpec::from_xywh(24.0, 24.0, 112.0, 52.0),
+        style: DrawableGraphicStyle {
+            fill: DrawableFill::None,
+            stroke: None,
+            opacity: 1.0,
+            shadow: None,
+            reflection: None,
+            text_inset_ltrb_pt: [0.0; 4],
+        },
+        wrap: DrawableWrapSpec::default(),
+        content: DrawableContent::VectorShape {
+            path_source: VectorPathSource::Preset(ParametricPresetSpec::for_kind(
+                PresetShapeKind::Rectangle,
+            )),
+            text_caption: long_caption,
+        },
+        accessibility_description: String::new(),
+        locked: false,
+    };
+    let grp = DrawableNode {
+        id: ObjectId(100),
+        page_index: 0,
+        z_order: 0,
+        transform: DrawableTransformSpec::from_xywh(20.0, 20.0, 120.0, 60.0),
+        style: DrawableGraphicStyle::default(),
+        wrap: DrawableWrapSpec::default(),
+        content: DrawableContent::Group {
+            children: vec![dark_bg, overlay_txt],
+        },
+        accessibility_description: String::new(),
+        locked: false,
+    };
+    scene.pages[0].drawable_scene.nodes.push(grp);
+    let cfg = RasterConfig {
+        dpi: 96,
+        force_procedural_glyphs: true,
+        ..RasterConfig::default()
+    };
+    let (img, _stats) = render_page_scene_rgba(&scene.pages[0], &cfg, &budget).unwrap();
+    let mut bright_px = 0usize;
+    for y in 26..105 {
+        for x in 26..180 {
+            if x < img.width && y < img.height {
+                let p = img.pixel_rgba(x, y);
+                if p[0] > 180 && p[1] > 180 && p[2] > 180 {
+                    bright_px += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        bright_px > 20,
+        "transparent group caption over dark blue must pick white ink (bright_px={bright_px})"
+    );
+}

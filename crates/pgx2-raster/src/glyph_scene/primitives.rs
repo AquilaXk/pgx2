@@ -265,14 +265,7 @@ fn render_page_filtered_into_canvas(
                     budget,
                 );
                 if let Some(img) = decoded_opt {
-                    canvas.blit_rgba_image(
-                        img,
-                        dst,
-                        None,
-                        ImageFillTechnique::ScaleToFit,
-                        1.0,
-                        None,
-                    );
+                    canvas.blit_rgba_image(img, dst, None, ImageFillTechnique::Stretch, 1.0, None);
                 } else {
                     let p = RasterPath2D::rounded_rect_px(ix, iy, iw, ih, 4.0 * pt_px);
                     canvas.fill_path(
@@ -867,19 +860,49 @@ fn render_drawable_node(
                 } else {
                     None
                 };
-                let lines: Vec<&str> = text_caption.split(['\n', '\r']).collect();
+                let raw_lines: Vec<&str> = text_caption.split(['\n', '\r']).collect();
                 let is_transparent_overlay = node.style.fill == DrawableFill::None
                     && node.style.stroke.is_none()
-                    && (lines.len() > 1 || node.transform.frame.width() > 170.0);
+                    && (raw_lines.len() > 1 || node.transform.frame.width() > 170.0);
                 let is_dark_bg = match &node.style.fill {
-                    DrawableFill::Solid(c) => (c.r as u16 + c.g as u16 + c.b as u16) < 380,
+                    DrawableFill::Solid(c) => {
+                        let luma =
+                            (299u32 * (c.r as u32) + 587u32 * (c.g as u32) + 114u32 * (c.b as u32))
+                                / 1000;
+                        luma < 162
+                    }
                     DrawableFill::LinearGradient { stops, .. }
                     | DrawableFill::RadialGradient { stops, .. } => {
                         stops.first().is_some_and(|s| {
-                            (s.color.r as u16 + s.color.g as u16 + s.color.b as u16) < 420
+                            let luma = (299u32 * (s.color.r as u32)
+                                + 587u32 * (s.color.g as u32)
+                                + 114u32 * (s.color.b as u32))
+                                / 1000;
+                            luma < 162
                         })
                     }
-                    DrawableFill::None => node.transform.rotation_deg.abs() > 0.1,
+                    DrawableFill::None => {
+                        let sx = (center_pt.x.to_pt_f32() * pt_px).round() as i32;
+                        let sy = (center_pt.y.to_pt_f32() * pt_px).round() as i32;
+                        if sx >= 0
+                            && sy >= 0
+                            && (sx as u32) < canvas.width
+                            && (sy as u32) < canvas.height
+                        {
+                            let idx = ((sy as usize) * (canvas.width as usize) + (sx as usize)) * 4;
+                            if idx + 2 < canvas.rgba.len() {
+                                let r = canvas.rgba[idx] as u32;
+                                let g = canvas.rgba[idx + 1] as u32;
+                                let b = canvas.rgba[idx + 2] as u32;
+                                let luma = (299 * r + 587 * g + 114 * b) / 1000;
+                                luma < 162
+                            } else {
+                                node.transform.rotation_deg.abs() > 0.1
+                            }
+                        } else {
+                            node.transform.rotation_deg.abs() > 0.1
+                        }
+                    }
                     _ => false,
                 };
                 let primary_col = if is_dark_bg {
@@ -899,7 +922,7 @@ fn render_drawable_node(
                     );
                     let start_x = origin_pt.x.to_pt_f32() * pt_px;
                     let mut cur_y = origin_pt.y.to_pt_f32() * pt_px + base_fsz * 0.96;
-                    for (li, line_txt) in lines.iter().enumerate() {
+                    for (li, line_txt) in raw_lines.iter().enumerate() {
                         let fsz = if li == 0 { base_fsz } else { 9.0 * pt_px };
                         let bold_ln = li == 0;
                         let col = if li == 0 { primary_col } else { secondary_col };
@@ -922,15 +945,50 @@ fn render_drawable_node(
                         cur_y += fsz * 1.15 + 6.0 * pt_px;
                     }
                 } else {
-                    let base_fsz = 10.5 * pt_px;
-                    let line_count = lines.len().max(1);
-                    let line_step = base_fsz * 1.32;
+                    let base_fsz = 9.0 * pt_px;
+                    let max_w_px = ((tbox.width() - 4.0) * pt_px).max(24.0);
+                    let mut wrapped_lines: Vec<String> = Vec::new();
+                    for raw_ln in &raw_lines {
+                        if wrapped_lines.len() >= 16 {
+                            break;
+                        }
+                        let mut cur = String::new();
+                        for word in raw_ln.split_whitespace().take(64) {
+                            let cand = if cur.is_empty() {
+                                word.to_string()
+                            } else {
+                                format!("{cur} {word}")
+                            };
+                            let cw = measure_text_run_styled_px(
+                                page,
+                                &cand,
+                                0.0,
+                                base_fsz,
+                                "HelveticaNeue",
+                                true,
+                                false,
+                                false,
+                                0.0,
+                                canvas.q26_to_px(),
+                                cfg.force_procedural_glyphs,
+                            );
+                            if !cur.is_empty() && cw > max_w_px && wrapped_lines.len() < 15 {
+                                wrapped_lines.push(cur);
+                                cur = word.to_string();
+                            } else {
+                                cur = cand;
+                            }
+                        }
+                        wrapped_lines.push(cur);
+                    }
+                    let line_count = wrapped_lines.len().max(1);
+                    let line_step = base_fsz * 1.24;
                     let start_y = center_pt.y.to_pt_f32() * pt_px
                         - 0.5 * ((line_count as f32) - 1.0) * line_step
-                        + 0.35 * base_fsz;
-                    for (li, line_txt) in lines.iter().enumerate() {
-                        let fsz = if li == 0 { base_fsz } else { base_fsz * 0.85 };
-                        let bold_ln = li == 0;
+                        + 0.34 * base_fsz;
+                    for (li, line_txt) in wrapped_lines.iter().enumerate() {
+                        let fsz = base_fsz;
+                        let bold_ln = true;
                         let est = measure_text_run_styled_px(
                             page,
                             line_txt,
@@ -957,7 +1015,7 @@ fn render_drawable_node(
                             bold_ln,
                             false,
                             false,
-                            if li == 0 { primary_col } else { secondary_col },
+                            primary_col,
                             cfg.force_procedural_glyphs,
                             rot_opt,
                             budget,

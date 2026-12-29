@@ -148,7 +148,11 @@ impl PagesEquation {
         };
         let t0 = compile_at(self.font_size_pt)?;
         let target_h = self.ascent_pt + self.descent_pt;
-        let mut res = if self.display_mode && target_h > 18.0 && t0.total_height_pt > 4.0 {
+        let is_tall_display_frac = self.display_mode && target_h > 30.0 && self.descent_pt > 14.0;
+        let mut res = if is_tall_display_frac {
+            let eff_fs = (self.font_size_pt * 0.84).clamp(7.0, 22.0);
+            compile_at(eff_fs)?
+        } else if self.display_mode && target_h > 18.0 && t0.total_height_pt > 4.0 {
             let eff_target_w = self.width_pt * 1.22;
             let eff_target_h = target_h * 1.22;
             let h_scale = eff_target_h / t0.total_height_pt;
@@ -181,7 +185,11 @@ impl PagesEquation {
         } else {
             t0
         };
-        if self.display_mode && target_h > 18.0 && res.total_height_pt > target_h {
+        if self.display_mode
+            && !is_tall_display_frac
+            && target_h > 18.0
+            && res.total_height_pt > target_h
+        {
             let dy = 0.5 * (target_h - res.total_height_pt);
             for p in &mut res.primitives {
                 match p {
