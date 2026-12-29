@@ -306,11 +306,15 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                     } else if helv_no_gap {
                         if style.font_size_pt >= 13.5 {
                             78
+                        } else if style.font_size_pt < 12.5 {
+                            77
                         } else {
                             75
                         }
                     } else if is_hn_bold_display {
                         65
+                    } else if face.names.postscript_name == "ArialUnicodeMS" {
+                        66
                     } else if face.names.family.contains("Helvetica")
                         || style.font_family.contains("Helvetica")
                         || is_cjk_multi
@@ -326,8 +330,11 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                     } else {
                         face.natural_line_height_q26(Q26Pt(font_size.0), lead_x64).0
                     };
-                    if is_hn_reg_display || is_lucida || (helv_no_gap && style.font_size_pt < 12.5)
-                    {
+                    let snap_helv_int = helv_no_gap
+                        && style.font_size_pt < 12.5
+                        && ((style.font_size_pt - style.font_size_pt.round()).abs() < 0.05
+                            || style.font_size_pt < 10.0);
+                    if is_hn_reg_display || is_lucida || snap_helv_int {
                         ((raw_lh + (FpPt::SCALE >> 1)) / FpPt::SCALE) * FpPt::SCALE
                     } else {
                         raw_lh
@@ -340,7 +347,9 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 ((font_size.0 * 102) / 100).min(lh - (font_size.0 >> 3))
             } else if is_ios_helv_sub {
                 ((font_size.0 * 97) / 100).min(lh - (font_size.0 >> 3))
-            } else if helv_no_gap && style.font_size_pt < 12.5 {
+            } else if helv_no_gap
+                && (style.font_size_pt < 12.5 || (style.font_size_pt < 13.5 && style.bold_heading))
+            {
                 ((font_size.0 * 88) / 100).min(lh - (font_size.0 >> 3))
             } else if is_lucida {
                 ((font_size.0 * 980) / 1000).min(lh - (font_size.0 >> 3))
@@ -360,6 +369,8 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                     .0
                     .max((font_size.0 * cjk_asc_pct) / 100)
                     .min(lh - (font_size.0 >> 3))
+            } else if face.names.postscript_name == "ArialUnicodeMS" {
+                ((font_size.0 * 92) / 100).min(lh - (font_size.0 >> 3))
             } else {
                 face.baseline_offset_q26(Q26Pt(font_size.0))
                     .0
@@ -519,7 +530,11 @@ pub(crate) fn apply_cjk_fallback_line_metrics(
             || face.names.family.contains("Noto Sans KR")
             || face.names.postscript_name.contains("NotoSansKR")
     });
-    let gap_cap = (font_fp.0 * 9) / 100;
+    let gap_cap = if primary_is_cjk {
+        (font_fp.0 * 9) / 100
+    } else {
+        (font_fp.0 * 30) / 100
+    };
     let prev_gap = max_gap;
     max_asc = max_asc.max(
         fb.design_units_to_q26(fb.typographic_ascender().max(0) as i32, q_size)
@@ -536,6 +551,10 @@ pub(crate) fn apply_cjk_fallback_line_metrics(
     max_gap = max_gap.max(fb_gap);
     let added_gap = (max_gap - prev_gap).max(0);
     let mut union_lh = max_asc + max_desc + max_gap;
+    if !primary_is_cjk && (style.font_size_pt >= 13.5 || style.font_family == "ArialUnicodeMS") {
+        let cjk_fallback_floor = ((font_fp.0 as i64 * 140) / 100) as i32;
+        union_lh = union_lh.max(cjk_fallback_floor);
+    }
     match ext_style.and_then(|e| e.line_spacing) {
         Some(LineSpacingMode::Multiple(mult)) if mult > 0.1 && mult < 10.0 => {
             union_lh = ((union_lh as f32) * mult).round() as i32;
@@ -560,7 +579,11 @@ pub(crate) fn apply_cjk_fallback_line_metrics(
     if union_lh > *line_h {
         *line_h = union_lh;
     }
-    let extra_top = if primary_is_cjk { added_gap } else { 0 };
+    let extra_top = if primary_is_cjk {
+        added_gap
+    } else {
+        (font_fp.0 * 6) / 100
+    };
     let target_bo = (max_asc + extra_top).min(*line_h - (font_fp.0 >> 3));
     if target_bo > *baseline_off {
         *baseline_off = target_bo;
@@ -814,6 +837,9 @@ pub(crate) fn shape_paragraph_with_runs(
     let mut prev_face_fp: u64 = 0;
     let mut prev_gid: u16 = 0;
     let mut prev_ch: Option<char> = None;
+    let mut saw_visible_char = false;
+    let mut all_visible_have_explicit_sz = true;
+    let mut max_explicit_sz_pt = 0.0f32;
 
     for (b_off, ch) in display_text.char_indices() {
         char_byte_starts.push(b_off);
@@ -837,10 +863,22 @@ pub(crate) fn shape_paragraph_with_runs(
             .and_then(|c| c.font_family.as_deref())
             .filter(|f| !f.is_empty())
             .unwrap_or(&style.font_family);
-        let seg_size_pt = cs
-            .and_then(|c| c.font_size_pt)
-            .filter(|&sz| sz > 1.0)
-            .unwrap_or(style.font_size_pt);
+        let explicit_sz = cs.and_then(|c| c.font_size_pt).filter(|&sz| sz > 1.0);
+        if !ch.is_whitespace()
+            && ch != '\u{000E}'
+            && ch != '\u{FFFC}'
+            && !cs.is_some_and(|c| c.superscript || c.subscript)
+        {
+            saw_visible_char = true;
+            if let Some(esz) = explicit_sz {
+                if esz > max_explicit_sz_pt {
+                    max_explicit_sz_pt = esz;
+                }
+            } else {
+                all_visible_have_explicit_sz = false;
+            }
+        }
+        let seg_size_pt = explicit_sz.unwrap_or(style.font_size_pt);
         let seg_fp = if cs.is_some_and(|c| c.superscript || c.subscript) {
             FpPt::from_f32(seg_size_pt * 0.65)
         } else {
@@ -910,6 +948,25 @@ pub(crate) fn shape_paragraph_with_runs(
     }
     char_byte_starts.push(display_text.len());
     char_u16_starts.push(cur_u16);
+    if saw_visible_char
+        && all_visible_have_explicit_sz
+        && max_explicit_sz_pt > 1.0
+        && (max_explicit_sz_pt - style.font_size_pt).abs() > 0.05
+    {
+        let mut eff_style = style.clone();
+        eff_style.font_size_pt = max_explicit_sz_pt;
+        let eff_fp = FpPt::from_f32(max_explicit_sz_pt);
+        let (nlh, nbo) = compute_line_metrics_for_style_ext(eff_fp, &eff_style, ext_style, cfg);
+        line_h = nlh;
+        baseline_off = nbo;
+        if display_text.chars().any(|c| (c as u32) >= 0x1F300) {
+            let emoji_h = ((eff_fp.0 as f32) * 1.78).round() as i32;
+            if emoji_h > line_h {
+                baseline_off += ((emoji_h - line_h) * 53) / 100;
+                line_h = emoji_h;
+            }
+        }
+    }
 
     let policy = match cfg.wrap_mode {
         KoreanWrapMode::KeepAllWordBoundary => pgx2_shaping::CjkLineWrapPolicy::KoreanKeepAllWord,
@@ -1984,6 +2041,7 @@ pub(crate) fn ensure_doc_metadata<'a>(
         let equations = doc.equations()?;
         let images = doc.inline_images()?;
         let footnotes = doc.footnotes()?;
+        let footnote_para_style_ids = doc.footnote_para_style_ids().unwrap_or_default();
         let hyperlinks = doc.hyperlinks()?;
         let comments = doc.comments()?;
         let tracked_changes = doc.tracked_changes()?;
@@ -2058,11 +2116,18 @@ pub(crate) fn ensure_doc_metadata<'a>(
             }
         }
 
-        let raw_media_assets = if drawable_scene.nodes.is_empty() && images.is_empty() {
-            Arc::new(BTreeMap::new())
-        } else {
-            Arc::new(doc.package.raw_assets.clone())
-        };
+        let has_table_cell_images = tables.iter().any(|t| {
+            t.ext
+                .style_network
+                .as_ref()
+                .is_some_and(|n| !n.cell_images.is_empty())
+        });
+        let raw_media_assets =
+            if drawable_scene.nodes.is_empty() && images.is_empty() && !has_table_cell_images {
+                Arc::new(BTreeMap::new())
+            } else {
+                Arc::new(doc.package.raw_assets.clone())
+            };
 
         let mut section_objects = BTreeMap::new();
         if let Some(slot) = doc.package.iwa_components.get_mut("Index/Document.iwa") {
@@ -2119,6 +2184,7 @@ pub(crate) fn ensure_doc_metadata<'a>(
             equations,
             images,
             footnotes,
+            footnote_para_style_ids,
             hyperlinks,
             comments,
             tracked_changes,

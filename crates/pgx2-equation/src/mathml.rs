@@ -706,7 +706,8 @@ fn convert_mathml_elem(
                 .children
                 .get(1)
                 .map(|c| convert_mathml_elem(c, out_tex, depth + 1, budget))
-                .transpose()?;
+                .transpose()?
+                .filter(|d| !matches!(d, MathNode::Row(items) if items.is_empty()));
             Ok(MathNode::Radical {
                 degree: deg.map(Box::new),
                 radicand: Box::new(rad),
@@ -732,11 +733,18 @@ fn convert_mathml_elem(
                 .get(1)
                 .map(|c| convert_mathml_elem(c, out_tex, depth + 1, budget))
                 .transpose()?;
+            let base_movable = matches!(
+                base,
+                MathNode::Symbol {
+                    movable_limits: true,
+                    ..
+                }
+            );
             Ok(MathNode::SubSup {
                 base: Box::new(base),
                 sub: sub.map(Box::new),
                 sup: None,
-                limits_override: if elem.tag == "munder" {
+                limits_override: if elem.tag == "munder" && !base_movable {
                     Some(true)
                 } else {
                     None
@@ -772,11 +780,18 @@ fn convert_mathml_elem(
                 .get(1)
                 .map(|c| convert_mathml_elem(c, out_tex, depth + 1, budget))
                 .transpose()?;
+            let base_movable = matches!(
+                base,
+                MathNode::Symbol {
+                    movable_limits: true,
+                    ..
+                }
+            );
             Ok(MathNode::SubSup {
                 base: Box::new(base),
                 sub: None,
                 sup: sup.map(Box::new),
-                limits_override: if elem.tag == "mover" {
+                limits_override: if elem.tag == "mover" && !base_movable {
                     Some(true)
                 } else {
                     None
@@ -800,11 +815,18 @@ fn convert_mathml_elem(
                 .get(2)
                 .map(|c| convert_mathml_elem(c, out_tex, depth + 1, budget))
                 .transpose()?;
+            let base_movable = matches!(
+                base,
+                MathNode::Symbol {
+                    movable_limits: true,
+                    ..
+                }
+            );
             Ok(MathNode::SubSup {
                 base: Box::new(base),
                 sub: sub.map(Box::new),
                 sup: sup.map(Box::new),
-                limits_override: if elem.tag == "munderover" {
+                limits_override: if elem.tag == "munderover" && !base_movable {
                     Some(true)
                 } else {
                     None

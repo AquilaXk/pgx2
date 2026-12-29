@@ -359,7 +359,7 @@ pub fn decode_cell_style_properties_message(props: &RawMessage) -> CellStyleProp
     });
 
     let vert_align = props.get_varint(8).map(|v| match v {
-        0 => BncVertAlign::Top,
+        0 | 3 => BncVertAlign::Top,
         2 => BncVertAlign::Bottom,
         _ => BncVertAlign::Middle,
     });
@@ -633,6 +633,56 @@ impl TableStyleProperties {
     }
 }
 
+/// Styled inline text run inside a rich-text table cell paragraph (`TST.TableRichPayloadArchive` -> `TSWP.StorageArchive`).
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TableCellRichRun {
+    pub text: String,
+    pub font_family: Option<String>,
+    pub font_size_pt: Option<f32>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub fg_rgba: Option<u32>,
+    pub capitalization: crate::TextCapitalization,
+    pub tracking_em: Option<f32>,
+}
+
+/// Styled paragraph inside a rich-text table cell (`TST.TableRichPayloadArchive` -> `TSWP.StorageArchive`).
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TableCellRichParagraph {
+    pub runs: Vec<TableCellRichRun>,
+    pub space_before_pt: f32,
+    pub space_after_pt: f32,
+    pub line_spacing_mult: Option<f32>,
+    pub align: Option<CellAlign>,
+}
+
+/// Local-space vector path verb for a table-cell inline image clip mask (`TSD.MaskArchive`).
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TableCellMaskVerb {
+    MoveTo(f32, f32),
+    LineTo(f32, f32),
+    CubicTo(f32, f32, f32, f32, f32, f32),
+    Close,
+}
+
+/// Inline image (and optional clip mask) anchored inside a table cell's `TSWP.StorageArchive`.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableCellInlineImage {
+    pub data_id: u64,
+    pub asset_name: String,
+    pub width_pt: f32,
+    pub height_pt: f32,
+    pub mask_verbs: Vec<TableCellMaskVerb>,
+}
+
 /// Decoded `TST.TableStyleNetworkArchive` (`6247` / `6008`) bundle.
 #[doc(hidden)]
 #[non_exhaustive]
@@ -651,6 +701,8 @@ pub struct TableStyleNetwork {
     pub header_row_cell_padding: Option<[f32; 4]>,
     pub header_col_cell_padding: Option<[f32; 4]>,
     pub footer_row_cell_padding: Option<[f32; 4]>,
+    pub rich_paragraphs: BTreeMap<(u32, u32), Vec<TableCellRichParagraph>>,
+    pub cell_images: BTreeMap<(u32, u32), TableCellInlineImage>,
 }
 
 fn decode_cell_style_padding_archive(
@@ -722,6 +774,8 @@ pub struct ResolvedTableCellVisual {
     pub is_header_col: bool,
     pub is_footer_row: bool,
     pub legacy_style: bool,
+    pub rich_paragraphs: Vec<TableCellRichParagraph>,
+    pub cell_image: Option<TableCellInlineImage>,
 }
 
 fn decode_para_text_style_chain(
@@ -962,6 +1016,8 @@ pub fn decode_table_style_network(
         header_row_cell_padding: read_cell_pad(6),
         header_col_cell_padding: read_cell_pad(7),
         footer_row_cell_padding: read_cell_pad(8),
+        rich_paragraphs: BTreeMap::new(),
+        cell_images: BTreeMap::new(),
     })
 }
 
@@ -1052,7 +1108,7 @@ fn decode_stroke_layers_into_borders(
                                 };
                                 if !matches!(
                                     lobj.primary_type(),
-                                    Some(MSG_TST_STROKE_LAYER_6201 | MSG_TABLE_STROKE_LAYER)
+                                    Some(MSG_TST_STROKE_LAYER_6201 | MSG_TABLE_STROKE_LAYER | 6306)
                                 ) {
                                     continue;
                                 }
@@ -1601,6 +1657,11 @@ impl PagesTable {
             is_header_col,
             is_footer_row,
             legacy_style: self.ext.legacy_style,
+            rich_paragraphs: net
+                .and_then(|n| n.rich_paragraphs.get(&(row, col)))
+                .cloned()
+                .unwrap_or_default(),
+            cell_image: net.and_then(|n| n.cell_images.get(&(row, col))).cloned(),
         }
     }
 
@@ -2530,6 +2591,7 @@ fn decode_tile_row_into_table(
     header_rows: u32,
     strings: &BTreeMap<u32, String>,
     rich_texts: &BTreeMap<u32, String>,
+    rich_entries: &BTreeMap<u32, DecodedRichCellEntry>,
     formula_map: &BTreeMap<u32, String>,
     format_map: &BTreeMap<u32, String>,
     native_format_map: &BTreeMap<u32, CellDataFormat>,
@@ -2573,6 +2635,19 @@ fn decode_tile_row_into_table(
         if !prefer_v1 && buf[pos] == 5 && pos + 12 <= buf.len() {
             if let Some(cur) = BncV5Cursor::open(buf, pos) {
                 let rec = cur.decode_record(row_idx < header_rows, strings, rich_texts);
+                if let Some(rk) = cur.rich_text_key() {
+                    if let Some(entry) = rich_entries.get(&rk) {
+                        if let Some(ref mut net) = out_ext.style_network {
+                            if !entry.paragraphs.is_empty() {
+                                net.rich_paragraphs
+                                    .insert((row_idx, col_u32), entry.paragraphs.clone());
+                            }
+                            if let Some(ref img) = entry.cell_image {
+                                net.cell_images.insert((row_idx, col_u32), img.clone());
+                            }
+                        }
+                    }
+                }
                 apply_decoded_bnc_record(
                     row_idx,
                     col_u32,
@@ -2638,10 +2713,531 @@ fn decode_tile_row_into_table(
     Ok(())
 }
 
-fn decode_rich_text_datalist(
+struct DecodedRichCellEntry {
+    plain_text: String,
+    paragraphs: Vec<TableCellRichParagraph>,
+    cell_image: Option<TableCellInlineImage>,
+}
+
+const MAX_RICH_CELL_PARAGRAPHS: usize = 64;
+const MAX_RICH_CELL_RUNS: usize = 128;
+const MAX_CELL_MASK_VERBS: usize = 1024;
+
+#[derive(Default, Clone)]
+struct RichCellCharProps {
+    font_family: Option<String>,
+    font_size_pt: Option<f32>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    fg_rgba: Option<u32>,
+    capitalization: Option<crate::TextCapitalization>,
+    tracking_em: Option<f32>,
+}
+
+impl RichCellCharProps {
+    fn merge_override(&mut self, child: &Self) {
+        if child.font_family.is_some() {
+            self.font_family = child.font_family.clone();
+        }
+        if child.font_size_pt.is_some() {
+            self.font_size_pt = child.font_size_pt;
+        }
+        if child.bold.is_some() {
+            self.bold = child.bold;
+        }
+        if child.italic.is_some() {
+            self.italic = child.italic;
+        }
+        if child.fg_rgba.is_some() {
+            self.fg_rgba = child.fg_rgba;
+        }
+        if child.capitalization.is_some() {
+            self.capitalization = child.capitalization;
+        }
+        if child.tracking_em.is_some() {
+            self.tracking_em = child.tracking_em;
+        }
+    }
+}
+
+#[derive(Default, Clone)]
+struct RichCellParaProps {
+    char_props: RichCellCharProps,
+    space_before_pt: Option<f32>,
+    space_after_pt: Option<f32>,
+    line_spacing_mult: Option<f32>,
+    align: Option<CellAlign>,
+}
+
+fn decode_char_props_from_f11(cm: &RawMessage) -> RichCellCharProps {
+    let mut props = RichCellCharProps::default();
+    if let Some(sz) = cm.get_f32(3) {
+        if sz.is_finite() && sz > 1.0 && sz < 200.0 {
+            props.font_size_pt = Some(sz);
+        }
+    }
+    if let Ok(Some(fname)) = cm.get_str(5) {
+        if !fname.is_empty() {
+            props.font_family = Some(fname.to_string());
+            if fname.contains("Bold") {
+                props.bold = Some(true);
+            }
+            if fname.contains("Italic") || fname.contains("Oblique") {
+                props.italic = Some(true);
+            }
+        }
+    }
+    if let Some(b) = cm.get_bool(1) {
+        props.bold = Some(b);
+    }
+    if let Some(it) = cm.get_bool(2) {
+        props.italic = Some(it);
+    }
+    if let Some(col_b) = cm.get_bytes(7) {
+        if !col_b.is_empty() {
+            if let Ok(c) = crate::RgbaColor::from_tsp_color_bytes(col_b) {
+                props.fg_rgba = Some(pack_rgba_u32(c));
+            }
+        }
+    }
+    if let Some(cap) = cm.get_varint(13).or_else(|| cm.get_varint(23)) {
+        props.capitalization = Some(crate::TextCapitalization::from_u64(cap));
+    }
+    if let Some(tr) = cm.get_f32(27) {
+        if tr.is_finite() && tr.abs() <= 2.0 {
+            props.tracking_em = Some(tr);
+        }
+    }
+    props
+}
+
+fn resolve_rich_cell_char_style(
+    style_id: ObjectId,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Option<RichCellCharProps> {
+    let obj = all_objs.get(&style_id)?;
+    if !matches!(
+        obj.primary_type(),
+        Some(crate::MSG_CHAR_STYLE | crate::MSG_PARA_STYLE)
+    ) {
+        return None;
+    }
+    let mut chain: Vec<RichCellCharProps> = Vec::new();
+    let mut visited: Vec<ObjectId> = Vec::new();
+    let mut cur = style_id;
+    for _ in 0..MAX_CELL_STYLE_INHERITANCE_DEPTH {
+        if visited.contains(&cur) {
+            break;
+        }
+        visited.push(cur);
+        let Some(o) = all_objs.get(&cur) else {
+            break;
+        };
+        if !matches!(
+            o.primary_type(),
+            Some(crate::MSG_CHAR_STYLE | crate::MSG_PARA_STYLE)
+        ) {
+            break;
+        }
+        let Some(msg) = o.primary_message() else {
+            break;
+        };
+        let layer = msg
+            .get_bytes(11)
+            .and_then(|cb| RawMessage::decode(cb).ok())
+            .map(|cm| decode_char_props_from_f11(&cm))
+            .unwrap_or_default();
+        chain.push(layer);
+        let next_parent = msg
+            .get_bytes(1)
+            .and_then(|b| RawMessage::decode(b).ok())
+            .and_then(|sup| sup.get_bytes(3).map(|x| x.to_vec()))
+            .and_then(|pb| decode_reference(&pb).ok());
+        match next_parent {
+            Some(pid) => cur = pid,
+            None => break,
+        }
+    }
+    let mut out = RichCellCharProps::default();
+    for layer in chain.iter().rev() {
+        out.merge_override(layer);
+    }
+    Some(out)
+}
+
+fn resolve_rich_cell_para_style(
+    style_id: ObjectId,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Option<RichCellParaProps> {
+    let mut chain: Vec<RichCellParaProps> = Vec::new();
+    let mut visited: Vec<ObjectId> = Vec::new();
+    let mut cur = style_id;
+    for _ in 0..MAX_CELL_STYLE_INHERITANCE_DEPTH {
+        if visited.contains(&cur) {
+            break;
+        }
+        visited.push(cur);
+        let Some(o) = all_objs.get(&cur) else {
+            break;
+        };
+        if o.primary_type() != Some(crate::MSG_PARA_STYLE) {
+            break;
+        }
+        let Some(msg) = o.primary_message() else {
+            break;
+        };
+        let mut layer = RichCellParaProps::default();
+        if let Some(cb) = msg.get_bytes(11) {
+            if let Ok(cm) = RawMessage::decode(cb) {
+                layer.char_props = decode_char_props_from_f11(&cm);
+            }
+        }
+        if let Some(pb) = msg.get_bytes(12) {
+            if let Ok(pm) = RawMessage::decode(pb) {
+                if let Some(a) = pm.get_varint(1) {
+                    layer.align = Some(match a {
+                        1 => CellAlign::Right,
+                        2 => CellAlign::Center,
+                        _ => CellAlign::Auto,
+                    });
+                }
+                if let Some(ls_b) = pm.get_bytes(13) {
+                    if let Ok(ls_m) = RawMessage::decode(ls_b) {
+                        if let Some(mult) = ls_m.get_f32(2) {
+                            if mult.is_finite() && mult > 0.2 && mult < 5.0 {
+                                layer.line_spacing_mult = Some(mult);
+                            }
+                        }
+                    }
+                }
+                if let Some(sa) = pm.get_f32(20) {
+                    if sa.is_finite() && (0.0..=144.0).contains(&sa) {
+                        layer.space_after_pt = Some(sa);
+                    }
+                }
+                if let Some(sb) = pm.get_f32(21) {
+                    if sb.is_finite() && (0.0..=144.0).contains(&sb) {
+                        layer.space_before_pt = Some(sb);
+                    }
+                }
+            }
+        }
+        chain.push(layer);
+        let next_parent = msg
+            .get_bytes(1)
+            .and_then(|b| RawMessage::decode(b).ok())
+            .and_then(|sup| sup.get_bytes(3).map(|x| x.to_vec()))
+            .and_then(|pb| decode_reference(&pb).ok());
+        match next_parent {
+            Some(pid) => cur = pid,
+            None => break,
+        }
+    }
+    if chain.is_empty() {
+        return None;
+    }
+    let mut out = RichCellParaProps::default();
+    for layer in chain.iter().rev() {
+        out.char_props.merge_override(&layer.char_props);
+        if layer.space_before_pt.is_some() {
+            out.space_before_pt = layer.space_before_pt;
+        }
+        if layer.space_after_pt.is_some() {
+            out.space_after_pt = layer.space_after_pt;
+        }
+        if layer.line_spacing_mult.is_some() {
+            out.line_spacing_mult = layer.line_spacing_mult;
+        }
+        if layer.align.is_some() {
+            out.align = layer.align;
+        }
+    }
+    Some(out)
+}
+
+fn decode_storage_style_table(st_msg: &RawMessage, field_no: u32) -> Vec<(u32, Option<ObjectId>)> {
+    let mut out = Vec::new();
+    let Some(tbl_b) = st_msg.get_bytes(field_no) else {
+        return out;
+    };
+    let Ok(tbl_m) = RawMessage::decode(tbl_b) else {
+        return out;
+    };
+    for ent_b in tbl_m.get_all_bytes(1).into_iter().take(512) {
+        if let Ok(ent_m) = RawMessage::decode(ent_b) {
+            let idx = ent_m.get_varint(1).unwrap_or(0) as u32;
+            let oid = ent_m.get_bytes(2).and_then(|b| decode_reference(b).ok());
+            out.push((idx, oid));
+        }
+    }
+    out.sort_by_key(|&(i, _)| i);
+    out
+}
+
+fn decode_rich_cell_inline_image(
+    st_msg: &RawMessage,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Option<TableCellInlineImage> {
+    let att_runs = decode_storage_style_table(st_msg, 9);
+    for (_, oid_opt) in att_runs {
+        let Some(att_id) = oid_opt else {
+            continue;
+        };
+        let Some(att_obj) = all_objs.get(&att_id) else {
+            continue;
+        };
+        if att_obj.primary_type() != Some(crate::MSG_DRAWABLE_ATTACHMENT) {
+            continue;
+        }
+        let Some(drawable_id) = att_obj
+            .primary_message()
+            .and_then(|m| m.get_bytes(1))
+            .and_then(|b| decode_reference(b).ok())
+        else {
+            continue;
+        };
+        let Some(img_obj) = all_objs.get(&drawable_id) else {
+            continue;
+        };
+        if img_obj.primary_type() != Some(crate::MSG_IMAGE) {
+            continue;
+        }
+        let Some(img_msg) = img_obj.primary_message() else {
+            continue;
+        };
+        let (mut w_pt, mut h_pt) = (64.0f32, 64.0f32);
+        if let Some(sb) = img_msg.get_bytes(4) {
+            if let Ok(sm) = RawMessage::decode(sb) {
+                let w = sm.get_f32(1).unwrap_or(0.0);
+                let h = sm.get_f32(2).unwrap_or(0.0);
+                if w.is_finite() && w > 1.0 && w < 2000.0 {
+                    w_pt = w;
+                }
+                if h.is_finite() && h > 1.0 && h < 2000.0 {
+                    h_pt = h;
+                }
+            }
+        }
+        let data_id = img_msg
+            .get_bytes(11)
+            .and_then(|b| RawMessage::decode(b).ok())
+            .and_then(|dm| dm.get_varint(1))
+            .unwrap_or(0);
+        if data_id == 0 {
+            continue;
+        }
+        let mut mask_verbs = Vec::new();
+        if let Some(mask_id) = img_msg.get_bytes(5).and_then(|b| decode_reference(b).ok()) {
+            let mut mini_objs = vec![(*img_obj).clone()];
+            if let Some(mask_obj) = all_objs.get(&mask_id) {
+                mini_objs.push((*mask_obj).clone());
+            }
+            if let Ok(layer) =
+                pgx2_drawable::DrawableSceneLayer::decode_from_iwa_objects(&mini_objs)
+            {
+                if let Some(node) = layer.nodes.first() {
+                    if let pgx2_drawable::DrawableContent::RasterMedia(ref media) = node.content {
+                        if let Some(ref mask) = media.mask {
+                            let c = mask.crop_norm_rect;
+                            let mask_frame = pgx2_drawable::RectF32::from_xywh(
+                                c.min_x * w_pt,
+                                c.min_y * h_pt,
+                                (c.width() * w_pt).max(1.0),
+                                (c.height() * h_pt).max(1.0),
+                            );
+                            let (bp, _) = mask.mask_shape.resolve_local_path(mask_frame);
+                            for verb in bp.verbs.iter().take(MAX_CELL_MASK_VERBS) {
+                                match *verb {
+                                    pgx2_drawable::PathVerb::MoveTo(p) => {
+                                        if p.x.is_finite() && p.y.is_finite() {
+                                            mask_verbs.push(TableCellMaskVerb::MoveTo(p.x, p.y));
+                                        }
+                                    }
+                                    pgx2_drawable::PathVerb::LineTo(p) => {
+                                        if p.x.is_finite() && p.y.is_finite() {
+                                            mask_verbs.push(TableCellMaskVerb::LineTo(p.x, p.y));
+                                        }
+                                    }
+                                    pgx2_drawable::PathVerb::CubicTo {
+                                        ctrl1: c1,
+                                        ctrl2: c2,
+                                        to: p,
+                                    } => {
+                                        if c1.x.is_finite()
+                                            && c1.y.is_finite()
+                                            && c2.x.is_finite()
+                                            && c2.y.is_finite()
+                                            && p.x.is_finite()
+                                            && p.y.is_finite()
+                                        {
+                                            mask_verbs.push(TableCellMaskVerb::CubicTo(
+                                                c1.x, c1.y, c2.x, c2.y, p.x, p.y,
+                                            ));
+                                        }
+                                    }
+                                    pgx2_drawable::PathVerb::Close => {
+                                        mask_verbs.push(TableCellMaskVerb::Close);
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return Some(TableCellInlineImage {
+            data_id,
+            asset_name: format!("image-{}.png", data_id),
+            width_pt: w_pt,
+            height_pt: h_pt,
+            mask_verbs,
+        });
+    }
+    None
+}
+
+fn decode_rich_cell_paragraphs(
+    text: &str,
+    st_msg: &RawMessage,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Vec<TableCellRichParagraph> {
+    if text.chars().all(|c| c == '\u{FFFC}' || c.is_whitespace()) {
+        return Vec::new();
+    }
+    let para_runs = decode_storage_style_table(st_msg, 5);
+    let char_runs = decode_storage_style_table(st_msg, 8);
+    if para_runs.is_empty() && char_runs.is_empty() {
+        return Vec::new();
+    }
+    let resolved_paras: Vec<(u32, RichCellParaProps)> = para_runs
+        .iter()
+        .filter_map(|&(idx, oid)| {
+            oid.and_then(|id| resolve_rich_cell_para_style(id, all_objs))
+                .map(|p| (idx, p))
+        })
+        .collect();
+    let resolved_chars: Vec<(u32, Option<RichCellCharProps>)> = char_runs
+        .iter()
+        .map(|&(idx, oid)| {
+            (
+                idx,
+                oid.and_then(|id| resolve_rich_cell_char_style(id, all_objs)),
+            )
+        })
+        .collect();
+    let has_distinct_styling = resolved_chars.iter().any(|(_, c)| c.is_some())
+        || resolved_paras.len() > 1
+        || resolved_paras
+            .iter()
+            .any(|(_, p)| p.space_after_pt.is_some() || p.space_before_pt.is_some());
+    if !has_distinct_styling {
+        return Vec::new();
+    }
+
+    let mut out = Vec::new();
+    let mut u16_pos = 0u32;
+    let mut total_runs = 0usize;
+    for raw_para in text.split('\n').take(MAX_RICH_CELL_PARAGRAPHS) {
+        let para_len = raw_para.encode_utf16().count() as u32;
+        let para_end = u16_pos.saturating_add(para_len);
+        let p_props = resolved_paras
+            .iter()
+            .rfind(|&&(idx, _)| idx <= u16_pos)
+            .map(|(_, p)| p.clone())
+            .unwrap_or_default();
+        let mut cuts = vec![u16_pos, para_end];
+        for &(ci, _) in &resolved_chars {
+            if ci > u16_pos && ci < para_end {
+                cuts.push(ci);
+            }
+        }
+        cuts.sort_unstable();
+        cuts.dedup();
+
+        let mut runs = Vec::new();
+        let mut cur_byte = 0usize;
+        let mut cur_u16 = u16_pos;
+        let mut chars_iter = raw_para.char_indices().peekable();
+        for win in cuts.windows(2) {
+            if total_runs >= MAX_RICH_CELL_RUNS {
+                break;
+            }
+            let seg_s = win[0];
+            let seg_e = win[1];
+            if seg_e <= seg_s {
+                continue;
+            }
+            while cur_u16 < seg_s {
+                if let Some((_, ch)) = chars_iter.next() {
+                    cur_u16 = cur_u16.saturating_add(ch.len_utf16() as u32);
+                    cur_byte = chars_iter
+                        .peek()
+                        .map(|&(bi, _)| bi)
+                        .unwrap_or(raw_para.len());
+                } else {
+                    break;
+                }
+            }
+            let byte_start = cur_byte;
+            while cur_u16 < seg_e {
+                if let Some((_, ch)) = chars_iter.next() {
+                    cur_u16 = cur_u16.saturating_add(ch.len_utf16() as u32);
+                    cur_byte = chars_iter
+                        .peek()
+                        .map(|&(bi, _)| bi)
+                        .unwrap_or(raw_para.len());
+                } else {
+                    break;
+                }
+            }
+            let seg_txt: String = raw_para[byte_start..cur_byte]
+                .chars()
+                .filter(|&c| c != '\u{FFFC}' && c != '\r')
+                .collect();
+            if seg_txt.is_empty() {
+                continue;
+            }
+            let mut eff = p_props.char_props.clone();
+            if let Some(Some(cp)) = resolved_chars
+                .iter()
+                .rfind(|&&(idx, _)| idx <= seg_s)
+                .map(|(_, c)| c)
+            {
+                eff.merge_override(cp);
+            }
+            runs.push(TableCellRichRun {
+                text: seg_txt,
+                font_family: eff.font_family,
+                font_size_pt: eff.font_size_pt,
+                bold: eff.bold,
+                italic: eff.italic,
+                fg_rgba: eff.fg_rgba,
+                capitalization: eff
+                    .capitalization
+                    .unwrap_or(crate::TextCapitalization::None),
+                tracking_em: eff.tracking_em,
+            });
+            total_runs += 1;
+        }
+        if !runs.is_empty() {
+            out.push(TableCellRichParagraph {
+                runs,
+                space_before_pt: p_props.space_before_pt.unwrap_or(0.0),
+                space_after_pt: p_props.space_after_pt.unwrap_or(0.0),
+                line_spacing_mult: p_props.line_spacing_mult,
+                align: p_props.align,
+            });
+        }
+        u16_pos = para_end.saturating_add(1);
+    }
+    out
+}
+
+fn decode_rich_text_datalist_entries(
     rt_table_id: ObjectId,
     all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
-) -> Result<BTreeMap<u32, String>, WireError> {
+) -> Result<BTreeMap<u32, DecodedRichCellEntry>, WireError> {
     let mut out = BTreeMap::new();
     let rt_obj = match all_objs.get(&rt_table_id) {
         Some(o) => *o,
@@ -2676,7 +3272,16 @@ fn decode_rich_text_datalist(
                                     text.push_str(s);
                                 }
                             }
-                            out.insert(key, text);
+                            let cell_image = decode_rich_cell_inline_image(st_msg, all_objs);
+                            let paragraphs = decode_rich_cell_paragraphs(&text, st_msg, all_objs);
+                            out.insert(
+                                key,
+                                DecodedRichCellEntry {
+                                    plain_text: text,
+                                    paragraphs,
+                                    cell_image,
+                                },
+                            );
                         }
                     }
                 }
@@ -3021,10 +3626,14 @@ pub fn decode_table_from_info_object(
         Some(st_msg) => decode_datalist_message(st_msg)?,
         None => BTreeMap::new(),
     };
-    let rich_texts = match rich_text_table_id {
-        Some(rt_id) => decode_rich_text_datalist(rt_id, all_objs)?,
+    let rich_entries = match rich_text_table_id {
+        Some(rt_id) => decode_rich_text_datalist_entries(rt_id, all_objs)?,
         None => BTreeMap::new(),
     };
+    let rich_texts: BTreeMap<u32, String> = rich_entries
+        .iter()
+        .map(|(&k, e)| (k, e.plain_text.clone()))
+        .collect();
 
     let mut cells = BTreeMap::new();
     let decode_region_cell_style = |field_no: u32| -> Option<CellStyleProperties> {
@@ -3125,6 +3734,8 @@ pub fn decode_table_from_info_object(
                 .as_ref()
                 .and_then(|n| n.footer_row_cell_padding)
         }),
+        rich_paragraphs: BTreeMap::new(),
+        cell_images: BTreeMap::new(),
     };
     let table_style_grid_stroke: Option<(u32, f32)> = model_msg
         .get_bytes(3)
@@ -3199,6 +3810,7 @@ pub fn decode_table_from_info_object(
                         header_rows,
                         &strings,
                         &rich_texts,
+                        &rich_entries,
                         &formula_map,
                         &format_map,
                         &native_format_map,

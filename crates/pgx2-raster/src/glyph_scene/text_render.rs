@@ -80,9 +80,11 @@ pub(super) fn render_positioned_line(
 
     if let Some(marker) = &line.list_marker {
         let indent_px = (lx - (page.left_margin.0 as f32) * q26_px).max(0.0);
-        let marker_offset = if marker.len() <= 3 && marker == "•" {
+        let marker_offset = if matches!(marker.as_str(), "•" | "◦" | "▪" | "–") {
             if fsz_px > 12.5 * pt_px && indent_px > 26.0 * pt_px {
                 (indent_px * 0.69).clamp(11.0 * pt_px, 26.0 * pt_px)
+            } else if indent_px >= 32.0 * pt_px {
+                21.5 * pt_px
             } else if indent_px > 12.0 * pt_px {
                 (fsz_px * 0.82).clamp(8.5 * pt_px, 12.0 * pt_px)
             } else {
@@ -108,13 +110,18 @@ pub(super) fn render_positioned_line(
         };
         let mx = (lx - marker_offset).max(4.0);
         let marker_col = parse_css_color(&line.color_hex, ColorRgba8::rgb(0, 0, 0));
+        let (marker_fsz, marker_base) = if marker == "▪" {
+            (fsz_px * 0.55, baseline - fsz_px * 0.14)
+        } else {
+            (fsz_px, baseline)
+        };
         render_text_run_styled(
             canvas,
             page,
             marker,
             mx,
-            baseline,
-            fsz_px,
+            marker_base,
+            marker_fsz,
             &line.font_family,
             false,
             false,
@@ -128,15 +135,29 @@ pub(super) fn render_positioned_line(
 
     if !cfg.force_procedural_glyphs {
         let has_emoji_or_special = line.text.chars().any(|c| (c as u32) >= 0x2300 || c == '\t');
-        let has_rich_seg = has_emoji_or_special
-            || line.segments.len() > 1
-            || line.segments.iter().any(|s| {
-                s.strikethrough
-                    || s.superscript
-                    || s.subscript
-                    || s.background_hex.is_some()
-                    || s.font_size_override.is_some()
+        let uniform_shaped_segs = line.shaped.is_some()
+            && !line.segments.is_empty()
+            && line.segments.iter().all(|s| {
+                !s.strikethrough
+                    && !s.superscript
+                    && !s.subscript
+                    && s.background_hex.is_none()
+                    && s.bold == line.bold
+                    && s.italic == line.italic
+                    && s.font_family
+                        .as_deref()
+                        .is_none_or(|f| f.is_empty() || f == line.font_family)
             });
+        let has_rich_seg = has_emoji_or_special
+            || (!uniform_shaped_segs
+                && (line.segments.len() > 1
+                    || line.segments.iter().any(|s| {
+                        s.strikethrough
+                            || s.superscript
+                            || s.subscript
+                            || s.background_hex.is_some()
+                            || s.font_size_override.is_some()
+                    })));
         let face_opt = if line.bold {
             page.bold_shaping_face
                 .as_ref()
@@ -418,12 +439,19 @@ fn render_shaped_line_from_font(
     );
     let mut pen_x_q26 = line.x.0;
     let mut pen_y_off_q26 = 0i32;
-    let mut seg_ranges: Vec<(u32, u32, ColorRgba8, bool)> = Vec::with_capacity(line.segments.len());
+    let mut seg_ranges: Vec<(u32, u32, ColorRgba8, bool, Option<Q26Pt>)> =
+        Vec::with_capacity(line.segments.len());
     let mut cur_u16 = line.utf16_start;
     for seg in &line.segments {
         let len_u16 = seg.text.encode_utf16().count() as u32;
         let c = parse_css_color(&seg.color_hex, ColorRgba8::rgb(31, 35, 40));
-        seg_ranges.push((cur_u16, cur_u16 + len_u16, c, seg.italic || line.italic));
+        seg_ranges.push((
+            cur_u16,
+            cur_u16 + len_u16,
+            c,
+            seg.italic || line.italic,
+            seg.font_size_override.map(|f| Q26Pt(f.0)),
+        ));
         cur_u16 += len_u16;
     }
     let mut u16_to_char: Vec<(u32, char)> = Vec::with_capacity(line.text.len());
@@ -444,11 +472,12 @@ fn render_shaped_line_from_font(
             .ok()
             .map(|idx| u16_to_char[idx].1);
         let glyph_is_latin = glyph_ch_opt.is_none_or(|c| (c as u32) < 0x0250);
-        let (col, italic) = seg_ranges
+        let (col, italic, seg_q_size_opt) = seg_ranges
             .iter()
-            .find(|&&(s0, s1, _, _)| g.cluster_utf16 >= s0 && g.cluster_utf16 < s1)
-            .map(|&(_, _, c, it)| (c, it))
-            .unwrap_or((default_col, line.italic));
+            .find(|&&(s0, s1, _, _, _)| g.cluster_utf16 >= s0 && g.cluster_utf16 < s1)
+            .map(|&(_, _, c, it, sz)| (c, it, sz))
+            .unwrap_or((default_col, line.italic, None));
+        let glyph_q_size = seg_q_size_opt.unwrap_or(q_size);
 
         let origin = PointQ26::new(gx, Q26Pt(0));
         let mut drew_color = false;
@@ -517,20 +546,20 @@ fn render_shaped_line_from_font(
             let line_mono = line.font_family.contains("Menlo")
                 || line.font_family.contains("Mono")
                 || line.font_family.contains("Courier");
-            let font_size_pt = (q_size.0 as f32) / 64.0;
+            let font_size_pt = (glyph_q_size.0 as f32) / 64.0;
             let sub_opt =
                 substitute_font_metrics(&line.font_family, active_face, font_size_pt, line_mono);
             let (eff_q_size_x, eff_q_size_y, adj_origin) = if let Some(sub) = sub_opt {
-                let raw_adv = active_face.glyph_advance_q26(g.glyph_id, q_size);
+                let raw_adv = active_face.glyph_advance_q26(g.glyph_id, glyph_q_size);
                 let target_adv = glyph_ch_opt
                     .filter(|_| g.cluster_utf16_len <= 1)
-                    .map(|ch| sub.scale_char_advance_q26(ch, raw_adv, q_size))
-                    .unwrap_or_else(|| sub.scale_advance_q26(raw_adv, q_size));
+                    .map(|ch| sub.scale_char_advance_q26(ch, raw_adv, glyph_q_size))
+                    .unwrap_or_else(|| sub.scale_advance_q26(raw_adv, glyph_q_size));
                 let old_shift = sub.outline_x_offset_q26(raw_adv, target_adv);
                 let (sx, sy, new_shift) = sub.outline_anisotropic_xy_q26(
                     raw_adv,
                     target_adv,
-                    q_size,
+                    glyph_q_size,
                     glyph_is_latin,
                     line.bold || active_face.is_bold(),
                 );
@@ -545,7 +574,7 @@ fn render_shaped_line_from_font(
                     PointQ26::new(Q26Pt(origin.x.0.saturating_add(corr_x)), origin.y),
                 )
             } else {
-                (q_size, q_size, origin)
+                (glyph_q_size, glyph_q_size, origin)
             };
             let fsz_px = ((eff_q_size_y.0 as f32) * q26_px).max(4.0);
             let synth_bold_px = if line.bold && !active_face.is_bold() {

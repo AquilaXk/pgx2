@@ -715,121 +715,169 @@ impl PagesDocument {
         let styles = self.paragraph_styles().unwrap_or_default();
         let style_by_id: BTreeMap<ObjectId, ParagraphStyleSummary> =
             styles.into_iter().map(|s| (s.id, s)).collect();
+        let char_style_by_id = self.character_styles().unwrap_or_default();
         if let Some(slot) = self.package.iwa_components.get_mut("Index/Document.iwa") {
             let doc_objs = slot.ensure_decoded()?;
             let doc_obj_map: BTreeMap<ObjectId, &ArchiveObject> =
                 doc_objs.iter().map(|o| (o.id, o)).collect();
-            let read_hf_slot =
-                |sid: ObjectId| -> (HeaderFooterSlotSpec, bool, Option<TextAlignment>) {
-                    let mut slot_spec = HeaderFooterSlotSpec::default();
-                    let mut has_rule = false;
-                    let mut para_align = None;
-                    let Some(&sobj) = doc_obj_map
-                        .get(&sid)
-                        .filter(|o| o.primary_type() == Some(MSG_STORAGE))
-                    else {
-                        return (slot_spec, false, None);
-                    };
-                    let Some(m) = sobj.primary_message() else {
-                        return (slot_spec, false, None);
-                    };
-                    let mut raw = String::new();
-                    for ch in m.get_all_bytes(3) {
-                        if let Ok(part) = std::str::from_utf8(ch) {
-                            raw.push_str(part);
-                        }
-                    }
-                    let att_runs = m
-                        .get_bytes(9)
-                        .and_then(|b| decode_object_attribute_table(b).ok())
-                        .unwrap_or_default();
-                    let mut out = String::with_capacity(raw.len() + 8);
-                    let mut u16_pos = 0u32;
-                    for ch in raw.chars() {
-                        if ch == OBJECT_REPLACEMENT_CHAR {
-                            let ph = att_runs
-                                .iter()
-                                .find(|r| r.utf16_index == u16_pos)
-                                .and_then(|r| r.style_id)
-                                .and_then(|aid| {
-                                    doc_obj_map.get(&aid).copied().filter(|o| {
-                                        matches!(
-                                            o.primary_type(),
-                                            Some(MSG_NUMBER_ATTACHMENT | 2043)
-                                        )
-                                    })
-                                })
-                                .and_then(|o| {
-                                    let nm = o.primary_message()?;
-                                    let ntype = if o.primary_type() == Some(2043) {
-                                        nm.get_bytes(1)
-                                            .and_then(|b| RawMessage::decode(b).ok())
-                                            .and_then(|sm| sm.get_varint(2))
-                                            .unwrap_or(0)
-                                    } else {
-                                        nm.get_varint(2).unwrap_or(0)
-                                    };
-                                    Some(match ntype {
-                                        1 | 2 => "{pages}",
-                                        _ => "{page}",
-                                    })
-                                });
-                            if let Some(tok) = ph {
-                                out.push_str(tok);
-                            }
-                        } else {
-                            out.push(ch);
-                        }
-                        u16_pos += ch.len_utf16() as u32;
-                    }
-                    slot_spec.template = out.trim().to_string();
-                    if let Some(pruns) = m
-                        .get_bytes(5)
-                        .and_then(|b| decode_object_attribute_table(b).ok())
-                    {
-                        if let Some(st) = pruns
-                            .first()
-                            .and_then(|r| r.style_id)
-                            .and_then(|psid| style_by_id.get(&psid))
-                        {
-                            if st.font_size_pt > 4.0 && st.font_size_pt < 36.0 {
-                                slot_spec.font_size_pt = st.font_size_pt;
-                            }
-                            if !st.font_family.is_empty() {
-                                slot_spec.font_family = st.font_family.clone();
-                            }
-                            slot_spec.bold = st.bold_heading;
-                            slot_spec.italic = st.italic;
-                            if let Some(col) = st.text_color {
-                                slot_spec.color = col;
-                            }
-                            if st.border_sides != 0 && st.border_width_pt > 0.05 {
-                                has_rule = true;
-                            }
-                            para_align = Some(st.alignment);
-                        }
-                    }
-                    (slot_spec, has_rule, para_align)
+            let read_hf_slot = |sid: ObjectId| -> (
+                HeaderFooterSlotSpec,
+                Option<(f32, RgbaColor)>,
+                Option<TextAlignment>,
+            ) {
+                let mut slot_spec = HeaderFooterSlotSpec::default();
+                let mut rule_spec: Option<(f32, RgbaColor)> = None;
+                let mut para_align = None;
+                let Some(&sobj) = doc_obj_map
+                    .get(&sid)
+                    .filter(|o| o.primary_type() == Some(MSG_STORAGE))
+                else {
+                    return (slot_spec, None, None);
                 };
-            let read_frag_triads = |fid: ObjectId| -> (HeaderFooterTriad, HeaderFooterTriad, bool) {
+                let Some(m) = sobj.primary_message() else {
+                    return (slot_spec, None, None);
+                };
+                let mut raw = String::new();
+                for ch in m.get_all_bytes(3) {
+                    if let Ok(part) = std::str::from_utf8(ch) {
+                        raw.push_str(part);
+                    }
+                }
+                let att_runs = m
+                    .get_bytes(9)
+                    .and_then(|b| decode_object_attribute_table(b).ok())
+                    .unwrap_or_default();
+                let mut out = String::with_capacity(raw.len() + 8);
+                let mut u16_pos = 0u32;
+                for ch in raw.chars() {
+                    if ch == OBJECT_REPLACEMENT_CHAR {
+                        let ph = att_runs
+                            .iter()
+                            .find(|r| r.utf16_index == u16_pos)
+                            .and_then(|r| r.style_id)
+                            .and_then(|aid| {
+                                doc_obj_map.get(&aid).copied().filter(|o| {
+                                    matches!(o.primary_type(), Some(MSG_NUMBER_ATTACHMENT | 2043))
+                                })
+                            })
+                            .and_then(|o| {
+                                let nm = o.primary_message()?;
+                                let ntype = if o.primary_type() == Some(2043) {
+                                    nm.get_bytes(1)
+                                        .and_then(|b| RawMessage::decode(b).ok())
+                                        .and_then(|sm| sm.get_varint(2))
+                                        .unwrap_or(0)
+                                } else {
+                                    nm.get_varint(2).unwrap_or(0)
+                                };
+                                Some(match ntype {
+                                    1 | 2 => "{pages}",
+                                    _ => "{page}",
+                                })
+                            });
+                        if let Some(tok) = ph {
+                            out.push_str(tok);
+                        }
+                    } else {
+                        out.push(ch);
+                    }
+                    u16_pos += ch.len_utf16() as u32;
+                }
+                slot_spec.template = out.trim().to_string();
+                if let Some(pruns) = m
+                    .get_bytes(5)
+                    .and_then(|b| decode_object_attribute_table(b).ok())
+                {
+                    if let Some(st) = pruns
+                        .first()
+                        .and_then(|r| r.style_id)
+                        .and_then(|psid| style_by_id.get(&psid))
+                    {
+                        if st.font_size_pt > 4.0 && st.font_size_pt < 36.0 {
+                            slot_spec.font_size_pt = st.font_size_pt;
+                        }
+                        if !st.font_family.is_empty() {
+                            slot_spec.font_family = st.font_family.clone();
+                        }
+                        slot_spec.bold = st.bold_heading;
+                        slot_spec.italic = st.italic;
+                        if let Some(col) = st.text_color {
+                            slot_spec.color = col;
+                        }
+                        if st.border_sides != 0 && st.border_width_pt > 0.05 {
+                            let col = st.border_color.unwrap_or(RgbaColor {
+                                r: 203,
+                                g: 213,
+                                b: 225,
+                                a: 255,
+                            });
+                            rule_spec = Some((st.border_width_pt.clamp(0.4, 3.0), col));
+                        }
+                        para_align = Some(st.alignment);
+                    }
+                }
+                if let Some(cruns) = m
+                    .get_bytes(8)
+                    .and_then(|b| decode_object_attribute_table(b).ok())
+                {
+                    if let Some(cs) = cruns
+                        .iter()
+                        .filter_map(|r| r.style_id.and_then(|id| char_style_by_id.get(&id)))
+                        .find(|c| {
+                            c.font_size_pt.is_some()
+                                || c.font_family.is_some()
+                                || c.color.is_some()
+                                || c.bold_explicit.is_some()
+                        })
+                    {
+                        if let Some(sz) = cs.font_size_pt {
+                            if sz.is_finite() && sz > 4.0 && sz < 36.0 {
+                                slot_spec.font_size_pt = sz;
+                            }
+                        }
+                        if let Some(ref fam) = cs.font_family {
+                            if !fam.is_empty() {
+                                slot_spec.font_family = fam.clone();
+                            }
+                        }
+                        if let Some(b) = cs.bold_explicit {
+                            slot_spec.bold = b;
+                        } else if cs.bold {
+                            slot_spec.bold = true;
+                        }
+                        if let Some(it) = cs.italic_explicit {
+                            slot_spec.italic = it;
+                        } else if cs.italic {
+                            slot_spec.italic = true;
+                        }
+                        if let Some(col) = cs.color {
+                            slot_spec.color = col;
+                        }
+                    }
+                }
+                (slot_spec, rule_spec, para_align)
+            };
+            let read_frag_triads = |fid: ObjectId| -> (HeaderFooterTriad, HeaderFooterTriad) {
                 let mut hdr = HeaderFooterTriad::default();
                 let mut ftr = HeaderFooterTriad::default();
-                let mut any_rule = false;
                 let Some(&fobj) = doc_obj_map
                     .get(&fid)
                     .filter(|o| o.primary_type() == Some(MSG_HEADER_FOOTER_FRAGMENT))
                 else {
-                    return (hdr, ftr, false);
+                    return (hdr, ftr);
                 };
                 let Some(fm) = fobj.primary_message() else {
-                    return (hdr, ftr, false);
+                    return (hdr, ftr);
                 };
                 let mut hdr_center_align = None;
                 let mut ftr_center_align = None;
                 for (i, rb) in fm.get_all_bytes(1).into_iter().take(3).enumerate() {
                     if let Ok(sid) = decode_reference(rb) {
-                        let (sp, r, al) = read_hf_slot(sid);
-                        any_rule |= r;
+                        let (sp, r_opt, al) = read_hf_slot(sid);
+                        if let Some((w, col)) = r_opt {
+                            hdr.rule_thickness_pt = w;
+                            hdr.rule_color = col;
+                        }
                         match i {
                             0 => hdr.left = sp,
                             1 => {
@@ -852,8 +900,11 @@ impl PagesDocument {
                 }
                 for (i, rb) in fm.get_all_bytes(2).into_iter().take(3).enumerate() {
                     if let Ok(sid) = decode_reference(rb) {
-                        let (sp, r, al) = read_hf_slot(sid);
-                        any_rule |= r;
+                        let (sp, r_opt, al) = read_hf_slot(sid);
+                        if let Some((w, col)) = r_opt {
+                            ftr.rule_thickness_pt = w;
+                            ftr.rule_color = col;
+                        }
                         match i {
                             0 => ftr.left = sp,
                             1 => {
@@ -874,7 +925,7 @@ impl PagesDocument {
                         ftr.left = std::mem::take(&mut ftr.center);
                     }
                 }
-                (hdr, ftr, any_rule)
+                (hdr, ftr)
             };
             for sec_obj in doc_objs
                 .iter()
@@ -899,39 +950,30 @@ impl PagesDocument {
                     different_left_right: diff_even_odd,
                     ..SectionMasterSet::default()
                 };
-                let mut any_rule = false;
                 if let Some(fid) = f_odd {
-                    let (h, f, r) = read_frag_triads(fid);
+                    let (h, f) = read_frag_triads(fid);
                     master.odd_recto_header = h;
                     master.odd_recto_footer = f;
-                    any_rule |= r;
                 }
                 if diff_even_odd {
                     if let Some(fid) = f_even {
-                        let (h, f, r) = read_frag_triads(fid);
+                        let (h, f) = read_frag_triads(fid);
                         master.even_verso_header = h;
                         master.even_verso_footer = f;
-                        any_rule |= r;
                     }
                 }
                 if diff_first {
                     if let Some(fid) = f_first {
-                        let (h, f, r) = read_frag_triads(fid);
+                        let (h, f) = read_frag_triads(fid);
                         master.first_page_header = h;
                         master.first_page_footer = f;
-                        any_rule |= r;
                     }
                 } else if master.odd_recto_header.is_empty() && master.odd_recto_footer.is_empty() {
                     if let Some(fid) = f_first.or(f_even) {
-                        let (h, f, r) = read_frag_triads(fid);
+                        let (h, f) = read_frag_triads(fid);
                         master.odd_recto_header = h;
                         master.odd_recto_footer = f;
-                        any_rule |= r;
                     }
-                }
-                if any_rule {
-                    master.background.border_ornament =
-                        crate::MasterBorderOrnament::AcademicHeaderFooterRules;
                 }
                 if !master.odd_recto_header.is_empty()
                     || !master.odd_recto_footer.is_empty()

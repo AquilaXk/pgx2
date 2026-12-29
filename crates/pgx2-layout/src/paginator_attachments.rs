@@ -193,11 +193,12 @@ pub(crate) fn try_paginate_inline_attachment(
             let table_x = FpPt(col_x.0 + stroke_inset_x);
             let table_w_q26: i32 = raw_table_w.max(col_w);
             let table_h_q26: i32 = (0..tbl.rows).map(|r| row_height_for(r).0).sum();
-            let base_table_y = if tbl.ext.legacy_style {
-                *cur_y
-            } else {
-                *cur_y + FpPt::from_f32(4.0).0
-            };
+            let base_table_y =
+                if tbl.ext.legacy_style || (cur_lines.is_empty() && cur_prims.is_empty()) {
+                    *cur_y
+                } else {
+                    *cur_y + FpPt::from_f32(4.0).0
+                };
             let raw_cleared_y = cur_wrap_grid.clear_y_below_obstacles(
                 table_x.0,
                 table_w_q26,
@@ -366,6 +367,8 @@ pub(crate) fn try_paginate_inline_attachment(
             } else {
                 FpPt(base_col_x)
             };
+            let eq_sa_pt = para_st.map_or(0.0f32, |s| s.space_after_pt.max(0.0));
+            let eq_sa_q26 = FpPt::from_f32(eq_sa_pt).0;
             let ey = *cur_y + FpPt::from_f32(3.5).0;
             let esvg = pgx2_equation::render_equation_group_svg(&tset, 0.0, 0.0, 96);
             cur_prims.push(PagePrimitive::EquationBox {
@@ -379,8 +382,6 @@ pub(crate) fn try_paginate_inline_attachment(
                 display_mode: is_centered,
                 svg_group_pt: esvg,
             });
-            let eq_sa_pt = para_st.map_or(0.0f32, |s| s.space_after_pt.max(0.0));
-            let eq_sa_q26 = FpPt::from_f32(eq_sa_pt).0;
             *cur_y = ey + eh.0 + FpPt::from_f32(5.1).0 + eq_sa_q26;
             st.prev_space_after = eq_sa_q26;
             *col_max_y = (*col_max_y).max(*cur_y);
@@ -439,17 +440,33 @@ pub(crate) fn try_paginate_inline_attachment(
                     *col_max_y = top_m.0;
                 }
             }
-            let active_col_x = FpPt(left_m.0 + cols_geom[*cur_col].0);
-            let iy = *cur_y + FpPt::from_f32(4.0).0;
+            let (active_col_rel_x, active_col_w) = cols_geom[*cur_col];
+            let para_st = maps.para_style_by_u16.get(&att_offset).copied();
+            let img_x = match para_st.map(|s| s.alignment) {
+                Some(pgx2_model::TextAlignment::Center) => {
+                    FpPt(left_m.0 + active_col_rel_x + ((active_col_w - iw.0).max(0) / 2))
+                }
+                Some(pgx2_model::TextAlignment::Right) => {
+                    FpPt(left_m.0 + active_col_rel_x + (active_col_w - iw.0).max(0))
+                }
+                _ => FpPt(left_m.0 + active_col_rel_x),
+            };
+            let iy = *cur_y;
             cur_prims.push(PagePrimitive::ImageBox {
-                x: active_col_x,
+                x: img_x,
                 y: FpPt(iy),
                 width: iw,
                 height: ih,
                 label: img.file_name.clone(),
                 data_uri: meta.inline_image_uris.get(&img.file_name).cloned(),
             });
-            *cur_y = iy + ih.0 + FpPt::from_f32(8.0).0;
+            let img_sa_pt = para_st
+                .map(|s| s.space_after_pt.max(0.0))
+                .filter(|&v| v > 0.0)
+                .map(|v| v + 1.5)
+                .unwrap_or(5.5);
+            let img_sa_q26 = FpPt::from_f32(img_sa_pt).0;
+            *cur_y = iy + ih.0 + img_sa_q26;
             *col_max_y = (*col_max_y).max(*cur_y);
             block_metrics.push(BlockLayoutMetric {
                 block_index: b_idx,
@@ -460,13 +477,13 @@ pub(crate) fn try_paginate_inline_attachment(
                 column_index: *cur_col,
                 line_start_idx: cur_lines.len(),
                 line_count: 0,
-                x_left: active_col_x,
-                x_right: FpPt(active_col_x.0 + iw.0),
+                x_left: img_x,
+                x_right: FpPt(img_x.0 + iw.0),
                 y_top: FpPt(iy),
                 y_bottom: FpPt(*cur_y),
                 fingerprint: img.data_id,
             });
-            st.prev_space_after = 0;
+            st.prev_space_after = img_sa_q26;
             *u16_cursor = para_u16_end + 1;
             return Ok(true);
         }

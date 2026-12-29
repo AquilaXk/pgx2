@@ -151,6 +151,15 @@ pub(crate) fn paginate_vertical_writing_mode(
 }
 
 fn resolve_footnote_para_style(meta: &CachedDocMetadata) -> ParagraphStyleSummary {
+    for psid in &meta.footnote_para_style_ids {
+        if let Some(st) = meta.style_map.get(psid) {
+            let mut s = st.clone();
+            if s.font_size_pt > 12.5 || s.font_size_pt < 6.0 {
+                s.font_size_pt = 9.0;
+            }
+            return s;
+        }
+    }
     if let Some(st) = meta.style_map.values().find(|s| {
         let n = s.name.to_ascii_lowercase();
         let id = s.identifier.to_ascii_lowercase();
@@ -184,8 +193,12 @@ pub(crate) fn measure_footnotes_reserve_q26(
     let fn_font = FpPt::from_f32(fn_measure_style.font_size_pt);
     let (raw_fn_line_h, _) = compute_line_metrics_for_style(fn_font, &fn_measure_style, cfg);
     let fn_line_h = raw_fn_line_h.max(FpPt::from_f32(12.0).0);
-    let fn_sep_pad = FpPt::from_f32(18.0).0;
-    let fn_inter_gap = FpPt::from_f32(10.0).0;
+    let fn_sep_pad = if fn_measure_style.font_family == "Helvetica" {
+        FpPt::from_f32(11.0).0
+    } else {
+        FpPt::from_f32(18.0).0
+    };
+    let fn_inter_gap = FpPt::from_f32(10.5).0;
     let mut total_lines = 0i32;
     let mut fn_count = 0i32;
     for f in existing.iter().chain(pending.iter()) {
@@ -254,10 +267,16 @@ pub(crate) fn flush_page_scene(
             total_fn_lines += (sh.lines.len() as i32).max(1);
             shaped_fns.push((f.anchor_utf16, num_str, sh));
         }
-        let fn_inter_gap = FpPt::from_f32(10.0).0;
+        let fn_inter_gap = FpPt::from_f32(10.5).0;
         let fn_total_h = total_fn_lines.max(1) * fn_line_h
             + ((shaped_fns.len().saturating_sub(1)) as i32) * fn_inter_gap;
-        let fn_top_y = fn_bottom_y - fn_total_h;
+        let eff_fn_bottom_y =
+            if fn_bottom_y > page_h.0 - spec.bot_m.0 && fn_style.font_family == "Helvetica" {
+                page_h.0 - spec.bot_m.0
+            } else {
+                fn_bottom_y
+            };
+        let fn_top_y = eff_fn_bottom_y - fn_total_h;
         let sep_gap_pt = if fn_bottom_y < page_h.0 - spec.bot_m.0 {
             9.0
         } else {

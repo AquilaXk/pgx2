@@ -13,9 +13,10 @@ use pgx2_drawable::{
 use pgx2_image::{decode_base64, RasterImage};
 use pgx2_layout::{
     BncVertAlign, BorderLineStyle, PagePrimitive, PageScene, RenderedTableCell, RenderedTableRow,
-    TableCellBorderEdge, TableCellVisualStyle,
+    TableCellBorderEdge, TableCellInlineImageLayout, TableCellMaskVerbQ26,
+    TableCellRichParagraphLayout, TableCellVisualStyle,
 };
-use pgx2_model::{CellAlign, MasterBorderOrnament, TocLeaderKind};
+use pgx2_model::{CellAlign, MasterBorderOrnament, TextCapitalization, TocLeaderKind};
 use pgx2_shaping::{layout_vertical_paragraph, VerticalLayoutParams};
 use std::collections::BTreeMap;
 
@@ -231,7 +232,17 @@ fn render_page_filtered_into_canvas(
                 col_widths,
                 rows,
             } => {
-                render_table_slice(canvas, page, *x, *y, col_widths, rows, cfg, budget)?;
+                render_table_slice(
+                    canvas,
+                    page,
+                    *x,
+                    *y,
+                    col_widths,
+                    rows,
+                    cfg,
+                    media_cache,
+                    budget,
+                )?;
             }
             PagePrimitive::ImageBox {
                 x,
@@ -857,7 +868,6 @@ fn render_drawable_node(
                     None
                 };
                 let lines: Vec<&str> = text_caption.split(['\n', '\r']).collect();
-                let line_count = lines.len().max(1);
                 let is_transparent_overlay = node.style.fill == DrawableFill::None
                     && node.style.stroke.is_none()
                     && (lines.len() > 1 || node.transform.frame.width() > 170.0);
@@ -913,6 +923,7 @@ fn render_drawable_node(
                     }
                 } else {
                     let base_fsz = 10.5 * pt_px;
+                    let line_count = lines.len().max(1);
                     let line_step = base_fsz * 1.32;
                     let start_y = center_pt.y.to_pt_f32() * pt_px
                         - 0.5 * ((line_count as f32) - 1.0) * line_step
@@ -1529,6 +1540,418 @@ fn draw_table_border_edge(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn render_table_cell_image(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    cell_img: &TableCellInlineImageLayout,
+    cur_cx: f32,
+    cur_ry: f32,
+    eff_cw: f32,
+    eff_rh: f32,
+    pad_l: f32,
+    pad_t: f32,
+    pad_r: f32,
+    pad_b: f32,
+    eff_align: CellAlign,
+    v_align: BncVertAlign,
+    q26_px: f32,
+    media_cache: &mut BTreeMap<String, RasterImage>,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    let Some(img) = resolve_inline_or_raw_image(
+        &cell_img.asset_name,
+        None,
+        &page.raw_media_assets,
+        media_cache,
+        budget,
+    ) else {
+        return Ok(());
+    };
+    let avail_w = (eff_cw - pad_l - pad_r).max(4.0);
+    let avail_h = (eff_rh - pad_t - pad_b).max(4.0);
+    let raw_w = ((cell_img.width.0 as f32) * q26_px).max(2.0);
+    let raw_h = ((cell_img.height.0 as f32) * q26_px).max(2.0);
+    let scale = (avail_w / raw_w).min(avail_h / raw_h).min(1.0);
+    let draw_w = raw_w * scale;
+    let draw_h = raw_h * scale;
+    let ix = match eff_align {
+        CellAlign::Right => (cur_cx + eff_cw - pad_r - draw_w).max(cur_cx + pad_l),
+        CellAlign::Center => cur_cx + 0.5 * (eff_cw - draw_w),
+        CellAlign::Auto => cur_cx + pad_l,
+    };
+    let iy = match v_align {
+        BncVertAlign::Top => cur_ry + pad_t,
+        BncVertAlign::Bottom => (cur_ry + eff_rh - pad_b - draw_h).max(cur_ry + pad_t),
+        BncVertAlign::Middle => cur_ry + 0.5 * (eff_rh - draw_h),
+    };
+    let dst = RectF32::from_xywh(ix, iy, draw_w, draw_h);
+    if !cell_img.mask_verbs.is_empty() {
+        let mut clip_path = RasterPath2D::with_capacity(cell_img.mask_verbs.len().min(1024));
+        for verb in cell_img.mask_verbs.iter().take(1024) {
+            match *verb {
+                TableCellMaskVerbQ26::MoveTo(vx, vy) => {
+                    clip_path.move_to(
+                        ix + (vx.0 as f32) * q26_px * scale,
+                        iy + (vy.0 as f32) * q26_px * scale,
+                    );
+                }
+                TableCellMaskVerbQ26::LineTo(vx, vy) => {
+                    clip_path.line_to(
+                        ix + (vx.0 as f32) * q26_px * scale,
+                        iy + (vy.0 as f32) * q26_px * scale,
+                    );
+                }
+                TableCellMaskVerbQ26::CubicTo(x1, y1, x2, y2, vx, vy) => {
+                    clip_path.cubic_to(
+                        ix + (x1.0 as f32) * q26_px * scale,
+                        iy + (y1.0 as f32) * q26_px * scale,
+                        ix + (x2.0 as f32) * q26_px * scale,
+                        iy + (y2.0 as f32) * q26_px * scale,
+                        ix + (vx.0 as f32) * q26_px * scale,
+                        iy + (vy.0 as f32) * q26_px * scale,
+                    );
+                }
+                TableCellMaskVerbQ26::Close => {
+                    clip_path.close();
+                }
+                _ => {}
+            }
+        }
+        canvas.push_clip_path(&clip_path, FillRule::NonZero, budget)?;
+        canvas.blit_rgba_image(img, dst, None, ImageFillTechnique::Stretch, 1.0, None);
+        canvas.pop_clip();
+    } else {
+        canvas.blit_rgba_image(img, dst, None, ImageFillTechnique::ScaleToFit, 1.0, None);
+    }
+    Ok(())
+}
+
+struct StyledRichChunk {
+    text: String,
+    font_family: String,
+    fsz_px: f32,
+    bold: bool,
+    italic: bool,
+    fg: ColorRgba8,
+    tracking_px: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn measure_styled_chunk_px(
+    page: &PageScene,
+    chunk: &StyledRichChunk,
+    q26_px: f32,
+    force_procedural: bool,
+) -> f32 {
+    if chunk.text.is_empty() {
+        return 0.0;
+    }
+    let base = measure_text_run_styled_px(
+        page,
+        &chunk.text,
+        0.0,
+        chunk.fsz_px,
+        &chunk.font_family,
+        chunk.bold,
+        chunk.italic,
+        false,
+        0.0,
+        q26_px,
+        force_procedural,
+    );
+    if chunk.tracking_px.abs() > 0.01 {
+        let count = chunk.text.chars().count();
+        base + chunk.tracking_px * (count.saturating_sub(1) as f32)
+    } else {
+        base
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn expand_rich_run_chunks(
+    text: &str,
+    font_family: &str,
+    fsz_px: f32,
+    bold: bool,
+    italic: bool,
+    fg: ColorRgba8,
+    cap: TextCapitalization,
+    tracking_milli_em: i32,
+) -> Vec<StyledRichChunk> {
+    let tracking_px = ((tracking_milli_em as f32) / 1000.0) * fsz_px;
+    match cap {
+        TextCapitalization::AllCaps => vec![StyledRichChunk {
+            text: text.to_uppercase(),
+            font_family: font_family.to_string(),
+            fsz_px,
+            bold,
+            italic,
+            fg,
+            tracking_px,
+        }],
+        TextCapitalization::SmallCaps => {
+            let mut out: Vec<StyledRichChunk> = Vec::new();
+            let small_fsz = (fsz_px * 0.78).max(4.0);
+            for ch in text.chars() {
+                let is_lower = ch.is_lowercase();
+                let ch_fsz = if is_lower { small_fsz } else { fsz_px };
+                let up = if is_lower {
+                    ch.to_uppercase().to_string()
+                } else {
+                    ch.to_string()
+                };
+                if let Some(last) = out.last_mut() {
+                    if (last.fsz_px - ch_fsz).abs() < 0.05 {
+                        last.text.push_str(&up);
+                        continue;
+                    }
+                }
+                out.push(StyledRichChunk {
+                    text: up,
+                    font_family: font_family.to_string(),
+                    fsz_px: ch_fsz,
+                    bold,
+                    italic,
+                    fg,
+                    tracking_px,
+                });
+            }
+            out
+        }
+        _ => vec![StyledRichChunk {
+            text: text.to_string(),
+            font_family: font_family.to_string(),
+            fsz_px,
+            bold,
+            italic,
+            fg,
+            tracking_px,
+        }],
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_table_cell_rich_paragraphs(
+    canvas: &mut RasterCanvas,
+    page: &PageScene,
+    rich_paragraphs: &[TableCellRichParagraphLayout],
+    cur_cx: f32,
+    cur_ry: f32,
+    eff_cw: f32,
+    eff_rh: f32,
+    pad_l: f32,
+    pad_t: f32,
+    pad_r: f32,
+    pad_b: f32,
+    default_fsz: f32,
+    default_family: &str,
+    default_bold: bool,
+    default_italic: bool,
+    default_fg: ColorRgba8,
+    eff_align: CellAlign,
+    v_align: BncVertAlign,
+    q26_px: f32,
+    pt_px: f32,
+    cfg: &RasterConfig,
+    budget: &SecurityBudget,
+) -> Result<(), RasterError> {
+    struct WrappedRichLine {
+        chunks: Vec<StyledRichChunk>,
+        max_fsz: f32,
+        line_h: f32,
+        width_px: f32,
+        space_before_px: f32,
+        space_after_px: f32,
+        align: CellAlign,
+    }
+
+    let max_w = (eff_cw - pad_l - pad_r).max(8.0);
+    let mut lines: Vec<WrappedRichLine> = Vec::new();
+
+    for (p_idx, para) in rich_paragraphs.iter().enumerate() {
+        let mut raw_chunks: Vec<StyledRichChunk> = Vec::new();
+        for run in &para.runs {
+            let r_fsz = run
+                .font_size
+                .map(|s| ((s.0 as f32) * q26_px).clamp(4.0, 128.0))
+                .unwrap_or(default_fsz);
+            let r_fam = run
+                .font_family
+                .as_deref()
+                .filter(|f| !f.is_empty())
+                .unwrap_or(default_family);
+            let r_bold = run.bold.unwrap_or(default_bold);
+            let r_italic = run.italic.unwrap_or(default_italic);
+            let r_fg = run.fg_rgba.map(color_from_rgba_u32).unwrap_or(default_fg);
+            raw_chunks.extend(expand_rich_run_chunks(
+                &run.text,
+                r_fam,
+                r_fsz,
+                r_bold,
+                r_italic,
+                r_fg,
+                run.capitalization,
+                run.tracking_milli_em,
+            ));
+        }
+        if raw_chunks.is_empty() {
+            continue;
+        }
+        let mult = ((para.line_spacing_milli as f32) / 1000.0).clamp(0.8, 3.0);
+        let para_align = para.align.unwrap_or(eff_align);
+        let sp_before = if p_idx == 0 {
+            0.0
+        } else {
+            (para.space_before.0 as f32) * q26_px
+        };
+        let sp_after = (para.space_after.0 as f32) * q26_px;
+
+        let total_w: f32 = raw_chunks
+            .iter()
+            .map(|c| measure_styled_chunk_px(page, c, q26_px, cfg.force_procedural_glyphs))
+            .sum();
+        if total_w <= max_w + 1.5 || para.runs.len() > 1 {
+            let max_fsz = raw_chunks
+                .iter()
+                .map(|c| c.fsz_px)
+                .fold(default_fsz.min(8.0), f32::max);
+            let line_h = (max_fsz * 1.15 * mult).max(8.0);
+            lines.push(WrappedRichLine {
+                chunks: raw_chunks,
+                max_fsz,
+                line_h,
+                width_px: total_w,
+                space_before_px: sp_before,
+                space_after_px: sp_after,
+                align: para_align,
+            });
+        } else {
+            let r = &para.runs[0];
+            let r_fsz = r
+                .font_size
+                .map(|s| ((s.0 as f32) * q26_px).clamp(4.0, 128.0))
+                .unwrap_or(default_fsz);
+            let r_fam = r
+                .font_family
+                .as_deref()
+                .filter(|f| !f.is_empty())
+                .unwrap_or(default_family);
+            let r_bold = r.bold.unwrap_or(default_bold);
+            let r_italic = r.italic.unwrap_or(default_italic);
+            let r_fg = r.fg_rgba.map(color_from_rgba_u32).unwrap_or(default_fg);
+            let wrapped = wrap_cell_text_measured_px(
+                page,
+                &r.text,
+                r_fsz,
+                r_fam,
+                r_bold,
+                r_italic,
+                max_w,
+                q26_px,
+                cfg.force_procedural_glyphs,
+            );
+            let w_len = wrapped.len();
+            let line_h = (r_fsz * 1.15 * mult).max(8.0);
+            for (wi, wline) in wrapped.into_iter().enumerate() {
+                let wchunks = expand_rich_run_chunks(
+                    &wline,
+                    r_fam,
+                    r_fsz,
+                    r_bold,
+                    r_italic,
+                    r_fg,
+                    r.capitalization,
+                    r.tracking_milli_em,
+                );
+                let lw: f32 = wchunks
+                    .iter()
+                    .map(|c| measure_styled_chunk_px(page, c, q26_px, cfg.force_procedural_glyphs))
+                    .sum();
+                lines.push(WrappedRichLine {
+                    chunks: wchunks,
+                    max_fsz: r_fsz,
+                    line_h,
+                    width_px: lw,
+                    space_before_px: if wi == 0 { sp_before } else { 0.0 },
+                    space_after_px: if wi + 1 == w_len { sp_after } else { 0.0 },
+                    align: para_align,
+                });
+            }
+        }
+    }
+    if lines.is_empty() {
+        return Ok(());
+    }
+    if let Some(last) = lines.last_mut() {
+        last.space_after_px = 0.0;
+    }
+    let total_h: f32 = lines
+        .iter()
+        .map(|l| l.space_before_px + l.line_h + l.space_after_px)
+        .sum();
+    let mut cur_y = match v_align {
+        BncVertAlign::Top => cur_ry + pad_t,
+        BncVertAlign::Bottom => (cur_ry + eff_rh - pad_b - total_h).max(cur_ry + pad_t),
+        BncVertAlign::Middle => cur_ry + 0.5 * (eff_rh - total_h),
+    };
+    let right_inset = pad_r + 0.75 * pt_px;
+    for line in &lines {
+        cur_y += line.space_before_px;
+        let baseline = snap_baseline_px(cur_y + 0.90 * line.max_fsz, line.max_fsz, pt_px);
+        let mut x_cursor = match line.align {
+            CellAlign::Right => (cur_cx + eff_cw - right_inset - line.width_px).max(cur_cx + 3.0),
+            CellAlign::Center => (cur_cx + 0.5 * (eff_cw - line.width_px)).max(cur_cx + 3.0),
+            CellAlign::Auto => cur_cx + pad_l,
+        };
+        for chunk in &line.chunks {
+            if chunk.tracking_px.abs() > 0.01 {
+                let mut buf = [0u8; 4];
+                for ch in chunk.text.chars() {
+                    let s = ch.encode_utf8(&mut buf);
+                    let adv = render_text_run_styled(
+                        canvas,
+                        page,
+                        s,
+                        x_cursor,
+                        baseline,
+                        chunk.fsz_px,
+                        &chunk.font_family,
+                        chunk.bold,
+                        chunk.italic,
+                        false,
+                        0.0,
+                        chunk.fg,
+                        cfg.force_procedural_glyphs,
+                        budget,
+                    )?;
+                    x_cursor = adv + chunk.tracking_px;
+                }
+            } else {
+                let adv = render_text_run_styled(
+                    canvas,
+                    page,
+                    &chunk.text,
+                    x_cursor,
+                    baseline,
+                    chunk.fsz_px,
+                    &chunk.font_family,
+                    chunk.bold,
+                    chunk.italic,
+                    false,
+                    0.0,
+                    chunk.fg,
+                    cfg.force_procedural_glyphs,
+                    budget,
+                )?;
+                x_cursor = adv;
+            }
+        }
+        cur_y += line.line_h + line.space_after_px;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_table_slice(
     canvas: &mut RasterCanvas,
     page: &PageScene,
@@ -1537,6 +1960,7 @@ fn render_table_slice(
     col_widths: &[pgx2_layout::FpPt],
     rows: &[RenderedTableRow],
     cfg: &RasterConfig,
+    media_cache: &mut BTreeMap<String, RasterImage>,
     budget: &SecurityBudget,
 ) -> Result<(), RasterError> {
     if rows.is_empty() {
@@ -1757,15 +2181,54 @@ fn render_table_slice(
 
     for &(ri, ci, rs, cs) in &cell_spans {
         let cell = &rows[ri].cells[ci];
-        let clean_display: String = cell.display.chars().filter(|&c| c != '\u{FFFC}').collect();
-        if clean_display.trim().is_empty() {
-            continue;
-        }
         let vis = rows[ri].cell_visuals.get(ci);
         let cur_cx = col_x_px[ci];
         let cur_ry = row_y_px[ri];
         let eff_cw = col_x_px[ci + cs] - cur_cx;
         let eff_rh = row_y_px[ri + rs] - cur_ry;
+
+        let (pad_l, pad_t, pad_r, pad_b) = vis
+            .map(|v| {
+                (
+                    (v.padding[0].0 as f32) * q26_px,
+                    (v.padding[1].0 as f32) * q26_px,
+                    (v.padding[2].0 as f32) * q26_px,
+                    (v.padding[3].0 as f32) * q26_px,
+                )
+            })
+            .unwrap_or((6.0 * pt_px, 4.0 * pt_px, 6.0 * pt_px, 4.0 * pt_px));
+        let v_align = vis.map(|v| v.v_align).unwrap_or(BncVertAlign::Middle);
+        let eff_align = if vis.is_some_and(|v| v.explicit_left) {
+            CellAlign::Auto
+        } else {
+            cell.align
+        };
+
+        if let Some(cell_img) = vis.and_then(|v| v.cell_image.as_ref()) {
+            render_table_cell_image(
+                canvas,
+                page,
+                cell_img,
+                cur_cx,
+                cur_ry,
+                eff_cw,
+                eff_rh,
+                pad_l,
+                pad_t,
+                pad_r,
+                pad_b,
+                eff_align,
+                v_align,
+                q26_px,
+                media_cache,
+                budget,
+            )?;
+        }
+
+        let clean_display: String = cell.display.chars().filter(|&c| c != '\u{FFFC}').collect();
+        if clean_display.trim().is_empty() {
+            continue;
+        }
 
         let fsz = vis
             .map(|v| ((v.font_size.0 as f32) * q26_px).clamp(4.0, 128.0))
@@ -1780,16 +2243,35 @@ fn render_table_slice(
             .and_then(|v| v.fg_rgba)
             .map(color_from_rgba_u32)
             .unwrap_or_else(|| ColorRgba8::rgb(0, 0, 0));
-        let (pad_l, pad_t, pad_r, pad_b) = vis
-            .map(|v| {
-                (
-                    (v.padding[0].0 as f32) * q26_px,
-                    (v.padding[1].0 as f32) * q26_px,
-                    (v.padding[2].0 as f32) * q26_px,
-                    (v.padding[3].0 as f32) * q26_px,
-                )
-            })
-            .unwrap_or((6.0 * pt_px, 4.0 * pt_px, 6.0 * pt_px, 4.0 * pt_px));
+
+        if let Some(rich_paras) = vis.map(|v| &v.rich_paragraphs).filter(|p| !p.is_empty()) {
+            render_table_cell_rich_paragraphs(
+                canvas,
+                page,
+                rich_paras,
+                cur_cx,
+                cur_ry,
+                eff_cw,
+                eff_rh,
+                pad_l,
+                pad_t,
+                pad_r,
+                pad_b,
+                fsz,
+                font_family,
+                bold,
+                italic,
+                fg,
+                eff_align,
+                v_align,
+                q26_px,
+                pt_px,
+                cfg,
+                budget,
+            )?;
+            continue;
+        }
+
         let max_w = (eff_cw - pad_l - pad_r).max(8.0);
         let cell_lines = wrap_cell_text_measured_px(
             page,
@@ -1807,18 +2289,12 @@ fn render_table_slice(
         let max_visible = (avail_h / line_step).floor().max(1.0) as usize;
         let vis_count = cell_lines.len().min(max_visible);
         let block_h = (vis_count as f32) * line_step;
-        let v_align = vis.map(|v| v.v_align).unwrap_or(BncVertAlign::Middle);
         let first_base = match v_align {
             BncVertAlign::Top => cur_ry + pad_t + 1.01 * fsz,
             BncVertAlign::Bottom => {
                 (cur_ry + eff_rh - pad_b - block_h + 0.88 * fsz).max(cur_ry + 0.88 * fsz)
             }
             BncVertAlign::Middle => cur_ry + 0.5 * (eff_rh - block_h) + 0.91 * fsz,
-        };
-        let eff_align = if vis.is_some_and(|v| v.explicit_left) {
-            CellAlign::Auto
-        } else {
-            cell.align
         };
 
         for (li, ctext) in cell_lines.iter().take(vis_count).enumerate() {

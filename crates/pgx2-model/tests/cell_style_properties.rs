@@ -233,3 +233,103 @@ fn cell_style_f3_text_wrap_does_not_override_f8_valign_and_deprecated_f4_f7_stro
     tbl.ext.style_network = Some(Box::new(net));
     assert!(!tbl.resolved_cell_visual(0, 0).bold);
 }
+
+#[test]
+fn cell_style_f8_code3_maps_to_top_alignment_and_unknown_falls_back_middle() {
+    let mut top_v3 = RawMessage::default();
+    top_v3.set_varint(8, 3);
+    assert_eq!(
+        decode_cell_style_properties_message(&top_v3).vert_align,
+        Some(BncVertAlign::Top)
+    );
+
+    let mut top_v0 = RawMessage::default();
+    top_v0.set_varint(8, 0);
+    assert_eq!(
+        decode_cell_style_properties_message(&top_v0).vert_align,
+        Some(BncVertAlign::Top)
+    );
+
+    let mut unknown = RawMessage::default();
+    unknown.set_varint(8, 999);
+    assert_eq!(
+        decode_cell_style_properties_message(&unknown).vert_align,
+        Some(BncVertAlign::Middle)
+    );
+}
+
+#[test]
+fn table_rich_cell_paragraphs_masked_image_6306_strokes_and_footnote_styles_decode() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..");
+
+    let resume_path = root.join("fixtures/samples/native_pages/native_resume_cv_layout.pages");
+    let mut resume_doc = pgx2_model::PagesDocument::open_path(&resume_path).expect("open resume");
+    let resume_tables = resume_doc.tables().expect("decode resume tables");
+    assert!(
+        resume_tables.len() >= 2,
+        "expected header and skills tables"
+    );
+    let hdr_tbl = &resume_tables[0];
+    let img_vis = hdr_tbl.resolved_cell_visual(0, 0);
+    let cell_img = img_vis
+        .cell_image
+        .as_ref()
+        .expect("header avatar cell image");
+    assert!(cell_img.width_pt > 20.0 && cell_img.height_pt > 20.0);
+    assert!(
+        !cell_img.mask_verbs.is_empty(),
+        "avatar cell image must carry circular mask path verbs"
+    );
+    let rich_vis = hdr_tbl.resolved_cell_visual(0, 1);
+    assert!(
+        rich_vis.rich_paragraphs.len() >= 3,
+        "header cell must decode multi-paragraph rich runs"
+    );
+    assert!(
+        rich_vis.rich_paragraphs[0]
+            .runs
+            .iter()
+            .any(|r| r.font_size_pt.is_some_and(|s| s >= 18.0) && r.bold == Some(true)),
+        "first header paragraph must preserve large bold display run"
+    );
+
+    let acad_path = root.join("fixtures/samples/native_pages/native_academic_paper_showcase.pages");
+    let mut acad_doc = pgx2_model::PagesDocument::open_path(&acad_path).expect("open academic");
+    let acad_tables = acad_doc.tables().expect("decode academic tables");
+    assert!(!acad_tables.is_empty(), "expected Table 1");
+    assert!(
+        acad_tables[0]
+            .ext
+            .borders
+            .values()
+            .any(|b| b.top.is_some() || b.bottom.is_some()),
+        "6306 stroke layers must populate horizontal rule borders"
+    );
+
+    let fn_path = root.join("fixtures/samples/native_pages/native_modern_footnotes_endnotes.pages");
+    let mut fn_doc = pgx2_model::PagesDocument::open_path(&fn_path).expect("open footnotes");
+    let fn_psids = fn_doc
+        .footnote_para_style_ids()
+        .expect("decode footnote para style ids");
+    assert!(
+        !fn_psids.is_empty(),
+        "footnote storages must expose their paragraph style ids"
+    );
+
+    let hf_path =
+        root.join("fixtures/samples/native_pages/native_modern_headers_footers_pagenum.pages");
+    let mut hf_doc = pgx2_model::PagesDocument::open_path(&hf_path).expect("open headers/footers");
+    let masters = hf_doc
+        .resolved_section_masters()
+        .expect("decode section masters");
+    assert!(!masters.is_empty());
+    assert!(
+        masters
+            .iter()
+            .any(|m| m.first_page_header.rule_thickness_pt > 0.0
+                || m.first_page_footer.rule_thickness_pt > 0.0),
+        "header/footer paragraph border rules must decode onto master triads"
+    );
+}

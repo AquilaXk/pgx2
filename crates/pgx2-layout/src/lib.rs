@@ -80,7 +80,9 @@ pub use pgx2_table::{BncVertAlign, BorderLineStyle};
 pub use scene_types::{
     BlockLayoutMetric, CachedDocMetadata, CachedShapedParagraph, FloatingHitRect,
     FloatingLayoutMetric, FpPt, HitRect, InlineSegment, LayoutMemoCache, PositionedLine,
-    RenderedTableCell, RenderedTableRow, TableCellBorderEdge, TableCellVisualStyle,
+    RenderedTableCell, RenderedTableRow, TableCellBorderEdge, TableCellInlineImageLayout,
+    TableCellMaskVerbQ26, TableCellRichParagraphLayout, TableCellRichRunLayout,
+    TableCellVisualStyle,
 };
 pub use scene_types::{
     HitTarget, KoreanWrapMode, LayoutConfig, PagePrimitive, PageScene, SceneGraph,

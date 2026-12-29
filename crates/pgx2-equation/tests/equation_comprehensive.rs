@@ -295,3 +295,30 @@ fn ascii_minus_renders_as_unicode_math_minus_and_integral_limits_stay_compact() 
     assert!(paren_svg.contains('\u{2212}'));
     assert!(paren.typeset.width_pt < 55.0);
 }
+
+#[test]
+fn mathml_munderover_movablelimits_in_fraction_and_empty_mroot_degree() {
+    let budget = SecurityBudget::strict_default();
+    let mml = r#"<math display="block">
+      <mfrac>
+        <mrow>
+          <munderover>
+            <mo>∑</mo>
+            <mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow>
+            <mi>N</mi>
+          </munderover>
+          <msub><mi>x</mi><mi>i</mi></msub>
+        </mrow>
+        <mroot><mi>N</mi><mrow/></mroot>
+      </mfrac>
+    </math>"#;
+    let compiled = compile_mathml_equation(mml, 9.0, 0x0000_00FF, &budget).unwrap();
+    assert!(
+        compiled.typeset.total_height_pt < 48.0,
+        "movablelimits summation inside mfrac must stay compact (got {:.2}pt)",
+        compiled.typeset.total_height_pt
+    );
+    let svg = render_equation_standalone_svg(&compiled.typeset, None, 96);
+    assert!(svg.contains('∑'));
+    assert!(svg.contains('N'));
+}

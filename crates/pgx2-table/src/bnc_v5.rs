@@ -746,6 +746,13 @@ impl<'a> BncV5Cursor<'a> {
         ]))
     }
 
+    /// Returns the rich-text DataList key (`BNC_FLAG_RICH_TEXT_KEY`) for this BNC v5 cell when present.
+    #[doc(hidden)]
+    #[inline]
+    pub fn rich_text_key(&self) -> Option<u32> {
+        self.read_u32_slot_popcnt(BNC_FLAG_RICH_TEXT_KEY)
+    }
+
     pub fn decode_record(
         &self,
         is_header_row: bool,

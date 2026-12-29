@@ -1074,6 +1074,10 @@ impl FontRegistry {
                 &["Arial-BoldItalicMT"],
             ),
             (
+                "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+                &["ArialUnicodeMS"],
+            ),
+            (
                 "/System/Library/Fonts/Supplemental/Georgia.ttf",
                 &["Georgia"],
             ),
@@ -1504,6 +1508,7 @@ impl FontRegistry {
                 "helvetica",
                 "arial",
                 "arialmt",
+                "arialunicodems",
                 "sansserif",
             ],
             &[

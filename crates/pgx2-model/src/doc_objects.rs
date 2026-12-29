@@ -536,13 +536,24 @@ impl PagesDocument {
             let _ = self.ensure_component_for_object(dep);
         }
 
+        let data_names = self.media_data_names().unwrap_or_default();
         let map = self.decoded_object_map();
+        let resolve_cell_image_names = |tbl: &mut PagesTable| {
+            if let Some(ref mut net) = tbl.ext.style_network {
+                for img in net.cell_images.values_mut() {
+                    if let Some(name) = data_names.get(&img.data_id) {
+                        img.asset_name = name.clone();
+                    }
+                }
+            }
+        };
         let mut out = Vec::new();
         let mut seen_info_ids = std::collections::BTreeSet::new();
         for run in &snap.attachment_runs {
             if let Some(att_id) = run.style_id {
-                if let Some(tbl) = decode_table_from_objects(att_id, run.utf16_index, &map)? {
+                if let Some(mut tbl) = decode_table_from_objects(att_id, run.utf16_index, &map)? {
                     if seen_info_ids.insert(tbl.table_info_id) {
+                        resolve_cell_image_names(&mut tbl);
                         out.push(tbl);
                     }
                 }
@@ -552,10 +563,11 @@ impl PagesDocument {
             if seen_info_ids.contains(&cand_id) {
                 continue;
             }
-            if let Some(tbl) =
+            if let Some(mut tbl) =
                 decode_table_from_info_object(cand_id, cand_id, 0, Some(page_index), &map)?
             {
                 if seen_info_ids.insert(tbl.table_info_id) {
+                    resolve_cell_image_names(&mut tbl);
                     out.push(tbl);
                 }
             }
@@ -870,6 +882,31 @@ impl PagesDocument {
                                     raw_text,
                                 });
                                 num += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Returns the primary `TSWP.ParagraphStyleArchive` (`f5`) object IDs used by footnote storages.
+    #[doc(hidden)]
+    pub fn footnote_para_style_ids(&mut self) -> Result<Vec<ObjectId>, ModelError> {
+        let fns = self.footnotes()?;
+        let map = self.decoded_object_map();
+        let mut out = Vec::new();
+        for f in fns {
+            if let Some(st_obj) = map.get(&f.storage_id) {
+                if let Some(m) = st_obj.primary_message() {
+                    if let Some(pruns) = m
+                        .get_bytes(5)
+                        .and_then(|b| decode_object_attribute_table(b).ok())
+                    {
+                        if let Some(psid) = pruns.first().and_then(|r| r.style_id) {
+                            if !out.contains(&psid) {
+                                out.push(psid);
                             }
                         }
                     }

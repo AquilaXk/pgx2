@@ -238,12 +238,17 @@ pub fn expand_triad_into_band(
         });
     }
 
-    let pad_fp = FpPt::from_f32(triad.padding_to_body_pt.max(3.0)).0;
+    let max_slot_font_fp = lines
+        .iter()
+        .map(|l| l.font_size.0)
+        .max()
+        .unwrap_or_else(|| FpPt::from_f32(9.0).0);
+    let pad_fp = FpPt::from_f32(triad.padding_to_body_pt.max(2.0)).0;
     let rule_y = if triad.rule_thickness_pt > 0.0 {
         Some(if is_header {
-            FpPt(band_baseline_y.0 + pad_fp)
+            FpPt(band_baseline_y.0 + pad_fp.min(FpPt::from_f32(2.5).0))
         } else {
-            FpPt(band_baseline_y.0 - FpPt::from_f32(11.0).0 - (pad_fp / 2))
+            FpPt(band_baseline_y.0 - max_slot_font_fp - FpPt::from_f32(1.5).0)
         })
     } else {
         None

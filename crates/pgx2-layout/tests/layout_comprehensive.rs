@@ -1128,3 +1128,84 @@ fn tracked_deletion_span_emits_strikethrough_and_author_color_segment() {
         "tracked deletion must use tracked change author color"
     );
 }
+
+#[test]
+fn academic_paper_centers_figure_and_keeps_references_in_first_column() {
+    let fixture = repo_root()
+        .join("fixtures")
+        .join("samples")
+        .join("native_pages")
+        .join("native_academic_paper_showcase.pages");
+    let mut doc = PagesDocument::open_path(&fixture).expect("open academic paper fixture");
+    let scene =
+        paginate_document(&mut doc, &LayoutConfig::with_system_fonts()).expect("paginate academic");
+    assert_eq!(scene.pages.len(), 1, "academic showcase must fit on 1 page");
+    let p0 = &scene.pages[0];
+    let v_ref = p0
+        .lines
+        .iter()
+        .find(|l| l.text.contains("V. References"))
+        .expect("V. References heading");
+    assert!(
+        v_ref.x.to_f32() < 150.0,
+        "V. References must stay in column 1, got x={:.1}pt",
+        v_ref.x.to_f32()
+    );
+    let fig_img = p0
+        .primitives
+        .iter()
+        .find_map(|pr| match pr {
+            PagePrimitive::ImageBox { x, width, .. } => Some((x.to_f32(), width.to_f32())),
+            _ => None,
+        })
+        .expect("Figure 1 ImageBox");
+    assert!(
+        fig_img.0 > p0.left_margin.to_f32() + 8.0 && fig_img.1 > 100.0,
+        "centered Figure 1 must be inset from column left edge: {:?}",
+        fig_img
+    );
+}
+
+#[test]
+fn resume_cv_emits_small_caps_tracked_headings_and_masked_avatar_table() {
+    let fixture = repo_root()
+        .join("fixtures")
+        .join("samples")
+        .join("native_pages")
+        .join("native_resume_cv_layout.pages");
+    let mut doc = PagesDocument::open_path(&fixture).expect("open resume fixture");
+    let scene =
+        paginate_document(&mut doc, &LayoutConfig::with_system_fonts()).expect("paginate resume");
+    assert_eq!(scene.pages.len(), 1);
+    let p0 = &scene.pages[0];
+    let exec_line = p0
+        .lines
+        .iter()
+        .find(|l| l.text == "EXECUTIVE SUMMARY")
+        .expect("EXECUTIVE SUMMARY heading");
+    assert!(
+        exec_line
+            .segments
+            .iter()
+            .any(|s| s.font_size_override.is_some()),
+        "SmallCaps heading must emit reduced-size lowercase segments"
+    );
+    assert!(
+        exec_line.shaped.is_some(),
+        "tracked SmallCaps heading must carry shaped glyph advances"
+    );
+    let has_avatar_cell = p0.primitives.iter().any(|pr| match pr {
+        PagePrimitive::TableSlice { rows, .. } => rows.iter().any(|r| {
+            r.cell_visuals.iter().any(|v| {
+                v.cell_image
+                    .as_ref()
+                    .is_some_and(|ci| !ci.mask_verbs.is_empty())
+            })
+        }),
+        _ => false,
+    });
+    assert!(
+        has_avatar_cell,
+        "resume header table must carry masked avatar"
+    );
+}

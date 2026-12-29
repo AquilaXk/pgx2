@@ -289,6 +289,55 @@ impl TableCellBorderEdge {
     }
 }
 
+/// Quantized local-space vector path verb for a table-cell inline image clip mask.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableCellMaskVerbQ26 {
+    MoveTo(FpPt, FpPt),
+    LineTo(FpPt, FpPt),
+    CubicTo(FpPt, FpPt, FpPt, FpPt, FpPt, FpPt),
+    Close,
+}
+
+/// Quantized inline image (and optional clip mask) anchored inside a table cell.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableCellInlineImageLayout {
+    pub asset_name: String,
+    pub width: FpPt,
+    pub height: FpPt,
+    pub mask_verbs: Vec<TableCellMaskVerbQ26>,
+}
+
+/// Quantized styled text run inside a rich-text table cell paragraph.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableCellRichRunLayout {
+    pub text: String,
+    pub font_family: Option<String>,
+    pub font_size: Option<FpPt>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub fg_rgba: Option<u32>,
+    pub capitalization: pgx2_model::TextCapitalization,
+    pub tracking_milli_em: i32,
+}
+
+/// Quantized styled paragraph inside a rich-text table cell.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableCellRichParagraphLayout {
+    pub runs: Vec<TableCellRichRunLayout>,
+    pub space_before: FpPt,
+    pub space_after: FpPt,
+    pub line_spacing_milli: u32,
+    pub align: Option<CellAlign>,
+}
+
 /// Unified per-cell visual styling sidecar carried on `RenderedTableRow` for raster and PDF renderers.
 #[doc(hidden)]
 #[non_exhaustive]
@@ -311,6 +360,8 @@ pub struct TableCellVisualStyle {
     pub is_header_col: bool,
     pub is_footer_row: bool,
     pub legacy_style: bool,
+    pub rich_paragraphs: Vec<TableCellRichParagraphLayout>,
+    pub cell_image: Option<TableCellInlineImageLayout>,
 }
 
 impl TableCellVisualStyle {
@@ -345,6 +396,67 @@ impl TableCellVisualStyle {
             is_header_col: v.is_header_col,
             is_footer_row: v.is_footer_row,
             legacy_style: v.legacy_style,
+            rich_paragraphs: v
+                .rich_paragraphs
+                .into_iter()
+                .map(|p| TableCellRichParagraphLayout {
+                    runs: p
+                        .runs
+                        .into_iter()
+                        .map(|r| TableCellRichRunLayout {
+                            text: r.text,
+                            font_family: r.font_family,
+                            font_size: r.font_size_pt.map(FpPt::from_f32),
+                            bold: r.bold,
+                            italic: r.italic,
+                            fg_rgba: r.fg_rgba,
+                            capitalization: r.capitalization,
+                            tracking_milli_em: r
+                                .tracking_em
+                                .filter(|t| t.is_finite())
+                                .map(|t| (t * 1000.0).round() as i32)
+                                .unwrap_or(0),
+                        })
+                        .collect(),
+                    space_before: FpPt::from_f32(p.space_before_pt),
+                    space_after: FpPt::from_f32(p.space_after_pt),
+                    line_spacing_milli: p
+                        .line_spacing_mult
+                        .filter(|m| m.is_finite() && *m > 0.2 && *m < 5.0)
+                        .map(|m| (m * 1000.0).round() as u32)
+                        .unwrap_or(1000),
+                    align: p.align,
+                })
+                .collect(),
+            cell_image: v.cell_image.map(|im| TableCellInlineImageLayout {
+                asset_name: im.asset_name,
+                width: FpPt::from_f32(im.width_pt),
+                height: FpPt::from_f32(im.height_pt),
+                mask_verbs: im
+                    .mask_verbs
+                    .into_iter()
+                    .map(|mv| match mv {
+                        pgx2_model::TableCellMaskVerb::MoveTo(x, y) => {
+                            TableCellMaskVerbQ26::MoveTo(FpPt::from_f32(x), FpPt::from_f32(y))
+                        }
+                        pgx2_model::TableCellMaskVerb::LineTo(x, y) => {
+                            TableCellMaskVerbQ26::LineTo(FpPt::from_f32(x), FpPt::from_f32(y))
+                        }
+                        pgx2_model::TableCellMaskVerb::CubicTo(x1, y1, x2, y2, x, y) => {
+                            TableCellMaskVerbQ26::CubicTo(
+                                FpPt::from_f32(x1),
+                                FpPt::from_f32(y1),
+                                FpPt::from_f32(x2),
+                                FpPt::from_f32(y2),
+                                FpPt::from_f32(x),
+                                FpPt::from_f32(y),
+                            )
+                        }
+                        pgx2_model::TableCellMaskVerb::Close => TableCellMaskVerbQ26::Close,
+                        _ => TableCellMaskVerbQ26::Close,
+                    })
+                    .collect(),
+            }),
         }
     }
 
@@ -554,6 +666,7 @@ pub struct CachedDocMetadata {
     pub equations: Vec<PagesEquation>,
     pub images: Vec<InlineImage>,
     pub footnotes: Vec<FootnoteEntry>,
+    pub(crate) footnote_para_style_ids: Vec<ObjectId>,
     pub hyperlinks: Vec<HyperlinkSpan>,
     pub comments: Vec<CommentSpan>,
     pub tracked_changes: Vec<TrackedChangeSpan>,
