@@ -12,8 +12,9 @@ use crate::paginator_objects::{
 };
 use crate::shaping_wrap::{
     apply_cjk_fallback_line_metrics, build_inline_segments_from_runs, compute_line_metrics,
-    ensure_doc_metadata, fallback_para_style, measure_char_q26, pack_single_line_from_tokens,
-    resolve_sections_for_snapshot, shape_paragraph_with_runs, tokenize_line_units,
+    ensure_doc_metadata, fallback_para_style, measure_char_q26, pack_single_line_for_style,
+    pack_single_line_from_tokens, resolve_sections_for_snapshot, shape_paragraph_with_runs,
+    tokenize_line_units,
 };
 use crate::wave4_orchestrator::{enhance_word_processing_scene, paginate_page_layout_mode};
 use crate::*;
@@ -162,7 +163,7 @@ pub fn paginate_snapshot_cached(
                 .push(sh);
         }
     }
-    let mut inline_toc_heights: BTreeMap<u32, (ObjectId, i32)> = BTreeMap::new();
+    let mut inline_toc_heights: BTreeMap<u32, (ObjectId, i32, i32)> = BTreeMap::new();
     if meta
         .toc_definitions
         .iter()
@@ -188,7 +189,13 @@ pub fn paginate_snapshot_cached(
                     &meta.toc_definitions,
                     &cands,
                 );
-                inline_toc_heights.insert(t.anchor_utf16, (t.toc_id, est));
+                let first_sb =
+                    crate::toc_paginator::TocFixedPointSolver::first_entry_space_before_q26(
+                        t,
+                        &meta.toc_definitions,
+                        &cands,
+                    );
+                inline_toc_heights.insert(t.anchor_utf16, (t.toc_id, est, first_sb));
             }
         }
     }
@@ -476,9 +483,9 @@ pub fn paginate_snapshot_cached(
                 para_align_by_u16.insert(att_off, st.alignment);
             }
             let mut inline_toc_by_u16 = BTreeMap::new();
-            if let Some(&(tid, est_h)) = inline_toc_heights.get(&att_off) {
+            if let Some(&(tid, est_h, first_sb)) = inline_toc_heights.get(&att_off) {
                 if let Some(tdef) = meta.toc_definitions.iter().find(|t| t.toc_id == tid) {
-                    inline_toc_by_u16.insert(att_off, (tdef, est_h));
+                    inline_toc_by_u16.insert(att_off, (tdef, est_h, first_sb));
                 }
             }
             let maps = AttachmentMaps {
@@ -503,6 +510,7 @@ pub fn paginate_snapshot_cached(
                 sec_band_top_y,
                 cur_y,
                 col_max_y,
+                prev_space_after,
                 u16_cursor,
             };
             let handled = try_paginate_inline_attachment(
@@ -1252,11 +1260,15 @@ pub fn paginate_snapshot_cached(
                         .filter(|s| !s.is_empty())
                 })
                 .unwrap_or(&active_style.font_family);
-            let dc_bold =
-                leading_cs.map(|cs| cs.bold).unwrap_or(is_bold) || dc_family.contains("Bold");
-            let dc_italic = leading_cs
-                .map(|cs| cs.italic)
-                .unwrap_or(active_style.italic);
+            let dc_bold = dc
+                .bold
+                .unwrap_or_else(|| leading_cs.map(|cs| cs.bold).unwrap_or(is_bold))
+                || dc_family.contains("Bold");
+            let dc_italic = dc.italic.unwrap_or_else(|| {
+                leading_cs
+                    .map(|cs| cs.italic)
+                    .unwrap_or(active_style.italic)
+            });
             let dc_color_hex = dc
                 .font_color_rgba
                 .or_else(|| leading_cs.and_then(|cs| cs.color))
@@ -1265,95 +1277,127 @@ pub fn paginate_snapshot_cached(
             let dc_face_opt = cfg
                 .resolve_face_for_style(dc_family, dc_bold, dc_italic, false)
                 .map(|(_, f)| f);
-            let cap_ratio = dc_face_opt
-                .and_then(|f| {
-                    let upem = f.units_per_em().max(1) as f32;
-                    let cap_u = f.os2.as_ref().and_then(|o| o.cap_height).unwrap_or(0);
-                    if cap_u > 0 {
-                        Some(((cap_u as f32) / upem).clamp(0.62, 0.84))
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(0.72);
+            let dc_sub_opt = dc_face_opt.and_then(|f| {
+                substitute_font_metrics(dc_family, f, active_style.font_size_pt * 3.0, false)
+            });
+            let cap_ratio = if dc_sub_opt.is_some() {
+                if dc_family.contains("AppleSDGothic") {
+                    0.760
+                } else {
+                    0.714
+                }
+            } else {
+                dc_face_opt
+                    .and_then(|f| {
+                        let upem = f.units_per_em().max(1) as f32;
+                        let cap_u = f.os2.as_ref().and_then(|o| o.cap_height).unwrap_or(0);
+                        if cap_u > 0 {
+                            Some(((cap_u as f32) / upem).clamp(0.62, 0.84))
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(0.72)
+            };
             let body_cap_h = ((font_fp.0 as f32) * cap_ratio).max((font_fp.0 as f32) * 0.68);
             let target_cap_h = (((dc_lines - 1) as f32) * (body_lh as f32)) + body_cap_h;
             let char_scale = dc.character_scale.unwrap_or(1.0).clamp(0.5, 2.0);
-            let glyph_h_ratio = dc_face_opt
-                .and_then(|f| {
-                    let ch = dc_text.chars().next()?;
-                    let gid = f.glyph_id(ch);
-                    if gid == 0 {
-                        return None;
-                    }
-                    let ol = f.extract_design_outline(gid).ok()?;
-                    if ol.is_empty() || ol.max_y <= ol.min_y {
-                        return None;
-                    }
-                    let upem = f.units_per_em().max(1) as f32;
-                    Some(((ol.max_y - ol.min_y) as f32 / upem).clamp(0.55, 0.96))
-                })
-                .unwrap_or(cap_ratio);
-            let dc_font_q26 = ((target_cap_h / glyph_h_ratio) * char_scale).round() as i32;
+            let dc_font_q26 = ((target_cap_h / cap_ratio) * char_scale).round() as i32;
             let dc_font_fp = FpPt(dc_font_q26.max(font_fp.0));
+            let dc_sub_scaled = dc_face_opt
+                .and_then(|f| substitute_font_metrics(dc_family, f, dc_font_fp.to_f32(), false));
             let dc_adv_q26: i32 = dc_text
                 .chars()
                 .map(|ch| {
                     if let Some(f) = dc_face_opt {
                         let gid = f.glyph_id(ch);
                         if gid != 0 {
-                            return f.glyph_advance_q26(gid, Q26Pt(dc_font_fp.0)).0;
+                            let raw = f.glyph_advance_q26(gid, Q26Pt(dc_font_fp.0));
+                            if let Some(sub) = dc_sub_scaled {
+                                return sub.scale_char_advance_q26(ch, raw, Q26Pt(dc_font_fp.0)).0;
+                            }
+                            return raw.0;
                         }
                     }
                     measure_char_q26(ch, dc_font_fp, dc_bold, cfg)
                 })
                 .sum();
-            let (dc_lsb_q26, dc_optical_w_q26, dc_y_max_q26) = if let Some(f) = dc_face_opt {
+            let opt_scale = dc_sub_scaled
+                .map(|s| s.optical_scale_x1000 as i64)
+                .unwrap_or(1000);
+            let (dc_lsb_q26, dc_optical_w_q26, dc_x_center_q26) = if let Some(f) = dc_face_opt {
                 let first_ch = dc_text.chars().next();
                 if let Some(ch) = first_ch {
                     let gid = f.glyph_id(ch);
                     if gid != 0 {
+                        let raw_adv = f.glyph_advance_q26(gid, Q26Pt(dc_font_fp.0));
+                        let x_ctr = if (ch as u32) < 0x0250 {
+                            dc_sub_scaled
+                                .map(|sub| {
+                                    let eff_adv = sub.scale_char_advance_q26(
+                                        ch,
+                                        raw_adv,
+                                        Q26Pt(dc_font_fp.0),
+                                    );
+                                    sub.outline_x_offset_q26(raw_adv, eff_adv)
+                                })
+                                .unwrap_or(0)
+                        } else {
+                            0
+                        };
                         if let Ok(ol) = f.extract_design_outline(gid) {
                             if !ol.is_empty() && ol.max_x > ol.min_x && ol.max_y > ol.min_y {
-                                let lsb = f.design_units_to_q26(ol.min_x, Q26Pt(dc_font_fp.0)).0;
-                                let ymax = f.design_units_to_q26(ol.max_y, Q26Pt(dc_font_fp.0)).0;
+                                let raw_lsb =
+                                    f.design_units_to_q26(ol.min_x, Q26Pt(dc_font_fp.0)).0;
+                                let lsb = ((raw_lsb as i64 * opt_scale + 500) / 1000) as i32;
                                 let opt_w = if dc_chars == 1 {
-                                    f.design_units_to_q26(ol.max_x - ol.min_x, Q26Pt(dc_font_fp.0))
-                                        .0
+                                    let raw_w = f
+                                        .design_units_to_q26(
+                                            ol.max_x - ol.min_x,
+                                            Q26Pt(dc_font_fp.0),
+                                        )
+                                        .0;
+                                    let scaled_w = ((raw_w as i64 * opt_scale + 500) / 1000) as i32;
+                                    if dc_sub_scaled.is_some() {
+                                        let adj_w = if dc_family.contains("AppleSDGothic") {
+                                            (((scaled_w as i64) * 1035 + 500) / 1000) as i32
+                                        } else {
+                                            (((scaled_w as i64) * 980 + 500) / 1000) as i32
+                                        };
+                                        adj_w.min((dc_adv_q26 - lsb).max(FpPt::SCALE * 4))
+                                    } else {
+                                        scaled_w
+                                    }
                                 } else {
                                     (dc_adv_q26 - lsb).max(FpPt::SCALE * 4)
                                 };
-                                (lsb.max(0), opt_w.max(FpPt::SCALE * 4), Some(ymax))
+                                (lsb.max(0), opt_w.max(FpPt::SCALE * 4), x_ctr)
                             } else {
-                                (0, dc_adv_q26, None)
+                                (0, dc_adv_q26, x_ctr)
                             }
                         } else {
-                            (0, dc_adv_q26, None)
+                            (0, dc_adv_q26, x_ctr)
                         }
                     } else {
-                        (0, dc_adv_q26, None)
+                        (0, dc_adv_q26, 0)
                     }
                 } else {
-                    (0, dc_adv_q26, None)
+                    (0, dc_adv_q26, 0)
                 }
             } else {
-                (0, dc_adv_q26, None)
+                (0, dc_adv_q26, 0)
             };
             let dc_pad_q26 = FpPt::from_f32(dc.padding_pt.unwrap_or(4.5).max(1.5)).0;
-            let dc_wrap_w_q26 = (dc_adv_q26 - dc_lsb_q26).max(dc_optical_w_q26);
+            let dc_contour_clearance = ((dc_font_fp.0 as i64) * 5 + 50) / 100;
+            let dc_wrap_w_q26 = dc_optical_w_q26 + (dc_contour_clearance as i32);
             let dc_indent_q26 = (dc_wrap_w_q26 + dc_pad_q26).min((full_avail_w * 55) / 100);
             let dc_top_y = cur_y;
-            let dc_baseline = if let Some(ymax_q26) = dc_y_max_q26 {
-                let target_top = dc_top_y + body_bo - (body_cap_h.round() as i32);
-                target_top + ymax_q26
-            } else {
-                dc_top_y + ((dc_lines - 1) as i32) * body_lh + body_bo
-            };
+            let dc_baseline = dc_top_y + ((dc_lines - 1) as i32) * body_lh + body_bo;
             let dc_line = PositionedLine {
                 text: dc_text.to_string(),
                 utf16_start: para_content_u16_base,
                 utf16_end: para_content_u16_base + dc_u16_len,
-                x: FpPt(base_x - dc_lsb_q26),
+                x: FpPt(base_x - dc_lsb_q26 - dc_x_center_q26),
                 y: FpPt(dc_top_y),
                 baseline_y: FpPt(dc_baseline),
                 width: FpPt(dc_optical_w_q26),
@@ -1384,7 +1428,15 @@ pub fn paginate_snapshot_cached(
                 }],
                 shaped: None,
             };
-            if let Some(bg_c) = dc.background_fill_rgba.filter(|c| c.a > 0) {
+            let dc_fill_opt = dc
+                .shape_enabled
+                .then(|| dc.background_fill_rgba.filter(|c| c.a > 0))
+                .flatten();
+            let dc_stroke_opt = dc
+                .shape_enabled
+                .then(|| dc.border_stroke_rgba.filter(|c| c.a > 0))
+                .flatten();
+            if dc_fill_opt.is_some() || dc_stroke_opt.is_some() {
                 let bg_pad = FpPt::from_f32(2.0).0;
                 cur_prims.push(PagePrimitive::FloatingShapeBox {
                     shape_id: dc.id,
@@ -1393,9 +1445,12 @@ pub fn paginate_snapshot_cached(
                     width: FpPt(dc_adv_q26 + bg_pad * 2),
                     height: FpPt(dc_span_h),
                     corner_radius: FpPt::from_f32(dc.corner_radius_pt.unwrap_or(0.0)),
-                    fill_hex: Some(bg_c.to_css_hex()),
-                    stroke_hex: None,
-                    stroke_width: FpPt(0),
+                    fill_hex: dc_fill_opt.map(|c| c.to_css_hex()),
+                    stroke_hex: dc_stroke_opt.map(|c| c.to_css_hex()),
+                    stroke_width: FpPt::from_f32(
+                        dc.border_stroke_width_pt
+                            .unwrap_or(if dc_stroke_opt.is_some() { 1.0 } else { 0.0 }),
+                    ),
                     has_shadow: false,
                     bezier_path: None,
                     tail_arrow: false,
@@ -1476,23 +1531,31 @@ pub fn paginate_snapshot_cached(
                         - callout_pad
                         - if in_dc_band { dc_indent_q26 } else { 0 })
                     .max(FpPt::SCALE * 32);
-                    let (l_text, u_start, u_end, l_w) = pack_single_line_from_tokens(
+                    let (l_text, u_start, u_end, l_w) = pack_single_line_for_style(
                         &tokens,
                         &mut tok_idx,
                         &mut char_skip,
                         &mut dc_u16,
                         line_w_avail,
-                        font_fp,
-                        is_bold,
+                        active_style,
+                        &snap.char_runs,
+                        &meta.char_styles,
                         cfg,
                     );
                     let is_last_line = tok_idx >= tokens.len() && char_skip == 0;
-                    let line_align =
-                        if active_style.alignment == TextAlignment::Justified && is_last_line {
-                            TextAlignment::Left
+                    let ends_forced_break =
+                        char_skip == 0 && tok_idx > 0 && tokens[tok_idx - 1] == "\u{2028}";
+                    let line_align = if active_style.alignment == TextAlignment::Justified
+                        && (is_last_line || ends_forced_break)
+                    {
+                        if ext_para.is_some_and(|e| e.writing_direction_rtl) {
+                            TextAlignment::Right
                         } else {
-                            active_style.alignment
-                        };
+                            TextAlignment::Left
+                        }
+                    } else {
+                        active_style.alignment
+                    };
                     let x = match line_align {
                         TextAlignment::Right => FpPt(line_x0 + (line_w_avail - l_w).max(0)),
                         TextAlignment::Center => FpPt(line_x0 + ((line_w_avail - l_w).max(0) / 2)),
@@ -1660,12 +1723,38 @@ pub fn paginate_snapshot_cached(
                         .max(FpPt::SCALE * 32);
 
                 let is_last_line = l_idx + 1 == shaped_memo.lines.len();
-                let line_align =
-                    if active_style.alignment == TextAlignment::Justified && is_last_line {
-                        TextAlignment::Left
+                let ends_forced_break = clean_para.contains('\u{2028}') && {
+                    let rel_end = u_end.saturating_sub(para_content_u16_base);
+                    if rel_end > 0 {
+                        let target = rel_end - 1;
+                        let mut acc = 0u32;
+                        let mut matched = false;
+                        for ch in clean_para.chars() {
+                            if acc == target {
+                                matched = ch == '\u{2028}';
+                                break;
+                            }
+                            acc += ch.len_utf16() as u32;
+                            if acc > target {
+                                break;
+                            }
+                        }
+                        matched
                     } else {
-                        active_style.alignment
-                    };
+                        false
+                    }
+                };
+                let line_align = if active_style.alignment == TextAlignment::Justified
+                    && (is_last_line || ends_forced_break)
+                {
+                    if ext_para.is_some_and(|e| e.writing_direction_rtl) {
+                        TextAlignment::Right
+                    } else {
+                        TextAlignment::Left
+                    }
+                } else {
+                    active_style.alignment
+                };
 
                 let x = match line_align {
                     TextAlignment::Right => FpPt(line_base_x + (line_avail_w - *l_w).max(0)),
@@ -2049,12 +2138,19 @@ pub fn paginate_snapshot_cached(
                     }
 
                     let is_last_line = tok_idx >= tokens.len() && char_skip == 0;
-                    let line_align =
-                        if active_style.alignment == TextAlignment::Justified && is_last_line {
-                            TextAlignment::Left
+                    let ends_forced_break =
+                        char_skip == 0 && tok_idx > 0 && tokens[tok_idx - 1] == "\u{2028}";
+                    let line_align = if active_style.alignment == TextAlignment::Justified
+                        && (is_last_line || ends_forced_break)
+                    {
+                        if ext_para.is_some_and(|e| e.writing_direction_rtl) {
+                            TextAlignment::Right
                         } else {
-                            active_style.alignment
-                        };
+                            TextAlignment::Left
+                        }
+                    } else {
+                        active_style.alignment
+                    };
                     let x = match line_align {
                         TextAlignment::Right => FpPt(band_x + (band_w - l_w).max(0)),
                         TextAlignment::Center => FpPt(band_x + ((band_w - l_w).max(0) / 2)),

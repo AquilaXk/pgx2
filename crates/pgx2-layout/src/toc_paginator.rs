@@ -171,9 +171,31 @@ fn clip_title_to_width_family(
     (out, acc + ellipsis_w)
 }
 
+#[inline]
+fn toc_entry_line_height_q26(font_fp: FpPt) -> i32 {
+    (((font_fp.0 as i64) * 1212 + 500) / 1000).max(font_fp.0 as i64) as i32
+}
+
 pub struct TocFixedPointSolver;
 
 impl TocFixedPointSolver {
+    pub(crate) fn first_entry_space_before_q26(
+        toc: &TocDefinition,
+        all_tocs: &[TocDefinition],
+        candidates: &[TocCandidateHeading],
+    ) -> i32 {
+        if toc.canvas_page_index.is_some() || !toc.title.trim().is_empty() {
+            return 0;
+        }
+        let matched = filter_candidates_for_toc(toc, all_tocs, candidates);
+        for cand in matched {
+            if let Some(rule) = toc.rule_for_level(cand.heading_level) {
+                return FpPt::from_f32(rule.space_before_pt.max(0.0)).0;
+            }
+        }
+        0
+    }
+
     pub fn estimate_toc_total_height_q26(
         toc: &TocDefinition,
         all_tocs: &[TocDefinition],
@@ -191,8 +213,8 @@ impl TocFixedPointSolver {
         let mut first_ent = true;
         for cand in matched {
             if let Some(rule) = toc.rule_for_level(cand.heading_level) {
-                let ffp = FpPt::from_f32(rule.font_size_pt.max(7.5)).0;
-                let lh = ((ffp * 78) >> 6).max(ffp);
+                let ffp = FpPt::from_f32(rule.font_size_pt.max(7.5));
+                let lh = toc_entry_line_height_q26(ffp);
                 let sb = if first_ent { 0.0 } else { rule.space_before_pt };
                 first_ent = false;
                 total_h += FpPt::from_f32(sb + rule.space_after_pt).0 + lh;
@@ -308,6 +330,7 @@ impl TocFixedPointSolver {
         cfg: &LayoutConfig,
     ) -> Vec<LaidOutTocPageSlice> {
         let empty = std::collections::BTreeMap::new();
+        let empty_pn = std::collections::BTreeMap::new();
         Self::layout_toc_into_page_slices_with_overrides(
             toc,
             entries,
@@ -320,11 +343,12 @@ impl TocFixedPointSolver {
             next_page_y_limit,
             allow_multi_page_overflow,
             &empty,
+            &empty_pn,
             cfg,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     pub(crate) fn layout_toc_into_page_slices_with_overrides(
         toc: &TocDefinition,
         entries: &[TocResolvedEntry],
@@ -337,6 +361,10 @@ impl TocFixedPointSolver {
         next_page_y_limit: FpPt,
         allow_multi_page_overflow: bool,
         level_overrides: &std::collections::BTreeMap<u8, (Option<String>, Option<f32>)>,
+        page_num_styles: &std::collections::BTreeMap<
+            u8,
+            (Option<bool>, Option<bool>, Option<pgx2_model::RgbaColor>),
+        >,
         cfg: &LayoutConfig,
     ) -> Vec<LaidOutTocPageSlice> {
         let my_entries: Vec<&TocResolvedEntry> =
@@ -403,13 +431,8 @@ impl TocFixedPointSolver {
                 .map(|rt_pt| (box_x.0 + FpPt::from_f32(rt_pt).0).min(box_right_edge))
                 .unwrap_or(box_right_edge);
             let font_fp = FpPt::from_f32(ent.font_size_pt.max(7.5));
-            let lh = ((font_fp.0 * 78) >> 6).max(font_fp.0);
-            let is_apple_sd = font_family.contains("AppleSDGothic");
-            let bo = if is_apple_sd {
-                (font_fp.0 * 105) / 100
-            } else {
-                (font_fp.0 * 84) / 100
-            };
+            let lh = toc_entry_line_height_q26(font_fp);
+            let bo = (font_fp.0 * 835) / 1000;
             let sb = FpPt::from_f32(ent.space_before_pt.max(0.0)).0;
             let sa = FpPt::from_f32(ent.space_after_pt.max(0.0)).0;
 
@@ -508,16 +531,23 @@ impl TocFixedPointSolver {
                 shaped: None,
             };
 
+            let pn_ov = page_num_styles.get(&ent.heading_level);
+            let pn_bold = pn_ov.and_then(|(b, _, _)| *b).unwrap_or(ent.bold);
+            let pn_italic = pn_ov.and_then(|(_, it, _)| *it).unwrap_or(false);
+            let pn_color_hex = pn_ov
+                .and_then(|(_, _, c)| *c)
+                .map(|c| c.to_css_hex())
+                .unwrap_or_else(|| color_hex.clone());
             let (number_line, leader_x0, leader_x1, leader_kind) = match ent.number_position {
                 TocNumberPosition::Hidden => (None, FpPt(0), FpPt(0), TocLeaderKind::None),
                 TocNumberPosition::InlineAfterTitle => {
                     let nx = (row_x0 + title_w + gap_pad).min(right_edge - num_w);
                     let mut nseg = InlineSegment::plain(
                         ent.formatted_page_label.clone(),
-                        ent.bold,
+                        pn_bold,
+                        pn_italic,
                         false,
-                        false,
-                        color_hex.clone(),
+                        pn_color_hex.clone(),
                     );
                     nseg.font_family = Some(font_family.to_string());
                     let nl = PositionedLine {
@@ -532,10 +562,10 @@ impl TocFixedPointSolver {
                         height: FpPt(lh),
                         font_size: font_fp,
                         alignment: TextAlignment::Left,
-                        bold: ent.bold,
-                        italic: false,
+                        bold: pn_bold,
+                        italic: pn_italic,
                         underline: false,
-                        color_hex: color_hex.clone(),
+                        color_hex: pn_color_hex.clone(),
                         font_family: font_family.to_string(),
                         tracked_change_bar_hex: None,
                         list_marker: None,
@@ -550,10 +580,10 @@ impl TocFixedPointSolver {
                     let lx1 = (nx - FpPt::from_f32(6.0).0).max(lx0);
                     let mut nseg = InlineSegment::plain(
                         ent.formatted_page_label.clone(),
-                        ent.bold,
+                        pn_bold,
+                        pn_italic,
                         false,
-                        false,
-                        color_hex.clone(),
+                        pn_color_hex.clone(),
                     );
                     nseg.font_family = Some(font_family.to_string());
                     let nl = PositionedLine {
@@ -568,10 +598,10 @@ impl TocFixedPointSolver {
                         height: FpPt(lh),
                         font_size: font_fp,
                         alignment: TextAlignment::Right,
-                        bold: ent.bold,
-                        italic: false,
+                        bold: pn_bold,
+                        italic: pn_italic,
                         underline: false,
-                        color_hex: color_hex.clone(),
+                        color_hex: pn_color_hex.clone(),
                         font_family: font_family.to_string(),
                         tracked_change_bar_hex: None,
                         list_marker: None,

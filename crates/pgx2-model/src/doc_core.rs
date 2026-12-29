@@ -932,6 +932,24 @@ impl PagesDocument {
         Ok(out)
     }
 
+    fn classify_toc_heading_level(ps: &ParagraphStyleSummary) -> Option<u8> {
+        let name_l = ps.name.to_ascii_lowercase();
+        let id_l = ps.identifier.to_ascii_lowercase();
+        if id_l.contains("heading 1") || id_l.ends_with("heading1") || name_l == "머리말" {
+            Some(1u8)
+        } else if id_l.contains("heading 2") || id_l.ends_with("heading2") || name_l == "머리말 2"
+        {
+            Some(2u8)
+        } else if id_l.contains("heading 3") || id_l.ends_with("heading3") || name_l == "머리말 3"
+        {
+            Some(3u8)
+        } else if id_l.contains("heading 4") || id_l.ends_with("heading4") {
+            Some(4u8)
+        } else {
+            None
+        }
+    }
+
     /// Maps each TOC level (`heading_level`) to native `(font_family, right_tab_stop_pt)` overrides.
     #[doc(hidden)]
     #[allow(clippy::type_complexity)]
@@ -951,34 +969,49 @@ impl PagesDocument {
                 }
                 let lvl = para_by_id
                     .get(&ent.paragraph_style_id)
-                    .and_then(|ps| {
-                        let name_l = ps.name.to_ascii_lowercase();
-                        let id_l = ps.identifier.to_ascii_lowercase();
-                        if id_l.contains("heading 1")
-                            || id_l.ends_with("heading1")
-                            || name_l == "머리말"
-                        {
-                            Some(1u8)
-                        } else if id_l.contains("heading 2")
-                            || id_l.ends_with("heading2")
-                            || name_l == "머리말 2"
-                        {
-                            Some(2u8)
-                        } else if id_l.contains("heading 3")
-                            || id_l.ends_with("heading3")
-                            || name_l == "머리말 3"
-                        {
-                            Some(3u8)
-                        } else if id_l.contains("heading 4") || id_l.ends_with("heading4") {
-                            Some(4u8)
-                        } else {
-                            None
-                        }
-                    })
+                    .and_then(|ps| Self::classify_toc_heading_level(ps))
                     .unwrap_or(idx.saturating_add(1).clamp(1, 6) as u8);
                 if let Some(es) = ent.entry_style_id.and_then(|eid| entry_styles.get(&eid)) {
                     out.entry(lvl)
                         .or_insert_with(|| (es.font_family.clone(), es.right_tab_stop_pt));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Maps each TOC level (`heading_level`) to native page-number `(bold, italic, color)` overrides.
+    #[doc(hidden)]
+    #[allow(clippy::type_complexity)]
+    pub fn native_toc_page_number_styles(
+        &mut self,
+    ) -> Result<BTreeMap<u8, (Option<bool>, Option<bool>, Option<RgbaColor>)>, ModelError> {
+        let native_settings = self.native_toc_settings()?;
+        let entry_styles = self.native_toc_entry_styles()?;
+        let para_styles = self.paragraph_styles()?;
+        let para_by_id: BTreeMap<ObjectId, &ParagraphStyleSummary> =
+            para_styles.iter().map(|s| (s.id, s)).collect();
+        let mut out = BTreeMap::new();
+        for ns in &native_settings {
+            for (idx, ent) in ns.entries.iter().enumerate() {
+                if !ent.show_in_toc {
+                    continue;
+                }
+                let lvl = para_by_id
+                    .get(&ent.paragraph_style_id)
+                    .and_then(|ps| Self::classify_toc_heading_level(ps))
+                    .unwrap_or(idx.saturating_add(1).clamp(1, 6) as u8);
+                if let Some(es) = ent.entry_style_id.and_then(|eid| entry_styles.get(&eid)) {
+                    if es.page_number_bold.is_some()
+                        || es.page_number_italic.is_some()
+                        || es.page_number_color.is_some()
+                    {
+                        out.entry(lvl).or_insert((
+                            es.page_number_bold,
+                            es.page_number_italic,
+                            es.page_number_color,
+                        ));
+                    }
                 }
             }
         }

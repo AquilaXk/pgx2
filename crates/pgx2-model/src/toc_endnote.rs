@@ -45,6 +45,10 @@ pub struct NativeTocEntryStyle {
     pub show_page_number: bool,
     pub leader: TocLeaderKind,
     pub right_tab_stop_pt: Option<f32>,
+    pub page_number_style_id: Option<ObjectId>,
+    pub page_number_bold: Option<bool>,
+    pub page_number_italic: Option<bool>,
+    pub page_number_color: Option<RgbaColor>,
 }
 
 /// Single style-mapping entry inside a native `TSWP.TOCSettingsArchive` (`2051`).
@@ -93,8 +97,10 @@ pub fn decode_toc_entry_style_2026(
     let mut space_before_pt: Option<f32> = None;
     let mut space_after_pt: Option<f32> = None;
     let mut show_page_number = true;
+    let mut show_page_number_set = false;
     let mut leader = TocLeaderKind::Dots;
     let mut right_tab_stop_pt: Option<f32> = None;
+    let mut page_number_style_id: Option<ObjectId> = None;
 
     let mut cur_msg_opt = Some(msg);
     let mut visited = Vec::with_capacity(MAX_NATIVE_TOC_STYLE_HOPS);
@@ -210,10 +216,28 @@ pub fn decode_toc_entry_style_2026(
                 }
             }
         }
-        if let Some(props_b) = m.get_bytes(11).or_else(|| m.get_bytes(2)) {
+        if let Some(props_b) = m.get_bytes(2) {
             if let Ok(ep) = RawMessage::decode(props_b) {
-                if let Some(spn) = ep.get_bool(2) {
-                    show_page_number = spn;
+                if page_number_style_id.is_none() {
+                    page_number_style_id = ep.get_bytes(2).and_then(|b| decode_reference(b).ok());
+                }
+                if !show_page_number_set {
+                    if let Some(spn) = ep.get_bool(3) {
+                        show_page_number = spn;
+                        show_page_number_set = true;
+                    }
+                }
+            }
+        } else if let Some(props_b) = m.get_bytes(11) {
+            if let Ok(ep) = RawMessage::decode(props_b) {
+                if page_number_style_id.is_none() {
+                    page_number_style_id = ep.get_bytes(2).and_then(|b| decode_reference(b).ok());
+                }
+                if !show_page_number_set {
+                    if let Some(spn) = ep.get_bool(3).or_else(|| ep.get_bool(2)) {
+                        show_page_number = spn;
+                        show_page_number_set = true;
+                    }
                 }
             }
         }
@@ -223,6 +247,46 @@ pub fn decode_toc_entry_style_2026(
                 cur_msg_opt = all_objs.get(&pid).and_then(|o| o.primary_message());
             }
             _ => break,
+        }
+    }
+
+    let mut page_number_bold: Option<bool> = None;
+    let mut page_number_italic: Option<bool> = None;
+    let mut page_number_color: Option<RgbaColor> = None;
+    if let Some(mut cur_pn_id) = page_number_style_id {
+        let mut pn_visited = Vec::with_capacity(MAX_NATIVE_TOC_STYLE_HOPS);
+        for _ in 0..MAX_NATIVE_TOC_STYLE_HOPS {
+            if pn_visited.contains(&cur_pn_id) {
+                break;
+            }
+            pn_visited.push(cur_pn_id);
+            let Some(pn_msg) = all_objs.get(&cur_pn_id).and_then(|o| o.primary_message()) else {
+                break;
+            };
+            if let Some(cb) = pn_msg.get_bytes(11) {
+                if let Ok(cm) = RawMessage::decode(cb) {
+                    if page_number_bold.is_none() {
+                        page_number_bold = cm.get_bool(1);
+                    }
+                    if page_number_italic.is_none() {
+                        page_number_italic = cm.get_bool(2);
+                    }
+                    if page_number_color.is_none() {
+                        page_number_color = cm
+                            .get_bytes(7)
+                            .filter(|b| !b.is_empty())
+                            .and_then(|b| RgbaColor::from_tsp_color_bytes(b).ok());
+                    }
+                }
+            }
+            let next_pn = pn_msg
+                .get_bytes(1)
+                .and_then(|b| RawMessage::decode(b).ok())
+                .and_then(|sup| sup.get_bytes(3).and_then(|b| decode_reference(b).ok()));
+            match next_pn {
+                Some(pid) => cur_pn_id = pid,
+                None => break,
+            }
         }
     }
 
@@ -242,6 +306,10 @@ pub fn decode_toc_entry_style_2026(
         show_page_number,
         leader,
         right_tab_stop_pt,
+        page_number_style_id,
+        page_number_bold,
+        page_number_italic,
+        page_number_color,
     }))
 }
 
@@ -1233,4 +1301,50 @@ pub fn decode_footnote_policy_object(
         font_size_pt: m.get_f32(11).unwrap_or(def.font_size_pt),
         line_gap_pt: m.get_f32(12).unwrap_or(def.line_gap_pt),
     }))
+}
+
+#[cfg(test)]
+mod wave2_toc_tests {
+    use super::*;
+    use crate::MSG_CHAR_STYLE;
+
+    #[test]
+    fn toc_entry_style_2026_reads_f3_show_page_number_and_f2_page_number_style() {
+        let mut pn_color = RawMessage::default();
+        pn_color.set_varint(1, 1);
+        pn_color.set_f32(3, 0.1);
+        pn_color.set_f32(4, 0.2);
+        pn_color.set_f32(5, 0.8);
+        pn_color.set_f32(6, 1.0);
+        let mut pn_cp = RawMessage::default();
+        pn_cp.set_bool(1, true);
+        pn_cp.set_bool(2, true);
+        pn_cp.set_bytes(7, pn_color.encode());
+        let mut pn_msg = RawMessage::default();
+        pn_msg.set_bytes(11, pn_cp.encode());
+        let pn_obj =
+            ArchiveObject::new_single(ObjectId(801), MSG_CHAR_STYLE, vec![1, 0, 5], pn_msg);
+
+        let mut toc_props = RawMessage::default();
+        toc_props.set_bytes(2, encode_reference(ObjectId(801)));
+        toc_props.set_bool(3, false);
+
+        let mut toc_msg = RawMessage::default();
+        toc_msg.set_bytes(2, toc_props.encode());
+        let toc_obj =
+            ArchiveObject::new_single(ObjectId(802), MSG_TOC_ENTRY_STYLE, vec![1, 0, 5], toc_msg);
+
+        let mut all = BTreeMap::new();
+        all.insert(pn_obj.id, &pn_obj);
+        all.insert(toc_obj.id, &toc_obj);
+
+        let decoded = decode_toc_entry_style_2026(&toc_obj, &all)
+            .unwrap()
+            .expect("decoded 2026");
+        assert!(!decoded.show_page_number);
+        assert_eq!(decoded.page_number_style_id, Some(ObjectId(801)));
+        assert_eq!(decoded.page_number_bold, Some(true));
+        assert_eq!(decoded.page_number_italic, Some(true));
+        assert!(decoded.page_number_color.is_some());
+    }
 }

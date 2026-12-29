@@ -1210,6 +1210,7 @@ pub fn enhance_word_processing_scene(
                 bot_lim,
                 true,
                 &meta.toc_level_overrides,
+                &meta.toc_page_num_styles,
                 cfg,
             );
             next_toc_page_cursor += slices.len();
@@ -1270,6 +1271,7 @@ pub fn enhance_word_processing_scene(
                     bot_lim,
                     false,
                     &meta.toc_level_overrides,
+                    &meta.toc_page_num_styles,
                     cfg,
                 );
                 canvas_spanned += islices.len();
@@ -1314,6 +1316,7 @@ pub fn enhance_word_processing_scene(
                     blim,
                     false,
                     &meta.toc_level_overrides,
+                    &meta.toc_page_num_styles,
                     cfg,
                 );
                 canvas_spanned += cslices.len();

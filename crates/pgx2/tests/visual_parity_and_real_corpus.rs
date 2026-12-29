@@ -439,7 +439,11 @@ fn native_korean_table_image_and_page_layout_render_assets_and_shapes() {
     );
     assert!(box_texts.contains("Column A"), "got: {}", box_texts);
     assert!(box_texts.contains("Column B"), "got: {}", box_texts);
-    assert!(box_texts.contains("한글 텍스트"), "got: {}", box_texts);
+    assert!(
+        box_texts.replace(' ', "").contains("한글텍스트"),
+        "got: {}",
+        box_texts
+    );
 }
 
 #[test]

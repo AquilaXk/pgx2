@@ -71,7 +71,7 @@ pub struct LayoutConfig {
 impl Default for LayoutConfig {
     fn default() -> Self {
         Self {
-            wrap_mode: KoreanWrapMode::KeepAllWordBoundary,
+            wrap_mode: KoreanWrapMode::CjkCharacterBoundary,
             line_height_ratio_x64: 78,
             regular_font: None,
             bold_font: None,
@@ -522,6 +522,9 @@ pub struct CachedDocMetadata {
     pub linked_threads: LinkedTextThreadGraph,
     pub toc_definitions: Vec<TocDefinition>,
     pub(crate) toc_level_overrides: BTreeMap<u8, (Option<String>, Option<f32>)>,
+    #[allow(clippy::type_complexity)]
+    pub(crate) toc_page_num_styles:
+        BTreeMap<u8, (Option<bool>, Option<bool>, Option<pgx2_model::RgbaColor>)>,
     pub footnote_policy: FootnoteLayoutPolicy,
     pub break_policies: BTreeMap<ObjectId, ParagraphBreakPolicy>,
     pub style_map: BTreeMap<ObjectId, ParagraphStyleSummary>,

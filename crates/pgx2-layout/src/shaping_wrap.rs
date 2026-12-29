@@ -161,6 +161,29 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 && style.font_size_pt >= 19.5
                 && (style.font_family == "HelveticaNeue" || style.font_family == "Helvetica Neue");
             let is_lucida_sub = style.font_family.contains("Lucida");
+            let has_multi_spacing = matches!(
+                ext_style.and_then(|e| e.line_spacing),
+                Some(LineSpacingMode::Multiple(m)) if m > 1.08
+            ) || style.line_spacing_multiple.is_some_and(|m| m > 1.08);
+            let is_hn_small_multi_sub = !style.bold_heading
+                && has_multi_spacing
+                && style.font_size_pt <= 12.5
+                && (style.font_family == "HelveticaNeue" || style.font_family == "Helvetica Neue");
+            let is_hn_bold_mid_multi_sub = style.bold_heading
+                && has_multi_spacing
+                && style.font_size_pt > 12.5
+                && style.font_size_pt < 19.5
+                && (style.font_family.contains("HelveticaNeue")
+                    || style.font_family.contains("Helvetica Neue"));
+            let is_hn_bold_display_multi_sub = style.bold_heading
+                && has_multi_spacing
+                && style.font_size_pt >= 19.5
+                && style.font_size_pt < 26.0
+                && (style.font_family.contains("HelveticaNeue")
+                    || style.font_family.contains("Helvetica Neue"));
+            let is_cjk_multi_sub = has_multi_spacing
+                && (style.font_family.contains("AppleSDGothic")
+                    || face.names.postscript_name.contains("NotoSansKR"));
             let lh = if cfg.line_height_ratio_x64 == 78 {
                 if is_ios_helv_sub && style.font_size_pt >= 12.5 {
                     ((font_size.0 as i64 * 79) >> 6) as i32
@@ -168,6 +191,15 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 {
                     let raw = sub.line_height_q26(Q26Pt(font_size.0)).0;
                     ((raw + (FpPt::SCALE >> 1)) / FpPt::SCALE) * FpPt::SCALE
+                } else if is_hn_bold_display_multi_sub && style.font_size_pt < 24.0 {
+                    let raw = sub.line_height_q26(Q26Pt(font_size.0)).0;
+                    (((raw as i64) * 1240 + 610) / 1221) as i32
+                } else if is_hn_small_multi_sub {
+                    let raw = sub.line_height_q26(Q26Pt(font_size.0)).0;
+                    (((raw as i64) * 1086 + 550) / 1100) as i32
+                } else if is_cjk_multi_sub {
+                    let raw = sub.line_height_q26(Q26Pt(font_size.0)).0;
+                    (((raw as i64) * 1200 + 610) / 1220) as i32
                 } else {
                     sub.line_height_q26(Q26Pt(font_size.0)).0
                 }
@@ -180,6 +212,10 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 ((font_size.0 * 88) / 100).min(lh - (font_size.0 >> 3))
             } else if is_hn_reg_display {
                 ((font_size.0 * 99) / 100).min(lh - (font_size.0 >> 3))
+            } else if is_hn_bold_display_multi_sub {
+                ((font_size.0 * 102) / 100).min(lh - (font_size.0 >> 3))
+            } else if is_hn_bold_mid_multi_sub {
+                ((font_size.0 * 103) / 100).min(lh - (font_size.0 >> 3))
             } else {
                 sub.baseline_offset_q26(Q26Pt(font_size.0))
                     .0
@@ -218,13 +254,26 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                             ext_style.and_then(|e| e.line_spacing),
                             Some(LineSpacingMode::Multiple(m)) if m > 1.08
                         ) || style.line_spacing_multiple.is_some_and(|m| m > 1.08);
+                    let is_hn_family = style.font_family == "HelveticaNeue"
+                        || style.font_family == "Helvetica Neue"
+                        || style.font_family.starts_with("HelveticaNeue-")
+                        || style.font_family.starts_with("Helvetica Neue ");
+                    let is_hn_small_multi = !style.bold_heading
+                        && has_multi_spacing
+                        && style.font_size_pt <= 12.5
+                        && (style.font_family == "HelveticaNeue"
+                            || style.font_family == "Helvetica Neue");
+                    let is_cjk_multi = has_multi_spacing
+                        && (face.names.family.contains("AppleSDGothic")
+                            || style.font_family.contains("AppleSDGothic"));
                     let lead_x64 = if is_lucida {
                         67
-                    } else if (style.font_family == "HelveticaNeue"
-                        || style.font_family == "Helvetica Neue")
-                        && style.font_size_pt <= 12.5
-                    {
-                        if has_multi_spacing {
+                    } else if is_hn_family && style.font_size_pt <= 12.5 {
+                        if is_hn_small_multi {
+                            64
+                        } else if style.bold_heading && has_multi_spacing {
+                            59
+                        } else if has_multi_spacing {
                             58
                         } else {
                             59
@@ -239,13 +288,19 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                         65
                     } else if face.names.family.contains("Helvetica")
                         || style.font_family.contains("Helvetica")
+                        || is_cjk_multi
                         || face.typographic_line_gap() > 0
                     {
                         64
                     } else {
                         65
                     };
-                    let raw_lh = face.natural_line_height_q26(Q26Pt(font_size.0), lead_x64).0;
+                    let raw_lh = if is_hn_small_multi {
+                        let base_lh = face.natural_line_height_q26(Q26Pt(font_size.0), 64).0;
+                        (((base_lh as i64) * 233 + 128) >> 8) as i32
+                    } else {
+                        face.natural_line_height_q26(Q26Pt(font_size.0), lead_x64).0
+                    };
                     if is_hn_reg_display || is_lucida || (helv_no_gap && style.font_size_pt < 12.5)
                     {
                         ((raw_lh + (FpPt::SCALE >> 1)) / FpPt::SCALE) * FpPt::SCALE
@@ -304,6 +359,10 @@ pub(crate) fn compute_line_metrics_for_style_ext(
         }
         Some(LineSpacingMode::AtLeastPt(pt)) => {
             lh = lh.max(FpPt::from_f32(pt.max(1.0)).0);
+        }
+        Some(LineSpacingMode::MaximumPt(pt)) => {
+            lh = lh.min(FpPt::from_f32(pt.max(1.0)).0).max(font_size.0);
+            bo = bo.min(lh - (lh >> 3)).max((lh * 65) / 100);
         }
         Some(LineSpacingMode::BetweenPt(pt)) => {
             lh = (lh + FpPt::from_f32(pt).0).max(font_size.0);
@@ -393,9 +452,21 @@ pub(crate) fn apply_cjk_fallback_line_metrics(
             .unwrap_or('\u{AC00}')
     });
     let (mut max_asc, mut max_desc, mut max_gap) = if let Some((_, face)) = primary_opt {
+        let mut asc = face
+            .design_units_to_q26(face.typographic_ascender().max(0) as i32, q_size)
+            .0;
+        if let Some(sub) =
+            substitute_font_metrics(&style.font_family, face, style.font_size_pt, is_mono)
+        {
+            let target_asc = if style.bold_heading && style.font_size_pt > 12.5 {
+                ((font_fp.0 as i64) * 975 + 500) / 1000
+            } else {
+                sub.baseline_offset_q26(q_size).0 as i64
+            };
+            asc = asc.max(target_asc as i32);
+        }
         (
-            face.design_units_to_q26(face.typographic_ascender().max(0) as i32, q_size)
-                .0,
+            asc,
             face.design_units_to_q26((-face.typographic_descender()).max(0) as i32, q_size)
                 .0,
             face.design_units_to_q26(face.typographic_line_gap().max(0) as i32, q_size)
@@ -446,6 +517,9 @@ pub(crate) fn apply_cjk_fallback_line_metrics(
         }
         Some(LineSpacingMode::AtLeastPt(pt)) => {
             union_lh = union_lh.max(FpPt::from_f32(pt.max(1.0)).0);
+        }
+        Some(LineSpacingMode::MaximumPt(pt)) => {
+            union_lh = union_lh.min(FpPt::from_f32(pt.max(1.0)).0).max(font_fp.0);
         }
         Some(LineSpacingMode::BetweenPt(pt)) => {
             union_lh = (union_lh + FpPt::from_f32(pt).0).max(font_fp.0);
@@ -507,6 +581,15 @@ pub(crate) fn tokenize_line_units(para: &str, mode: KoreanWrapMode) -> Vec<&str>
                         && chars[i].1 != '\u{2028}'
                         && !is_cjk_or_fullwidth(chars[i].1)
                     {
+                        if chars[i].1 == '-'
+                            && chars[i - 1].1.is_alphanumeric()
+                            && chars
+                                .get(i + 1)
+                                .is_some_and(|&(_, next)| next.is_alphanumeric())
+                        {
+                            i += 1;
+                            break;
+                        }
                         i += 1;
                     }
                 }
@@ -574,6 +657,7 @@ pub(crate) fn shape_paragraph_memoized_ext(
             LineSpacingMode::Multiple(v) => (1u64, v.to_bits() as u64),
             LineSpacingMode::ExactPt(v) => (2u64, v.to_bits() as u64),
             LineSpacingMode::AtLeastPt(v) => (3u64, v.to_bits() as u64),
+            LineSpacingMode::MaximumPt(v) => (5u64, v.to_bits() as u64),
             LineSpacingMode::BetweenPt(v) => (4u64, v.to_bits() as u64),
             _ => (0u64, 0u64),
         };
@@ -1034,6 +1118,249 @@ pub(crate) fn shape_paragraph_unmemoized_ext(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn measure_char_for_style_at_u16(
+    ch: char,
+    u16_pos: u32,
+    style: &ParagraphStyleSummary,
+    char_runs: &[StyleRun],
+    char_styles: &BTreeMap<ObjectId, CharacterStyleSummary>,
+    cfg: &LayoutConfig,
+    prev_face_fp: &mut u64,
+    prev_gid: &mut u16,
+) -> i32 {
+    let para_mono = style.font_family.contains("Menlo")
+        || style.font_family.contains("Mono")
+        || style.font_family.contains("Courier");
+    let cs = char_runs
+        .iter()
+        .rev()
+        .find(|r| r.utf16_index <= u16_pos)
+        .and_then(|r| r.style_id)
+        .and_then(|id| char_styles.get(&id));
+    let seg_bold = match cs.and_then(|c| c.bold_explicit) {
+        Some(b) => b,
+        None => style.bold_heading || cs.is_some_and(|c| c.bold),
+    };
+    let seg_italic = match cs.and_then(|c| c.italic_explicit) {
+        Some(it) => it,
+        None => style.italic || cs.is_some_and(|c| c.italic),
+    };
+    let seg_mono = cs.map_or(para_mono, |c| c.monospace || para_mono);
+    let seg_fam = cs
+        .and_then(|c| c.font_family.as_deref())
+        .filter(|f| !f.is_empty())
+        .unwrap_or(&style.font_family);
+    let seg_size_pt = cs
+        .and_then(|c| c.font_size_pt)
+        .filter(|&sz| sz > 1.0)
+        .unwrap_or(style.font_size_pt);
+    let seg_fp = if cs.is_some_and(|c| c.superscript || c.subscript) {
+        FpPt::from_f32(seg_size_pt * 0.65)
+    } else {
+        FpPt::from_f32(seg_size_pt)
+    };
+    let lookup_ch = if ch == '\u{00A0}' { ' ' } else { ch };
+    if let Some((_, face)) = cfg.resolve_face_for_style(seg_fam, seg_bold, seg_italic, seg_mono) {
+        let gid = face.glyph_id(lookup_ch);
+        if gid != 0 {
+            let raw_adv = face.glyph_advance_q26(gid, Q26Pt(seg_fp.0));
+            let sub_opt = substitute_font_metrics(seg_fam, face, seg_size_pt, seg_mono);
+            let kern_q26 = if sub_opt.is_none()
+                && *prev_gid != 0
+                && *prev_face_fp == face.fingerprint
+                && lookup_ch != ' '
+            {
+                let ku = face.pair_kerning_units(*prev_gid, gid);
+                if ku != 0 {
+                    face.design_units_to_q26(ku as i32, Q26Pt(seg_fp.0)).0
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            if lookup_ch == ' ' {
+                *prev_gid = 0;
+            } else {
+                *prev_face_fp = face.fingerprint;
+                *prev_gid = gid;
+            }
+            return if let Some(sub) = sub_opt {
+                sub.scale_char_advance_q26(lookup_ch, raw_adv, Q26Pt(seg_fp.0))
+                    .0
+            } else {
+                (raw_adv.0 + kern_q26).max(0)
+            };
+        }
+    }
+    *prev_gid = 0;
+    measure_char_q26(lookup_ch, seg_fp, seg_bold, cfg)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pack_single_line_for_style(
+    tokens: &[&str],
+    tok_idx: &mut usize,
+    char_skip: &mut usize,
+    cur_u16: &mut u32,
+    avail_width: i32,
+    style: &ParagraphStyleSummary,
+    char_runs: &[StyleRun],
+    char_styles: &BTreeMap<ObjectId, CharacterStyleSummary>,
+    cfg: &LayoutConfig,
+) -> (String, u32, u32, i32) {
+    while *tok_idx < tokens.len() && *char_skip == 0 && tokens[*tok_idx] == " " {
+        *cur_u16 += tokens[*tok_idx].encode_utf16().count() as u32;
+        *tok_idx += 1;
+    }
+    if *tok_idx >= tokens.len() {
+        return (String::new(), *cur_u16, *cur_u16, 0);
+    }
+
+    let line_u16_start = *cur_u16;
+    let mut cur_str = String::new();
+    let mut cur_u16_len = 0u32;
+    let mut cur_w = 0i32;
+    let mut prev_face_fp = 0u64;
+    let mut prev_gid = 0u16;
+
+    let measure_slice = |s: &str, start_u16: u32| -> i32 {
+        let mut w = 0i32;
+        let mut u = start_u16;
+        let mut pfp = 0u64;
+        let mut pg = 0u16;
+        for c in s.chars() {
+            w = w.saturating_add(measure_char_for_style_at_u16(
+                c,
+                u,
+                style,
+                char_runs,
+                char_styles,
+                cfg,
+                &mut pfp,
+                &mut pg,
+            ));
+            u += c.len_utf16() as u32;
+        }
+        w
+    };
+
+    while *tok_idx < tokens.len() {
+        let tok = tokens[*tok_idx];
+        if *char_skip == 0 && tok == "\u{2028}" {
+            let tok_u16 = tok.encode_utf16().count() as u32;
+            *tok_idx += 1;
+            let trimmed = cur_str.trim_end_matches(' ').to_string();
+            let trimmed_w = measure_slice(&trimmed, line_u16_start);
+            *cur_u16 += cur_u16_len + tok_u16;
+            return (
+                trimmed,
+                line_u16_start,
+                line_u16_start + cur_u16_len + tok_u16,
+                trimmed_w,
+            );
+        }
+        if *char_skip > 0 {
+            let chars: Vec<char> = tok.chars().collect();
+            while *char_skip < chars.len() {
+                let ch = chars[*char_skip];
+                let cw = measure_char_for_style_at_u16(
+                    ch,
+                    line_u16_start + cur_u16_len,
+                    style,
+                    char_runs,
+                    char_styles,
+                    cfg,
+                    &mut prev_face_fp,
+                    &mut prev_gid,
+                );
+                let cu = ch.len_utf16() as u32;
+                if !cur_str.is_empty() && cur_w + cw > avail_width && !is_forbidden_line_start(ch) {
+                    *cur_u16 += cur_u16_len;
+                    return (cur_str, line_u16_start, line_u16_start + cur_u16_len, cur_w);
+                }
+                cur_str.push(ch);
+                cur_u16_len += cu;
+                cur_w += cw;
+                *char_skip += 1;
+            }
+            *char_skip = 0;
+            *tok_idx += 1;
+            continue;
+        }
+
+        let mut tok_w = 0i32;
+        let mut tu = line_u16_start + cur_u16_len;
+        let mut pfp_try = prev_face_fp;
+        let mut pg_try = prev_gid;
+        for c in tok.chars() {
+            tok_w = tok_w.saturating_add(measure_char_for_style_at_u16(
+                c,
+                tu,
+                style,
+                char_runs,
+                char_styles,
+                cfg,
+                &mut pfp_try,
+                &mut pg_try,
+            ));
+            tu += c.len_utf16() as u32;
+        }
+        let tok_u16 = tok.encode_utf16().count() as u32;
+
+        if !cur_str.is_empty() && cur_w + tok_w > avail_width && tok != " " {
+            break;
+        }
+        if cur_str.is_empty() && tok_w > avail_width {
+            let chars: Vec<char> = tok.chars().collect();
+            let mut idx_c = 0usize;
+            while idx_c < chars.len() {
+                let ch = chars[idx_c];
+                let cw = measure_char_for_style_at_u16(
+                    ch,
+                    line_u16_start + cur_u16_len,
+                    style,
+                    char_runs,
+                    char_styles,
+                    cfg,
+                    &mut prev_face_fp,
+                    &mut prev_gid,
+                );
+                let cu = ch.len_utf16() as u32;
+                if !cur_str.is_empty() && cur_w + cw > avail_width && !is_forbidden_line_start(ch) {
+                    *char_skip = idx_c;
+                    *cur_u16 += cur_u16_len;
+                    return (cur_str, line_u16_start, line_u16_start + cur_u16_len, cur_w);
+                }
+                cur_str.push(ch);
+                cur_u16_len += cu;
+                cur_w += cw;
+                idx_c += 1;
+            }
+            *tok_idx += 1;
+            break;
+        }
+
+        cur_str.push_str(tok);
+        cur_u16_len += tok_u16;
+        cur_w += tok_w;
+        prev_face_fp = pfp_try;
+        prev_gid = pg_try;
+        *tok_idx += 1;
+    }
+
+    let trimmed = cur_str.trim_end_matches(' ').to_string();
+    let trimmed_w = measure_slice(&trimmed, line_u16_start);
+    *cur_u16 += cur_u16_len;
+    (
+        trimmed,
+        line_u16_start,
+        line_u16_start + cur_u16_len,
+        trimmed_w,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pack_single_line_from_tokens(
     tokens: &[&str],
     tok_idx: &mut usize,
@@ -1278,6 +1605,7 @@ pub(crate) fn ensure_doc_metadata<'a>(
         let linked_threads = doc.linked_thread_graph()?;
         let toc_definitions = doc.toc_definitions()?;
         let toc_level_overrides = doc.native_toc_level_overrides().unwrap_or_default();
+        let toc_page_num_styles = doc.native_toc_page_number_styles().unwrap_or_default();
         let footnote_policy = doc.footnote_layout_policy()?;
         let break_policies = doc.paragraph_break_policies()?;
         let styles = doc.paragraph_styles()?;
@@ -1410,6 +1738,7 @@ pub(crate) fn ensure_doc_metadata<'a>(
             linked_threads,
             toc_definitions,
             toc_level_overrides,
+            toc_page_num_styles,
             footnote_policy,
             break_policies,
             style_map,

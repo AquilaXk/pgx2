@@ -1166,6 +1166,7 @@ impl PagesDocument {
                         }
                     }
                 }
+                let has_f12 = m.get_bytes(12).is_some();
                 if let Some(props_b) = m.get_bytes(11) {
                     if let Ok(pm) = RawMessage::decode(props_b) {
                         if let Ok(Some(fam)) = pm.get_str(5) {
@@ -1178,7 +1179,27 @@ impl PagesDocument {
                                 summary.font_color_rgba = Some(c);
                             }
                         }
-                        if summary.font_family.is_none() && summary.font_color_rgba.is_none() {
+                        if has_f12 {
+                            if let Some(b) = pm.get_bool(1) {
+                                summary.bold = Some(b);
+                            }
+                            if let Some(it) = pm.get_bool(2) {
+                                summary.italic = Some(it);
+                            }
+                            if summary.font_color_rgba.is_none() {
+                                if let Some(fill_b) = pm.get_bytes(46) {
+                                    if let Ok(fill_m) = RawMessage::decode(fill_b) {
+                                        summary.font_color_rgba = fill_m
+                                            .get_bytes(1)
+                                            .and_then(|cb| RgbaColor::from_tsp_color_bytes(cb).ok())
+                                            .or_else(|| {
+                                                RgbaColor::from_tsp_color_bytes(fill_b).ok()
+                                            });
+                                    }
+                                }
+                            }
+                        } else if summary.font_family.is_none() && summary.font_color_rgba.is_none()
+                        {
                             if let Some(dt) = pm.get_varint(1) {
                                 summary.drop_cap_type = dt as u32;
                             }
@@ -1213,6 +1234,9 @@ impl PagesDocument {
                                         .get_bytes(1)
                                         .and_then(|cb| RgbaColor::from_tsp_color_bytes(cb).ok())
                                         .or_else(|| RgbaColor::from_tsp_color_bytes(bg_b).ok());
+                                    if summary.background_fill_rgba.is_some() {
+                                        summary.shape_enabled = true;
+                                    }
                                 }
                             }
                         }
@@ -1234,12 +1258,16 @@ impl PagesDocument {
                                 if let Some(wt) = dc_m.get_varint(6) {
                                     summary.wrap_type = wt as u32;
                                 }
+                                if let Some(se) = dc_m.get_bool(7) {
+                                    summary.shape_enabled = se;
+                                }
                                 if let Some(chars) = dc_m.get_varint(10) {
                                     summary.number_of_characters =
                                         Some((chars as u32).clamp(1, 12));
                                 }
                                 if let Some(outd) = dc_m.get_f64(11) {
                                     if outd.is_finite() {
+                                        summary.outdent_fraction = Some(outd);
                                         summary.outdent = Some(outd > 0.01);
                                     }
                                 }
@@ -1260,10 +1288,27 @@ impl PagesDocument {
                                 }
                             }
                         }
-                        if summary.font_family.is_none() {
-                            if let Ok(Some(fam)) = f12.get_str(5) {
-                                if !fam.is_empty() {
-                                    summary.font_family = Some(fam.to_string());
+                        if let Some(stroke_b) = f12.get_bytes(3) {
+                            if let Ok(sm) = RawMessage::decode(stroke_b) {
+                                if let Some(cb) = sm.get_bytes(1) {
+                                    if let Ok(c) = RgbaColor::from_tsp_color_bytes(cb) {
+                                        summary.border_stroke_rgba = Some(c);
+                                    }
+                                }
+                                if let Some(w) =
+                                    sm.get_f32(2).filter(|v| v.is_finite() && *v >= 0.0)
+                                {
+                                    summary.border_stroke_width_pt = Some(w);
+                                }
+                            }
+                        }
+                        if summary.background_fill_rgba.is_none() {
+                            if let Some(fill_b) = f12.get_bytes(5) {
+                                if let Ok(fill_m) = RawMessage::decode(fill_b) {
+                                    summary.background_fill_rgba = fill_m
+                                        .get_bytes(1)
+                                        .and_then(|cb| RgbaColor::from_tsp_color_bytes(cb).ok())
+                                        .or_else(|| RgbaColor::from_tsp_color_bytes(fill_b).ok());
                                 }
                             }
                         }
@@ -1319,6 +1364,24 @@ impl PagesDocument {
                     }
                     if merged.font_color_rgba.is_none() {
                         merged.font_color_rgba = p.font_color_rgba;
+                    }
+                    if merged.bold.is_none() {
+                        merged.bold = p.bold;
+                    }
+                    if merged.italic.is_none() {
+                        merged.italic = p.italic;
+                    }
+                    if !merged.shape_enabled && p.shape_enabled {
+                        merged.shape_enabled = true;
+                    }
+                    if merged.outdent_fraction.is_none() {
+                        merged.outdent_fraction = p.outdent_fraction;
+                    }
+                    if merged.border_stroke_rgba.is_none() {
+                        merged.border_stroke_rgba = p.border_stroke_rgba;
+                    }
+                    if merged.border_stroke_width_pt.is_none() {
+                        merged.border_stroke_width_pt = p.border_stroke_width_pt;
                     }
                 }
                 cur = parents.get(&pid).copied();
@@ -1402,7 +1465,7 @@ impl PagesDocument {
                         }
                     }
                 }
-                if let Some(props_b) = msg.get_bytes(11) {
+                if let Some(props_b) = msg.get_bytes(12) {
                     if let Ok(props_msg) = RawMessage::decode(props_b) {
                         if let Some(dc_ref) = props_msg
                             .get_bytes(43)
@@ -1515,11 +1578,14 @@ impl PagesDocument {
                             }
                             1 => amt
                                 .filter(|&v| v.is_finite() && v > 0.5 && v < 400.0)
-                                .map(LineSpacingMode::ExactPt),
+                                .map(LineSpacingMode::AtLeastPt),
                             2 => amt
                                 .filter(|&v| v.is_finite() && v > 0.5 && v < 400.0)
-                                .map(LineSpacingMode::AtLeastPt),
-                            3 | 4 => amt
+                                .map(LineSpacingMode::ExactPt),
+                            3 => amt
+                                .filter(|&v| v.is_finite() && v > 0.5 && v < 400.0)
+                                .map(LineSpacingMode::MaximumPt),
+                            4 => amt
                                 .filter(|&v| v.is_finite() && (-50.0..400.0).contains(&v))
                                 .map(LineSpacingMode::BetweenPt),
                             _ => amt
@@ -1581,13 +1647,25 @@ impl PagesDocument {
                 if let Some(hyp) = props_msg.get_varint(8) {
                     ext.hyphenate = Some(hyp != 0);
                 }
-                if let Some(wd) = props_msg.get_varint(31) {
-                    if wd == 2 {
+                if let Some(klt) = props_msg.get_bool(9) {
+                    ext.keep_lines_together = Some(klt);
+                }
+                if let Some(wc) = props_msg.get_bool(26) {
+                    ext.widow_control = Some(wc);
+                }
+                if let Some(wd) = props_msg.get_varint(38) {
+                    if wd == 1 || wd == 2 {
                         ext.writing_direction_rtl = true;
                         has_rtl.insert(obj.id, true);
-                    } else if wd == 1 {
+                    } else if wd == 0 {
                         has_rtl.insert(obj.id, true);
                     }
+                }
+                if let Some(bp) = props_msg.get_varint(45) {
+                    ext.border_positions = Some(bp as u32);
+                }
+                if let Some(rc) = props_msg.get_bool(46) {
+                    ext.rounded_corners = Some(rc);
                 }
                 if let Some(dc_ref) = props_msg
                     .get_bytes(43)
@@ -1647,6 +1725,18 @@ impl PagesDocument {
                     }
                     if merged.drop_cap_lines.is_none() {
                         merged.drop_cap_lines = p.drop_cap_lines;
+                    }
+                    if merged.keep_lines_together.is_none() {
+                        merged.keep_lines_together = p.keep_lines_together;
+                    }
+                    if merged.widow_control.is_none() {
+                        merged.widow_control = p.widow_control;
+                    }
+                    if merged.border_positions.is_none() {
+                        merged.border_positions = p.border_positions;
+                    }
+                    if merged.rounded_corners.is_none() {
+                        merged.rounded_corners = p.rounded_corners;
                     }
                 }
                 cur = parents.get(&pid).copied();
@@ -1796,6 +1886,12 @@ pub struct DropCapStyleSummary {
     pub background_fill_rgba: Option<RgbaColor>,
     pub font_family: Option<String>,
     pub font_color_rgba: Option<RgbaColor>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub shape_enabled: bool,
+    pub outdent_fraction: Option<f64>,
+    pub border_stroke_rgba: Option<RgbaColor>,
+    pub border_stroke_width_pt: Option<f32>,
 }
 
 impl Default for DropCapStyleSummary {
@@ -1817,6 +1913,12 @@ impl Default for DropCapStyleSummary {
             background_fill_rgba: None,
             font_family: None,
             font_color_rgba: None,
+            bold: None,
+            italic: None,
+            shape_enabled: false,
+            outdent_fraction: None,
+            border_stroke_rgba: None,
+            border_stroke_width_pt: None,
         }
     }
 }
@@ -1829,6 +1931,7 @@ pub enum LineSpacingMode {
     Multiple(f32),
     ExactPt(f32),
     AtLeastPt(f32),
+    MaximumPt(f32),
     BetweenPt(f32),
 }
 
@@ -1905,6 +2008,10 @@ pub struct ExtendedParagraphStyle {
     pub hyphenate: Option<bool>,
     pub writing_direction_rtl: bool,
     pub drop_cap_lines: Option<u32>,
+    pub keep_lines_together: Option<bool>,
+    pub widow_control: Option<bool>,
+    pub border_positions: Option<u32>,
+    pub rounded_corners: Option<bool>,
 }
 
 impl Default for ExtendedParagraphStyle {
@@ -1920,6 +2027,10 @@ impl Default for ExtendedParagraphStyle {
             hyphenate: None,
             writing_direction_rtl: false,
             drop_cap_lines: None,
+            keep_lines_together: None,
+            widow_control: None,
+            border_positions: None,
+            rounded_corners: None,
         }
     }
 }
@@ -2092,4 +2203,180 @@ pub fn build_paragraph_style_rich(
     para_style.set_bytes(12, para_props.encode());
 
     ArchiveObject::new_single(id, MSG_PARA_STYLE, vec![1, 0, 5], para_style)
+}
+
+#[cfg(test)]
+mod wave2_style_tests {
+    use super::*;
+
+    fn encode_rgb_tsp_color(r: f32, g: f32, b: f32, a: f32) -> Vec<u8> {
+        let mut c = RawMessage::default();
+        c.set_varint(1, 1);
+        c.set_f32(3, r);
+        c.set_f32(4, g);
+        c.set_f32(5, b);
+        c.set_f32(6, a);
+        c.encode()
+    }
+
+    #[test]
+    fn drop_cap_10024_f11_f12_shape_fill_stroke_and_outdent() {
+        let mut doc = PagesDocument::new_blank_korean_a4("Quality drop cap text.").unwrap();
+        let dc_parent_id = doc.allocate_object_id().unwrap();
+        let dc_child_id = doc.allocate_object_id().unwrap();
+
+        let mut p_sup = RawMessage::default();
+        p_sup.set_str(1, "BaseDropCap");
+        let mut p_f11 = RawMessage::default();
+        p_f11.set_bool(1, true);
+        p_f11.set_bool(2, true);
+        let mut text_fill = RawMessage::default();
+        text_fill.set_bytes(1, encode_rgb_tsp_color(0.2, 0.4, 0.8, 1.0));
+        p_f11.set_bytes(46, text_fill.encode());
+
+        let mut p_dc = RawMessage::default();
+        p_dc.set_varint(1, 1);
+        p_dc.set_varint(2, 3);
+        p_dc.set_bool(7, true);
+        p_dc.set_varint(10, 1);
+        p_dc.set_f64(11, 0.25);
+        p_dc.set_f64(12, 5.0);
+        p_dc.set_f64(13, 3.0);
+        p_dc.set_f64(14, 1.0);
+
+        let mut shape_stroke = RawMessage::default();
+        shape_stroke.set_bytes(1, encode_rgb_tsp_color(0.1, 0.2, 0.3, 1.0));
+        shape_stroke.set_f32(2, 1.5);
+
+        let mut shape_fill = RawMessage::default();
+        shape_fill.set_bytes(1, encode_rgb_tsp_color(0.9, 0.85, 0.7, 1.0));
+
+        let mut p_f12 = RawMessage::default();
+        p_f12.set_bytes(1, p_dc.encode());
+        p_f12.set_bytes(3, shape_stroke.encode());
+        p_f12.set_bytes(5, shape_fill.encode());
+
+        let mut p_msg = RawMessage::default();
+        p_msg.set_bytes(1, p_sup.encode());
+        p_msg.set_bytes(11, p_f11.encode());
+        p_msg.set_bytes(12, p_f12.encode());
+        doc.upsert_stylesheet_style(ArchiveObject::new_single(
+            dc_parent_id,
+            10_024,
+            vec![1, 0, 5],
+            p_msg,
+        ))
+        .unwrap();
+
+        let mut c_sup = RawMessage::default();
+        c_sup.set_str(1, "ChildDropCap");
+        c_sup.set_bytes(3, encode_reference(dc_parent_id));
+        let mut c_msg = RawMessage::default();
+        c_msg.set_bytes(1, c_sup.encode());
+        doc.upsert_stylesheet_style(ArchiveObject::new_single(
+            dc_child_id,
+            10_024,
+            vec![1, 0, 5],
+            c_msg,
+        ))
+        .unwrap();
+
+        let dcs = doc.drop_cap_styles().unwrap();
+        let child = dcs.get(&dc_child_id).expect("inherited drop cap");
+        assert_eq!(child.bold, Some(true));
+        assert_eq!(child.italic, Some(true));
+        assert!(child.shape_enabled);
+        assert_eq!(child.font_family, None);
+        assert!(child.font_color_rgba.is_some());
+        assert!(child.background_fill_rgba.is_some());
+        assert!(child.border_stroke_rgba.is_some());
+        assert_eq!(child.border_stroke_width_pt, Some(1.5));
+        assert_eq!(child.outdent, Some(true));
+        assert!((child.outdent_fraction.unwrap_or(0.0) - 0.25).abs() < 1e-6);
+
+        let bad_para_id = doc.allocate_object_id().unwrap();
+        let mut bad_cp = RawMessage::default();
+        bad_cp.set_bytes(43, encode_reference(dc_parent_id));
+        let mut bad_msg = RawMessage::default();
+        bad_msg.set_bytes(11, bad_cp.encode());
+        doc.upsert_stylesheet_style(ArchiveObject::new_single(
+            bad_para_id,
+            MSG_PARA_STYLE,
+            vec![1, 0, 5],
+            bad_msg,
+        ))
+        .unwrap();
+
+        let good_para_id = doc.allocate_object_id().unwrap();
+        let mut good_pp = RawMessage::default();
+        good_pp.set_bytes(43, encode_reference(dc_parent_id));
+        let mut good_msg = RawMessage::default();
+        good_msg.set_bytes(12, good_pp.encode());
+        doc.upsert_stylesheet_style(ArchiveObject::new_single(
+            good_para_id,
+            MSG_PARA_STYLE,
+            vec![1, 0, 5],
+            good_msg,
+        ))
+        .unwrap();
+
+        let pdcs = doc.paragraph_drop_cap_styles().unwrap();
+        assert!(!pdcs.contains_key(&bad_para_id));
+        assert!(pdcs.contains_key(&good_para_id));
+    }
+
+    #[test]
+    fn line_spacing_modes_and_paragraph_props_f9_f26_f38_f45_f46() {
+        let mut doc = PagesDocument::new_blank_korean_a4("Paragraph props test.").unwrap();
+        let modes = [
+            (0u64, 1.25f32, LineSpacingMode::Multiple(1.25)),
+            (1u64, 16.0f32, LineSpacingMode::AtLeastPt(16.0)),
+            (2u64, 18.0f32, LineSpacingMode::ExactPt(18.0)),
+            (3u64, 22.0f32, LineSpacingMode::MaximumPt(22.0)),
+            (4u64, 4.0f32, LineSpacingMode::BetweenPt(4.0)),
+        ];
+        let mut ids = Vec::new();
+        for (m, amt, _) in modes {
+            let pid = doc.allocate_object_id().unwrap();
+            let mut ls = RawMessage::default();
+            ls.set_varint(1, m);
+            ls.set_f32(2, amt);
+            let mut pp = RawMessage::default();
+            pp.set_bytes(13, ls.encode());
+            if m == 0 {
+                pp.set_varint(31, 2);
+                pp.set_varint(38, 0);
+            } else if m == 1 {
+                pp.set_bool(9, true);
+                pp.set_bool(26, false);
+                pp.set_varint(38, 1);
+                pp.set_varint(45, 3);
+                pp.set_bool(46, true);
+            }
+            let mut msg = RawMessage::default();
+            msg.set_bytes(12, pp.encode());
+            doc.upsert_stylesheet_style(ArchiveObject::new_single(
+                pid,
+                MSG_PARA_STYLE,
+                vec![1, 0, 5],
+                msg,
+            ))
+            .unwrap();
+            ids.push(pid);
+        }
+
+        let ext = doc.extended_paragraph_styles().unwrap();
+        for (idx, (_, _, expected)) in modes.iter().enumerate() {
+            let ep = ext.get(&ids[idx]).expect("decoded ext style");
+            assert_eq!(ep.line_spacing, Some(*expected));
+        }
+        let ltr = ext.get(&ids[0]).expect("ltr style");
+        assert!(!ltr.writing_direction_rtl);
+        let rtl = ext.get(&ids[1]).expect("rtl style");
+        assert!(rtl.writing_direction_rtl);
+        assert_eq!(rtl.keep_lines_together, Some(true));
+        assert_eq!(rtl.widow_control, Some(false));
+        assert_eq!(rtl.border_positions, Some(3));
+        assert_eq!(rtl.rounded_corners, Some(true));
+    }
 }

@@ -24,7 +24,7 @@ pub(crate) struct AttachmentMaps<'a> {
     pub(crate) equation_by_u16: BTreeMap<u32, &'a PagesEquation>,
     pub(crate) anchored_shapes_by_u16: BTreeMap<u32, Vec<&'a FloatingShape>>,
     pub(crate) para_align_by_u16: BTreeMap<u32, pgx2_model::TextAlignment>,
-    pub(crate) inline_toc_by_u16: BTreeMap<u32, (&'a pgx2_model::TocDefinition, i32)>,
+    pub(crate) inline_toc_by_u16: BTreeMap<u32, (&'a pgx2_model::TocDefinition, i32, i32)>,
 }
 
 pub(crate) struct PaginatorFlowState {
@@ -40,6 +40,7 @@ pub(crate) struct PaginatorFlowState {
     pub(crate) sec_band_top_y: i32,
     pub(crate) cur_y: i32,
     pub(crate) col_max_y: i32,
+    pub(crate) prev_space_after: i32,
     pub(crate) u16_cursor: u32,
 }
 
@@ -107,8 +108,11 @@ pub(crate) fn try_paginate_inline_attachment(
                 .map(|c| c.len_utf16() as u32)
                 .sum::<u32>());
 
-        if let Some(&(toc_def, est_h)) = maps.inline_toc_by_u16.get(&att_offset) {
+        if let Some(&(toc_def, est_h, first_sb)) = maps.inline_toc_by_u16.get(&att_offset) {
             let (col_rel_x, col_w) = cols_geom[*cur_col];
+            if *cur_y > *sec_band_top_y && first_sb > 0 {
+                *cur_y += (first_sb - st.prev_space_after).max(0);
+            }
             let block_top = *cur_y;
             let reserved_h = est_h.max(FpPt::SCALE * 24);
             *cur_y += reserved_h;

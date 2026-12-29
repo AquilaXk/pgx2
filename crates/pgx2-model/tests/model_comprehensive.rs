@@ -753,7 +753,7 @@ fn extended_styles_number_attachments_and_table_visual_decode() {
     sup.set_str(1, "ExactPara");
     sup.set_bytes(5, encode_reference(doc.stylesheet_id));
     let mut ls = RawMessage::default();
-    ls.set_varint(1, 1);
+    ls.set_varint(1, 2);
     ls.set_f32(2, 18.0);
     let mut tab = RawMessage::default();
     tab.set_f32(1, 144.0);

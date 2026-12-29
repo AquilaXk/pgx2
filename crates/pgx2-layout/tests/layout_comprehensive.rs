@@ -664,7 +664,7 @@ fn drop_cap_style_scales_initial_glyph_and_indents_wrapped_lines() {
     let mut ps_props = pgx2_wire::RawMessage::default();
     ps_props.set_bytes(43, pgx2_wire::encode_reference(dc_id));
     let mut ps_msg = pgx2_wire::RawMessage::default();
-    ps_msg.set_bytes(11, ps_props.encode());
+    ps_msg.set_bytes(12, ps_props.encode());
     let ps_obj = pgx2_wire::ArchiveObject::new_single(
         ps_id,
         pgx2_model::MSG_PARA_STYLE,
@@ -765,4 +765,193 @@ fn inline_equation_expands_line_box_and_aligns_baseline() {
         "enclosing line height must accommodate inline fraction ascent+descent"
     );
     assert!(eq_prim.3.contains("pgx2-eq-path"));
+}
+
+#[test]
+fn uax14_hyphen_break_and_forced_line_break_justification_and_footnote_0x0e() {
+    let cfg = LayoutConfig::default();
+    assert_eq!(cfg.wrap_mode, KoreanWrapMode::CjkCharacterBoundary);
+
+    let narrow_setup = pgx2_model::PageSetup {
+        page_width_pt: 235.0,
+        left_margin_pt: 36.0,
+        right_margin_pt: 36.0,
+        ..pgx2_model::PageSetup::default()
+    };
+    let mut doc = PagesDocument::new_with_setup(
+        "Narrow column with source-rectangle wrapping and -5 intact.",
+        narrow_setup,
+    )
+    .unwrap();
+    let scene = paginate_document(&mut doc, &cfg).unwrap();
+    let joined: Vec<&str> = scene.pages[0]
+        .lines
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect();
+    assert!(
+        joined.iter().any(|l| l.ends_with("source-")),
+        "expected UAX #14 hyphen break after 'source-', got lines: {:?}",
+        joined
+    );
+    assert!(
+        joined.iter().any(|l| l.contains("-5")),
+        "negative number '-5' must remain unbroken: {:?}",
+        joined
+    );
+
+    let jsetup = pgx2_model::PageSetup {
+        page_width_pt: 240.0,
+        left_margin_pt: 36.0,
+        right_margin_pt: 36.0,
+        ..pgx2_model::PageSetup::default()
+    };
+    let mut jdoc = PagesDocument::new_with_setup(
+        "First forced line\u{2028}Second wrapped line with enough words to overflow naturally into a third line for justification checking.",
+        jsetup,
+    )
+    .unwrap();
+    let ps_id = jdoc.allocate_object_id().unwrap();
+    let mut sup = pgx2_wire::RawMessage::default();
+    sup.set_str(1, "JustifiedBody");
+    let mut pp = pgx2_wire::RawMessage::default();
+    pp.set_varint(1, 3);
+    let mut pmsg = pgx2_wire::RawMessage::default();
+    pmsg.set_bytes(1, sup.encode());
+    pmsg.set_bytes(12, pp.encode());
+    jdoc.upsert_stylesheet_style(pgx2_wire::ArchiveObject::new_single(
+        ps_id,
+        pgx2_model::MSG_PARA_STYLE,
+        vec![1, 0, 5],
+        pmsg,
+    ))
+    .unwrap();
+    let mut jsnap = jdoc.read_body_snapshot().unwrap();
+    jsnap.para_runs = vec![pgx2_model::StyleRun {
+        utf16_index: 0,
+        style_id: Some(ps_id),
+    }];
+    jdoc.write_body_snapshot(&jsnap).unwrap();
+    let jscene = paginate_document(&mut jdoc, &cfg).unwrap();
+    assert!(jscene.pages[0].lines.len() >= 3);
+    assert_eq!(
+        jscene.pages[0].lines[0].alignment,
+        pgx2_model::TextAlignment::Left,
+        "line ended by forced break U+2028 must not be justified"
+    );
+    assert_eq!(
+        jscene.pages[0].lines[1].alignment,
+        pgx2_model::TextAlignment::Justified,
+        "soft-wrapped line in justified paragraph must stay justified"
+    );
+
+    let mut fdoc =
+        PagesDocument::new_blank_korean_a4("Inline footnote\u{000E} stays in one paragraph.")
+            .unwrap();
+    let fn_id = fdoc.allocate_object_id().unwrap();
+    let fn_att_id = fdoc.allocate_object_id().unwrap();
+    let mut fn_att = pgx2_wire::RawMessage::default();
+    fn_att.set_bytes(1, pgx2_wire::encode_reference(fn_id));
+    let mut fn_storage = pgx2_wire::RawMessage::default();
+    fn_storage.set_str(3, "Footnote body text");
+    fdoc.upsert_document_objects(vec![
+        pgx2_wire::ArchiveObject::new_single(
+            fn_att_id,
+            pgx2_model::MSG_FOOTNOTE_ATTACHMENT,
+            vec![1, 0, 5],
+            fn_att,
+        ),
+        pgx2_wire::ArchiveObject::new_single(
+            fn_id,
+            pgx2_model::MSG_STORAGE,
+            vec![1, 0, 5],
+            fn_storage,
+        ),
+    ])
+    .unwrap();
+    let mut fsnap = fdoc.read_body_snapshot().unwrap();
+    fsnap.attachment_runs.push(pgx2_model::StyleRun {
+        utf16_index: 15,
+        style_id: Some(fn_att_id),
+    });
+    fdoc.write_body_snapshot(&fsnap).unwrap();
+    let fscene = paginate_document(&mut fdoc, &cfg).unwrap();
+    assert_eq!(
+        fscene.pages[0].lines.len(),
+        1,
+        "U+000E inline footnote must not split the paragraph"
+    );
+}
+
+#[test]
+fn drop_cap_shape_enabled_emits_box_and_cap_ratio_handles_descender_and_cjk() {
+    let mut doc = PagesDocument::new_blank_korean_a4(
+        "Quality drop cap typography verifies baseline alignment and shape fill across wrapped lines without clipping or overlap.",
+    )
+    .unwrap();
+    let dc_id = doc.allocate_object_id().unwrap();
+    let mut dc_f11 = pgx2_wire::RawMessage::default();
+    dc_f11.set_bool(1, true);
+    let mut dc_inner = pgx2_wire::RawMessage::default();
+    dc_inner.set_varint(1, 1);
+    dc_inner.set_varint(2, 3);
+    dc_inner.set_bool(7, true);
+    dc_inner.set_varint(10, 1);
+    dc_inner.set_f64(12, 4.5);
+    let mut fill_col = pgx2_wire::RawMessage::default();
+    fill_col.set_varint(1, 1);
+    fill_col.set_f32(3, 0.9);
+    fill_col.set_f32(4, 0.9);
+    fill_col.set_f32(5, 0.95);
+    fill_col.set_f32(6, 1.0);
+    let mut shape_fill = pgx2_wire::RawMessage::default();
+    shape_fill.set_bytes(1, fill_col.encode());
+    let mut dc_f12 = pgx2_wire::RawMessage::default();
+    dc_f12.set_bytes(1, dc_inner.encode());
+    dc_f12.set_bytes(5, shape_fill.encode());
+    let mut dc_msg = pgx2_wire::RawMessage::default();
+    dc_msg.set_bytes(11, dc_f11.encode());
+    dc_msg.set_bytes(12, dc_f12.encode());
+    doc.upsert_stylesheet_style(pgx2_wire::ArchiveObject::new_single(
+        dc_id,
+        10_024,
+        vec![1, 0, 5],
+        dc_msg,
+    ))
+    .unwrap();
+
+    let ps_id = doc.allocate_object_id().unwrap();
+    let mut pp = pgx2_wire::RawMessage::default();
+    pp.set_bytes(43, pgx2_wire::encode_reference(dc_id));
+    let mut pmsg = pgx2_wire::RawMessage::default();
+    pmsg.set_bytes(12, pp.encode());
+    doc.upsert_stylesheet_style(pgx2_wire::ArchiveObject::new_single(
+        ps_id,
+        pgx2_model::MSG_PARA_STYLE,
+        vec![1, 0, 5],
+        pmsg,
+    ))
+    .unwrap();
+    let mut snap = doc.read_body_snapshot().unwrap();
+    snap.para_runs = vec![pgx2_model::StyleRun {
+        utf16_index: 0,
+        style_id: Some(ps_id),
+    }];
+    doc.write_body_snapshot(&snap).unwrap();
+
+    let scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
+    let has_dc_box = scene.pages[0].primitives.iter().any(|p| {
+        matches!(
+            p,
+            PagePrimitive::FloatingShapeBox {
+                fill_hex: Some(_),
+                lines,
+                ..
+            } if lines.first().is_some_and(|l| l.text == "Q" && l.bold)
+        )
+    });
+    assert!(
+        has_dc_box,
+        "shape_enabled=true drop cap with f12.f5 fill must emit FloatingShapeBox"
+    );
 }
