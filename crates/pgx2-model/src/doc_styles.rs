@@ -2052,6 +2052,17 @@ impl PagesDocument {
                     } else if wd == 0 {
                         has_rtl.insert(obj.id, true);
                     }
+                } else if let Some(char_props_b) = msg.get_bytes(11) {
+                    if let Ok(cp) = RawMessage::decode(char_props_b) {
+                        if let Some(wd) = cp.get_varint(35) {
+                            if wd == 1 || wd == 2 {
+                                ext.writing_direction_rtl = true;
+                                has_rtl.insert(obj.id, true);
+                            } else if wd == 0 {
+                                has_rtl.insert(obj.id, true);
+                            }
+                        }
+                    }
                 }
                 if let Some(bp) = props_msg.get_varint(45) {
                     ext.border_positions = Some(bp as u32);
@@ -2910,5 +2921,55 @@ mod wave2_style_tests {
         assert!((epcs.baseline_shift_pt.unwrap_or(0.0) - 1.5).abs() < 1e-6);
         assert_eq!(epcs.capitalization, TextCapitalization::SmallCaps);
         assert_eq!(epcs.ligatures, Some(1));
+    }
+
+    #[test]
+    fn paragraph_style_decodes_char_props_writing_direction_and_survives_malformed_f11() {
+        let mut doc = PagesDocument::new_blank_korean_a4("rtl test").unwrap();
+        let rtl_id = ObjectId(9201);
+        let ltr_id = ObjectId(9202);
+        let bad_id = ObjectId(9203);
+
+        let mut make_pstyle = |id: ObjectId, f11_bytes: Vec<u8>| {
+            let mut pmsg = RawMessage::default();
+            let mut sup = RawMessage::default();
+            sup.set_str(1, &format!("DirStyle{}", id.0));
+            pmsg.set_bytes(1, sup.encode());
+            pmsg.set_bytes(11, f11_bytes);
+            pmsg.set_bytes(12, RawMessage::default().encode());
+            doc.upsert_stylesheet_style(ArchiveObject::new_single(
+                id,
+                MSG_PARA_STYLE,
+                vec![1, 0, 5],
+                pmsg,
+            ))
+            .unwrap();
+        };
+
+        let mut cp_rtl = RawMessage::default();
+        cp_rtl.set_varint(35, 1);
+        make_pstyle(rtl_id, cp_rtl.encode());
+
+        let mut cp_ltr = RawMessage::default();
+        cp_ltr.set_varint(35, 0);
+        make_pstyle(ltr_id, cp_ltr.encode());
+
+        let mut cp_oob = RawMessage::default();
+        cp_oob.set_varint(35, u64::MAX);
+        make_pstyle(bad_id, cp_oob.encode());
+
+        let exts = doc.extended_paragraph_styles().unwrap();
+        assert!(
+            exts.get(&rtl_id).is_some_and(|e| e.writing_direction_rtl),
+            "f11.f35=1 must enable RTL writing direction"
+        );
+        assert!(
+            exts.get(&ltr_id).is_some_and(|e| !e.writing_direction_rtl),
+            "f11.f35=0 must keep LTR writing direction"
+        );
+        assert!(
+            exts.get(&bad_id).is_some_and(|e| !e.writing_direction_rtl),
+            "out-of-range f11.f35 varint must fail closed to LTR"
+        );
     }
 }

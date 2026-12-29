@@ -946,7 +946,11 @@ fn render_drawable_node(
                     }
                 } else {
                     let base_fsz = 9.0 * pt_px;
-                    let max_w_px = ((tbox.width() - 4.0) * pt_px).max(24.0);
+                    let max_w_px = if tbox.width().is_finite() {
+                        (tbox.width() * pt_px).max(24.0)
+                    } else {
+                        24.0
+                    };
                     let mut wrapped_lines: Vec<String> = Vec::new();
                     for raw_ln in &raw_lines {
                         if wrapped_lines.len() >= 16 {
@@ -1496,7 +1500,7 @@ fn draw_table_border_edge(
     match edge.style {
         BorderLineStyle::None => Ok(()),
         BorderLineStyle::Solid | BorderLineStyle::Hairline => {
-            let eff_w = w_px.max(0.5);
+            let eff_w = if w_px.is_finite() { w_px.max(0.0) } else { 0.0 };
             if (y1 - y0).abs() <= 1.0e-4 {
                 let lx = x0.min(x1);
                 let rx = x0.max(x1);
@@ -2352,7 +2356,17 @@ fn render_table_slice(
             BncVertAlign::Bottom => {
                 (cur_ry + eff_rh - pad_b - block_h + 0.88 * fsz).max(cur_ry + 0.88 * fsz)
             }
-            BncVertAlign::Middle => cur_ry + 0.5 * (eff_rh - block_h) + 0.91 * fsz,
+            BncVertAlign::Middle => {
+                let base_k = if cell.legacy_style
+                    || font_family.contains("AppleSDGothic")
+                    || font_family == "HelveticaNeue"
+                {
+                    0.91
+                } else {
+                    1.02
+                };
+                cur_ry + 0.5 * (eff_rh - block_h) + base_k * fsz
+            }
         };
 
         for (li, ctext) in cell_lines.iter().take(vis_count).enumerate() {

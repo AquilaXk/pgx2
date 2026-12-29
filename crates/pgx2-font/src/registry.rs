@@ -2743,7 +2743,7 @@ impl SubstituteFontMetrics {
             let v = ((font_size.0 as i64) * (punct_w1000 as i64) + 500) / 1000;
             return Q26Pt(v as i32);
         }
-        if code < 0x0250 || ((0xAC00..=0xD7AF).contains(&code) && self.advance_scale_x1000 < 1000) {
+        if code < 0x0250 {
             self.scale_advance_q26(orig_adv, font_size)
         } else if self.is_cjk_latin_substitute() {
             if code == 0x30FB {
@@ -3161,6 +3161,9 @@ fn face_matches_requested_family(req_base: &str, face: &FontFace) -> bool {
         }
         "georgia" => face_fam.contains("georgia") || face_ps.contains("georgia"),
         "arial" => face_fam.contains("arial") || face_ps.contains("arial"),
+        "arialunicodems" | "arialunicode" => {
+            face_fam.contains("arialunicode") || face_ps.contains("arialunicode")
+        }
         "menlo" | "monaco" | "consolas" => {
             face_fam.contains("menlo")
                 || face_ps.contains("menlo")
@@ -3402,6 +3405,18 @@ pub fn substitute_font_metrics(
                 &HELVETICA_REG_ASCII_W2048
             }),
         ),
+        "arialunicodems" | "arialunicode" => (
+            975,
+            1260,
+            if bold { 520 } else { 475 },
+            716,
+            519,
+            Some(if bold {
+                &HELVETICA_BOLD_ASCII_W2048
+            } else {
+                &HELVETICA_REG_ASCII_W2048
+            }),
+        ),
         "lucidagrande" => (
             980,
             1233,
@@ -3444,7 +3459,10 @@ pub fn substitute_font_metrics(
         _ => return None,
     };
 
-    let ascii_upem = if matches!(base, "helvetica" | "arial") {
+    let ascii_upem = if matches!(
+        base,
+        "helvetica" | "arial" | "arialunicodems" | "arialunicode"
+    ) {
         2048
     } else {
         1000
@@ -3489,5 +3507,25 @@ mod cow_tests {
                 .contains_key("pgx2cowprobealias"));
             assert!(!base.inner.alias_to_face.contains_key("pgx2cowprobealias"));
         }
+    }
+
+    #[test]
+    fn arial_unicode_substitute_metrics_and_hangul_advance_preserve_em_square() {
+        let font_bytes = include_bytes!("../../../assets/fonts/LiberationSans-Regular.ttf");
+        let face = FontFace::from_bytes(font_bytes, 0, &SecurityBudget::strict_default())
+            .expect("bundled sans font");
+        let sub = substitute_font_metrics("ArialUnicodeMS", &face, 10.0, false)
+            .expect("ArialUnicodeMS substitute metrics");
+        assert_eq!(sub.asc_ratio_x1000, 975);
+        assert_eq!(sub.line_height_x1000, 1260);
+        assert_eq!(sub.ascii_upem, 2048);
+
+        let q10 = Q26Pt(10 * 64);
+        let raw_hangul = Q26Pt(554);
+        assert_eq!(
+            sub.scale_char_advance_q26('한', raw_hangul, q10),
+            raw_hangul,
+            "Hangul must not be downscaled by Latin advance_scale_x1000"
+        );
     }
 }

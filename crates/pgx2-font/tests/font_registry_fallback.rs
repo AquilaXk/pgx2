@@ -312,7 +312,7 @@ fn fallback_glyph_metrics_cover_all_script_groups_and_small_kana() {
     for ch in ['あ', 'ア', 'ー', 'が', 'パ'] {
         let m = fallback_glyph_metrics(ch);
         assert_eq!(m.script_group, FallbackScriptGroup::JapaneseKana);
-        assert_eq!(m.advance_units_1000, 860, "normal kana {ch}");
+        assert_eq!(m.advance_units_1000, 960, "normal kana {ch}");
         assert!(m.is_fullwidth);
     }
     for ch in [
@@ -321,12 +321,12 @@ fn fallback_glyph_metrics_cover_all_script_groups_and_small_kana() {
     ] {
         let m = fallback_glyph_metrics(ch);
         assert_eq!(m.script_group, FallbackScriptGroup::JapaneseKana);
-        assert_eq!(m.advance_units_1000, 760, "small kana {ch}");
+        assert_eq!(m.advance_units_1000, 840, "small kana {ch}");
     }
 
     let cjk = fallback_glyph_metrics('漢');
     assert_eq!(cjk.script_group, FallbackScriptGroup::CjkIdeograph);
-    assert_eq!(cjk.advance_units_1000, 880);
+    assert_eq!(cjk.advance_units_1000, 1000);
     assert!(cjk.is_fullwidth);
 
     let emoji = fallback_glyph_metrics('🚀');

@@ -1176,6 +1176,43 @@ fn decode_stroke_layers_into_borders(
                                                 _ => entry.left = Some(st),
                                             }
                                         }
+                                        if st.style == BorderLineStyle::None {
+                                            let neighbor = match side_idx {
+                                                0 if r > 0 => Some((r - 1, c, 2u8)),
+                                                1 if c
+                                                    .checked_add(1)
+                                                    .is_some_and(|nc| nc < cols) =>
+                                                {
+                                                    Some((r, c + 1, 3u8))
+                                                }
+                                                2 if r
+                                                    .checked_add(1)
+                                                    .is_some_and(|nr| nr < rows) =>
+                                                {
+                                                    Some((r + 1, c, 0u8))
+                                                }
+                                                3 if c > 0 => Some((r, c - 1, 1u8)),
+                                                _ => None,
+                                            };
+                                            if let Some((nr, nc, nside)) = neighbor {
+                                                let nkey = (nr, nc, nside);
+                                                if edge_orders
+                                                    .get(&nkey)
+                                                    .copied()
+                                                    .is_none_or(|p| order >= p)
+                                                {
+                                                    edge_orders.insert(nkey, order);
+                                                    let nentry =
+                                                        borders.entry((nr, nc)).or_default();
+                                                    match nside {
+                                                        0 => nentry.top = Some(st),
+                                                        1 => nentry.right = Some(st),
+                                                        2 => nentry.bottom = Some(st),
+                                                        _ => nentry.left = Some(st),
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -4162,5 +4199,66 @@ mod rich_cell_cap_tests {
         );
         let image_count = decoded.values().filter(|e| e.cell_image.is_some()).count();
         assert!(image_count <= MAX_CELL_IMAGE_ENTRIES);
+    }
+
+    #[test]
+    fn stroke_layers_mirror_shared_interior_edges_and_reject_oob_bounds() {
+        let mut pattern_msg = RawMessage::default();
+        pattern_msg.set_varint(1, 0);
+        let mut stroke_msg = RawMessage::default();
+        stroke_msg.set_f32(2, 0.0);
+        stroke_msg.set_bytes(6, pattern_msg.encode());
+        let mut run_msg = RawMessage::default();
+        run_msg.set_varint(1, 0);
+        run_msg.set_varint(2, 1);
+        run_msg.set_bytes(3, stroke_msg.encode());
+        run_msg.set_varint(4, 10);
+        let mut layer_msg = RawMessage::default();
+        layer_msg.set_varint(1, 0);
+        layer_msg.replace_repeated_bytes(2, vec![run_msg.encode()]);
+        let layer_obj = ArchiveObject::new_single(
+            ObjectId(701),
+            MSG_TST_STROKE_LAYER_6201,
+            vec![1, 0, 0],
+            layer_msg,
+        );
+        let mut sidecar_msg = RawMessage::default();
+        let mut lref = RawMessage::default();
+        lref.set_varint(1, 701);
+        sidecar_msg.replace_repeated_bytes(5, vec![lref.encode()]);
+        let sidecar_obj = ArchiveObject::new_single(
+            ObjectId(700),
+            MSG_TST_STROKE_SIDECAR_6246,
+            vec![1, 0, 0],
+            sidecar_msg,
+        );
+        let mut model_msg = RawMessage::default();
+        let mut sc_ref = RawMessage::default();
+        sc_ref.set_varint(1, 700);
+        model_msg.set_bytes(49, sc_ref.encode());
+
+        let mut all_objs: BTreeMap<ObjectId, &ArchiveObject> = BTreeMap::new();
+        all_objs.insert(ObjectId(700), &sidecar_obj);
+        all_objs.insert(ObjectId(701), &layer_obj);
+
+        let mut borders = BTreeMap::new();
+        decode_stroke_layers_into_borders(&model_msg, 2, 2, &all_objs, &mut borders);
+        assert_eq!(
+            borders.get(&(0, 0)).and_then(|b| b.right).map(|e| e.style),
+            Some(BorderLineStyle::None),
+            "right border of cell (0,0) must decode None"
+        );
+        assert_eq!(
+            borders.get(&(0, 1)).and_then(|b| b.left).map(|e| e.style),
+            Some(BorderLineStyle::None),
+            "explicit None interior border must mirror to adjacent cell (0,1) left edge"
+        );
+
+        let mut oob_borders = BTreeMap::new();
+        decode_stroke_layers_into_borders(&model_msg, 1, 1, &all_objs, &mut oob_borders);
+        assert!(
+            !oob_borders.contains_key(&(0, 1)),
+            "mirror must never emit out-of-bounds neighbor cells"
+        );
     }
 }

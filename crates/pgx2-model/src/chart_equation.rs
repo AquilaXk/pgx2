@@ -979,7 +979,15 @@ pub fn decode_all_equations(
                     .as_ref()
                     .and_then(|sm| sm.get_f32(3))
                     .filter(|v| v.is_finite() && *v >= 5.0 && *v <= 72.0)
-                    .map(|v| (v * 1.18).clamp(6.0, 72.0))
+                    .map(|v| {
+                        let scale = if eq_size_3005.is_some_and(|(_, h)| h.is_finite() && h > 36.0)
+                        {
+                            1.24
+                        } else {
+                            1.18
+                        };
+                        (v * scale).clamp(6.0, 72.0)
+                    })
             })
             .or_else(|| {
                 if is_3005_eq {

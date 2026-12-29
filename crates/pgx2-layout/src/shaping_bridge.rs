@@ -147,6 +147,7 @@ pub fn shape_and_wrap_paragraph_opentype(
         features,
         word_cache,
         None,
+        ParagraphDirection::Auto,
     )
 }
 
@@ -165,6 +166,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
     features: &OpenTypeFeatureSet,
     word_cache: &mut ShapingWordCache,
     substitute: Option<SubstituteFontMetrics>,
+    para_dir: ParagraphDirection,
 ) -> Vec<(String, u32, u32, i32, Option<ShapedLine>)> {
     let q_size = Q26Pt(font_size.0);
     if display_text.is_empty() {
@@ -210,7 +212,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
             primary_face_id,
             q_size,
             eff_features,
-            ParagraphDirection::Auto,
+            para_dir,
             word_cache,
         )
         .unwrap_or_else(|| {
@@ -220,7 +222,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
                 face,
                 q_size,
                 eff_features,
-                ParagraphDirection::Auto,
+                para_dir,
                 word_cache,
             )
         })
@@ -231,7 +233,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
             face,
             q_size,
             eff_features,
-            ParagraphDirection::Auto,
+            para_dir,
             word_cache,
         )
     };
@@ -322,7 +324,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
                 primary_face_id,
                 q_size,
                 eff_features,
-                ParagraphDirection::Auto,
+                para_dir,
                 word_cache,
             )
             .unwrap_or_else(|| {
@@ -332,7 +334,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
                     face,
                     q_size,
                     eff_features,
-                    ParagraphDirection::Auto,
+                    para_dir,
                     word_cache,
                 )
             })
@@ -343,7 +345,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
                 face,
                 q_size,
                 eff_features,
-                ParagraphDirection::Auto,
+                para_dir,
                 word_cache,
             )
         };

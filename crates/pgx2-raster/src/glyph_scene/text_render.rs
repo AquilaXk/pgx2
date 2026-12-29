@@ -328,8 +328,9 @@ pub(super) fn render_positioned_line(
                     cfg.force_procedural_glyphs,
                 );
                 if seg_w > 0.5 {
-                    let rect_y = eff_baseline - eff_fsz * 1.03;
-                    let rect_h = eff_fsz * 1.21;
+                    let is_light_hl = bg_col.r > 128 || bg_col.g > 128 || bg_col.b > 128;
+                    let rect_y = eff_baseline - eff_fsz * if is_light_hl { 1.05 } else { 1.03 };
+                    let rect_h = eff_fsz * if is_light_hl { 1.28 } else { 1.21 };
                     let bg_x = (seg_start_x - overhang_x).max(0.0);
                     let max_bg_w = if avail_w_px > 24.0 {
                         (max_right_px - bg_x).max(0.0)
@@ -354,7 +355,10 @@ pub(super) fn render_positioned_line(
         }
 
         let text_start_x = pen_x;
-        pen_x = render_text_run_styled(
+        let line_force_ltr = line.alignment != TextAlignment::Right
+            && line.text.chars().next().is_some_and(|c| c.is_ascii_digit())
+            && line.text.chars().any(|c| c.is_ascii_alphabetic());
+        pen_x = render_text_run_styled_inner(
             canvas,
             page,
             &seg.text,
@@ -368,6 +372,8 @@ pub(super) fn render_positioned_line(
             eff_extra_space_px,
             col,
             cfg.force_procedural_glyphs,
+            None,
+            line_force_ltr,
             budget,
         )?;
         let text_end_x = pen_x;
@@ -978,6 +984,7 @@ pub(super) fn render_text_run_styled(
         color,
         force_procedural,
         None,
+        false,
         budget,
     )
 }
@@ -1015,6 +1022,7 @@ pub(super) fn render_text_run_styled_rotated(
         color,
         force_procedural,
         rotation,
+        false,
         budget,
     )
 }
@@ -1035,6 +1043,7 @@ fn render_text_run_styled_inner(
     color: ColorRgba8,
     force_procedural: bool,
     rotation: Option<(f32, f32, f32)>,
+    force_ltr: bool,
     budget: &SecurityBudget,
 ) -> Result<f32, RasterError> {
     let apply_rot = |p: RasterPath2D| -> RasterPath2D {
@@ -1088,7 +1097,16 @@ fn render_text_run_styled_inner(
             });
             let starts_with_num_heading = chars.first().is_some_and(|c| c.is_ascii_digit())
                 && chars.iter().any(|c| c.is_ascii_alphabetic());
-            let dir = if starts_with_num_heading || first_strong_ltr == Some(true) {
+            let has_ltr_dash_heading =
+                text.contains('—') && chars.iter().any(|c| c.is_ascii_alphabetic());
+            let ends_with_em_dash =
+                text.trim_end().ends_with('—') || text.trim_end().ends_with('-');
+            let dir = if force_ltr
+                || starts_with_num_heading
+                || has_ltr_dash_heading
+                || ends_with_em_dash
+                || first_strong_ltr == Some(true)
+            {
                 pgx2_shaping::ParagraphDirection::LeftToRight
             } else {
                 pgx2_shaping::ParagraphDirection::Auto

@@ -201,12 +201,14 @@ pub(crate) fn measure_footnotes_reserve_q26(
     let fn_inter_gap = FpPt::from_f32(10.5).0;
     let mut total_lines = 0i32;
     let mut fn_count = 0i32;
+    let fn_avail_w =
+        base_avail_w.saturating_add(FpPt::from_f32(fn_measure_style.font_size_pt * 0.25).0);
     for f in existing.iter().chain(pending.iter()) {
         let label = format!("{} {}", f.number, f.text);
         let sh = shape_paragraph_unmemoized(
             &label,
             f.anchor_utf16,
-            base_avail_w,
+            fn_avail_w,
             &fn_measure_style,
             cfg,
             word_cache,
@@ -253,13 +255,15 @@ pub(crate) fn flush_page_scene(
         };
         let mut shaped_fns = Vec::new();
         let mut total_fn_lines = 0i32;
+        let fn_avail_w =
+            base_avail_w.saturating_add(FpPt::from_f32(fn_style.font_size_pt * 0.25).0);
         for f in page_fns.drain(..) {
             let num_str = format!("{}", f.number);
             let label = format!("{} {}", num_str, f.text);
             let sh = shape_paragraph_unmemoized(
                 &label,
                 f.anchor_utf16,
-                base_avail_w,
+                fn_avail_w,
                 &fn_style,
                 cfg,
                 word_cache,
@@ -289,58 +293,86 @@ pub(crate) fn flush_page_scene(
             y: FpPt(sep_y),
             width: FpPt(sep_w),
         });
-        let push_footnote_text_segs = |text: &str, out: &mut Vec<InlineSegment>| {
-            let mut rest = text;
-            while !rest.is_empty() {
-                let url_pos = ["https://", "http://", "www."]
-                    .iter()
-                    .filter_map(|pat| rest.find(pat))
-                    .min();
-                let Some(pos) = url_pos else {
-                    out.push(InlineSegment::plain(
-                        rest.to_string(),
-                        false,
-                        false,
-                        false,
-                        fn_color.clone(),
-                    ));
-                    break;
-                };
-                if pos > 0 {
-                    out.push(InlineSegment::plain(
-                        rest[..pos].to_string(),
-                        false,
-                        false,
-                        false,
-                        fn_color.clone(),
-                    ));
+        let push_footnote_text_segs =
+            |text: &str, in_url: &mut bool, out: &mut Vec<InlineSegment>| {
+                let mut rest = text;
+                if *in_url && !rest.is_empty() {
+                    let raw_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                    let mut url_end = raw_end;
+                    while url_end > 0
+                        && matches!(
+                            rest.as_bytes()[url_end - 1],
+                            b'.' | b',' | b';' | b':' | b')' | b']'
+                        )
+                    {
+                        url_end -= 1;
+                    }
+                    if url_end > 0 {
+                        out.push(InlineSegment::plain(
+                            rest[..url_end].to_string(),
+                            false,
+                            false,
+                            true,
+                            "#0000ee".to_string(),
+                        ));
+                    }
+                    if raw_end < rest.len() {
+                        *in_url = false;
+                    }
+                    rest = &rest[url_end..];
                 }
-                let after = &rest[pos..];
-                let raw_end = after.find(char::is_whitespace).unwrap_or(after.len());
-                let mut url_end = raw_end;
-                while url_end > 0
-                    && matches!(
-                        after.as_bytes()[url_end - 1],
-                        b'.' | b',' | b';' | b':' | b')' | b']'
-                    )
-                {
-                    url_end -= 1;
+                while !rest.is_empty() {
+                    let url_pos = ["https://", "http://", "www."]
+                        .iter()
+                        .filter_map(|pat| rest.find(pat))
+                        .min();
+                    let Some(pos) = url_pos else {
+                        out.push(InlineSegment::plain(
+                            rest.to_string(),
+                            false,
+                            false,
+                            false,
+                            fn_color.clone(),
+                        ));
+                        break;
+                    };
+                    if pos > 0 {
+                        out.push(InlineSegment::plain(
+                            rest[..pos].to_string(),
+                            false,
+                            false,
+                            false,
+                            fn_color.clone(),
+                        ));
+                    }
+                    let after = &rest[pos..];
+                    let raw_end = after.find(char::is_whitespace).unwrap_or(after.len());
+                    let mut url_end = raw_end;
+                    while url_end > 0
+                        && matches!(
+                            after.as_bytes()[url_end - 1],
+                            b'.' | b',' | b';' | b':' | b')' | b']'
+                        )
+                    {
+                        url_end -= 1;
+                    }
+                    if url_end > 0 {
+                        out.push(InlineSegment::plain(
+                            after[..url_end].to_string(),
+                            false,
+                            false,
+                            true,
+                            "#0000ee".to_string(),
+                        ));
+                    }
+                    *in_url = raw_end == after.len() && after.ends_with('/');
+                    rest = &after[url_end..];
                 }
-                if url_end > 0 {
-                    out.push(InlineSegment::plain(
-                        after[..url_end].to_string(),
-                        false,
-                        false,
-                        true,
-                        "#0000ee".to_string(),
-                    ));
-                }
-                rest = &after[url_end..];
-            }
-        };
+            };
         let mut fy_top = fn_top_y;
         let fn_total_items = shaped_fns.len();
         for (fn_idx, (anc, num_str, sh)) in shaped_fns.into_iter().enumerate() {
+            let mut in_url = false;
             for (li, (lt, _, _, lw)) in sh.lines.into_iter().enumerate() {
                 let segs = if li == 0 && lt.starts_with(&num_str) {
                     let rest = &lt[num_str.len()..];
@@ -359,12 +391,12 @@ pub(crate) fn flush_page_scene(
                         background_hex: None,
                     }];
                     if !rest.is_empty() {
-                        push_footnote_text_segs(rest, &mut v);
+                        push_footnote_text_segs(rest, &mut in_url, &mut v);
                     }
                     v
                 } else {
                     let mut v = Vec::new();
-                    push_footnote_text_segs(&lt, &mut v);
+                    push_footnote_text_segs(&lt, &mut in_url, &mut v);
                     v
                 };
                 lines.push(PositionedLine {
@@ -607,9 +639,14 @@ pub(crate) fn attach_floating_page_objects(
                 rows_out.push(build_rendered_table_row(tbl, r, FpPt::from_f32(rh_pt)));
             }
             if !rows_out.is_empty() {
+                let eff_y = if tbl.ext.legacy_style {
+                    y_pt
+                } else {
+                    y_pt + 0.50
+                };
                 pages[tp].primitives.push(PagePrimitive::TableSlice {
                     x: FpPt::from_f32(x_pt),
-                    y: FpPt::from_f32(y_pt),
+                    y: FpPt::from_f32(eff_y),
                     col_widths,
                     rows: rows_out,
                 });

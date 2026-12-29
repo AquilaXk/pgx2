@@ -56,7 +56,7 @@ pub const fn fallback_glyph_metrics(ch: char) -> FallbackGlyphMetrics {
                     || (code >= 0x30A0 && code < 0x3100 && is_small_kana_offset(code - 0x30A0));
             FallbackGlyphMetrics {
                 script_group: group,
-                advance_units_1000: if small_kana { 760 } else { 860 },
+                advance_units_1000: if small_kana { 840 } else { 960 },
                 ascender_units_1000: 880,
                 descender_units_1000: -120,
                 stroke_width_units_1000: 78,
@@ -65,14 +65,16 @@ pub const fn fallback_glyph_metrics(ch: char) -> FallbackGlyphMetrics {
         }
         FallbackScriptGroup::CjkIdeograph => FallbackGlyphMetrics {
             script_group: group,
-            advance_units_1000: 880,
+            advance_units_1000: 1000,
             ascender_units_1000: 880,
             descender_units_1000: -120,
             stroke_width_units_1000: 78,
             is_fullwidth: true,
         },
         FallbackScriptGroup::SymbolsEmoji => {
-            let wide = code >= 0x1F000 || matches!(code, 0x3000..=0x303F);
+            let wide = code >= 0x1F000
+                || code == 0x2699
+                || matches!(code, 0x2700..=0x27BF | 0x3000..=0x303F);
             FallbackGlyphMetrics {
                 script_group: group,
                 advance_units_1000: if wide { 1000 } else { 620 },
@@ -702,3 +704,26 @@ const FALLBACK_GLYPH_SCRIPTS: &str = "\
 0001:210,750 790,750;500,820 500,510;240,560 760,560;230,410 770,410;230,410 230,140;770,410 770,140;230,140 770,140;230,275 770,275
 0002:180,750 820,750;500,810 500,110;220,530 780,530;500,530 180,150;500,530 820,150
 0003:200,740 800,740;200,740 200,140;800,740 800,140;340,540 660,540;500,680 500,260;330,330 670,330;200,140 800,140";
+
+#[cfg(test)]
+mod fallback_metrics_tests {
+    use super::*;
+
+    #[test]
+    fn cjk_and_symbol_emoji_fallback_advances_match_fullwidth_squares() {
+        let han = fallback_glyph_metrics('漢');
+        assert_eq!(han.advance_units_1000, 1000);
+        assert!(han.is_fullwidth);
+
+        let kana = fallback_glyph_metrics('あ');
+        assert_eq!(kana.advance_units_1000, 960);
+        assert!(kana.is_fullwidth);
+
+        let small_kana = fallback_glyph_metrics('っ');
+        assert_eq!(small_kana.advance_units_1000, 840);
+
+        let check_sym = fallback_glyph_metrics('✅');
+        assert!(check_sym.is_fullwidth);
+        assert_eq!(check_sym.advance_units_1000, 1000);
+    }
+}

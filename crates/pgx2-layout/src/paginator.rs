@@ -91,7 +91,11 @@ pub fn paginate_snapshot_cached(
             && setup.header_margin_pt >= 12.0
             && setup.top_margin_pt <= setup.header_margin_pt + 14.5
         {
-            top_m = FpPt(top_m.0.max(FpPt::from_f32(setup.header_margin_pt + 14.0).0));
+            top_m = FpPt(
+                top_m
+                    .0
+                    .max(FpPt::from_f32(setup.header_margin_pt + 14.89).0),
+            );
         }
         if !has_footer
             && setup.footer_margin_pt >= 12.0
@@ -225,6 +229,7 @@ pub fn paginate_snapshot_cached(
 
     let raw_paras: Vec<&str> = snap.text.split(['\n', '\r']).collect();
     let mut sec_est_heights: Vec<i32> = vec![0; sections.len()];
+    let mut sec_est_prev_sa: Vec<i32> = vec![0; sections.len()];
     let mut sec_has_explicit_col_breaks: Vec<bool> = vec![false; sections.len()];
     {
         let mut scan_u16 = 0u32;
@@ -287,8 +292,18 @@ pub fn paginate_snapshot_cached(
                     .map(|c| measure_char_q26(c, font_fp, st.bold_heading, cfg))
                     .sum();
                 let est_lines = ((approx_w.max(1) + col_w - 1) / col_w.max(64)).max(1);
-                sec_est_heights[s_idx] +=
-                    est_lines * lh + FpPt::from_f32(st.space_before_pt + st.space_after_pt).0;
+                let sb = FpPt::from_f32(st.space_before_pt).0;
+                let sa = FpPt::from_f32(st.space_after_pt).0;
+                let eff_sb = if sec_est_heights[s_idx] > 0 {
+                    sb.saturating_sub(sec_est_prev_sa[s_idx]).max(0)
+                } else {
+                    0
+                };
+                sec_est_heights[s_idx] = sec_est_heights[s_idx]
+                    .saturating_add(est_lines.saturating_mul(lh))
+                    .saturating_add(eff_sb)
+                    .saturating_add(sa);
+                sec_est_prev_sa[s_idx] = sa;
             }
             scan_u16 += plen + 1;
         }
@@ -1285,12 +1300,17 @@ pub fn paginate_snapshot_cached(
 
         let space_before = FpPt::from_f32(active_style.space_before_pt).0;
         let space_after = FpPt::from_f32(active_style.space_after_pt).0;
-        if cur_y > sec_band_top_y {
-            cur_y += (space_before - prev_space_after).max(0);
-        }
+        let eff_space_before = if cur_y > sec_band_top_y {
+            space_before.saturating_sub(prev_space_after).max(0)
+        } else {
+            0
+        };
+        cur_y = cur_y.saturating_add(eff_space_before);
 
-        let para_est_h =
-            (shaped_memo.lines.len() as i32) * shaped_memo.line_h + space_before + space_after;
+        let para_est_h = (shaped_memo.lines.len() as i32)
+            .saturating_mul(shaped_memo.line_h)
+            .saturating_add(eff_space_before)
+            .saturating_add(space_after);
 
         let n_cols = cols_geom.len();
         let explicit_col_breaks_in_sec = sec_has_explicit_col_breaks[active_sec_idx];
@@ -3113,7 +3133,7 @@ pub fn paginate_snapshot_cached(
         };
         cur_y += eff_space_after;
         col_max_y = col_max_y.max(cur_y);
-        sec_remaining_h = (sec_remaining_h - (space_before + eff_space_after)).max(0);
+        sec_remaining_h = (sec_remaining_h - (eff_space_before + eff_space_after)).max(0);
         prev_space_after = eff_space_after;
 
         if trailing_col_break

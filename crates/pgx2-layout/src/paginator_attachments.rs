@@ -196,8 +196,10 @@ pub(crate) fn try_paginate_inline_attachment(
             let base_table_y =
                 if tbl.ext.legacy_style || (cur_lines.is_empty() && cur_prims.is_empty()) {
                     *cur_y
-                } else {
+                } else if cols_geom.len() > 1 {
                     *cur_y + FpPt::from_f32(4.0).0
+                } else {
+                    *cur_y + FpPt::from_f32(4.8).0
                 };
             let raw_cleared_y = cur_wrap_grid.clear_y_below_obstacles(
                 table_x.0,
@@ -293,14 +295,24 @@ pub(crate) fn try_paginate_inline_attachment(
                     rows: slice_rows,
                 });
             }
+            let tbl_para_sa = maps
+                .para_style_by_u16
+                .get(&att_offset)
+                .map(|s| s.space_after_pt.max(0.0))
+                .unwrap_or(0.0);
             let post_table_gap = if tbl.ext.legacy_style {
                 1.5
             } else if raw_cleared_y > base_table_y {
                 2.5
+            } else if cols_geom.len() > 1 {
+                tbl_para_sa.max(7.6)
+            } else if block_top == top_m.0 {
+                2.65
             } else {
                 3.0
             };
             *cur_y += FpPt::from_f32(post_table_gap).0;
+            st.prev_space_after = 0;
             *col_max_y = (*col_max_y).max(*cur_y);
             block_metrics.push(BlockLayoutMetric {
                 block_index: b_idx,
@@ -372,7 +384,7 @@ pub(crate) fn try_paginate_inline_attachment(
             let is_tall_frac = eq_item.display_mode
                 && (eq_item.ascent_pt + eq_item.descent_pt) > 30.0
                 && eq_item.descent_pt > 14.0;
-            let ey = *cur_y + FpPt::from_f32(if is_tall_frac { 2.5 } else { 3.5 }).0;
+            let ey = *cur_y + FpPt::from_f32(if is_tall_frac { 0.0 } else { 3.5 }).0;
             let esvg = pgx2_equation::render_equation_group_svg(&tset, 0.0, 0.0, 96);
             cur_prims.push(PagePrimitive::EquationBox {
                 equation_id: eq_item.equation_id,
@@ -385,7 +397,7 @@ pub(crate) fn try_paginate_inline_attachment(
                 display_mode: is_centered,
                 svg_group_pt: esvg,
             });
-            let eq_post_pt = if is_tall_frac { 4.0 } else { 5.1 };
+            let eq_post_pt = if is_tall_frac { 4.6 } else { 5.1 };
             *cur_y = ey + eh.0 + FpPt::from_f32(eq_post_pt).0 + eq_sa_q26;
             st.prev_space_after = eq_sa_q26;
             *col_max_y = (*col_max_y).max(*cur_y);
@@ -455,7 +467,15 @@ pub(crate) fn try_paginate_inline_attachment(
                 }
                 _ => FpPt(left_m.0 + active_col_rel_x),
             };
-            let iy = *cur_y;
+            let img_sb = para_st
+                .map(|s| FpPt::from_f32(s.space_before_pt.max(0.0)).0)
+                .unwrap_or(0);
+            let eff_img_sb = if *cur_y > *sec_band_top_y {
+                (img_sb - st.prev_space_after).max(0)
+            } else {
+                0
+            };
+            let iy = *cur_y + eff_img_sb;
             cur_prims.push(PagePrimitive::ImageBox {
                 x: img_x,
                 y: FpPt(iy),
@@ -467,7 +487,7 @@ pub(crate) fn try_paginate_inline_attachment(
             let img_sa_pt = para_st
                 .map(|s| s.space_after_pt.max(0.0))
                 .filter(|&v| v > 0.0)
-                .map(|v| v + 1.5)
+                .map(|v| v + if cols_geom.len() > 1 { 4.5 } else { 1.5 })
                 .unwrap_or(5.5);
             let img_sa_q26 = FpPt::from_f32(img_sa_pt).0;
             *cur_y = iy + ih.0 + img_sa_q26;
@@ -541,7 +561,7 @@ pub(crate) fn try_paginate_inline_attachment(
             };
             let is_centered_tight =
                 para_st.is_some_and(|s| s.alignment == pgx2_model::TextAlignment::Center);
-            let cy = *cur_y + FpPt::from_f32(if is_centered_tight { 1.5 } else { 4.0 }).0;
+            let cy = *cur_y + FpPt::from_f32(if is_centered_tight { 2.3 } else { 4.0 }).0;
             let budget_c = SecurityBudget::strict_default();
             let (cdigest, csvg) = layout_and_render_chart_svg(
                 ch_item,
@@ -557,7 +577,7 @@ pub(crate) fn try_paginate_inline_attachment(
                 digest_fnv64: cdigest,
                 svg_group_pt: csvg,
             });
-            *cur_y = cy + ch_h.0 + FpPt::from_f32(if is_centered_tight { 6.5 } else { 8.0 }).0;
+            *cur_y = cy + ch_h.0 + FpPt::from_f32(if is_centered_tight { 8.5 } else { 8.0 }).0;
             *col_max_y = (*col_max_y).max(*cur_y);
             block_metrics.push(BlockLayoutMetric {
                 block_index: b_idx,
