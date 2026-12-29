@@ -2544,9 +2544,9 @@ pub fn paginate_snapshot_cached(
                 } else {
                     let line_tracking_em = snap
                         .char_runs
-                        .iter()
-                        .rev()
-                        .find(|r| r.utf16_index <= *u_start)
+                        .partition_point(|r| r.utf16_index <= *u_start)
+                        .checked_sub(1)
+                        .and_then(|i| snap.char_runs.get(i))
                         .and_then(|r| r.style_id)
                         .and_then(|id| meta.extended_char_styles.get(&id))
                         .and_then(|e| e.tracking)
@@ -2557,6 +2557,7 @@ pub fn paginate_snapshot_cached(
                                 .and_then(|e| e.tracking)
                                 .filter(|t| t.is_finite() && t.abs() > 0.005)
                         })
+                        .map(|t| t.clamp(-2.0, 2.0))
                         .unwrap_or(0.0);
                     let mut line_bold_eff = is_bold;
                     let mut line_italic_eff = active_style.italic;
@@ -2618,7 +2619,7 @@ pub fn paginate_snapshot_cached(
                                     g.x_advance.0
                                 };
                                 let extra = if gi + 1 < g_count { track_q26 } else { 0 };
-                                g.x_advance.0 = (scaled_adv + extra).max(0);
+                                g.x_advance.0 = scaled_adv.saturating_add(extra).max(0);
                                 total_adv = total_adv.saturating_add(g.x_advance.0);
                             }
                             sl.total_advance.0 = total_adv;
@@ -3316,4 +3317,38 @@ fn effective_font_descender_q26(
     }
     face.design_units_to_q26((-(face.typographic_descender() as i32)).max(0), q_size)
         .0
+}
+
+#[cfg(test)]
+mod adversarial_tracking_tests {
+    use super::*;
+
+    #[test]
+    fn extreme_tracking_does_not_overflow_i32_advances() {
+        let mut doc =
+            PagesDocument::new_blank_korean_a4("TRACKED ADVERSARIAL LINE").expect("blank doc");
+        let snap = doc.read_body_snapshot().expect("snapshot");
+        let mut cache = LayoutMemoCache::default();
+        let _ = ensure_doc_metadata(&mut doc, &mut cache).expect("meta");
+        if let Some(meta) = cache.doc_meta.as_mut() {
+            let style_ids: Vec<ObjectId> = meta.style_map.keys().copied().collect();
+            for sid in style_ids {
+                meta.extended_char_styles.entry(sid).or_default().tracking = Some(1.0e10_f32);
+            }
+        }
+        let cfg = LayoutConfig::with_system_fonts();
+        let scene = paginate_snapshot_cached(&mut doc, &snap, &cfg, &mut cache)
+            .expect("paginate with extreme tracking");
+        assert!(!scene.pages.is_empty());
+        let p0 = &scene.pages[0];
+        assert!(!p0.lines.is_empty());
+        for ln in &p0.lines {
+            if let Some(ref sl) = ln.shaped {
+                assert!(sl.total_advance.0 >= 0 && sl.total_advance.0 < i32::MAX);
+                for g in &sl.glyphs {
+                    assert!(g.x_advance.0 >= 0 && g.x_advance.0 < i32::MAX);
+                }
+            }
+        }
+    }
 }

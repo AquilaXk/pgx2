@@ -213,6 +213,8 @@ impl CellStyleProperties {
 
 const MAX_CELL_STYLE_INHERITANCE_DEPTH: usize = 8;
 const MAX_CELL_STYLE_TABLE_ENTRIES: usize = 4_096;
+const MAX_RICH_CELL_TABLE_ENTRIES: usize = MAX_CELL_STYLE_TABLE_ENTRIES;
+const MAX_CELL_IMAGE_ENTRIES: usize = 256;
 
 #[inline]
 fn pack_rgba_u32(c: crate::RgbaColor) -> u32 {
@@ -2638,12 +2640,16 @@ fn decode_tile_row_into_table(
                 if let Some(rk) = cur.rich_text_key() {
                     if let Some(entry) = rich_entries.get(&rk) {
                         if let Some(ref mut net) = out_ext.style_network {
-                            if !entry.paragraphs.is_empty() {
+                            if !entry.paragraphs.is_empty()
+                                && net.rich_paragraphs.len() < MAX_RICH_CELL_TABLE_ENTRIES
+                            {
                                 net.rich_paragraphs
                                     .insert((row_idx, col_u32), entry.paragraphs.clone());
                             }
                             if let Some(ref img) = entry.cell_image {
-                                net.cell_images.insert((row_idx, col_u32), img.clone());
+                                if net.cell_images.len() < MAX_CELL_IMAGE_ENTRIES {
+                                    net.cell_images.insert((row_idx, col_u32), img.clone());
+                                }
                             }
                         }
                     }
@@ -3247,7 +3253,13 @@ fn decode_rich_text_datalist_entries(
         Some(m) => m,
         None => return Ok(out),
     };
-    for ent_b in rt_msg.get_all_bytes(3) {
+    let mut decoded_rich_paras = 0usize;
+    let mut decoded_cell_images = 0usize;
+    for ent_b in rt_msg
+        .get_all_bytes(3)
+        .into_iter()
+        .take(MAX_RICH_CELL_TABLE_ENTRIES)
+    {
         let ent = RawMessage::decode(ent_b)?;
         let key = ent.get_varint(1).unwrap_or(0) as u32;
         if let Some(payload_ref_b) = ent.get_bytes(9) {
@@ -3272,8 +3284,24 @@ fn decode_rich_text_datalist_entries(
                                     text.push_str(s);
                                 }
                             }
-                            let cell_image = decode_rich_cell_inline_image(st_msg, all_objs);
-                            let paragraphs = decode_rich_cell_paragraphs(&text, st_msg, all_objs);
+                            let cell_image = if decoded_cell_images < MAX_CELL_IMAGE_ENTRIES {
+                                let img = decode_rich_cell_inline_image(st_msg, all_objs);
+                                if img.is_some() {
+                                    decoded_cell_images += 1;
+                                }
+                                img
+                            } else {
+                                None
+                            };
+                            let paragraphs = if decoded_rich_paras < MAX_RICH_CELL_TABLE_ENTRIES {
+                                let ps = decode_rich_cell_paragraphs(&text, st_msg, all_objs);
+                                if !ps.is_empty() {
+                                    decoded_rich_paras += 1;
+                                }
+                                ps
+                            } else {
+                                Vec::new()
+                            };
                             out.insert(
                                 key,
                                 DecodedRichCellEntry {
@@ -4082,4 +4110,57 @@ pub fn decode_table_from_info_object(
         cells,
         ext,
     }))
+}
+
+#[cfg(test)]
+mod rich_cell_cap_tests {
+    use super::*;
+
+    #[test]
+    fn decode_rich_text_datalist_entries_enforces_entry_and_image_caps() {
+        let mut storage_msg = RawMessage::default();
+        storage_msg.set_bytes(3, b"hello".to_vec());
+        let storage_obj =
+            ArchiveObject::new_single(ObjectId(500), MSG_STORAGE, vec![1, 0, 0], storage_msg);
+        let mut payload_msg = RawMessage::default();
+        let mut sref = RawMessage::default();
+        sref.set_varint(1, 500);
+        payload_msg.set_bytes(1, sref.encode());
+        let payload_obj = ArchiveObject::new_single(
+            ObjectId(501),
+            MSG_TABLE_RICH_PAYLOAD,
+            vec![1, 0, 0],
+            payload_msg,
+        );
+
+        let mut rt_msg = RawMessage::default();
+        let total_entries = (MAX_RICH_CELL_TABLE_ENTRIES as u64) + 32;
+        let mut items = Vec::with_capacity(total_entries as usize);
+        for k in 1..=total_entries {
+            let mut ent = RawMessage::default();
+            ent.set_varint(1, k);
+            let mut pref = RawMessage::default();
+            pref.set_varint(1, 501);
+            ent.set_bytes(9, pref.encode());
+            items.push(ent.encode());
+        }
+        rt_msg.replace_repeated_bytes(3, items);
+        let rt_obj = ArchiveObject::new_single(ObjectId(502), 6005, vec![1, 0, 0], rt_msg);
+
+        let mut all_objs: BTreeMap<ObjectId, &ArchiveObject> = BTreeMap::new();
+        all_objs.insert(ObjectId(500), &storage_obj);
+        all_objs.insert(ObjectId(501), &payload_obj);
+        all_objs.insert(ObjectId(502), &rt_obj);
+
+        let decoded = decode_rich_text_datalist_entries(ObjectId(502), &all_objs)
+            .expect("bounded rich text datalist decode");
+        assert!(
+            decoded.len() <= MAX_RICH_CELL_TABLE_ENTRIES,
+            "decoded rich entries {} exceeded cap {}",
+            decoded.len(),
+            MAX_RICH_CELL_TABLE_ENTRIES
+        );
+        let image_count = decoded.values().filter(|e| e.cell_image.is_some()).count();
+        assert!(image_count <= MAX_CELL_IMAGE_ENTRIES);
+    }
 }

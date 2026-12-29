@@ -194,7 +194,12 @@ pub(crate) fn solve_native_4step_axis(
         } else {
             2.0 * order
         };
-        let nice_max = ((hi / max_quantum).ceil() * max_quantum).max(hi);
+        let raw_nice_max = (hi / max_quantum).ceil() * max_quantum;
+        let nice_max = if raw_nice_max.is_finite() {
+            raw_nice_max.max(hi)
+        } else {
+            hi
+        };
         (nice_max / (intervals as f64)).max(1e-9)
     } else {
         let raw_step = span / (intervals as f64);
@@ -207,6 +212,9 @@ pub(crate) fn solve_native_4step_axis(
             .unwrap_or(10.0);
         (nice_mult * base).max(1e-9)
     };
+    if !step.is_finite() || step <= 0.0 {
+        return solve_nice_linear_axis(raw_min, raw_max, 5, force_zero_baseline, cfg);
+    }
     let graph_min = if cfg.min_override.is_some() {
         lo
     } else {
@@ -525,4 +533,31 @@ pub fn decimate_lttb_with_extrema_bitset(
         }
     }
     (out, keep)
+}
+
+#[cfg(test)]
+mod adversarial_axis_tests {
+    use super::*;
+
+    #[test]
+    fn solve_native_4step_axis_extreme_f64_stays_finite() {
+        let cfg = AxisConfig::default();
+        for hi in [1.7e308_f64, f64::MAX * 0.99, 1.0e307_f64] {
+            let scale = solve_native_4step_axis(0.0, hi, true, &cfg);
+            assert!(
+                scale.min_val.is_finite(),
+                "min_val must be finite for hi={hi}, got {}",
+                scale.min_val
+            );
+            assert!(
+                scale.max_val.is_finite(),
+                "max_val must be finite for hi={hi}, got {}",
+                scale.max_val
+            );
+            assert!(!scale.major_ticks.is_empty());
+            for &t in &scale.major_ticks {
+                assert!(t.is_finite(), "tick must be finite for hi={hi}, got {t}");
+            }
+        }
+    }
 }
