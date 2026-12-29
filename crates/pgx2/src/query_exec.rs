@@ -149,28 +149,26 @@ pub fn open_encrypted_selective(
     let aes_cost = ((active_bytes as f64) / 1024.0) * 0.12;
     let est_cost = pbkdf2_cost + aes_cost;
 
-    let plan = PhysicalPlan {
-        applied_rules: vec![
-            "MidstatePbkdf2KeyDerivation",
-            "EncryptedMemberPredicatePushdown",
-            "AesCbcStreamPruning",
-        ],
-        pruned_components,
-        active_components,
-        active_iwa_bytes: active_bytes,
-        pruned_iwa_bytes: pruned_bytes,
-        column_mask: ColumnMask::from_fields(&[1, 2, 3, 5, 8, 12, 16, 17]),
-        scan_strategy: PhysicalScanStrategy::EncryptedSelectiveMemberScan {
+    let mut plan = PhysicalPlan::new(
+        PhysicalScanStrategy::EncryptedSelectiveMemberScan {
             decrypted_members: dec_stats.decrypted_members,
             pruned_members: dec_stats.pruned_encrypted_members,
             pruned_ciphertext_bytes: dec_stats.pruned_ciphertext_bytes,
             pbkdf2_iterations: dec_stats.pbkdf2_iterations,
             estimated_cost: est_cost,
         },
-        fused_intervals: Vec::new(),
-        use_memoized_delta_y_shift: false,
-        total_estimated_cost: est_cost,
-    };
+        est_cost,
+    );
+    plan.applied_rules = vec![
+        "MidstatePbkdf2KeyDerivation",
+        "EncryptedMemberPredicatePushdown",
+        "AesCbcStreamPruning",
+    ];
+    plan.pruned_components = pruned_components;
+    plan.active_components = active_components;
+    plan.active_iwa_bytes = active_bytes;
+    plan.pruned_iwa_bytes = pruned_bytes;
+    plan.column_mask = ColumnMask::from_fields(&[1, 2, 3, 5, 8, 12, 16, 17]);
 
     Ok((doc, plan, dec_stats))
 }

@@ -1,18 +1,28 @@
 #![forbid(unsafe_code)]
 
-use pgx2::pgx2_chart::{build_curve_svg_path, compute_error_bar_intervals, solve_series_trendline};
-use pgx2::pgx2_equation::{lookup_latex_symbol, map_styled_unicode_string, MathFontVariant};
 use pgx2::prelude::*;
-use pgx2::{
-    compile_latex_equation, compile_mathml_equation, decimate_lttb_with_extrema_bitset,
-    export_iwa_to_pages09, lookup_atom_spacing_mu_bitlut, migrate_pages09_to_iwa,
-    naive_atom_spacing_mu, naive_pairwise_place_labels, open_pages09_zip_bytes,
-    parse_latex_equation, render_chart_standalone_svg, solve_chart_layout,
-    solve_synchronized_dual_y_axes, write_pages09_xml, write_pages09_zip_bytes, AtomClass,
-    AxisConfig, EquationError, LabelOccupancyBitGrid, MathStyle, MathStyleLevel, PagePrimitive,
-    PhysicalScanStrategy, WaveStatus, TEX_SYMBOL_TABLE,
+use pgx2::EquationError;
+use pgx2_chart::{build_curve_svg_path, compute_error_bar_intervals, solve_series_trendline};
+use pgx2_chart::{
+    decimate_lttb_with_extrema_bitset, naive_pairwise_place_labels, render_chart_standalone_svg,
+    solve_chart_layout, solve_synchronized_dual_y_axes, AxisConfig, LabelOccupancyBitGrid,
 };
+use pgx2_chart::{ComboSeriesGlyph, CurveInterpolation, ErrorBarSpec, TrendlineKind};
 use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
+use pgx2_contracts::WaveStatus;
+use pgx2_equation::{
+    compile_latex_equation, compile_mathml_equation, lookup_atom_spacing_mu_bitlut,
+    naive_atom_spacing_mu, parse_latex_equation, AtomClass, MathStyle, MathStyleLevel,
+    TEX_SYMBOL_TABLE,
+};
+use pgx2_equation::{lookup_latex_symbol, map_styled_unicode_string, MathFontVariant};
+use pgx2_layout::PagePrimitive;
+use pgx2_legacy09::{
+    export_iwa_to_pages09, migrate_pages09_to_iwa, open_pages09_zip_bytes, write_pages09_xml,
+    write_pages09_zip_bytes,
+};
+use pgx2_model::{PagesChart, PagesEquation, ShapeAnchor};
+use pgx2_query::PhysicalScanStrategy;
 use std::fs;
 
 #[test]
@@ -30,7 +40,7 @@ fn suite_101_all_six_real_samples_wave6_chart_equation_inspection_and_injection(
         assert!(e_rep.symbol_table_entries >= 170);
 
         if name == "iwaread_go-magnetar.pages" {
-            let chart_id = ed.session.doc.allocate_object_id().unwrap();
+            let chart_id = ed.session_mut().doc.allocate_object_id().unwrap();
             let mut spec = ChartSpec::new(
                 "Magnetar Sample Metrics",
                 ChartKind::ColumnClustered,
@@ -40,19 +50,19 @@ fn suite_101_all_six_real_samples_wave6_chart_equation_inspection_and_injection(
             spec.categories = vec!["T1".to_string(), "T2".to_string(), "T3".to_string()];
             spec.series
                 .push(ChartSeries::new("Cells", vec![28.0, 48.0, 12.0]).with_data_labels(true));
-            ed.session
+            ed.session_mut()
                 .doc
-                .upsert_chart(&PagesChart {
+                .upsert_chart(&PagesChart::new(
                     chart_id,
-                    anchor: ShapeAnchor::PageFloating { page_index: 0 },
-                    x_pt: 72.0,
-                    y_pt: 420.0,
-                    z_order: 5,
+                    ShapeAnchor::PageFloating { page_index: 0 },
+                    72.0,
+                    420.0,
+                    5,
                     spec,
-                })
+                ))
                 .unwrap();
 
-            let eq_id = ed.session.doc.allocate_object_id().unwrap();
+            let eq_id = ed.session_mut().doc.allocate_object_id().unwrap();
             let peq = PagesEquation::from_latex(
                 eq_id,
                 ShapeAnchor::PageFloating { page_index: 0 },
@@ -63,7 +73,7 @@ fn suite_101_all_six_real_samples_wave6_chart_equation_inspection_and_injection(
                 &SecurityBudget::strict_default(),
             )
             .unwrap();
-            ed.session.doc.upsert_equation(&peq).unwrap();
+            ed.session_mut().doc.upsert_equation(&peq).unwrap();
 
             let saved = ed.flush_and_save_pages_bytes().unwrap();
             let mut reopened = Editor::open_bytes(&saved).unwrap();
@@ -183,9 +193,9 @@ fn suite_103_live_table_formula_dag_to_chart_series_propagation() {
         vec![1000.0, 1500.0, 2000.0]
     );
 
-    let mut tables = editor.session.doc.tables().unwrap();
+    let mut tables = editor.session_mut().doc.tables().unwrap();
     tables[0].set_cell(1, 1, TableCell::number(1000.0));
-    editor.session.doc.upsert_table(&tables[0]).unwrap();
+    editor.session_mut().doc.upsert_table(&tables[0]).unwrap();
 
     let (charts2, _) = editor.evaluate_charts().unwrap();
     assert_eq!(charts2[0].spec.series[1].values[0], 2500.0);
@@ -490,7 +500,7 @@ fn suite_113_inline_and_display_equation_baseline_alignment_across_72_96_144_ppi
         .build_editor()
         .unwrap();
 
-    let eqs = editor.session.doc.equations().unwrap();
+    let eqs = editor.session_mut().doc.equations().unwrap();
     assert_eq!(eqs.len(), 2);
     assert!(!eqs[0].display_mode);
     assert!((eqs[0].baseline_shift_pt - (-eqs[0].descent_pt)).abs() < 1e-4);
@@ -534,7 +544,7 @@ fn suite_114_pages09_xml_and_encrypted_iwpv2_chart_equation_roundtrip() {
         .build_editor()
         .unwrap();
 
-    let doc09 = export_iwa_to_pages09(&mut editor.session.doc).unwrap();
+    let doc09 = export_iwa_to_pages09(&mut editor.session_mut().doc).unwrap();
     let xml09 = write_pages09_xml(&doc09);
     assert!(xml09.contains("<sf:chart-info"));
     assert!(xml09.contains("<sf:equation"));
@@ -590,15 +600,7 @@ fn suite_115_security_budgets_b018_b019_b020_and_query_memo_plans() {
     cspec.max_lttb_points_per_series = 64;
     cspec.series.push(ChartSeries::new("S1", vec![12.0; 300]));
 
-    let (_, cp1) = pgx2::execute_memoized_chart_layout(
-        &mut ed.optimizer,
-        &mut ed.exec_memo,
-        &ed.session.doc,
-        &ed.session.dirty_paragraphs,
-        &cspec,
-        &budget,
-    )
-    .unwrap();
+    let (_, cp1) = ed.memoized_chart_layout(&cspec, &budget).unwrap();
     assert!(matches!(
         cp1.scan_strategy,
         PhysicalScanStrategy::ChartLttbMemoPlan {
@@ -606,15 +608,7 @@ fn suite_115_security_budgets_b018_b019_b020_and_query_memo_plans() {
             ..
         }
     ));
-    let (_, cp2) = pgx2::execute_memoized_chart_layout(
-        &mut ed.optimizer,
-        &mut ed.exec_memo,
-        &ed.session.doc,
-        &ed.session.dirty_paragraphs,
-        &cspec,
-        &budget,
-    )
-    .unwrap();
+    let (_, cp2) = ed.memoized_chart_layout(&cspec, &budget).unwrap();
     assert!(matches!(
         cp2.scan_strategy,
         PhysicalScanStrategy::ChartLttbMemoPlan {
@@ -623,18 +617,15 @@ fn suite_115_security_budgets_b018_b019_b020_and_query_memo_plans() {
         }
     ));
 
-    let (_, ep1) = pgx2::execute_memoized_equation_typeset(
-        &mut ed.optimizer,
-        &mut ed.exec_memo,
-        &ed.session.doc,
-        &ed.session.dirty_paragraphs,
-        r"\sum_{i=1}^{n} i = \frac{n(n+1)}{2}",
-        12.0,
-        true,
-        0x0F17_2AFF,
-        &budget,
-    )
-    .unwrap();
+    let (_, ep1) = ed
+        .memoized_equation_typeset(
+            r"\sum_{i=1}^{n} i = \frac{n(n+1)}{2}",
+            12.0,
+            true,
+            0x0F17_2AFF,
+            &budget,
+        )
+        .unwrap();
     assert!(matches!(
         ep1.scan_strategy,
         PhysicalScanStrategy::EquationTexBoxMemoPlan {
@@ -642,18 +633,15 @@ fn suite_115_security_budgets_b018_b019_b020_and_query_memo_plans() {
             ..
         }
     ));
-    let (_, ep2) = pgx2::execute_memoized_equation_typeset(
-        &mut ed.optimizer,
-        &mut ed.exec_memo,
-        &ed.session.doc,
-        &ed.session.dirty_paragraphs,
-        r"\sum_{i=1}^{n} i = \frac{n(n+1)}{2}",
-        12.0,
-        true,
-        0x0F17_2AFF,
-        &budget,
-    )
-    .unwrap();
+    let (_, ep2) = ed
+        .memoized_equation_typeset(
+            r"\sum_{i=1}^{n} i = \frac{n(n+1)}{2}",
+            12.0,
+            true,
+            0x0F17_2AFF,
+            &budget,
+        )
+        .unwrap();
     assert!(matches!(
         ep2.scan_strategy,
         PhysicalScanStrategy::EquationTexBoxMemoPlan {

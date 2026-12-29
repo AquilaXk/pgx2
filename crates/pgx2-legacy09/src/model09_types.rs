@@ -368,6 +368,7 @@ pub struct Pages09Section {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
 pub struct Pages09Document {
     pub version: String,
     pub metadata: Pages09Metadata,

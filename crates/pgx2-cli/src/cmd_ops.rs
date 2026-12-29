@@ -3,13 +3,21 @@
 //! CLI subcommand implementations for inspect, render, export, migrate, diff, and query.
 
 use crate::hygiene::{collect_files, resolve_korean_fonts};
-use pgx2::pgx2_container::read_zip_entries_with_budget;
 use pgx2::prelude::*;
-use pgx2::{
-    decode_image, render_standalone_drawable_svg, sha256_digest, NameTable, PointQ26, Q26Pt,
-    SfntDirectory, TtcDirectory, WaveStatus,
+use pgx2_container::read_zip_entries_with_budget;
+use pgx2_contracts::{PointQ26, Q26Pt, WaveStatus};
+use pgx2_crypto::sha256_digest;
+use pgx2_drawable::render_standalone_drawable_svg;
+use pgx2_drawable::{
+    DrawableContent, DrawableGraphicStyle, DrawableWrapSpec, ImageMaskSpec, ParametricPresetSpec,
+    PresetShapeKind, RectF32, VectorPathSource,
 };
-use pgx2::{pgx2_font, pgx2_layout, pgx2_raster};
+use pgx2_font::SfntTag;
+use pgx2_font::{NameTable, SfntDirectory, TtcDirectory};
+use pgx2_image::decode_image;
+use pgx2_model::SectionStartKind;
+use pgx2_shaping::{OpenTypeFeatureSet, ParagraphDirection, ShapingWordCache, TextShaper};
+
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
@@ -91,7 +99,7 @@ pub(crate) fn run_render_png(
     let is_fractional_dpi = (dpi_f32 - (dpi_num as f32)).abs() > 1.0e-3 || dpi_f32 < 36.0;
     let mut ed = Editor::open_path(path).map_err(|e| e.to_string())?;
     if no_system_fonts {
-        ed.layout_cfg = pgx2_layout::LayoutConfig::default();
+        *ed.layout_config_mut() = pgx2_layout::LayoutConfig::default();
     }
     if let Some(fd) = font_dir {
         if no_system_fonts {
@@ -101,18 +109,18 @@ pub(crate) fn run_render_png(
             if let Some((reg_id, reg_face)) =
                 reg.resolve_font_style("HelveticaNeue", false, false, false)
             {
-                ed.layout_cfg.primary_registry_face_id = reg_id;
-                ed.layout_cfg.shaping_face = Some(reg_face.clone());
+                ed.layout_config_mut().primary_registry_face_id = reg_id;
+                ed.layout_config_mut().shaping_face = Some(reg_face.clone());
             } else if let Some(f0) = reg.face(0).cloned() {
-                ed.layout_cfg.shaping_face = Some(f0);
-                ed.layout_cfg.primary_registry_face_id = 0;
+                ed.layout_config_mut().shaping_face = Some(f0);
+                ed.layout_config_mut().primary_registry_face_id = 0;
             }
             if let Some((_, bold_face)) =
                 reg.resolve_font_style("HelveticaNeue", true, false, false)
             {
-                ed.layout_cfg.bold_shaping_face = Some(bold_face.clone());
+                ed.layout_config_mut().bold_shaping_face = Some(bold_face.clone());
             }
-            ed.layout_cfg.font_registry = Some(reg);
+            ed.layout_config_mut().font_registry = Some(reg);
         } else {
             ed = ed.with_font_dir(fd);
         }
@@ -122,7 +130,7 @@ pub(crate) fn run_render_png(
         if no_system_fonts {
             let budget = SecurityBudget::strict_default();
             let mut reg = ed
-                .layout_cfg
+                .layout_config_mut()
                 .font_registry
                 .take()
                 .unwrap_or_else(pgx2_font::FontRegistry::new);
@@ -133,11 +141,11 @@ pub(crate) fn run_render_png(
                 reg.add_alias("Helvetica Neue", fid);
                 reg.add_alias("HelveticaNeue", fid);
                 if let Some(f0) = reg.face(fid).cloned() {
-                    ed.layout_cfg.shaping_face = Some(f0);
-                    ed.layout_cfg.primary_registry_face_id = fid;
+                    ed.layout_config_mut().shaping_face = Some(f0);
+                    ed.layout_config_mut().primary_registry_face_id = fid;
                 }
             }
-            ed.layout_cfg.font_registry = Some(reg);
+            ed.layout_config_mut().font_registry = Some(reg);
         } else {
             ed = ed.with_font_bytes(raw).map_err(|e| e.to_string())?;
         }
@@ -586,7 +594,7 @@ pub(crate) fn run_inspect_image(path: &Path, full_decode: bool) -> Result<(), St
             );
             if full_decode {
                 let img = ed
-                    .session
+                    .session()
                     .doc
                     .decode_media_raster(&a.archive_key, &budget)
                     .map_err(|e| e.to_string())?;
@@ -594,11 +602,11 @@ pub(crate) fn run_inspect_image(path: &Path, full_decode: bool) -> Result<(), St
                     "    DECODED_RGBA pixels={} rgba_bytes={} fnv1a64=0x{:016X}",
                     (img.width as u64) * (img.height as u64),
                     img.rgba.len(),
-                    pgx2::pixel_fingerprint_fnv1a64(&img)
+                    pgx2_image::pixel_fingerprint_fnv1a64(&img)
                 );
             }
         }
-        print!("{}", plan.explain(&ed.optimizer.stats));
+        print!("{}", plan.explain(&ed.optimizer().stats));
         return Ok(());
     }
     let raw = fs::read(path).map_err(|e| e.to_string())?;
@@ -626,7 +634,7 @@ pub(crate) fn run_inspect_image(path: &Path, full_decode: bool) -> Result<(), St
             img.width,
             img.height,
             img.rgba.len(),
-            pgx2::pixel_fingerprint_fnv1a64(&img)
+            pgx2_image::pixel_fingerprint_fnv1a64(&img)
         );
     }
     Ok(())
@@ -662,13 +670,17 @@ pub(crate) fn run_inspect_drawables(path: &Path, out_svg_opt: Option<&Path>) -> 
             n.z_order,
             kind_label,
             n.wrap.fit_mode,
-            pgx2::preview_style_summary(&n.style)
+            pgx2_drawable::preview_style_summary(&n.style)
         );
     }
-    print!("{}", plan.explain(&ed.optimizer.stats));
+    print!("{}", plan.explain(&ed.optimizer().stats));
     if let Some(out_svg) = out_svg_opt {
-        let setup = ed.session.doc.page_setup().map_err(|e| e.to_string())?;
-        let doc_ref = &ed.session.doc;
+        let setup = ed
+            .session_mut()
+            .doc
+            .page_setup()
+            .map_err(|e| e.to_string())?;
+        let doc_ref = &ed.session().doc;
         let svg = render_standalone_drawable_svg(
             &scene,
             0,
@@ -1009,12 +1021,14 @@ pub(crate) fn run_render_showcase(
                 t.row_cells(vec![
                     TableCell::text(c0),
                     TableCell::text(c1),
-                    TableCell {
-                        value: CellValue::Text(c2.to_string()),
-                        align: CellAlign::Right,
-                        bold: true,
-                        ..TableCell::default()
-                    },
+                    TableCell::from_value(
+                        CellValue::Text(c2.to_string()),
+                        CellAlign::Right,
+                        1,
+                        1,
+                        true,
+                        false,
+                    ),
                 ]);
             }
         })
@@ -1063,12 +1077,12 @@ pub(crate) fn run_render_showcase(
         .explain_analyze_layout(Dpi::Css96)
         .map_err(|e| e.to_string())?;
 
-    print!("{}", report.format_tree(&reopened.optimizer.stats));
+    print!("{}", report.format_tree(&reopened.optimizer().stats));
     let media_plan =
         reopened.explain_media_lazy_scan(false, vec!["Data/wave3-badge.png".to_string()]);
-    print!("{}", media_plan.explain(&reopened.optimizer.stats));
+    print!("{}", media_plan.explain(&reopened.optimizer().stats));
     if let Ok(cplan) = reopened.explain_contour_wrap_plan(0, 128) {
-        print!("{}", cplan.explain(&reopened.optimizer.stats));
+        print!("{}", cplan.explain(&reopened.optimizer().stats));
     }
 
     fs::write(out_canvas_svg, scene.render_workspace_svg(Dpi::Css96)).map_err(|e| e.to_string())?;
@@ -1085,11 +1099,11 @@ pub(crate) fn run_render_showcase(
     println!(
         "SHOWCASE_OK pages={} sections={} drawables={} saved_bytes={} memo_hits={} word_cache_hits={}",
         scene.pages.len(),
-        reopened.session.doc.sections().map(|v| v.len()).unwrap_or(0),
+        reopened.session_mut().doc.sections().map(|v| v.len()).unwrap_or(0),
         draw_count,
         saved_pages.len(),
-        reopened.optimizer.memo_cache.hits,
-        reopened.optimizer.memo_cache.word_cache.hits
+        reopened.optimizer().memo_cache.hits,
+        reopened.optimizer().memo_cache.word_cache.hits
     );
     Ok(())
 }
@@ -1195,7 +1209,7 @@ pub(crate) fn run_query_corpus_cmd(dir_p: &Path, query: &str, top_k: usize) -> R
     let mut files = Vec::new();
     collect_files(dir_p, &mut files).map_err(|e| e.to_string())?;
     files.sort();
-    let mut index = pgx2::BlockMaxWandCorpusIndex::new();
+    let mut index = pgx2_query::BlockMaxWandCorpusIndex::new();
     let mut anchor_ed: Option<Editor> = None;
     for f in &files {
         if f.extension().and_then(|e| e.to_str()) == Some("pages") {
@@ -1204,7 +1218,8 @@ pub(crate) fn run_query_corpus_cmd(dir_p: &Path, query: &str, top_k: usize) -> R
                     .file_name()
                     .and_then(|s| s.to_str())
                     .unwrap_or("doc.pages");
-                let _ = index.index_text_document(name, name, &ed.session.snapshot().text, &budget);
+                let _ =
+                    index.index_text_document(name, name, &ed.session().snapshot().text, &budget);
                 if anchor_ed.is_none() {
                     anchor_ed = Some(ed);
                 }
@@ -1265,14 +1280,34 @@ pub(crate) fn run_diff_cmd(a: &Path, b_opt: Option<&Path>, dpi_num: u16) -> Resu
     if let Some(b) = b_opt {
         let mut ed_a = Editor::open_path(a).map_err(|e| e.to_string())?;
         let mut ed_b = Editor::open_path(b).map_err(|e| e.to_string())?;
-        let txt_a = ed_a.session.snapshot().text.clone();
-        let txt_b = ed_b.session.snapshot().text.clone();
+        let txt_a = ed_a.session().snapshot().text.clone();
+        let txt_b = ed_b.session().snapshot().text.clone();
         let lines_a: Vec<&str> = txt_a.lines().collect();
         let lines_b: Vec<&str> = txt_b.lines().collect();
-        let tables_a = ed_a.session.doc.tables().map(|t| t.len()).unwrap_or(0);
-        let tables_b = ed_b.session.doc.tables().map(|t| t.len()).unwrap_or(0);
-        let fns_a = ed_a.session.doc.footnotes().map(|f| f.len()).unwrap_or(0);
-        let fns_b = ed_b.session.doc.footnotes().map(|f| f.len()).unwrap_or(0);
+        let tables_a = ed_a
+            .session_mut()
+            .doc
+            .tables()
+            .map(|t| t.len())
+            .unwrap_or(0);
+        let tables_b = ed_b
+            .session_mut()
+            .doc
+            .tables()
+            .map(|t| t.len())
+            .unwrap_or(0);
+        let fns_a = ed_a
+            .session_mut()
+            .doc
+            .footnotes()
+            .map(|f| f.len())
+            .unwrap_or(0);
+        let fns_b = ed_b
+            .session_mut()
+            .doc
+            .footnotes()
+            .map(|f| f.len())
+            .unwrap_or(0);
         let diff_lines = lines_a
             .iter()
             .zip(lines_b.iter())
@@ -1300,7 +1335,7 @@ pub(crate) fn run_diff_cmd(a: &Path, b_opt: Option<&Path>, dpi_num: u16) -> Resu
     let (png_bytes, _) = ed
         .render_page_png_bytes(0, dpi)
         .map_err(|e| e.to_string())?;
-    let gen_img = pgx2::decode_png(&png_bytes, &budget).map_err(|e| format!("{:?}", e))?;
+    let gen_img = pgx2_image::decode_png(&png_bytes, &budget).map_err(|e| format!("{:?}", e))?;
     let raw_archive = if a.is_dir() {
         let p = a.join("preview.jpg");
         fs::read(&p).map_err(|e| format!("missing preview.jpg in bundle: {}", e))?
@@ -1311,7 +1346,7 @@ pub(crate) fn run_diff_cmd(a: &Path, b_opt: Option<&Path>, dpi_num: u16) -> Resu
             .ok_or_else(|| "archive has no embedded preview.jpg".to_string())?
     };
     let ref_img = decode_image(&raw_archive, &budget).map_err(|e| format!("{:?}", e))?;
-    let m = pgx2::compute_visual_parity_metrics(&gen_img, &ref_img);
+    let m = pgx2_raster::compute_visual_parity_metrics(&gen_img, &ref_img);
     println!(
         "VISUAL_DIFF_OK file={} px={}x{} SSIM8={:.4} fgSSIM8={:.4} within16={:.2}% fg_within16={:.2}% MAE={:.2} RMSE={:.2} InkIoU={:.4} ink=({}/{})",
         a.display(),
@@ -1333,7 +1368,7 @@ pub(crate) fn run_diff_cmd(a: &Path, b_opt: Option<&Path>, dpi_num: u16) -> Resu
 pub(crate) fn run_explain_query_cmd(
     dir_p: &Path,
     query: &str,
-    goal: pgx2::OptimizationGoal,
+    goal: pgx2_query::OptimizationGoal,
     top_k: usize,
     conjunctive: bool,
 ) -> Result<(), String> {
@@ -1341,7 +1376,7 @@ pub(crate) fn run_explain_query_cmd(
     let mut files = Vec::new();
     collect_files(dir_p, &mut files).map_err(|e| e.to_string())?;
     files.sort();
-    let mut index = pgx2::BlockMaxWandCorpusIndex::new();
+    let mut index = pgx2_query::BlockMaxWandCorpusIndex::new();
     for f in &files {
         if f.extension().and_then(|e| e.to_str()) == Some("pages") && f.is_file() {
             if let Ok(mut ed) = Editor::open_path(f) {
@@ -1350,16 +1385,17 @@ pub(crate) fn run_explain_query_cmd(
                     .unwrap_or(f)
                     .to_string_lossy()
                     .to_string();
-                let _ = index.index_pages_document(&key, &mut ed.session.doc, &budget);
+                let _ = index.index_pages_document(&key, &mut ed.session_mut().doc, &budget);
             }
         }
     }
     let cost_model = match goal {
-        pgx2::OptimizationGoal::MinimizeLatency => pgx2::CostModel::low_latency(),
-        pgx2::OptimizationGoal::MinimizeMemory => pgx2::CostModel::low_memory(),
-        pgx2::OptimizationGoal::Balanced { .. } => pgx2::CostModel::default(),
+        pgx2_query::OptimizationGoal::MinimizeLatency => pgx2_query::CostModel::low_latency(),
+        pgx2_query::OptimizationGoal::MinimizeMemory => pgx2_query::CostModel::low_memory(),
+        pgx2_query::OptimizationGoal::Balanced { .. } => pgx2_query::CostModel::default(),
+        _ => pgx2_query::CostModel::default(),
     };
-    let planner = pgx2::CostBasedQueryPlanner::new(cost_model);
+    let planner = pgx2_query::CostBasedQueryPlanner::new(cost_model);
     let plan = planner.plan(&index, query, None, top_k, conjunctive);
     print!("{}", plan.explain());
     let t0 = Instant::now();

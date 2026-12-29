@@ -893,6 +893,7 @@ pub fn filter_candidates_for_toc<'a>(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum FootnotePlacementKind {
     PageBottomFootnote = 0,
     SectionEndnote = 1,

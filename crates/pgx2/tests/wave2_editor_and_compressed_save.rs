@@ -4,7 +4,10 @@
 //! Wave 2 editing APIs, and RTF/Markdown/EPUB3 options facade methods.
 
 use pgx2::prelude::*;
-use pgx2::{EpubExportOptions, FindReplaceOptions, ListKind, ParagraphSpacingIndents, Utf16Offset};
+use pgx2::Utf16Offset;
+use pgx2_edit::{FindReplaceOptions, ParagraphSpacingIndents};
+use pgx2_interop::EpubExportOptions;
+use pgx2_model::ListKind;
 
 #[test]
 fn editor_compressed_save_syncs_properties_plist_and_shrinks_archive() {
@@ -15,7 +18,7 @@ fn editor_compressed_save_syncs_properties_plist_and_shrinks_archive() {
         .paragraph(&repeated)
         .build_editor()
         .unwrap();
-    editor.session.doc.package.raw_assets.insert(
+    editor.session_mut().doc.package.raw_assets.insert(
         "Metadata/BuildVersionHistory.plist".to_string(),
         "<plist><array><string>pgx2-compression-test-payload</string></array></plist>"
             .repeat(20)
@@ -46,7 +49,7 @@ fn editor_compressed_save_syncs_properties_plist_and_shrinks_archive() {
 
     let reopened = Editor::open_bytes(&compressed).unwrap();
     assert!(reopened
-        .session
+        .session()
         .snapshot()
         .text
         .contains("Compressed Package Test"));

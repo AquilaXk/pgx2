@@ -22,10 +22,7 @@ fn pdf17_export_multi_page_structure_and_determinism() {
     let scene = paginate_document(&mut doc, &cfg).expect("paginate");
     assert!(scene.pages.len() >= 2, "expected multi-page scene");
 
-    let pdf_cfg = PdfExportConfig {
-        title: "PGX2 Multi-Page PDF".to_string(),
-        ..PdfExportConfig::default()
-    };
+    let pdf_cfg = PdfExportConfig::default().with_title("PGX2 Multi-Page PDF");
     let budget = SecurityBudget::strict_default();
     let (pdf1, stats1) =
         export_scene_to_pdf17(&scene, &[], &pdf_cfg, &budget).expect("export pdf 1");
@@ -49,23 +46,19 @@ fn pdf17_export_handles_tables_and_footnotes() {
     let model_id = doc.allocate_object_id().expect("id");
     let tile_id = doc.allocate_object_id().expect("id");
     let str_id = doc.allocate_object_id().expect("id");
-    let mut tbl = pgx2_model::PagesTable {
-        attachment_id: att_id,
-        table_info_id: info_id,
-        table_model_id: model_id,
+    let mut tbl = pgx2_model::PagesTable::new(
+        att_id,
+        info_id,
+        model_id,
         tile_id,
-        string_table_id: str_id,
-        anchor_utf16: 14,
-        name: "Quarterly".to_string(),
-        rows: 3,
-        cols: 3,
-        header_rows: 1,
-        repeat_header_rows: true,
-        col_widths_pt: vec![140.0, 140.0, 140.0],
-        default_row_height_pt: 24.0,
-        cells: Default::default(),
-        ext: Default::default(),
-    };
+        str_id,
+        14,
+        "Quarterly",
+        3,
+        3,
+    );
+    tbl.col_widths_pt = vec![140.0, 140.0, 140.0];
+    tbl.default_row_height_pt = 24.0;
     tbl.set_cell(0, 0, TableCell::header("Item", CellAlign::Center));
     tbl.set_cell(0, 1, TableCell::header("Q1", CellAlign::Right));
     tbl.set_cell(0, 2, TableCell::header("Q2", CellAlign::Right));

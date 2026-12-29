@@ -2,7 +2,7 @@
 
 //! Repository hygiene, zero-dependency, and SHA-256 manifest verifier.
 
-use pgx2::sha256_digest;
+use pgx2_crypto::sha256_digest;
 use std::fs;
 use std::path::{Path, PathBuf};
 

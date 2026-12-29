@@ -974,6 +974,7 @@ pub fn encode_bnc_v5_cell(
                 CalcValue::Error(_) => BncCellKind::Error,
                 _ => BncCellKind::Empty,
             },
+            _ => BncCellKind::Empty,
         }
     };
 
@@ -1021,6 +1022,7 @@ pub fn encode_bnc_v5_cell(
             }
         }
         CalcValue::Array(_) => {}
+        _ => {}
     }
 
     if rec.style_key.is_some() {

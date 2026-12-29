@@ -469,6 +469,7 @@ pub enum DrawableContent {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct DrawableNode {
     pub id: ObjectId,
     pub page_index: u32,
@@ -482,6 +483,42 @@ pub struct DrawableNode {
 }
 
 impl DrawableNode {
+    /// Creates a new `DrawableNode` with default graphic style and overlay wrap.
+    pub fn new(id: ObjectId, transform: DrawableTransformSpec, content: DrawableContent) -> Self {
+        Self {
+            id,
+            page_index: 0,
+            z_order: 0,
+            transform,
+            style: DrawableGraphicStyle::default(),
+            wrap: DrawableWrapSpec::default(),
+            accessibility_description: String::new(),
+            locked: false,
+            content,
+        }
+    }
+
+    pub fn with_page_and_z(mut self, page_index: u32, z_order: u32) -> Self {
+        self.page_index = page_index;
+        self.z_order = z_order;
+        self
+    }
+
+    pub fn with_style(mut self, style: DrawableGraphicStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    pub fn with_wrap(mut self, wrap: DrawableWrapSpec) -> Self {
+        self.wrap = wrap;
+        self
+    }
+
+    pub fn with_accessibility_description(mut self, description: impl Into<String>) -> Self {
+        self.accessibility_description = description.into();
+        self
+    }
+
     pub fn max_group_depth(&self) -> u32 {
         match &self.content {
             DrawableContent::Group { children } => {
@@ -662,6 +699,7 @@ pub struct DrawableHitResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
 pub struct DrawableSceneLayer {
     pub nodes: Vec<DrawableNode>,
 }

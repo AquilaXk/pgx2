@@ -96,7 +96,7 @@ fn suite_147_wave9_ffi_edit_undo_redo_and_all_export_buffers() {
         .unwrap()
         .contains("<!DOCTYPE html>"));
     let epub_h = arena.export_epub3_buffer(doc_h, Some("FFI EPUB3")).unwrap();
-    assert!(pgx2::verify_ocf_uncompressed_mimetype(
+    assert!(pgx2_interop::verify_ocf_uncompressed_mimetype(
         &arena.read_byte_buffer(epub_h).unwrap()
     ));
     let png_h = arena
@@ -174,7 +174,7 @@ fn suite_149_wave9_wasm_full_and_incremental_64x64_tile_command_streams() {
     let init_frame = vp.compile_next_frame(&scene1.pages[0]);
     assert_eq!(init_frame.dirty_tiles_encoded, init_frame.total_tiles);
 
-    ed.session
+    ed.session_mut()
         .replace_text_utf16(Utf16Offset(0), Utf16Offset(0), "수정!", "wasm_delta")
         .unwrap();
     let (scene2, _) = ed.layout(Dpi::Css96).unwrap();

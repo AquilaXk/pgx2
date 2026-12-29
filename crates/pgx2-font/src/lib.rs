@@ -43,6 +43,7 @@ pub use metrics::{
     HeadTable, HheaTable, HmtxTable, MaxpTable, NameTable, Os2Table, PostTable, TrakTable,
     TrakTrackEntry, UnicodeRangeMask128, VheaTable, VmtxTable, VorgTable,
 };
+#[doc(hidden)]
 pub use outline::GlyphOutline;
 #[doc(hidden)]
 pub use outline::{DesignGlyphOutline, DesignOutlineCmd, DesignPoint, OutlineCommand};
@@ -51,12 +52,14 @@ pub use registry::{
     canonical_font_key, substitute_font_metrics, ColorGlyphMetricsQ26, CoreTextVerticalMetrics,
     FallbackScriptGroup, SubstituteFontMetrics,
 };
+#[doc(hidden)]
 pub use registry::{FontFace, FontRegistry};
 #[doc(hidden)]
 pub use sfnt::{
     be_i16_at, be_i32_at, be_u16_at, be_u24_at, be_u32_at, compute_sfnt_table_checksum,
     BinaryCursor, FontTableBitmask64, SfntDirectory, SfntFlavor, SfntTableRecord, TtcDirectory,
 };
+#[doc(hidden)]
 pub use sfnt::{FontError, SfntTag};
 #[doc(hidden)]
 pub use truetype::{decode_truetype_glyph, LocaFormat, LocaTable};

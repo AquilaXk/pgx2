@@ -103,7 +103,7 @@ pub extern "C" fn pgx2_set_entropy_seed(ptr: *const u8, len: usize) -> i32 {
     let mut seed = [0u8; 32];
     seed.copy_from_slice(&raw);
     zeroize_bytes(&mut raw);
-    pgx2::pgx2_crypto::set_host_entropy_seed(seed);
+    pgx2_crypto::set_host_entropy_seed(seed);
     zeroize_bytes(&mut seed);
     0
 }
@@ -111,7 +111,7 @@ pub extern "C" fn pgx2_set_entropy_seed(ptr: *const u8, len: usize) -> i32 {
 /// Sets the monotonic host clock timestamp in nanoseconds for query profiling on `wasm32`.
 #[no_mangle]
 pub extern "C" fn pgx2_set_clock_ns(ns: u64) {
-    pgx2::pgx2_query::set_host_clock_ns(ns);
+    pgx2_query::set_host_clock_ns(ns);
 }
 
 /// Creates a new isolated document session handle.

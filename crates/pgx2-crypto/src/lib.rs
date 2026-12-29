@@ -30,6 +30,7 @@ pub use iwpv2::{
     set_host_entropy_seed, Iwpv2Verifier, IWPV2_CHUNK_PLAINTEXT_LEN, IWPV2_VERIFIER_LEN,
     LEGACY09_DEFAULT_ITERATIONS, LEGACY09_FIXED_SALT,
 };
+#[doc(hidden)]
 pub use iwpv2::{
     decrypt_zip_entries_all, encrypt_zip_entries_os_random, encrypt_zip_entries_with_entropy,
     inspect_encrypted_zip_entries, DecryptionStats, EncryptedArchiveSummary, EntropySource,
@@ -40,6 +41,7 @@ pub use sha1::{
     hmac_sha1_naive, pbkdf2_hmac_sha1_midstate, pbkdf2_hmac_sha1_naive, sha1_digest, Sha1,
     Sha1MidstateHmac,
 };
+#[doc(hidden)]
 pub use sha256::sha256_digest;
 #[doc(hidden)]
 pub use sha256::{
@@ -49,96 +51,107 @@ pub use sha256::{
 use pgx2_contracts::BudgetViolation;
 use std::fmt;
 
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CryptoError {
-    EmptyPassword,
-    InvalidPassword,
-    MissingVerifier,
-    MalformedVerifier(&'static str),
-    UnsupportedVerifierVersion { version: u16, format: u16 },
-    MalformedEncryptedMember(&'static str),
-    IntegrityCheckFailed(&'static str),
-    EntropyUnavailable(&'static str),
-    Cipher(&'static str),
-    InvalidHex(&'static str),
-    Budget(BudgetViolation),
-}
+mod facade_exports {
+    use super::*;
 
-impl CryptoError {
-    pub const fn code(&self) -> &'static str {
-        match self {
-            CryptoError::EmptyPassword => "PGX2-C001",
-            CryptoError::InvalidPassword => "PGX2-C002",
-            CryptoError::MissingVerifier => "PGX2-C003",
-            CryptoError::MalformedVerifier(_) => "PGX2-C004",
-            CryptoError::UnsupportedVerifierVersion { .. } => "PGX2-C005",
-            CryptoError::MalformedEncryptedMember(_) => "PGX2-C006",
-            CryptoError::Cipher(_) => "PGX2-C007",
-            CryptoError::InvalidHex(_) => "PGX2-C008",
-            CryptoError::Budget(_) => "PGX2-C009",
-            CryptoError::IntegrityCheckFailed(_) => "PGX2-C010",
-            CryptoError::EntropyUnavailable(_) => "PGX2-C011",
+    #[non_exhaustive]
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum CryptoError {
+        EmptyPassword,
+        InvalidPassword,
+        MissingVerifier,
+        MalformedVerifier(&'static str),
+        UnsupportedVerifierVersion { version: u16, format: u16 },
+        MalformedEncryptedMember(&'static str),
+        IntegrityCheckFailed(&'static str),
+        EntropyUnavailable(&'static str),
+        Cipher(&'static str),
+        InvalidHex(&'static str),
+        Budget(BudgetViolation),
+    }
+
+    impl CryptoError {
+        pub const fn code(&self) -> &'static str {
+            match self {
+                CryptoError::EmptyPassword => "PGX2-C001",
+                CryptoError::InvalidPassword => "PGX2-C002",
+                CryptoError::MissingVerifier => "PGX2-C003",
+                CryptoError::MalformedVerifier(_) => "PGX2-C004",
+                CryptoError::UnsupportedVerifierVersion { .. } => "PGX2-C005",
+                CryptoError::MalformedEncryptedMember(_) => "PGX2-C006",
+                CryptoError::Cipher(_) => "PGX2-C007",
+                CryptoError::InvalidHex(_) => "PGX2-C008",
+                CryptoError::Budget(_) => "PGX2-C009",
+                CryptoError::IntegrityCheckFailed(_) => "PGX2-C010",
+                CryptoError::EntropyUnavailable(_) => "PGX2-C011",
+            }
+        }
+    }
+
+    impl fmt::Display for CryptoError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            match self {
+                CryptoError::EmptyPassword => {
+                    write!(f, "[{}] password must not be empty", self.code())
+                }
+                CryptoError::InvalidPassword => {
+                    write!(f, "[{}] .iwpv2 password verification failed", self.code())
+                }
+                CryptoError::MissingVerifier => {
+                    write!(f, "[{}] missing .iwpv2 verifier entry", self.code())
+                }
+                CryptoError::MalformedVerifier(msg) => {
+                    write!(f, "[{}] malformed .iwpv2 verifier: {}", self.code(), msg)
+                }
+                CryptoError::UnsupportedVerifierVersion { version, format } => {
+                    write!(
+                        f,
+                        "[{}] unsupported .iwpv2 version={} format={}",
+                        self.code(),
+                        version,
+                        format
+                    )
+                }
+                CryptoError::MalformedEncryptedMember(msg) => {
+                    write!(f, "[{}] malformed encrypted member: {}", self.code(), msg)
+                }
+                CryptoError::IntegrityCheckFailed(msg) => {
+                    write!(
+                        f,
+                        "[{}] HMAC-SHA1 integrity verification failed: {}",
+                        self.code(),
+                        msg
+                    )
+                }
+                CryptoError::EntropyUnavailable(msg) => {
+                    write!(
+                        f,
+                        "[{}] OS CSPRNG entropy unavailable: {}",
+                        self.code(),
+                        msg
+                    )
+                }
+                CryptoError::Cipher(msg) => write!(f, "[{}] cipher error: {}", self.code(), msg),
+                CryptoError::InvalidHex(msg) => {
+                    write!(f, "[{}] invalid hex: {}", self.code(), msg)
+                }
+                CryptoError::Budget(b) => write!(f, "[{}] {}", self.code(), b),
+            }
+        }
+    }
+
+    impl std::error::Error for CryptoError {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            match self {
+                CryptoError::Budget(b) => Some(b),
+                _ => None,
+            }
         }
     }
 }
 
-impl fmt::Display for CryptoError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            CryptoError::EmptyPassword => write!(f, "[{}] password must not be empty", self.code()),
-            CryptoError::InvalidPassword => {
-                write!(f, "[{}] .iwpv2 password verification failed", self.code())
-            }
-            CryptoError::MissingVerifier => {
-                write!(f, "[{}] missing .iwpv2 verifier entry", self.code())
-            }
-            CryptoError::MalformedVerifier(msg) => {
-                write!(f, "[{}] malformed .iwpv2 verifier: {}", self.code(), msg)
-            }
-            CryptoError::UnsupportedVerifierVersion { version, format } => {
-                write!(
-                    f,
-                    "[{}] unsupported .iwpv2 version={} format={}",
-                    self.code(),
-                    version,
-                    format
-                )
-            }
-            CryptoError::MalformedEncryptedMember(msg) => {
-                write!(f, "[{}] malformed encrypted member: {}", self.code(), msg)
-            }
-            CryptoError::IntegrityCheckFailed(msg) => {
-                write!(
-                    f,
-                    "[{}] HMAC-SHA1 integrity verification failed: {}",
-                    self.code(),
-                    msg
-                )
-            }
-            CryptoError::EntropyUnavailable(msg) => {
-                write!(
-                    f,
-                    "[{}] OS CSPRNG entropy unavailable: {}",
-                    self.code(),
-                    msg
-                )
-            }
-            CryptoError::Cipher(msg) => write!(f, "[{}] cipher error: {}", self.code(), msg),
-            CryptoError::InvalidHex(msg) => write!(f, "[{}] invalid hex: {}", self.code(), msg),
-            CryptoError::Budget(b) => write!(f, "[{}] {}", self.code(), b),
-        }
-    }
-}
-
-impl std::error::Error for CryptoError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            CryptoError::Budget(b) => Some(b),
-            _ => None,
-        }
-    }
-}
+#[doc(hidden)]
+pub use facade_exports::CryptoError;
 
 #[cfg(test)]
 mod tests {

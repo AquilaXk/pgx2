@@ -4,9 +4,9 @@
 
 use crate::json_util::{escape_json_str, parse_json, JsonValue};
 use crate::{compile_full_page_wasm_commands, WasmIncrementalViewport};
-use pgx2::pgx2_contracts::SecurityBudget;
-use pgx2::pgx2_font::FontRegistry;
 use pgx2::{DocumentBuilder, Dpi, Editor, LayoutConfig, Utf16Offset};
+use pgx2_contracts::SecurityBudget;
+use pgx2_font::FontRegistry;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -135,7 +135,7 @@ impl WasmDocSession {
 
     pub(crate) fn invalidate_raster_cache(&mut self) {
         if let Some(ed) = self.editor.as_mut() {
-            ed.exec_memo.page_raster_memo.clear();
+            ed.clear_render_cache();
         }
         self.viewport = WasmIncrementalViewport::new(96);
     }
@@ -163,7 +163,7 @@ impl WasmDocSession {
     /// Updates the session's active caret offset in UTF-16 code units.
     pub fn set_caret_utf16(&mut self, offset: u32) {
         let clamped = if let Some(ed) = self.editor.as_ref() {
-            let max_u16 = ed.session.snapshot().text.encode_utf16().count() as u32;
+            let max_u16 = ed.session().snapshot().text.encode_utf16().count() as u32;
             offset.min(max_u16)
         } else {
             offset
@@ -192,8 +192,8 @@ impl WasmDocSession {
             }
             cfg.font_registry = Some(reg);
         }
-        ed.layout_cfg = cfg;
-        ed.exec_memo.page_raster_memo.clear();
+        *ed.layout_config_mut() = cfg;
+        ed.clear_render_cache();
     }
 
     /// Registers an SFNT (`.ttf`/`.otf`) or TrueType Collection (`.ttc`) font into this session.
@@ -332,27 +332,6 @@ impl WasmDocSession {
                 Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
             }
         } else {
-            let needs_evict = match ed.exec_memo.page_raster_memo.get(&page_idx) {
-                Some(fb) => fb.canvas.dpi != exact_dpi,
-                None => false,
-            };
-            if needs_evict {
-                ed.exec_memo.page_raster_memo.remove(&page_idx);
-            }
-            let (scene, _) = match ed.layout(dpi_enum) {
-                Ok(v) => v,
-                Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
-            };
-            if let Some(page) = scene.pages.get(page_idx) {
-                let scale_q26 = (exact_dpi as f32) / (72.0 * 64.0);
-                let exp_w = (((page.width.0 as f32) * scale_q26).round() as u32).max(1);
-                let exp_h = (((page.height.0 as f32) * scale_q26).round() as u32).max(1);
-                if let Some(fb) = ed.exec_memo.page_raster_memo.get(&page_idx) {
-                    if fb.canvas.width != exp_w || fb.canvas.height != exp_h {
-                        ed.exec_memo.page_raster_memo.remove(&page_idx);
-                    }
-                }
-            }
             match ed.render_page_incremental_rgba(page_idx, dpi_enum) {
                 Ok((img, _, _)) => img,
                 Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
@@ -403,7 +382,7 @@ impl WasmDocSession {
             Ok(v) => v,
             Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
         };
-        let total_u16 = ed.session.snapshot().text.encode_utf16().count() as u32;
+        let total_u16 = ed.session().snapshot().text.encode_utf16().count() as u32;
         let target = utf16_offset.unwrap_or(self.caret_utf16).min(total_u16);
         let scale = (dpi_val as f32) / 72.0;
 
@@ -492,7 +471,7 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_ref() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        let text = ed.session.snapshot().text.clone();
+        let text = ed.session().snapshot().text.clone();
         let spans = compute_paragraph_utf16_spans(&text);
         let total = spans.len();
         let start = (start_para as usize).min(total);
@@ -527,7 +506,7 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        let snapshot_text = ed.session.snapshot().text.clone();
+        let snapshot_text = ed.session().snapshot().text.clone();
         let para_spans = compute_paragraph_utf16_spans(&snapshot_text);
         let total_u16 = snapshot_text.encode_utf16().count() as u32;
 
@@ -562,7 +541,7 @@ impl WasmDocSession {
         let mut last_caret = self.caret_utf16;
         for (start, end, text) in resolved {
             let added_u16 = text.encode_utf16().count() as u32;
-            if let Err(e) = ed.session.replace_text_utf16(
+            if let Err(e) = ed.session_mut().replace_text_utf16(
                 Utf16Offset(start),
                 Utf16Offset(end),
                 &text,
@@ -596,10 +575,12 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        if let Err(e) =
-            ed.session
-                .replace_text_utf16(Utf16Offset(start), Utf16Offset(end), text, "wasm_edit")
-        {
+        if let Err(e) = ed.session_mut().replace_text_utf16(
+            Utf16Offset(start),
+            Utf16Offset(end),
+            text,
+            "wasm_edit",
+        ) {
             return Err(self.fail(WasmSessionError::Engine(e.to_string())));
         }
         self.caret_utf16 = start.saturating_add(text.encode_utf16().count() as u32);
@@ -617,7 +598,7 @@ impl WasmDocSession {
         if let Err(e) = ed.undo() {
             return Err(self.fail(WasmSessionError::Engine(e.to_string())));
         }
-        let max_u16 = ed.session.snapshot().text.encode_utf16().count() as u32;
+        let max_u16 = ed.session().snapshot().text.encode_utf16().count() as u32;
         self.caret_utf16 = self.caret_utf16.min(max_u16);
         self.revision += 1;
         self.dirty = true;
@@ -633,7 +614,7 @@ impl WasmDocSession {
         if let Err(e) = ed.redo() {
             return Err(self.fail(WasmSessionError::Engine(e.to_string())));
         }
-        let max_u16 = ed.session.snapshot().text.encode_utf16().count() as u32;
+        let max_u16 = ed.session().snapshot().text.encode_utf16().count() as u32;
         self.caret_utf16 = self.caret_utf16.min(max_u16);
         self.revision += 1;
         self.dirty = true;
@@ -705,12 +686,12 @@ impl WasmDocSession {
                 .layout(Dpi::Css96)
                 .map(|(s, _)| s.pages.len())
                 .unwrap_or(0);
-            let cc = ed.session.snapshot().text.encode_utf16().count();
+            let cc = ed.session().snapshot().text.encode_utf16().count();
             (
                 pc,
                 cc,
-                ed.session.undo_depth() > 0,
-                ed.session.redo_depth() > 0,
+                ed.session_mut().undo_depth() > 0,
+                ed.session_mut().redo_depth() > 0,
             )
         } else {
             (0, 0, false, false)
@@ -730,10 +711,7 @@ impl WasmDocSession {
     }
 }
 
-pub(crate) fn compute_line_caret_dx_pt(
-    line: &pgx2::pgx2_layout::PositionedLine,
-    target_u16: u32,
-) -> f32 {
+pub(crate) fn compute_line_caret_dx_pt(line: &pgx2_layout::PositionedLine, target_u16: u32) -> f32 {
     let local_u16 = target_u16.saturating_sub(line.utf16_start);
     if local_u16 == 0 {
         return 0.0;

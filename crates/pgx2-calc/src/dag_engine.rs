@@ -282,6 +282,7 @@ impl CalcTableSheet {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RecalcStats {
     pub evaluated_cells: usize,
     pub skipped_clean_formula_cells: usize,

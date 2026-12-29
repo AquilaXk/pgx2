@@ -198,14 +198,8 @@ fn export_uncompressed_and_compressed_pdf_both_pass_inspector() {
     let scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
     let budget = SecurityBudget::strict_default();
 
-    let cfg_comp = PdfExportConfig {
-        compress_streams: true,
-        ..PdfExportConfig::default()
-    };
-    let cfg_raw = PdfExportConfig {
-        compress_streams: false,
-        ..PdfExportConfig::default()
-    };
+    let cfg_comp = PdfExportConfig::default().with_compress_streams(true);
+    let cfg_raw = PdfExportConfig::default().with_compress_streams(false);
     let (pdf_c, _) = export_scene_to_pdf17(&scene, &[], &cfg_comp, &budget).unwrap();
     let (pdf_r, _) = export_scene_to_pdf17(&scene, &[], &cfg_raw, &budget).unwrap();
     assert!(pdf_c.len() <= pdf_r.len());
@@ -224,12 +218,10 @@ fn export_pdf_escapes_metadata_title_author_and_subject() {
     let mut doc = PagesDocument::new_blank_korean_a4("Metadata test").unwrap();
     let scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
     let budget = SecurityBudget::strict_default();
-    let cfg = PdfExportConfig {
-        title: "Report (Q4) \\ Final".to_string(),
-        author: "QA (Engineer)".to_string(),
-        subject: "PDF 1.7 Spec".to_string(),
-        ..PdfExportConfig::default()
-    };
+    let cfg = PdfExportConfig::default()
+        .with_title("Report (Q4) \\ Final")
+        .with_author("QA (Engineer)")
+        .with_subject("PDF 1.7 Spec");
     let (pdf, _) = export_scene_to_pdf17(&scene, &[], &cfg, &budget).unwrap();
     let text = String::from_utf8_lossy(&pdf);
     assert!(text.contains("/Title <FEFF"));

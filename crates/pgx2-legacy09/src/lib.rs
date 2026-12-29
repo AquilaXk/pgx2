@@ -10,9 +10,11 @@ mod model09_types;
 mod writer09;
 mod xml_arena;
 
+#[doc(hidden)]
 pub use bridge::{export_iwa_to_pages09, migrate_pages09_to_iwa};
 #[doc(hidden)]
 pub use gzip::{deflate_compress_fast, gunzip_bytes, gzip_compress_bytes, GzipError};
+#[doc(hidden)]
 pub use model09::{open_pages09_dir, open_pages09_zip_bytes, Pages09Document};
 #[doc(hidden)]
 pub use model09::{
@@ -34,78 +36,85 @@ use pgx2_contracts::BudgetViolation;
 use pgx2_model::ModelError;
 use std::fmt;
 
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Legacy09Error {
-    MissingIndexXml,
-    InvalidUtf8Xml,
-    NotPages09Document,
-    Gzip(GzipError),
-    Xml(XmlParseError),
-    Container(ContainerError),
-    Model(ModelError),
-    Budget(BudgetViolation),
-    Io(String),
-}
+mod facade_exports {
+    use super::*;
 
-impl Legacy09Error {
-    pub const fn code(&self) -> &'static str {
-        match self {
-            Legacy09Error::MissingIndexXml => "PGX2-L001",
-            Legacy09Error::InvalidUtf8Xml => "PGX2-L002",
-            Legacy09Error::NotPages09Document => "PGX2-L003",
-            Legacy09Error::Gzip(_) => "PGX2-L004",
-            Legacy09Error::Xml(_) => "PGX2-L005",
-            Legacy09Error::Container(_) => "PGX2-L006",
-            Legacy09Error::Model(_) => "PGX2-L007",
-            Legacy09Error::Budget(_) => "PGX2-L008",
-            Legacy09Error::Io(_) => "PGX2-L009",
+    #[non_exhaustive]
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum Legacy09Error {
+        MissingIndexXml,
+        InvalidUtf8Xml,
+        NotPages09Document,
+        Gzip(GzipError),
+        Xml(XmlParseError),
+        Container(ContainerError),
+        Model(ModelError),
+        Budget(BudgetViolation),
+        Io(String),
+    }
+
+    impl Legacy09Error {
+        pub const fn code(&self) -> &'static str {
+            match self {
+                Legacy09Error::MissingIndexXml => "PGX2-L001",
+                Legacy09Error::InvalidUtf8Xml => "PGX2-L002",
+                Legacy09Error::NotPages09Document => "PGX2-L003",
+                Legacy09Error::Gzip(_) => "PGX2-L004",
+                Legacy09Error::Xml(_) => "PGX2-L005",
+                Legacy09Error::Container(_) => "PGX2-L006",
+                Legacy09Error::Model(_) => "PGX2-L007",
+                Legacy09Error::Budget(_) => "PGX2-L008",
+                Legacy09Error::Io(_) => "PGX2-L009",
+            }
+        }
+    }
+
+    impl fmt::Display for Legacy09Error {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            match self {
+                Self::MissingIndexXml => {
+                    write!(
+                        f,
+                        "[{}] missing index.xml / index.xml.gz in legacy '09 package",
+                        self.code()
+                    )
+                }
+                Self::InvalidUtf8Xml => {
+                    write!(f, "[{}] invalid UTF-8 in legacy '09 XML", self.code())
+                }
+                Self::NotPages09Document => {
+                    write!(
+                        f,
+                        "[{}] XML root is not a legacy '09 .pages document",
+                        self.code()
+                    )
+                }
+                Self::Gzip(e) => write!(f, "[{}] gzip error: {}", self.code(), e),
+                Self::Xml(e) => write!(f, "[{}] XML parse error: {}", self.code(), e),
+                Self::Container(e) => write!(f, "[{}] container error: {}", self.code(), e),
+                Self::Model(e) => write!(f, "[{}] model error: {}", self.code(), e),
+                Self::Budget(b) => write!(f, "[{}] security budget violation: {}", self.code(), b),
+                Self::Io(msg) => write!(f, "[{}] I/O error: {}", self.code(), msg),
+            }
+        }
+    }
+
+    impl std::error::Error for Legacy09Error {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            match self {
+                Self::Gzip(e) => Some(e),
+                Self::Xml(e) => Some(e),
+                Self::Container(e) => Some(e),
+                Self::Model(e) => Some(e),
+                Self::Budget(b) => Some(b),
+                _ => None,
+            }
         }
     }
 }
 
-impl fmt::Display for Legacy09Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingIndexXml => {
-                write!(
-                    f,
-                    "[{}] missing index.xml / index.xml.gz in legacy '09 package",
-                    self.code()
-                )
-            }
-            Self::InvalidUtf8Xml => {
-                write!(f, "[{}] invalid UTF-8 in legacy '09 XML", self.code())
-            }
-            Self::NotPages09Document => {
-                write!(
-                    f,
-                    "[{}] XML root is not a legacy '09 .pages document",
-                    self.code()
-                )
-            }
-            Self::Gzip(e) => write!(f, "[{}] gzip error: {}", self.code(), e),
-            Self::Xml(e) => write!(f, "[{}] XML parse error: {}", self.code(), e),
-            Self::Container(e) => write!(f, "[{}] container error: {}", self.code(), e),
-            Self::Model(e) => write!(f, "[{}] model error: {}", self.code(), e),
-            Self::Budget(b) => write!(f, "[{}] security budget violation: {}", self.code(), b),
-            Self::Io(msg) => write!(f, "[{}] I/O error: {}", self.code(), msg),
-        }
-    }
-}
-
-impl std::error::Error for Legacy09Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Gzip(e) => Some(e),
-            Self::Xml(e) => Some(e),
-            Self::Container(e) => Some(e),
-            Self::Model(e) => Some(e),
-            Self::Budget(b) => Some(b),
-            _ => None,
-        }
-    }
-}
+#[doc(hidden)]
+pub use facade_exports::Legacy09Error;
 
 #[cfg(test)]
 mod tests {

@@ -220,6 +220,7 @@ pub enum OutlineCommand {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GlyphOutline {
     pub glyph_id: u16,
     pub contour_count: u16,

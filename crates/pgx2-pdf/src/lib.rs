@@ -16,14 +16,14 @@ pub use font_cmap::{
     ascii_char_width_1000, unicode_char_width_1000, Base14FontSlot, PdfEncodedSpan, PdfFontTable,
     CID_BOLD_RESOURCE, CID_REGULAR_RESOURCE, SYNTHETIC_BOLD_STROKE_EM,
 };
+#[doc(hidden)]
 pub use objects::{Pdf17InspectionReport, Pdf17Inspector, PdfError};
 #[doc(hidden)]
 pub use objects::{PdfDocumentBuilder, PdfObjId, PdfObjectBody, PdfValue};
 #[doc(hidden)]
 pub use writer::export_scene_to_pdf17_with_comments;
-pub use writer::{
-    export_scene_to_pdf17, export_scene_to_pdf17_with_bold_font, PdfExportConfig, PdfExportStats,
-};
+#[doc(hidden)]
+pub use writer::{export_scene_to_pdf17, PdfExportConfig, PdfExportStats};
 
 #[cfg(test)]
 mod tests {

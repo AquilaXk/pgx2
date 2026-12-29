@@ -12,19 +12,23 @@ pub use bloom_wand::{
     hash_token_pair, naive_linear_token_contains_all, tokenize_multilingual_bm25, Bloom256,
     CorpusDocEntry, WandExecutionMetrics, WandPostingBlock64, WandPostingList, WAND_BLOCK_DOCS,
 };
+#[doc(hidden)]
 pub use bloom_wand::{BlockMaxWandCorpusIndex, CorpusSearchHit};
+#[doc(hidden)]
 pub use cost_model::OptimizationGoal;
 #[doc(hidden)]
 pub use cost_model::{
     CorpusScanStrategy, CostBasedQueryPlanner, CostModel, PlannedQueryStats, QueryPlan,
     QueryPredicate, StrategyCostEstimate,
 };
+#[doc(hidden)]
 pub use optimizer::QueryOptimizer;
 #[doc(hidden)]
 pub use plan_types::{
     fuse_edit_intervals, set_host_clock_ns, BlockZoneMap, CatalogStats, FloatingShapeZoneMap,
     LogicalPlan, PageDirtyMask256, PhysicalScanStrategy, SPARSE_SCAN_SELECTIVITY_THRESHOLD,
 };
+#[doc(hidden)]
 pub use plan_types::{ExplainAnalyzeReport, PhysicalPlan};
 
 #[cfg(test)]

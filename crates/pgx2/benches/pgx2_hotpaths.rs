@@ -165,7 +165,8 @@ fn main() {
         ));
     }
     if let Ok(ed) = builder.build_editor() {
-        let mut session = EditorSession::new(ed.session.doc);
+        let (sess, _) = ed.into_session_and_layout_config();
+        let mut session = EditorSession::new(sess.doc);
         let mut optimizer = QueryOptimizer::new();
         let cfg = LayoutConfig::default();
         let _ = optimizer.execute_incremental_layout(&mut session, &cfg, Dpi::Css96);

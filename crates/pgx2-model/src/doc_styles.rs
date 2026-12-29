@@ -1240,6 +1240,7 @@ impl PagesDocument {
         let mut doc_objs = match doc_slot {
             ComponentSlot::Decoded { objects, .. } => objects.clone(),
             ComponentSlot::Clean(raw) => pgx2_wire::decode_iwa_objects(raw)?,
+            _ => return Err(ModelError::NotPagesDocument),
         };
         let storage = doc_objs
             .iter_mut()

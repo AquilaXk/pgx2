@@ -59,6 +59,7 @@ impl MatrixEnvKind {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum MathNode {
     Row(Vec<MathNode>),
     Symbol {

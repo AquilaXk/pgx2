@@ -441,6 +441,7 @@ pub enum PhysicalScanStrategy {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct PhysicalPlan {
     pub applied_rules: Vec<&'static str>,
     pub pruned_components: Vec<String>,
@@ -454,7 +455,25 @@ pub struct PhysicalPlan {
     pub total_estimated_cost: f64,
 }
 
+impl PhysicalPlan {
+    pub fn new(scan_strategy: PhysicalScanStrategy, total_estimated_cost: f64) -> Self {
+        Self {
+            applied_rules: Vec::new(),
+            pruned_components: Vec::new(),
+            active_components: Vec::new(),
+            active_iwa_bytes: 0,
+            pruned_iwa_bytes: 0,
+            column_mask: ColumnMask::all(),
+            scan_strategy,
+            fused_intervals: Vec::new(),
+            use_memoized_delta_y_shift: false,
+            total_estimated_cost,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ExplainAnalyzeReport {
     pub plan: PhysicalPlan,
     pub plan_time_us: u128,

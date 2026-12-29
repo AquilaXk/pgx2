@@ -349,7 +349,7 @@ fn parse_string(raw: &str, pos: &mut usize) -> Result<String, String> {
 }
 
 /// Parses a `#RRGGBB` or `#RRGGBBAA` hex color into an `RgbaColor`.
-pub(crate) fn parse_hex_color(hex: &str) -> Option<pgx2::pgx2_model::RgbaColor> {
+pub(crate) fn parse_hex_color(hex: &str) -> Option<pgx2_model::RgbaColor> {
     let clean = hex.trim().trim_start_matches('#');
     if !clean.is_ascii() {
         return None;
@@ -358,13 +358,13 @@ pub(crate) fn parse_hex_color(hex: &str) -> Option<pgx2::pgx2_model::RgbaColor> 
         let r = u8::from_str_radix(&clean[0..2], 16).ok()?;
         let g = u8::from_str_radix(&clean[2..4], 16).ok()?;
         let b = u8::from_str_radix(&clean[4..6], 16).ok()?;
-        Some(pgx2::pgx2_model::RgbaColor { r, g, b, a: 255 })
+        Some(pgx2_model::RgbaColor { r, g, b, a: 255 })
     } else if clean.len() == 8 {
         let r = u8::from_str_radix(&clean[0..2], 16).ok()?;
         let g = u8::from_str_radix(&clean[2..4], 16).ok()?;
         let b = u8::from_str_radix(&clean[4..6], 16).ok()?;
         let a = u8::from_str_radix(&clean[6..8], 16).ok()?;
-        Some(pgx2::pgx2_model::RgbaColor { r, g, b, a })
+        Some(pgx2_model::RgbaColor { r, g, b, a })
     } else {
         None
     }

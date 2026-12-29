@@ -2,21 +2,30 @@
 
 use pgx2::prelude::*;
 use pgx2::{
-    blend_pixel_rgba8, blur_coverage_mask_3pass, compute_ssim_luma_rgba,
-    count_non_background_pixels, decode_png, export_scene_to_pdf17,
-    naive_point_in_poly_supersample_4x4, rasterize_path_coverage_4x4_popcnt,
-    rasterize_segments_coverage_4x4_popcnt, render_page_scene_rgba,
-    render_scene_pages_png_parallel, BlendMode, CellAlign, ChartKind, ChartSeries,
-    ComboSeriesGlyph, EngineCapabilityManifest, FillRule, GradientStop, HyperlinkSpan,
-    IncrementalPageFramebuffer, IntRectPx, LineCap, LineJoin, ObjectId, PagesDocument, PaintShader,
-    ParametricPresetSpec, Pdf17Inspector, PdfDocumentBuilder, PdfError, PdfExportConfig,
-    PhysicalScanStrategy, PointF32, PresetShapeKind, RasterCanvas, RasterConfig, RasterError,
-    RasterPath2D, RectF32, SecurityBudget, StrokeStylePx, TableCell, TileDirtyBitmask64,
-    TrendlineKind, WaveStatus,
+    CellAlign, ChartKind, ChartSeries, EngineCapabilityManifest, PagesDocument, PdfError,
+    PdfExportConfig, RasterConfig, RasterError, SecurityBudget, TableCell,
 };
+use pgx2_chart::{ComboSeriesGlyph, TrendlineKind};
 use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
+use pgx2_contracts::WaveStatus;
 use pgx2_drawable::ColorRgba8;
+use pgx2_drawable::{
+    FillRule, GradientStop, LineCap, LineJoin, ParametricPresetSpec, PointF32, PresetShapeKind,
+    RectF32,
+};
+use pgx2_image::decode_png;
 use pgx2_layout::{paginate_document, LayoutConfig};
+use pgx2_model::HyperlinkSpan;
+use pgx2_pdf::{export_scene_to_pdf17, Pdf17Inspector, PdfDocumentBuilder};
+use pgx2_query::PhysicalScanStrategy;
+use pgx2_raster::{
+    blend_pixel_rgba8, blur_coverage_mask_3pass, compute_ssim_luma_rgba,
+    count_non_background_pixels, naive_point_in_poly_supersample_4x4,
+    rasterize_path_coverage_4x4_popcnt, rasterize_segments_coverage_4x4_popcnt,
+    render_page_scene_rgba, render_scene_pages_png_parallel, BlendMode, IncrementalPageFramebuffer,
+    IntRectPx, PaintShader, RasterCanvas, RasterPath2D, StrokeStylePx, TileDirtyBitmask64,
+};
+use pgx2_wire::ObjectId;
 use std::fs;
 
 #[test]
@@ -199,11 +208,7 @@ fn suite_120_procedural_hangul_jamo_math_glyphs_and_svg_chart_equation_raster() 
 
     let (scene, _) = editor.layout(Dpi::Css96).unwrap();
     let budget = SecurityBudget::strict_default();
-    let cfg = RasterConfig {
-        dpi: 96,
-        force_procedural_glyphs: true,
-        ..RasterConfig::default()
-    };
+    let cfg = RasterConfig::with_dpi(96).with_force_procedural_glyphs(true);
     let (img, stats) = render_page_scene_rgba(&scene.pages[0], &cfg, &budget).unwrap();
     assert!(stats.draw_calls >= 15);
     assert!(stats.subpixel_aa_pixels > 1000);
@@ -231,11 +236,7 @@ fn suite_121_tile_dirty_bitmask64_tzcnt_incremental_equals_full_render() {
     let mut doc = PagesDocument::new_blank_korean_a4(&body).unwrap();
     let scene_1 = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
     let budget = SecurityBudget::strict_default();
-    let cfg = RasterConfig {
-        dpi: 96,
-        force_procedural_glyphs: true,
-        ..RasterConfig::default()
-    };
+    let cfg = RasterConfig::with_dpi(96).with_force_procedural_glyphs(true);
     let (mut inc, _) =
         IncrementalPageFramebuffer::new_for_page(&scene_1.pages[0], &cfg, &budget).unwrap();
 
@@ -284,11 +285,7 @@ fn suite_122_multi_dpi_72_96_144_300_pixel_grid_and_parallel_png_batch() {
 
     let (scene, _) = ed.layout(Dpi::Points72).unwrap();
     assert!(scene.pages.len() >= 2);
-    let rcfg = RasterConfig {
-        dpi: 72,
-        parallel_workers: 4,
-        ..RasterConfig::default()
-    };
+    let rcfg = RasterConfig::with_dpi(72).with_parallel_workers(4);
     let batch = render_scene_pages_png_parallel(&scene, &rcfg, &budget).unwrap();
     assert_eq!(batch.len(), scene.pages.len());
     for (png_bytes, st) in &batch {
@@ -383,7 +380,7 @@ fn suite_126_all_6_real_pages_samples_export_valid_pdf17() {
         );
         assert!(stats.page_count >= 1);
         assert!(plan
-            .explain(&ed.optimizer.stats)
+            .explain(&ed.optimizer().stats)
             .contains("PdfStreamDedupPlan"));
 
         let rep = Pdf17Inspector::inspect(&pdf_bytes, &budget).unwrap();

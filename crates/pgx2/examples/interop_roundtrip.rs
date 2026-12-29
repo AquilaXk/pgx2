@@ -21,11 +21,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "DOCX={}B (chars={}) | HTML5={}B (chars={}) | EPUB3={}B (chars={})",
         docx_bytes.len(),
-        from_docx.session.snapshot().text.chars().count(),
+        from_docx.session().snapshot().text.chars().count(),
         html5.len(),
-        from_html.session.snapshot().text.chars().count(),
+        from_html.session().snapshot().text.chars().count(),
         epub_bytes.len(),
-        from_epub.session.snapshot().text.chars().count(),
+        from_epub.session().snapshot().text.chars().count(),
     );
     Ok(())
 }

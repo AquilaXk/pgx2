@@ -78,6 +78,7 @@ pub enum PagesWriteLossKind {
 
 /// Structured write/export fidelity warning item for host office shell format-bridge reporting.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PagesWriteLoss {
     pub kind: PagesWriteLossKind,
     pub code: &'static str,
@@ -87,6 +88,7 @@ pub struct PagesWriteLoss {
 
 /// Output of `Editor::save_pages_with_report`, pairing serialized bytes with fidelity warnings.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct PagesWriteReport {
     pub bytes: Vec<u8>,
     pub warnings: Vec<PagesWriteLoss>,
@@ -118,9 +120,20 @@ impl TabStopLeaderKind {
 
 /// Paragraph tab-stop position and leader line specification in points.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TabStopSpec {
     pub position_pt: f32,
     pub leader: TabStopLeaderKind,
+}
+
+impl TabStopSpec {
+    /// Constructs a tab-stop specification at `position_pt` with the given `leader`.
+    pub fn new(position_pt: f32, leader: TabStopLeaderKind) -> Self {
+        Self {
+            position_pt,
+            leader,
+        }
+    }
 }
 
 fn escape_json_str(s: &str) -> String {
@@ -219,6 +232,7 @@ impl Editor {
         Ok(editor)
     }
 
+    #[doc(hidden)]
     pub fn extract_quicklook_thumbnail_bytes(
         archive_bytes: &[u8],
         budget: &SecurityBudget,
@@ -231,6 +245,7 @@ impl Editor {
         )?)
     }
 
+    #[doc(hidden)]
     pub fn detect_properties_plist_encrypted(
         archive_bytes: &[u8],
         budget: &SecurityBudget,
@@ -252,6 +267,7 @@ impl Editor {
 
     /// Audits every embedded media asset in the document using pure-Rust container inspection,
     /// returning explicit decode/fallback diagnostics so media fallbacks are never silent.
+    #[doc(hidden)]
     pub fn audit_media_diagnostics(
         &mut self,
         budget: &SecurityBudget,
@@ -270,6 +286,7 @@ impl Editor {
         Ok(out)
     }
 
+    #[doc(hidden)]
     pub fn audit_write_losses(
         &mut self,
         target_format: &str,
@@ -360,6 +377,7 @@ impl Editor {
         Ok(PagesWriteReport { bytes, warnings })
     }
 
+    #[doc(hidden)]
     pub fn set_section_background_color(
         &mut self,
         section_index: usize,
@@ -376,10 +394,12 @@ impl Editor {
             .set_section_background_color(sec.section_id, color)?)
     }
 
+    #[doc(hidden)]
     pub fn accept_all_tracked_changes(&mut self) -> Result<usize, Pgx2Diagnostic> {
         Ok(self.session.accept_all_tracked_changes()?)
     }
 
+    #[doc(hidden)]
     pub fn reject_all_tracked_changes(&mut self) -> Result<usize, Pgx2Diagnostic> {
         Ok(self.session.reject_all_tracked_changes()?)
     }
@@ -390,6 +410,7 @@ impl Editor {
         let mode = match self.session.doc.document_mode()? {
             pgx2_model::DocumentMode::WordProcessing => "word_processing",
             pgx2_model::DocumentMode::PageLayout => "page_layout_canvas",
+            _ => "word_processing",
         };
         let tables = self.session.doc.tables()?.len();
         let charts = self.session.doc.charts()?.len();
@@ -424,6 +445,7 @@ impl Editor {
     }
 
     #[cfg(feature = "interop")]
+    #[doc(hidden)]
     pub fn export_docx_bytes_with_budget(
         &mut self,
         title_override: Option<&str>,
@@ -449,6 +471,7 @@ impl Editor {
     }
 
     #[cfg(feature = "interop")]
+    #[doc(hidden)]
     pub fn import_docx_bytes_with_budget(
         docx_bytes: &[u8],
         budget: &SecurityBudget,
@@ -499,6 +522,7 @@ impl Editor {
     }
 
     #[cfg(feature = "interop")]
+    #[doc(hidden)]
     pub fn export_epub3_bytes_with_budget(
         &mut self,
         title_override: Option<&str>,

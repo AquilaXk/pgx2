@@ -352,14 +352,10 @@ fn page_layout_mode_canvas_pagination_and_korean_wrap_modes() {
         "가나다라마바사아자차카타파하 테스트 문장입니다. Korean keep-all vs char-wrap verification.",
     )
     .unwrap();
-    let cfg_keep = LayoutConfig {
-        wrap_mode: KoreanWrapMode::KeepAllWordBoundary,
-        ..LayoutConfig::default()
-    };
-    let cfg_char = LayoutConfig {
-        wrap_mode: KoreanWrapMode::CjkCharacterBoundary,
-        ..LayoutConfig::default()
-    };
+    let mut cfg_keep = LayoutConfig::default();
+    cfg_keep.wrap_mode = KoreanWrapMode::KeepAllWordBoundary;
+    let mut cfg_char = LayoutConfig::default();
+    cfg_char.wrap_mode = KoreanWrapMode::CjkCharacterBoundary;
     let s_keep = paginate_document(&mut wp, &cfg_keep).unwrap();
     let s_char = paginate_document(&mut wp, &cfg_char).unwrap();
     assert_eq!(s_keep.pages.len(), 1);
@@ -524,10 +520,8 @@ fn tracked_changes_tint_insertions_only_and_cjk_breaks_preserve_latin_words() {
         &root.join("fixtures/samples/native_pages/native_page_layout.pages"),
     )
     .unwrap();
-    let cjk_cfg = LayoutConfig {
-        wrap_mode: KoreanWrapMode::CjkCharacterBoundary,
-        ..cfg.clone()
-    };
+    let mut cjk_cfg = cfg.clone();
+    cjk_cfg.wrap_mode = KoreanWrapMode::CjkCharacterBoundary;
     let pl_scene = paginate_document(&mut pl_doc, &cjk_cfg).unwrap();
     let col_a_lines: Vec<String> = pl_scene.pages[0]
         .primitives
@@ -600,23 +594,17 @@ fn table_visual_sidecar_and_inline_number_attachment_resolve_dynamically() {
     let model_id = tbl_doc.allocate_object_id().unwrap();
     let tile_id = tbl_doc.allocate_object_id().unwrap();
     let str_id = tbl_doc.allocate_object_id().unwrap();
-    let mut tbl = pgx2_model::PagesTable {
-        attachment_id: att_id,
-        table_info_id: info_id,
-        table_model_id: model_id,
+    let mut tbl = pgx2_model::PagesTable::new(
+        att_id,
+        info_id,
+        model_id,
         tile_id,
-        string_table_id: str_id,
-        anchor_utf16: 7,
-        name: "VisualSidecarTable".to_string(),
-        rows: 2,
-        cols: 2,
-        header_rows: 1,
-        repeat_header_rows: true,
-        col_widths_pt: vec![120.0, 120.0],
-        default_row_height_pt: 22.0,
-        cells: std::collections::BTreeMap::new(),
-        ext: pgx2_model::TableRichMetadata::default(),
-    };
+        str_id,
+        7,
+        "VisualSidecarTable",
+        2,
+        2,
+    );
     tbl.set_cell(
         0,
         0,
@@ -783,12 +771,10 @@ fn uax14_hyphen_break_and_forced_line_break_justification_and_footnote_0x0e() {
     let cfg = LayoutConfig::default();
     assert_eq!(cfg.wrap_mode, KoreanWrapMode::CjkCharacterBoundary);
 
-    let narrow_setup = pgx2_model::PageSetup {
-        page_width_pt: 235.0,
-        left_margin_pt: 36.0,
-        right_margin_pt: 36.0,
-        ..pgx2_model::PageSetup::default()
-    };
+    let mut narrow_setup = pgx2_model::PageSetup::default();
+    narrow_setup.page_width_pt = 235.0;
+    narrow_setup.left_margin_pt = 36.0;
+    narrow_setup.right_margin_pt = 36.0;
     let mut doc = PagesDocument::new_with_setup(
         "Narrow column with source-rectangle wrapping and -5 intact.",
         narrow_setup,
@@ -811,12 +797,10 @@ fn uax14_hyphen_break_and_forced_line_break_justification_and_footnote_0x0e() {
         joined
     );
 
-    let jsetup = pgx2_model::PageSetup {
-        page_width_pt: 240.0,
-        left_margin_pt: 36.0,
-        right_margin_pt: 36.0,
-        ..pgx2_model::PageSetup::default()
-    };
+    let mut jsetup = pgx2_model::PageSetup::default();
+    jsetup.page_width_pt = 240.0;
+    jsetup.left_margin_pt = 36.0;
+    jsetup.right_margin_pt = 36.0;
     let mut jdoc = PagesDocument::new_with_setup(
         "First forced line\u{2028}Second wrapped line with enough words to overflow naturally into a third line for justification checking.",
         jsetup,
@@ -1067,10 +1051,8 @@ fn substitute_kerning_wrap_and_dynamic_wrap_preserve_resolved_face_id() {
         .join("native_pages")
         .join("native_advanced_image_mask_rotate.pages");
     let mut doc = PagesDocument::open_path(&fixture).expect("open image mask fixture");
-    let cfg = LayoutConfig {
-        font_registry: Some(reg),
-        ..Default::default()
-    };
+    let mut cfg = LayoutConfig::default();
+    cfg.font_registry = Some(reg);
     let scene = paginate_document(&mut doc, &cfg).expect("paginate with bundled fonts");
     assert!(!scene.pages.is_empty());
 
@@ -1232,26 +1214,22 @@ fn centered_chart_box_aligns_horizontally_and_tall_fraction_stays_bounded() {
         );
     }
 
-    let eq = pgx2_model::PagesEquation {
-        equation_id: pgx2_wire::ObjectId(9001),
-        anchor: pgx2_model::ShapeAnchor::PageFloating { page_index: 0 },
-        x_pt: 0.0,
-        y_pt: 0.0,
-        latex_source:
-            r"E(P, Q) = \frac{\sum_{i=1}^{N} (2\mu_i\nu_i + c_1)}{\sqrt{N(\sigma^2 + c_2)}}"
-                .to_string(),
-        mathml: String::new(),
-        display_mode: true,
-        font_size_pt: 10.6,
-        color_rgba: 0x1E29_3BFF,
-        width_pt: 139.0,
-        ascent_pt: 16.0,
-        descent_pt: 22.7,
-        baseline_shift_pt: -22.7,
-    };
-    let ts = eq
-        .typeset(&pgx2_contracts::SecurityBudget::strict_default())
-        .expect("compile tall display fraction");
+    let budget = pgx2_contracts::SecurityBudget::strict_default();
+    let mut eq = pgx2_model::PagesEquation::from_latex(
+        pgx2_wire::ObjectId(9001),
+        pgx2_model::ShapeAnchor::PageFloating { page_index: 0 },
+        r"E(P, Q) = \frac{\sum_{i=1}^{N} (2\mu_i\nu_i + c_1)}{\sqrt{N(\sigma^2 + c_2)}}",
+        true,
+        10.6,
+        0x1E29_3BFF,
+        &budget,
+    )
+    .expect("build equation");
+    eq.width_pt = 139.0;
+    eq.ascent_pt = 16.0;
+    eq.descent_pt = 22.7;
+    eq.baseline_shift_pt = -22.7;
+    let ts = eq.typeset(&budget).expect("compile tall display fraction");
     assert!(ts.width_pt.is_finite() && ts.total_height_pt.is_finite());
     assert!(
         ts.total_height_pt < 38.0,

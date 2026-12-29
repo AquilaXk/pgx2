@@ -6,6 +6,7 @@ use crate::bloom_wand::{
 
 /// Optimization objective governing latency vs memory trade-offs in `CostModel`.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum OptimizationGoal {
     /// Favor lowest query wall-clock latency even when auxiliary index structures use more RAM.
     MinimizeLatency,

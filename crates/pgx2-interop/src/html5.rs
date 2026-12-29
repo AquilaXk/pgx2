@@ -16,6 +16,7 @@ use pgx2_image::{decode_base64, format_data_uri};
 use pgx2_model::{CellAlign, PagesDocument, TextAlignment};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct Html5ExportStats {
     pub html_bytes: usize,
     pub heading_count: usize,

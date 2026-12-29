@@ -1566,6 +1566,7 @@ impl PagesDocument {
             .map(|slot| match slot {
                 ComponentSlot::Decoded { objects, .. } => objects.len(),
                 ComponentSlot::Clean(_) => 0,
+                _ => 0,
             })
             .sum();
         if let Ok(guard) = self.object_index_cache.read() {
@@ -1993,6 +1994,7 @@ impl PagesDocument {
                     &owned_objs
                 }
                 ComponentSlot::Decoded { objects, .. } => objects.as_slice(),
+                _ => continue,
             };
             for obj in objs {
                 total_objects += 1;
@@ -2042,6 +2044,7 @@ impl PagesDocument {
 
 /// Telemetry record for a single unhandled IWA archive message type ID observed during audit.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct UnknownIwaTypeStat {
     pub type_id: u32,
     pub count: usize,
@@ -2051,6 +2054,7 @@ pub struct UnknownIwaTypeStat {
 
 /// Structured report summarizing known vs. unknown IWA archive object types in a `.pages` package.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct IwaObjectCoverageReport {
     pub components_scanned: usize,
     pub total_objects: usize,

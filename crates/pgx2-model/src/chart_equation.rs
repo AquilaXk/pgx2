@@ -34,6 +34,7 @@ pub const EXT_EQUATION_MATHML: u32 = 102;
 pub const EXT_EQUATION_METRICS: u32 = 103;
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct PagesChart {
     pub chart_id: ObjectId,
     pub anchor: ShapeAnchor,
@@ -43,7 +44,28 @@ pub struct PagesChart {
     pub spec: ChartSpec,
 }
 
+impl PagesChart {
+    pub fn new(
+        chart_id: ObjectId,
+        anchor: ShapeAnchor,
+        x_pt: f32,
+        y_pt: f32,
+        z_order: u32,
+        spec: ChartSpec,
+    ) -> Self {
+        Self {
+            chart_id,
+            anchor,
+            x_pt,
+            y_pt,
+            z_order,
+            spec,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct PagesEquation {
     pub equation_id: ObjectId,
     pub anchor: ShapeAnchor,
@@ -725,24 +747,22 @@ pub fn decode_all_charts_with_overrides(
             let value_binding = sm.get_str(16)?.and_then(SheetCellSpan::parse_qualified_a1);
             let x_binding = sm.get_str(17)?.and_then(SheetCellSpan::parse_qualified_a1);
             let size_binding = sm.get_str(18)?.and_then(SheetCellSpan::parse_qualified_a1);
-            series.push(ChartSeries {
-                name,
-                values,
-                x_values,
-                bubble_sizes,
-                axis_role,
-                combo_glyph,
-                color_override_rgba,
-                marker,
-                curve,
-                show_data_labels,
-                explode_pie_ratio,
-                trendline,
-                error_bars,
-                value_binding,
-                x_binding,
-                size_binding,
-            });
+            let mut s = ChartSeries::new(name, values);
+            s.x_values = x_values;
+            s.bubble_sizes = bubble_sizes;
+            s.axis_role = axis_role;
+            s.combo_glyph = combo_glyph;
+            s.color_override_rgba = color_override_rgba;
+            s.marker = marker;
+            s.curve = curve;
+            s.show_data_labels = show_data_labels;
+            s.explode_pie_ratio = explode_pie_ratio;
+            s.trendline = trendline;
+            s.error_bars = error_bars;
+            s.value_binding = value_binding;
+            s.x_binding = x_binding;
+            s.size_binding = size_binding;
+            series.push(s);
         }
 
         let linked_grid_id = m
@@ -779,30 +799,26 @@ pub fn decode_all_charts_with_overrides(
             }
         }
 
+        let mut spec = ChartSpec::new(title, kind, width_pt, height_pt);
+        spec.subtitle = subtitle;
+        spec.palette = palette;
+        spec.legend = legend;
+        spec.categories = categories;
+        spec.category_binding = category_binding;
+        spec.x_axis = x_axis;
+        spec.primary_y_axis = primary_y_axis;
+        spec.secondary_y_axis = secondary_y_axis;
+        spec.donut_inner_ratio = donut_inner_ratio;
+        spec.bar_gap_ratio = bar_gap_ratio;
+        spec.max_lttb_points_per_series = max_lttb;
+        spec.series = series;
         out.push(PagesChart {
             chart_id: oid,
             anchor,
             x_pt,
             y_pt,
             z_order,
-            spec: ChartSpec {
-                title,
-                subtitle,
-                kind,
-                width_pt,
-                height_pt,
-                palette,
-                legend,
-                categories,
-                category_binding,
-                x_axis,
-                primary_y_axis,
-                secondary_y_axis,
-                donut_inner_ratio,
-                bar_gap_ratio,
-                max_lttb_points_per_series: max_lttb,
-                series,
-            },
+            spec,
         });
     }
 

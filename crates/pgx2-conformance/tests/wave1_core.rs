@@ -1,25 +1,29 @@
 #![forbid(unsafe_code)]
 use pgx2::prelude::*;
-use pgx2::{
-    CharacterStyleSummary, ColumnMask, CommentScope, DiagnosticStage, FloatingShape,
-    FloatingWrapBitGrid, LogicalPlan, ObjectId, PagesDocument, PhysicalScanStrategy,
-    TrackedChangeKind, Utf8Offset, WrapObstacle,
-};
+use pgx2::{DiagnosticStage, PagesDocument, Utf8Offset};
 use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2_container::{
     crc32_ieee, fnv1a_64, inflate_raw_deflate, read_zip_entries, write_stored_zip, ContainerError,
     ContainerTopology, PagesPackage,
 };
 use pgx2_edit::{BitRankUtfIndex, EditError, EditorSession};
+use pgx2_layout::HitTarget;
 use pgx2_layout::{
     distribute_justify_glue_q26, naive_resolve_band_scan, FpPt, LayoutConfig, OpenTypeMetrics,
     PagePrimitive,
 };
+use pgx2_layout::{FloatingWrapBitGrid, WrapObstacle};
+use pgx2_model::{CharacterStyleSummary, CommentScope, FloatingShape, TrackedChangeKind};
+use pgx2_model::{
+    ColumnLayoutSpec, SectionStartKind, ShapeAnchor, TextWrapMode, VerticalTextAlign,
+};
+use pgx2_query::{LogicalPlan, PhysicalScanStrategy};
 use pgx2_snappy::{compress_iwa_chunks, decompress_iwa_chunks, DEFAULT_MAX_STREAM_BYTES};
 use pgx2_wire::{
     decode_iwa_objects, decode_projected_message, decode_zigzag_i64, encode_iwa_objects,
     encode_zigzag_i64, ArchiveObject, RawField, RawMessage,
 };
+use pgx2_wire::{ColumnMask, ObjectId};
 use std::fs;
 use std::path::Path;
 
@@ -71,14 +75,14 @@ fn corpus_02_every_iwa_component_in_all_six_real_samples_roundtrips_cleanly() {
 #[test]
 fn corpus_03_upstream_sample_a_paragraphs_styles_and_markdown() {
     let mut ed = Editor::open_path(&sample_pages_path("swifttext_Sample.pages")).unwrap();
-    let snap = ed.session.snapshot();
+    let snap = ed.session().snapshot();
     assert_eq!(
         snap.text,
         "Sample Document Title\nThis is the first body paragraph with some words.\nThis is the second body paragraph."
     );
     assert_eq!(snap.text.encode_utf16().count(), 106);
     assert_eq!(snap.para_runs.len(), 3);
-    let styles = ed.session.doc.paragraph_styles().unwrap();
+    let styles = ed.session_mut().doc.paragraph_styles().unwrap();
     assert!(styles.len() >= 200);
 
     let md = ed.to_markdown().unwrap();
@@ -90,11 +94,11 @@ fn corpus_03_upstream_sample_a_paragraphs_styles_and_markdown() {
 #[test]
 fn corpus_04_emoji_pages_utf16_surrogate_offsets_and_comment_quote() {
     let mut ed = Editor::open_path(&sample_pages_path("emoji.pages")).unwrap();
-    let snap = ed.session.snapshot().clone();
+    let snap = ed.session().snapshot().clone();
     assert_eq!(snap.text.chars().count(), 66);
     assert_eq!(snap.text.encode_utf16().count(), 70);
 
-    let char_styles = ed.session.doc.character_styles().unwrap();
+    let char_styles = ed.session_mut().doc.character_styles().unwrap();
     let bold_run = snap
         .char_runs
         .iter()
@@ -104,7 +108,7 @@ fn corpus_04_emoji_pages_utf16_surrogate_offsets_and_comment_quote() {
     let cs = char_styles.get(&bold_run.style_id.unwrap()).unwrap();
     assert!(cs.bold);
 
-    let comments = ed.session.doc.comments().unwrap();
+    let comments = ed.session_mut().doc.comments().unwrap();
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].utf16_start, 49);
     assert_eq!(comments[0].utf16_end, 59);
@@ -123,7 +127,7 @@ fn corpus_05_emoji_pages_replace_insert_and_surrogate_split_refusal() {
 
     let mut ed_split = Editor::open_bytes(&bytes).unwrap();
     let err = ed_split
-        .session
+        .session_mut()
         .replace_text_utf16(Utf16Offset(2), Utf16Offset(4), "X", "split_surrogate")
         .unwrap_err();
     assert_eq!(err, EditError::InvalidUtf16Boundary(2));
@@ -133,28 +137,28 @@ fn corpus_05_emoji_pages_replace_insert_and_surrogate_split_refusal() {
 
     let mut ed_bold = Editor::open_bytes(&bytes).unwrap();
     ed_bold
-        .session
+        .session_mut()
         .replace_text_utf16(Utf16Offset(6), Utf16Offset(10), "Stronger", "replace_bold")
         .unwrap();
     let md_bold = ed_bold.to_markdown().unwrap();
     assert!(md_bold.contains("😀😀 **Stronger** word here."));
-    let comments_shifted = ed_bold.session.doc.comments().unwrap();
+    let comments_shifted = ed_bold.session_mut().doc.comments().unwrap();
     assert_eq!(comments_shifted[0].quoted_text, "Commented ");
 
     let mut ed_ins = Editor::open_bytes(&bytes).unwrap();
     ed_ins
-        .session
+        .session_mut()
         .replace_text_utf16(Utf16Offset(1), Utf16Offset(1), "🚀", "insert_emoji")
         .unwrap();
     let md_ins = ed_ins.to_markdown().unwrap();
     assert!(md_ins.contains("🚀😀😀 **Bold** word here."));
-    let comments_after_ins = ed_ins.session.doc.comments().unwrap();
+    let comments_after_ins = ed_ins.session_mut().doc.comments().unwrap();
     assert_eq!(comments_after_ins[0].utf16_start, 51);
     assert_eq!(comments_after_ins[0].quoted_text, "Commented ");
 
     let mut ed_rep_comment = Editor::open_bytes(&bytes).unwrap();
     ed_rep_comment
-        .session
+        .session_mut()
         .replace_text_utf16(
             Utf16Offset(49),
             Utf16Offset(59),
@@ -162,8 +166,8 @@ fn corpus_05_emoji_pages_replace_insert_and_surrogate_split_refusal() {
             "replace_commented_word",
         )
         .unwrap();
-    ed_rep_comment.session.flush_to_document().unwrap();
-    let comments_rep = ed_rep_comment.session.doc.comments().unwrap();
+    ed_rep_comment.session_mut().flush_to_document().unwrap();
+    let comments_rep = ed_rep_comment.session_mut().doc.comments().unwrap();
     assert_eq!(comments_rep[0].quoted_text, "Annotated ");
 }
 
@@ -171,13 +175,13 @@ fn corpus_05_emoji_pages_replace_insert_and_surrogate_split_refusal() {
 fn corpus_06_formatting_pages_headings_nested_lists_footnote_link_and_changes() {
     let mut ed = Editor::open_path(&sample_pages_path("formatting.pages")).unwrap();
 
-    let fns = ed.session.doc.footnotes().unwrap();
+    let fns = ed.session_mut().doc.footnotes().unwrap();
     assert_eq!(fns.len(), 1);
     assert_eq!(fns[0].anchor_utf16, 134);
     assert_eq!(fns[0].text, "What about it?");
 
-    let char_styles = ed.session.doc.character_styles().unwrap();
-    let snap = ed.session.snapshot().clone();
+    let char_styles = ed.session_mut().doc.character_styles().unwrap();
+    let snap = ed.session().snapshot().clone();
     let fn_char_style = snap
         .char_runs
         .iter()
@@ -192,13 +196,13 @@ fn corpus_06_formatting_pages_headings_nested_lists_footnote_link_and_changes() 
     let has_underlined_run = char_styles.values().any(|c| c.underline);
     assert!(has_underlined_run);
 
-    let links = ed.session.doc.hyperlinks().unwrap();
+    let links = ed.session_mut().doc.hyperlinks().unwrap();
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].utf16_start, 385);
     assert_eq!(links[0].utf16_end, 392);
     assert!(!links[0].url.is_empty());
 
-    let changes = ed.session.doc.tracked_changes().unwrap();
+    let changes = ed.session_mut().doc.tracked_changes().unwrap();
     assert_eq!(changes.len(), 2);
     assert!(changes
         .iter()
@@ -207,7 +211,7 @@ fn corpus_06_formatting_pages_headings_nested_lists_footnote_link_and_changes() 
         .iter()
         .any(|c| c.kind == TrackedChangeKind::Insertion && c.text.contains("This is an insert")));
 
-    let comments = ed.session.doc.comments().unwrap();
+    let comments = ed.session_mut().doc.comments().unwrap();
     assert!(comments.iter().any(|c| {
         c.scope == CommentScope::Footnote { footnote_number: 1 }
             && c.quoted_text == "about"
@@ -236,7 +240,7 @@ fn corpus_07_kitchen_sink_pages_15_4_tracked_changes_lists_and_lossless_resave()
     let mut ed = Editor::open_bytes(&orig_bytes).unwrap();
 
     let orig_meta_hash = fnv1a_64(
-        &ed.session
+        &ed.session()
             .doc
             .package
             .iwa_components
@@ -251,7 +255,7 @@ fn corpus_07_kitchen_sink_pages_15_4_tracked_changes_lists_and_lossless_resave()
     assert!(md.contains("### Heading 3"));
     assert!(md.contains("1. "));
 
-    ed.session
+    ed.session_mut()
         .replace_text_utf16(Utf16Offset(0), Utf16Offset(0), "Updated ", "prefix_edit")
         .unwrap();
     let saved = ed.flush_and_save_pages_bytes().unwrap();
@@ -259,7 +263,7 @@ fn corpus_07_kitchen_sink_pages_15_4_tracked_changes_lists_and_lossless_resave()
     let mut reopened = Editor::open_bytes(&saved).unwrap();
     let after_meta_hash = fnv1a_64(
         &reopened
-            .session
+            .session()
             .doc
             .package
             .iwa_components
@@ -272,7 +276,7 @@ fn corpus_07_kitchen_sink_pages_15_4_tracked_changes_lists_and_lossless_resave()
         .to_markdown()
         .unwrap()
         .contains("# Updated Heading 1"));
-    assert_eq!(reopened.session.doc.footnotes().unwrap().len(), 1);
+    assert_eq!(reopened.session_mut().doc.footnotes().unwrap().len(), 1);
 }
 
 #[test]
@@ -280,21 +284,21 @@ fn corpus_08_sample_content_pages_german_styles_editable_footnotes_and_delete_gu
     let orig_bytes = fs::read(sample_pages_path("sample-content.pages")).unwrap();
     let mut ed = Editor::open_bytes(&orig_bytes).unwrap();
 
-    let styles = ed.session.doc.paragraph_styles().unwrap();
+    let styles = ed.session_mut().doc.paragraph_styles().unwrap();
     assert!(styles.iter().any(|s| s.name == "Titel"));
     assert!(styles.iter().any(|s| s.name == "Überschrift"));
     assert!(styles.iter().any(|s| s.name == "Fußnote"));
 
-    let fns = ed.session.doc.footnotes().unwrap();
+    let fns = ed.session_mut().doc.footnotes().unwrap();
     assert_eq!(fns.len(), 2);
     assert!(fns[0]
         .text
         .contains("Camillus: Strategy as a Wicked Problem"));
     assert!(fns[1].text.contains("Design Thinking focuses on the user."));
 
-    let snap_before = ed.session.snapshot().text.clone();
+    let snap_before = ed.session().snapshot().text.clone();
     let err = ed
-        .session
+        .session_mut()
         .replace_text_utf16(
             Utf16Offset(1390),
             Utf16Offset(1415),
@@ -307,19 +311,19 @@ fn corpus_08_sample_content_pages_german_styles_editable_footnotes_and_delete_gu
         EditError::ProtectedFootnoteInRange { anchor_utf16: 1403 }
     );
     assert_eq!(Pgx2Diagnostic::from(err).code, "PGX2-E402");
-    assert_eq!(ed.session.snapshot().text, snap_before);
+    assert_eq!(ed.session().snapshot().text, snap_before);
 
-    ed.session
+    ed.session_mut()
         .doc
         .update_footnote_text(1, "Edited first German sample footnote.")
         .unwrap();
-    ed.session
+    ed.session_mut()
         .doc
         .update_footnote_text(2, "Edited second German sample footnote.")
         .unwrap();
     let saved = ed.flush_and_save_pages_bytes().unwrap();
     let mut reopened = Editor::open_bytes(&saved).unwrap();
-    let fns2 = reopened.session.doc.footnotes().unwrap();
+    let fns2 = reopened.session_mut().doc.footnotes().unwrap();
     assert_eq!(fns2[0].text, "Edited first German sample footnote.");
     assert_eq!(fns2[1].text, "Edited second German sample footnote.");
 }
@@ -329,20 +333,16 @@ fn corpus_09_go_magnetar_pages_three_cross_component_tables_and_nineteen_links()
     let bytes = fs::read(sample_pages_path("iwaread_go-magnetar.pages")).unwrap();
     let mut ed = Editor::open_bytes(&bytes).unwrap();
 
-    let vp_plan = ed.optimizer.optimize(
-        &ed.session.doc,
-        &ed.session.dirty_paragraphs,
-        &LogicalPlan::ViewportRender {
-            dpi: Dpi::Css96,
-            y_min_px: 0,
-            y_max_px: 1123,
-            projected_fields: ColumnMask::from_fields(&[3, 5, 8]),
-        },
-    );
+    let vp_plan = ed.optimize_logical_plan(&LogicalPlan::ViewportRender {
+        dpi: Dpi::Css96,
+        y_min_px: 0,
+        y_max_px: 1123,
+        projected_fields: ColumnMask::from_fields(&[3, 5, 8]),
+    });
     assert!(vp_plan.pruned_components.len() >= 90);
     assert!(vp_plan.pruned_iwa_bytes >= 35_000);
 
-    let tables = ed.session.doc.tables().unwrap();
+    let tables = ed.session_mut().doc.tables().unwrap();
     assert_eq!(tables.len(), 3);
     assert_eq!((tables[0].rows, tables[0].cols), (14, 2));
     assert_eq!(tables[0].get_cell(0, 0).value.display_text(), "Tool");
@@ -366,7 +366,7 @@ fn corpus_09_go_magnetar_pages_three_cross_component_tables_and_nineteen_links()
         "-p <profile>"
     );
 
-    let links = ed.session.doc.hyperlinks().unwrap();
+    let links = ed.session_mut().doc.hyperlinks().unwrap();
     assert_eq!(links.len(), 19);
     assert!(links
         .iter()
@@ -588,11 +588,14 @@ fn suite_16_table_cell_values_mutation_undo_redo_and_multipage_header_repeat() {
                 t.row_cells(vec![
                     TableCell::text(&format!("행 데이터 {}", i + 1)),
                     TableCell::number((i as f64) * 12.5),
-                    TableCell {
-                        value: CellValue::Bool(i % 2 == 0),
-                        align: CellAlign::Center,
-                        ..TableCell::default()
-                    },
+                    TableCell::from_value(
+                        CellValue::Bool(i % 2 == 0),
+                        CellAlign::Center,
+                        1,
+                        1,
+                        false,
+                        false,
+                    ),
                 ]);
             }
         })
@@ -610,21 +613,27 @@ fn suite_16_table_cell_values_mutation_undo_redo_and_multipage_header_repeat() {
     });
     assert!(p2_has_repeated_header);
 
-    ed.session
+    ed.session_mut()
         .mutate_table_cell(0, 1, 1, TableCell::number(999.25))
         .unwrap();
     assert_eq!(
-        ed.session.doc.tables().unwrap()[0].get_cell(1, 1).value,
+        ed.session_mut().doc.tables().unwrap()[0]
+            .get_cell(1, 1)
+            .value,
         CellValue::Number(999.25)
     );
     ed.undo().unwrap();
     assert_eq!(
-        ed.session.doc.tables().unwrap()[0].get_cell(1, 1).value,
+        ed.session_mut().doc.tables().unwrap()[0]
+            .get_cell(1, 1)
+            .value,
         CellValue::Number(0.0)
     );
     ed.redo().unwrap();
     assert_eq!(
-        ed.session.doc.tables().unwrap()[0].get_cell(1, 1).value,
+        ed.session_mut().doc.tables().unwrap()[0]
+            .get_cell(1, 1)
+            .value,
         CellValue::Number(999.25)
     );
 }
@@ -687,14 +696,16 @@ fn suite_18_query_optimizer_explain_analyze_and_fast_in_place_block_patch() {
         PhysicalScanStrategy::VectorizedSequentialScan { .. }
     ));
 
-    ed.session.type_char_coalesced(Utf16Offset(0), "★").unwrap();
+    ed.session_mut()
+        .type_char_coalesced(Utf16Offset(0), "★")
+        .unwrap();
     let (s2, r2) = ed.explain_analyze_layout(Dpi::Css96).unwrap();
     assert!(r2.fast_in_place_patch);
     assert_eq!(r2.actual_blocks_touched, 1);
     assert_eq!(s1.pages.len(), s2.pages.len());
     assert!(s2.pages[0].lines[0].text.starts_with('★'));
 
-    let tree = r2.format_tree(&ed.optimizer.stats);
+    let tree = r2.format_tree(&ed.optimizer().stats);
     assert!(tree.contains("[ANALYZE]"));
     assert!(tree.contains("fast_in_place=true"));
 }
@@ -726,7 +737,7 @@ fn suite_20_character_formatting_hyperlink_and_explicit_footnote_deletion() {
         PagesDocument::new_blank_korean_a4("러스트 엔진 하이퍼링크 및 문자 서식 테스트").unwrap();
     let mut ed = Editor::from_session(EditorSession::new(doc), LayoutConfig::default());
 
-    ed.session
+    ed.session_mut()
         .apply_character_style(
             Utf16Offset(0),
             Utf16Offset(3),
@@ -738,10 +749,10 @@ fn suite_20_character_formatting_hyperlink_and_explicit_footnote_deletion() {
             },
         )
         .unwrap();
-    ed.session
+    ed.session_mut()
         .insert_hyperlink(Utf16Offset(7), Utf16Offset(12), "https://example.org/pgx2")
         .unwrap();
-    ed.session
+    ed.session_mut()
         .insert_footnote_at(Utf16Offset(12), "임시 각주 본문")
         .unwrap();
 
@@ -751,7 +762,9 @@ fn suite_20_character_formatting_hyperlink_and_explicit_footnote_deletion() {
     assert!(md.contains("[하이퍼링크](https://example.org/pgx2)"));
     assert!(md.contains("[^1]: 임시 각주 본문"));
 
-    ed.session.delete_footnote_at(Utf16Offset(12)).unwrap();
+    ed.session_mut()
+        .delete_footnote_at(Utf16Offset(12))
+        .unwrap();
     let md_after = ed.to_markdown().unwrap();
     assert!(!md_after.contains("[^1]"));
 
@@ -764,7 +777,7 @@ fn suite_20_character_formatting_hyperlink_and_explicit_footnote_deletion() {
 fn suite_21_real_corpus_sections_column_styles_and_floating_drawables_upgrade() {
     for &(name, _) in REAL_SAMPLE_CORPUS {
         let mut ed = Editor::open_path(&sample_pages_path(name)).unwrap();
-        let col_styles = ed.session.doc.column_styles().unwrap();
+        let col_styles = ed.session_mut().doc.column_styles().unwrap();
         assert!(
             !col_styles.is_empty(),
             "{} should decode column styles",
@@ -777,16 +790,16 @@ fn suite_21_real_corpus_sections_column_styles_and_floating_drawables_upgrade() 
             "{} missing default column style",
             name
         );
-        let sections = ed.session.doc.sections().unwrap();
+        let sections = ed.session_mut().doc.sections().unwrap();
         assert!(!sections.is_empty(), "{} should decode >= 1 section", name);
-        let shapes = ed.session.doc.floating_shapes().unwrap();
+        let shapes = ed.session_mut().doc.floating_shapes().unwrap();
         assert!(shapes.is_empty());
     }
 
     let fmt_bytes = fs::read(sample_pages_path("formatting.pages")).unwrap();
     let mut ed = Editor::open_bytes(&fmt_bytes).unwrap();
-    let total_u16 = ed.session.utf_index().total_utf16();
-    ed.session
+    let total_u16 = ed.session().utf_index().total_utf16();
+    ed.session_mut()
         .set_column_layout_range(
             Utf16Offset(0),
             total_u16,
@@ -796,10 +809,10 @@ fn suite_21_real_corpus_sections_column_styles_and_floating_drawables_upgrade() 
         )
         .unwrap();
 
-    let sh_id = ed.session.doc.allocate_object_id().unwrap();
-    let st_id = ed.session.doc.allocate_object_id().unwrap();
-    let sty_id = ed.session.doc.allocate_object_id().unwrap();
-    ed.session
+    let sh_id = ed.session_mut().doc.allocate_object_id().unwrap();
+    let st_id = ed.session_mut().doc.allocate_object_id().unwrap();
+    let sty_id = ed.session_mut().doc.allocate_object_id().unwrap();
+    ed.session_mut()
         .insert_floating_shape(FloatingShape {
             shape_id: sh_id,
             style_id: Some(sty_id),
@@ -840,14 +853,17 @@ fn suite_21_real_corpus_sections_column_styles_and_floating_drawables_upgrade() 
 
     let saved = ed.flush_and_save_pages_bytes().unwrap();
     let mut reopened = Editor::open_bytes(&saved).unwrap();
-    assert_eq!(reopened.session.doc.footnotes().unwrap().len(), 1);
-    assert_eq!(reopened.session.doc.hyperlinks().unwrap().len(), 1);
-    assert_eq!(reopened.session.doc.tracked_changes().unwrap().len(), 2);
+    assert_eq!(reopened.session_mut().doc.footnotes().unwrap().len(), 1);
+    assert_eq!(reopened.session_mut().doc.hyperlinks().unwrap().len(), 1);
     assert_eq!(
-        reopened.session.doc.sections().unwrap()[0].columns,
+        reopened.session_mut().doc.tracked_changes().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        reopened.session_mut().doc.sections().unwrap()[0].columns,
         ColumnLayoutSpec::equal(2, 18.0)
     );
-    let r_shapes = reopened.session.doc.floating_shapes().unwrap();
+    let r_shapes = reopened.session_mut().doc.floating_shapes().unwrap();
     assert_eq!(r_shapes.len(), 1);
     assert!(r_shapes[0].text.contains("Real Corpus Floating Callout"));
     let (scene, _) = reopened.layout(Dpi::Css96).unwrap();
@@ -881,7 +897,7 @@ fn suite_22_multicolumn_equal_nonequal_continuous_and_nextpage_sections() {
         .build_editor()
         .unwrap();
 
-    let secs = ed.session.doc.sections().unwrap();
+    let secs = ed.session_mut().doc.sections().unwrap();
     assert_eq!(secs.len(), 4);
     assert_eq!(secs[0].columns.column_count(), 1);
     assert_eq!(secs[1].columns.column_count(), 2);
@@ -914,7 +930,7 @@ fn suite_22_multicolumn_equal_nonequal_continuous_and_nextpage_sections() {
 
     let saved = ed.save_pages_bytes().unwrap();
     let mut reopened = Editor::open_bytes(&saved).unwrap();
-    let r_secs = reopened.session.doc.sections().unwrap();
+    let r_secs = reopened.session_mut().doc.sections().unwrap();
     assert_eq!(r_secs.len(), 4);
     assert_eq!(r_secs[2].columns.column_count(), 3);
 }
@@ -953,7 +969,7 @@ fn suite_23_floating_drawable_shapes_page_and_text_anchored_wire_roundtrip() {
         .build_editor()
         .unwrap();
 
-    let shapes = ed.session.doc.floating_shapes().unwrap();
+    let shapes = ed.session_mut().doc.floating_shapes().unwrap();
     assert_eq!(shapes.len(), 2);
     let page_sh = shapes
         .iter()
@@ -972,7 +988,7 @@ fn suite_23_floating_drawable_shapes_page_and_text_anchored_wire_roundtrip() {
     );
 
     let sid0 = page_sh.shape_id;
-    ed.session
+    ed.session_mut()
         .doc
         .update_floating_shape_text(sid0, "갱신된 부동 상자 제목\n좌측 열\n우측 열")
         .unwrap();
@@ -982,7 +998,7 @@ fn suite_23_floating_drawable_shapes_page_and_text_anchored_wire_roundtrip() {
 
     let bytes = ed.flush_and_save_pages_bytes().unwrap();
     let mut reopened = Editor::open_bytes(&bytes).unwrap();
-    let shapes2 = reopened.session.doc.floating_shapes().unwrap();
+    let shapes2 = reopened.session_mut().doc.floating_shapes().unwrap();
     assert_eq!(shapes2.len(), 2);
     assert!(shapes2
         .iter()
@@ -1043,7 +1059,7 @@ fn suite_24_floating_wrap_bitgrid_parity_and_foreground_zorder_hit_testing() {
         .build_editor()
         .unwrap();
 
-    let floating = ed.session.doc.floating_shapes().unwrap();
+    let floating = ed.session_mut().doc.floating_shapes().unwrap();
     let top_id = floating.iter().find(|s| s.z_order == 5).unwrap().shape_id;
 
     let (scene, _) = ed.layout(Dpi::Css96).unwrap();
@@ -1267,16 +1283,16 @@ fn suite_28_published_pages14_iwpv2_biscuit1987_and_legacy09_verifier_vectors() 
 
 #[test]
 fn suite_29_all_six_real_pages_samples_encrypt_iwpv2_inspect_and_lossless_decrypt() {
-    use pgx2::sha256_digest;
+    use pgx2_crypto::sha256_digest;
 
     let seed = sha256_digest(b"wave1-all-six-samples-iwpv2-seed");
     for &(name, _) in REAL_SAMPLE_CORPUS {
         let orig_bytes = fs::read(sample_pages_path(name)).unwrap();
         let mut ed_orig = Editor::open_bytes(&orig_bytes).unwrap();
         let orig_md = ed_orig.to_markdown().unwrap();
-        let orig_tables = ed_orig.session.doc.tables().unwrap().len();
-        let orig_fns = ed_orig.session.doc.footnotes().unwrap().len();
-        let orig_links = ed_orig.session.doc.hyperlinks().unwrap().len();
+        let orig_tables = ed_orig.session_mut().doc.tables().unwrap().len();
+        let orig_fns = ed_orig.session_mut().doc.footnotes().unwrap().len();
+        let orig_links = ed_orig.session_mut().doc.hyperlinks().unwrap().len();
 
         let pw = format!("Pw#{}", name);
         let hint = format!("hint-for-{}", name);
@@ -1308,9 +1324,18 @@ fn suite_29_all_six_real_pages_samples_encrypt_iwpv2_inspect_and_lossless_decryp
             "markdown drift on {}",
             name
         );
-        assert_eq!(ed_dec.session.doc.tables().unwrap().len(), orig_tables);
-        assert_eq!(ed_dec.session.doc.footnotes().unwrap().len(), orig_fns);
-        assert_eq!(ed_dec.session.doc.hyperlinks().unwrap().len(), orig_links);
+        assert_eq!(
+            ed_dec.session_mut().doc.tables().unwrap().len(),
+            orig_tables
+        );
+        assert_eq!(
+            ed_dec.session_mut().doc.footnotes().unwrap().len(),
+            orig_fns
+        );
+        assert_eq!(
+            ed_dec.session_mut().doc.hyperlinks().unwrap().len(),
+            orig_links
+        );
         let (scene, _) = ed_dec.layout(Dpi::Css96).unwrap();
         assert!(!scene.pages.is_empty());
     }
@@ -1318,11 +1343,11 @@ fn suite_29_all_six_real_pages_samples_encrypt_iwpv2_inspect_and_lossless_decryp
 
 #[test]
 fn suite_30_encrypted_query_optimizer_selective_member_pruning_on_go_magnetar() {
-    use pgx2::sha256_digest;
+    use pgx2_crypto::sha256_digest;
 
     let mag_bytes = fs::read(sample_pages_path("iwaread_go-magnetar.pages")).unwrap();
     let mut mag_ed = Editor::open_bytes(&mag_bytes).unwrap();
-    let orig_body = mag_ed.session.snapshot().text.clone();
+    let orig_body = mag_ed.session().snapshot().text.clone();
 
     let seed = sha256_digest(b"magnetar-selective-pruning-seed");
     let enc_mag = mag_ed
@@ -1334,9 +1359,9 @@ fn suite_30_encrypted_query_optimizer_selective_member_pruning_on_go_magnetar() 
     assert_eq!(dstats.decrypted_members, 3);
     assert!(dstats.pruned_encrypted_members >= 90);
     assert!(dstats.pruned_ciphertext_bytes >= 40_000);
-    assert_eq!(sel_ed.session.snapshot().text, orig_body);
+    assert_eq!(sel_ed.session().snapshot().text, orig_body);
 
-    let explain = plan.explain(&sel_ed.optimizer.stats);
+    let explain = plan.explain(&sel_ed.optimizer().stats);
     assert!(explain.contains("EncryptedSelectiveMemberScan"));
     assert!(explain.contains("EncryptedMemberPredicatePushdown"));
 
@@ -1458,18 +1483,20 @@ fn suite_33_pages09_official_schema_multicolumn_table_footnote_link_and_rotated_
 
     let mut ed = Editor::open_bytes(&zip09).unwrap();
     assert_eq!(
-        ed.session.doc.page_setup().unwrap().header_text,
+        ed.session_mut().doc.page_setup().unwrap().header_text,
         "Pages 09 Header"
     );
     assert_eq!(
-        ed.session.doc.sections().unwrap()[0].columns.column_count(),
+        ed.session_mut().doc.sections().unwrap()[0]
+            .columns
+            .column_count(),
         2
     );
-    assert_eq!(ed.session.doc.tables().unwrap().len(), 1);
-    assert_eq!(ed.session.doc.footnotes().unwrap().len(), 1);
-    assert_eq!(ed.session.doc.hyperlinks().unwrap().len(), 1);
+    assert_eq!(ed.session_mut().doc.tables().unwrap().len(), 1);
+    assert_eq!(ed.session_mut().doc.footnotes().unwrap().len(), 1);
+    assert_eq!(ed.session_mut().doc.hyperlinks().unwrap().len(), 1);
 
-    let shapes = ed.session.doc.floating_shapes().unwrap();
+    let shapes = ed.session_mut().doc.floating_shapes().unwrap();
     assert_eq!(shapes.len(), 1);
     assert!(
         shapes[0].width_pt > 140.0,
@@ -1497,7 +1524,7 @@ fn suite_34_pages09_directory_bundle_topology_auto_open_and_edit() {
         .build_editor()
         .unwrap();
     let xml09 = base_ed.export_pages09_xml().unwrap();
-    let gz = pgx2::gzip_compress_bytes(xml09.as_bytes());
+    let gz = pgx2_legacy09::gzip_compress_bytes(xml09.as_bytes());
     fs::write(tmp_dir.join("index.xml.gz"), gz).unwrap();
     fs::write(tmp_dir.join("Contents/PkgInfo"), b"BNDLpgs2").unwrap();
 
@@ -1517,9 +1544,9 @@ fn suite_35_all_six_real_pages_samples_bidirectional_pages09_export_and_reimport
     for &(name, _) in REAL_SAMPLE_CORPUS {
         let orig_bytes = fs::read(sample_pages_path(name)).unwrap();
         let mut ed = Editor::open_bytes(&orig_bytes).unwrap();
-        let orig_tables = ed.session.doc.tables().unwrap().len();
-        let orig_fns = ed.session.doc.footnotes().unwrap().len();
-        let orig_links = ed.session.doc.hyperlinks().unwrap().len();
+        let orig_tables = ed.session_mut().doc.tables().unwrap().len();
+        let orig_fns = ed.session_mut().doc.footnotes().unwrap().len();
+        let orig_links = ed.session_mut().doc.hyperlinks().unwrap().len();
 
         let zip09 = ed.export_pages09_zip_bytes(true).unwrap();
         let (kind, _) = Editor::inspect_bytes(&zip09).unwrap();
@@ -1527,19 +1554,19 @@ fn suite_35_all_six_real_pages_samples_bidirectional_pages09_export_and_reimport
 
         let mut reimported = Editor::open_bytes(&zip09).unwrap();
         assert_eq!(
-            reimported.session.doc.tables().unwrap().len(),
+            reimported.session_mut().doc.tables().unwrap().len(),
             orig_tables,
             "table count drift after 09 roundtrip on {}",
             name
         );
         assert_eq!(
-            reimported.session.doc.footnotes().unwrap().len(),
+            reimported.session_mut().doc.footnotes().unwrap().len(),
             orig_fns,
             "footnote count drift after 09 roundtrip on {}",
             name
         );
         assert_eq!(
-            reimported.session.doc.hyperlinks().unwrap().len(),
+            reimported.session_mut().doc.hyperlinks().unwrap().len(),
             orig_links,
             "hyperlink count drift after 09 roundtrip on {}",
             name
@@ -1551,7 +1578,7 @@ fn suite_35_all_six_real_pages_samples_bidirectional_pages09_export_and_reimport
 
 #[test]
 fn suite_36_nested_index_zip_encrypted_iwpv2_roundtrip() {
-    use pgx2::sha256_digest;
+    use pgx2_crypto::sha256_digest;
 
     let mut doc =
         PagesDocument::new_blank_korean_a4("중첩 Index.zip 암호화 토폴로지 왕복 검증").unwrap();
@@ -1567,18 +1594,18 @@ fn suite_36_nested_index_zip_encrypted_iwpv2_roundtrip() {
 
     let dec_ed = Editor::open_bytes_with_password(&enc_bytes, "NestedPw#9").unwrap();
     assert_eq!(
-        dec_ed.session.doc.package.topology,
+        dec_ed.session().doc.package.topology,
         ContainerTopology::NestedIndexZip
     );
     assert_eq!(
-        dec_ed.session.snapshot().text,
+        dec_ed.session().snapshot().text,
         "중첩 Index.zip 암호화 토폴로지 왕복 검증"
     );
 }
 
 #[test]
 fn suite_37_engine_capability_manifest_and_work_capsule_fingerprint_audit() {
-    use pgx2::WorkCapsule;
+    use pgx2_contracts::WorkCapsule;
 
     let manifest = EngineCapabilityManifest::current();
     assert_eq!(manifest.engine_version, env!("CARGO_PKG_VERSION"));

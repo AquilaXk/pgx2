@@ -6,7 +6,7 @@
 use pgx2_model::{
     decode_cell_style_properties_archive, decode_cell_style_properties_message,
     decode_table_from_objects, encode_cell_style_properties_archive, encode_table_archive_objects,
-    CellStyleProperties, PagesTable, TableCell, TableRichCellStyle, TableRichMetadata,
+    CellStyleProperties, PagesTable, TableCell, TableRichCellStyle,
 };
 use pgx2_table::{BncVertAlign, BorderLineStyle, BorderStroke, CellBorderBox};
 use pgx2_wire::{encode_reference, ArchiveObject, ObjectId, RawMessage};
@@ -17,16 +17,16 @@ fn cell_style_properties_archive_encodes_and_decodes_fill_borders_and_valign() {
     let props = CellStyleProperties {
         fill_rgba: Some(0xE8F1_FAFF),
         vert_align: Some(BncVertAlign::Bottom),
-        borders: CellBorderBox {
-            top: Some(BorderStroke::solid(1.5, 0x1122_33FF)),
-            right: Some(BorderStroke::dashed(1.0, 0x4455_66FF)),
-            bottom: Some(BorderStroke {
+        borders: CellBorderBox::from_edges(
+            Some(BorderStroke::solid(1.5, 0x1122_33FF)),
+            Some(BorderStroke::dashed(1.0, 0x4455_66FF)),
+            Some(BorderStroke {
                 style: BorderLineStyle::Dotted,
                 width_pt: 0.75,
                 rgba: 0x7788_99FF,
             }),
-            left: Some(BorderStroke::none()),
-        },
+            Some(BorderStroke::none()),
+        ),
     };
     let wire = encode_cell_style_properties_archive(&props).encode();
     let decoded_msg = RawMessage::decode(&wire).expect("decode wire message");
@@ -44,19 +44,22 @@ fn cell_style_archive_inherits_from_parent_and_guards_cycles() {
     let parent_props = CellStyleProperties {
         fill_rgba: Some(0xF0F0_F0FF),
         vert_align: Some(BncVertAlign::Top),
-        borders: CellBorderBox {
-            top: Some(BorderStroke::solid(1.0, 0x3333_33FF)),
-            bottom: Some(BorderStroke::solid(1.0, 0x3333_33FF)),
-            ..CellBorderBox::default()
-        },
+        borders: CellBorderBox::from_edges(
+            Some(BorderStroke::solid(1.0, 0x3333_33FF)),
+            None,
+            Some(BorderStroke::solid(1.0, 0x3333_33FF)),
+            None,
+        ),
     };
     let child_props = CellStyleProperties {
         fill_rgba: Some(0xD0E8_FFFF),
         vert_align: None,
-        borders: CellBorderBox {
-            bottom: Some(BorderStroke::dashed(2.0, 0x0044_AAFF)),
-            ..CellBorderBox::default()
-        },
+        borders: CellBorderBox::from_edges(
+            None,
+            None,
+            Some(BorderStroke::dashed(2.0, 0x0044_AAFF)),
+            None,
+        ),
     };
 
     let mut parent_msg = RawMessage::default();
@@ -99,23 +102,17 @@ fn cell_style_archive_inherits_from_parent_and_guards_cycles() {
 
 #[test]
 fn table_roundtrip_emits_and_decodes_tst_cell_style_properties_without_private_border_datalist() {
-    let mut tbl = PagesTable {
-        attachment_id: ObjectId(201),
-        table_info_id: ObjectId(202),
-        table_model_id: ObjectId(203),
-        tile_id: ObjectId(204),
-        string_table_id: ObjectId(205),
-        anchor_utf16: 0,
-        name: "StyledTable".to_string(),
-        rows: 3,
-        cols: 2,
-        header_rows: 1,
-        repeat_header_rows: true,
-        col_widths_pt: vec![120.0, 120.0],
-        default_row_height_pt: 22.0,
-        cells: BTreeMap::new(),
-        ext: TableRichMetadata::default(),
-    };
+    let mut tbl = PagesTable::new(
+        ObjectId(201),
+        ObjectId(202),
+        ObjectId(203),
+        ObjectId(204),
+        ObjectId(205),
+        0,
+        "StyledTable",
+        3,
+        2,
+    );
     tbl.cells.insert((0, 0), TableCell::text("Header"));
     tbl.cells.insert((1, 0), TableCell::text("Body"));
     tbl.cells.insert((2, 1), TableCell::number(42.0));
@@ -131,11 +128,12 @@ fn table_roundtrip_emits_and_decodes_tst_cell_style_properties_without_private_b
     tbl.set_cell_borders(
         0,
         0,
-        CellBorderBox {
-            top: Some(BorderStroke::solid(1.5, 0x1A2B_3CFF)),
-            bottom: Some(BorderStroke::dashed(1.0, 0x4A5B_6CFF)),
-            ..CellBorderBox::default()
-        },
+        CellBorderBox::from_edges(
+            Some(BorderStroke::solid(1.5, 0x1A2B_3CFF)),
+            None,
+            Some(BorderStroke::dashed(1.0, 0x4A5B_6CFF)),
+            None,
+        ),
     );
     tbl.set_cell_borders(
         2,
@@ -208,23 +206,19 @@ fn cell_style_f3_text_wrap_does_not_override_f8_valign_and_deprecated_f4_f7_stro
     let decoded_wrap_only = decode_cell_style_properties_message(&wrap_only);
     assert_eq!(decoded_wrap_only.vert_align, None);
 
-    let mut tbl = PagesTable {
-        attachment_id: ObjectId(301),
-        table_info_id: ObjectId(302),
-        table_model_id: ObjectId(303),
-        tile_id: ObjectId(304),
-        string_table_id: ObjectId(305),
-        anchor_utf16: 0,
-        name: "ExplicitBoldAndValign".to_string(),
-        rows: 2,
-        cols: 2,
-        header_rows: 1,
-        repeat_header_rows: true,
-        col_widths_pt: vec![100.0, 100.0],
-        default_row_height_pt: 20.0,
-        cells: BTreeMap::new(),
-        ext: TableRichMetadata::default(),
-    };
+    let mut tbl = PagesTable::new(
+        ObjectId(301),
+        ObjectId(302),
+        ObjectId(303),
+        ObjectId(304),
+        ObjectId(305),
+        0,
+        "ExplicitBoldAndValign",
+        2,
+        2,
+    );
+    tbl.col_widths_pt = vec![100.0, 100.0];
+    tbl.default_row_height_pt = 20.0;
     tbl.cells.insert((0, 0), TableCell::text("Hdr"));
     let mut hdr_ts = pgx2_model::TableTextStyleSpec::default();
     hdr_ts.bold = Some(false);

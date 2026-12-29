@@ -169,6 +169,7 @@ impl ColumnMask {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ProjectionStats {
     pub matched_fields: usize,
     pub skipped_fields: usize,
@@ -290,6 +291,7 @@ pub fn decode_projected_message(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ArchiveHeaderEntry {
     pub id: ObjectId,
     pub primary_type: u32,

@@ -228,27 +228,18 @@ fn color_rgba8_hex_parsing_formatting_and_style_preview() {
 fn drawable_scene_layer_hit_test_and_standalone_svg_emission() {
     let budget = SecurityBudget::strict_default();
     let frame = RectF32::from_xywh(40.0, 40.0, 140.0, 90.0);
-    let node = DrawableNode {
-        id: ObjectId(42),
-        page_index: 0,
-        z_order: 1,
-        transform: DrawableTransformSpec::from_xywh(
-            frame.min_x,
-            frame.min_y,
-            frame.width(),
-            frame.height(),
-        ),
-        style: DrawableGraphicStyle::default(),
-        wrap: DrawableWrapSpec::default(),
-        accessibility_description: "Rounded box".to_string(),
-        locked: false,
-        content: DrawableContent::VectorShape {
+    let node = DrawableNode::new(
+        ObjectId(42),
+        DrawableTransformSpec::from_xywh(frame.min_x, frame.min_y, frame.width(), frame.height()),
+        DrawableContent::VectorShape {
             path_source: VectorPathSource::Preset(ParametricPresetSpec::for_kind(
                 PresetShapeKind::RoundedRectangle,
             )),
             text_caption: "Label".to_string(),
         },
-    };
+    )
+    .with_page_and_z(0, 1)
+    .with_accessibility_description("Rounded box");
     let mut layer = DrawableSceneLayer::new();
     layer.push_node(node);
     let hit = layer.hit_test_page(0, PointF32::new(100.0, 80.0));

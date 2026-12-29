@@ -46,12 +46,14 @@ impl FpPt {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum KoreanWrapMode {
     KeepAllWordBoundary,
     CjkCharacterBoundary,
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct LayoutConfig {
     pub wrap_mode: KoreanWrapMode,
     pub line_height_ratio_x64: i32,
@@ -162,6 +164,7 @@ pub struct FloatingHitRect {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HitTarget {
     Body {
         utf16_offset: u32,
@@ -480,12 +483,12 @@ impl TableCellVisualStyle {
     /// Reconstructs the 4-edge `CellBorderBox`.
     #[doc(hidden)]
     pub fn border_box(&self) -> CellBorderBox {
-        CellBorderBox {
-            top: self.borders[0].map(TableCellBorderEdge::to_stroke),
-            right: self.borders[1].map(TableCellBorderEdge::to_stroke),
-            bottom: self.borders[2].map(TableCellBorderEdge::to_stroke),
-            left: self.borders[3].map(TableCellBorderEdge::to_stroke),
-        }
+        CellBorderBox::from_edges(
+            self.borders[0].map(TableCellBorderEdge::to_stroke),
+            self.borders[1].map(TableCellBorderEdge::to_stroke),
+            self.borders[2].map(TableCellBorderEdge::to_stroke),
+            self.borders[3].map(TableCellBorderEdge::to_stroke),
+        )
     }
 }
 
@@ -499,6 +502,7 @@ pub struct RenderedTableRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PagePrimitive {
     CalloutBox {
         x: FpPt,
@@ -584,6 +588,7 @@ pub enum PagePrimitive {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct PageScene {
     pub page_number: usize,
     pub width: FpPt,
@@ -721,6 +726,7 @@ pub struct FloatingLayoutMetric {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SceneGraph {
     pub pages: Vec<PageScene>,
     pub block_metrics: Vec<BlockLayoutMetric>,

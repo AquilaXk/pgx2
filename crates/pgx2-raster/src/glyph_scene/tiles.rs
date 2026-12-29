@@ -48,6 +48,7 @@ pub(super) fn decode_sbix_png_cached(
 }
 
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct RasterConfig {
     pub dpi: u32,
     pub paper_background: ColorRgba8,
@@ -73,9 +74,25 @@ impl RasterConfig {
             ..Self::default()
         }
     }
+
+    pub fn with_paper_background(mut self, color: ColorRgba8) -> Self {
+        self.paper_background = color;
+        self
+    }
+
+    pub fn with_force_procedural_glyphs(mut self, enabled: bool) -> Self {
+        self.force_procedural_glyphs = enabled;
+        self
+    }
+
+    pub fn with_parallel_workers(mut self, workers: usize) -> Self {
+        self.parallel_workers = workers.max(1);
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PageRasterStats {
     pub page_index: usize,
     pub width_px: u32,

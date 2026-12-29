@@ -14,9 +14,10 @@ pub use session::{
     WasmSessionStore, MAX_WASM_DOCUMENT_BYTES,
 };
 
-use pgx2::pgx2_contracts::{fnv1a64_fingerprint, SecurityBudget};
-use pgx2::pgx2_raster::{compute_page_tile_digests, IntRectPx, TileDirtyBitmask64, TILE_SIZE_PX};
-use pgx2::{Dpi, Editor, PagePrimitive, PageScene, Utf16Offset};
+use pgx2::{Dpi, Editor, PageScene, Utf16Offset};
+use pgx2_contracts::{fnv1a64_fingerprint, SecurityBudget};
+use pgx2_layout::PagePrimitive;
+use pgx2_raster::{compute_page_tile_digests, IntRectPx, TileDirtyBitmask64, TILE_SIZE_PX};
 use std::fmt;
 
 /// 4-byte binary magic prefix for compiled Canvas2D / WebGPU command streams.
@@ -1002,6 +1003,7 @@ fn emit_page_commands_for_clip(
                     });
                 }
             }
+            _ => {}
         }
     }
 
@@ -1199,13 +1201,13 @@ impl WasmRpcSession {
                 let Some(ed) = self.editor.as_mut() else {
                     return Self::pack_reply(4, req_id, b"PGX2-WASM-NO-DOC");
                 };
-                match ed.session.replace_text_utf16(
+                match ed.session_mut().replace_text_utf16(
                     Utf16Offset(s_u16),
                     Utf16Offset(e_u16),
                     txt,
                     "wasm_rpc_edit",
                 ) {
-                    Ok(()) => Self::pack_reply(0, req_id, ed.session.snapshot().text.as_bytes()),
+                    Ok(()) => Self::pack_reply(0, req_id, ed.session().snapshot().text.as_bytes()),
                     Err(e) => Self::pack_reply(5, req_id, e.to_string().as_bytes()),
                 }
             }
@@ -1214,7 +1216,7 @@ impl WasmRpcSession {
                     return Self::pack_reply(4, req_id, b"PGX2-WASM-NO-DOC");
                 };
                 match ed.undo() {
-                    Ok(_) => Self::pack_reply(0, req_id, ed.session.snapshot().text.as_bytes()),
+                    Ok(_) => Self::pack_reply(0, req_id, ed.session().snapshot().text.as_bytes()),
                     Err(d) => Self::pack_reply(5, req_id, d.code.as_bytes()),
                 }
             }
@@ -1223,7 +1225,7 @@ impl WasmRpcSession {
                     return Self::pack_reply(4, req_id, b"PGX2-WASM-NO-DOC");
                 };
                 match ed.redo() {
-                    Ok(_) => Self::pack_reply(0, req_id, ed.session.snapshot().text.as_bytes()),
+                    Ok(_) => Self::pack_reply(0, req_id, ed.session().snapshot().text.as_bytes()),
                     Err(d) => Self::pack_reply(5, req_id, d.code.as_bytes()),
                 }
             }

@@ -23,6 +23,7 @@ impl PagesDocument {
                 &owned_objs
             }
             ComponentSlot::Decoded { objects, .. } => objects.as_slice(),
+            _ => return Err(ModelError::NotPagesDocument),
         };
         let storage = objs
             .iter()

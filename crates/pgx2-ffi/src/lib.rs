@@ -8,14 +8,15 @@
 //! `#![forbid(unsafe_code)]` with zero `unsafe` blocks while exposing `extern "C"` entrypoints
 //! for host embeddings and optional thin C wrapper shims.
 
-use pgx2::{BlockMaxWandCorpusIndex, CancelToken, Dpi, Editor, Pgx2Diagnostic, Utf16Offset};
+use pgx2::{CancelToken, Dpi, Editor, Pgx2Diagnostic, Utf16Offset};
 use pgx2_contracts::{EngineCapabilityManifest, SecurityBudget};
+use pgx2_query::BlockMaxWandCorpusIndex;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
 
-/// Frozen `v1.0.0` C-ABI protocol version constant (`0x0100_0000`).
-pub const PGX2_ABI_VERSION_HEX: u32 = 0x0100_0000;
+/// Frozen `v2.0.0` C-ABI protocol version constant (`0x0200_0000`).
+pub const PGX2_ABI_VERSION_HEX: u32 = 0x0200_0000;
 
 /// Permanently invalid null handle sentinel.
 pub const PGX2_NULL_HANDLE: u64 = 0;
@@ -448,7 +449,7 @@ impl FfiHandleArena {
             return Pgx2StatusCode::DiagnosticError;
         };
         let res = match g.resolve_mut(doc_h) {
-            Ok(FfiResource::Document(ed)) => ed.session.replace_text_utf16(
+            Ok(FfiResource::Document(ed)) => ed.session_mut().replace_text_utf16(
                 Utf16Offset(start_u16),
                 Utf16Offset(end_u16),
                 replacement,
@@ -502,7 +503,7 @@ impl FfiHandleArena {
             .write()
             .map_err(|_| Pgx2StatusCode::DiagnosticError)?;
         let bytes = match g.resolve_ref(doc_h) {
-            Ok(FfiResource::Document(ed)) => ed.session.snapshot().text.as_bytes().to_vec(),
+            Ok(FfiResource::Document(ed)) => ed.session().snapshot().text.as_bytes().to_vec(),
             Ok(_) => return Err(g.record_status(Pgx2StatusCode::WrongResourceKind)),
             Err(code) => return Err(g.record_status(code)),
         };

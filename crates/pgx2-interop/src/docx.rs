@@ -38,6 +38,7 @@ const NS_PKG_RELS: &str = "http://schemas.openxmlformats.org/package/2006/relati
 const NS_CT: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct DocxExportStats {
     pub docx_bytes: usize,
     pub archive_entries: usize,
@@ -1323,6 +1324,7 @@ pub fn write_omml_math_node(w: &mut XmlWriter, node: &MathNode) {
                 w.close_tag("m:d");
             }
         }
+        _ => {}
     }
 }
 

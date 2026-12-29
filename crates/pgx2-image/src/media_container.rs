@@ -29,6 +29,7 @@ pub enum MediaDecodeStatus {
 
 /// Structured telemetry and fallback diagnostic for media decoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MediaContainerDiagnostic {
     pub format: ImageFormat,
     pub status: MediaDecodeStatus,

@@ -13,6 +13,7 @@ pub use glyph_scene::{
     render_page_scene_rgba_exact_dpi, render_plain_text_run, resize_rgba_bilinear,
     synthesize_fallback_glyph_paths_px, IncrementalPageFramebuffer,
 };
+#[doc(hidden)]
 pub use glyph_scene::{
     compute_visual_parity_metrics, render_page_scene_rgba, render_scene_pages_png_parallel,
     PageRasterStats, RasterConfig, VisualParityMetrics,
@@ -22,6 +23,7 @@ pub use paint_blend::{
     blend_pixel_rgba8, blur_coverage_mask_3pass, div255_u32, expand_stroke_to_path_px, BlendMode,
     PaintShader, RasterCanvas, StrokeStylePx,
 };
+#[doc(hidden)]
 pub use subpixel_edge::RasterError;
 #[doc(hidden)]
 pub use subpixel_edge::{

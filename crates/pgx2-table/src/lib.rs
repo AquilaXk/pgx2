@@ -31,7 +31,9 @@ pub use bnc_v5::{
     BNC_FLAG_STRING_KEY, BNC_FLAG_STYLE_KEY, BNC_TILE_MAX_ROWS, BNC_TILE_OFFSET_BYTES,
     BNC_TILE_OFFSET_SLOTS, BNC_V5_HEADER_BYTES, BNC_V5_MAGIC_VERSION,
 };
+#[doc(hidden)]
 pub use bnc_v5::{BncHorizAlign, BncVertAlign};
+#[doc(hidden)]
 pub use format_cond::CellDataFormat;
 #[doc(hidden)]
 pub use format_cond::{
@@ -44,11 +46,13 @@ pub use merge_border::{
     collapse_priority_winner, resolve_grid_border_segments, BorderLineStyle, BorderStroke,
     MergeCellRole, MergeConflictError, MergeOccupancyMap, ResolvedLineSegment,
 };
+#[doc(hidden)]
 pub use merge_border::{CellBorderBox, MergeRegion};
 #[doc(hidden)]
 pub use page_slicer::{
     evaluate_tables_with_calc_dag, snap_pt_to_ppi, PackedTableBncArchive, MAX_HEADER_FOOTER_COUNT,
 };
+#[doc(hidden)]
 pub use page_slicer::{TablePageSlice, TableSheetModel};
 #[doc(hidden)]
 pub use sort_filter::{

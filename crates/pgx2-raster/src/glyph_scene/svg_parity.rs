@@ -545,6 +545,7 @@ pub fn compute_ssim_luma_rgba(a: &RasterImage, b: &RasterImage) -> f64 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct VisualParityMetrics {
     pub width: u32,
     pub height: u32,

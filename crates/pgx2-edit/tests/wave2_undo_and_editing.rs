@@ -9,10 +9,9 @@ use pgx2_edit::{
 use pgx2_model::{
     encode_table_archive_objects, CellAlign, ColumnLayoutSpec, FloatingShape, ListKind,
     PagesDocument, PagesTable, RgbaColor, SectionStartKind, ShapeAnchor, StyleRun, TableCell,
-    TableRichMetadata, TextWrapMode, VerticalTextAlign, OBJECT_REPLACEMENT_CHAR,
+    TextWrapMode, VerticalTextAlign, OBJECT_REPLACEMENT_CHAR,
 };
 use pgx2_wire::ObjectId;
-use std::collections::BTreeMap;
 
 fn make_doc_with_table() -> PagesDocument {
     let mut doc = PagesDocument::new_blank_korean_a4("Header line\n\u{FFFC}\nFooter line").unwrap();
@@ -22,23 +21,10 @@ fn make_doc_with_table() -> PagesDocument {
     let tile_id = doc.allocate_object_id().unwrap();
     let str_id = doc.allocate_object_id().unwrap();
 
-    let mut tbl = PagesTable {
-        attachment_id: att_id,
-        table_info_id: info_id,
-        table_model_id: model_id,
-        tile_id,
-        string_table_id: str_id,
-        anchor_utf16: 12,
-        name: "Budget".to_string(),
-        rows: 3,
-        cols: 2,
-        header_rows: 1,
-        repeat_header_rows: true,
-        col_widths_pt: vec![150.0, 120.0],
-        default_row_height_pt: 22.0,
-        cells: BTreeMap::new(),
-        ext: TableRichMetadata::default(),
-    };
+    let mut tbl = PagesTable::new(
+        att_id, info_id, model_id, tile_id, str_id, 12, "Budget", 3, 2,
+    );
+    tbl.col_widths_pt = vec![150.0, 120.0];
     tbl.set_cell(0, 0, TableCell::header("Item", CellAlign::Auto));
     tbl.set_cell(0, 1, TableCell::header("Amount", CellAlign::Right));
     tbl.set_cell(1, 0, TableCell::text("Alpha"));

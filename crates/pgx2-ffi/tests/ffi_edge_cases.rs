@@ -16,7 +16,7 @@ fn ffi_handle_bit_packing_and_null_sentinels_are_exact() {
     assert!(!h.is_null());
     assert_eq!(h.slot_index(), 42);
     assert_eq!(h.generation(), 7);
-    assert_eq!(PGX2_ABI_VERSION_HEX, 0x0100_0000);
+    assert_eq!(PGX2_ABI_VERSION_HEX, 0x0200_0000);
 }
 
 #[test]

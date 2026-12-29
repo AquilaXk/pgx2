@@ -108,6 +108,7 @@ const NS_DC: &str = "http://purl.org/dc/elements/1.1/";
 const NS_CONTAINER: &str = "urn:oasis:names:tc:opendocument:xmlns:container";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct Epub3ExportStats {
     pub epub_bytes: usize,
     pub archive_entries: usize,

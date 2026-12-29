@@ -246,10 +246,8 @@ fn isolated_font_registry_blocks_host_system_emoji_leakage() {
     assert!(sys_reg.allows_system_emoji());
 
     let mut doc = PagesDocument::new_blank_korean_a4("😀 🎉 Bold word here.").unwrap();
-    let cfg_isolated = LayoutConfig {
-        font_registry: Some(isolated_reg),
-        ..LayoutConfig::default()
-    };
+    let mut cfg_isolated = LayoutConfig::default();
+    cfg_isolated.font_registry = Some(isolated_reg);
     let scene_iso = paginate_document(&mut doc, &cfg_isolated).unwrap();
     let rcfg = RasterConfig::default();
     let pngs_iso_a = render_scene_pages_png_parallel(&scene_iso, &rcfg, &budget).unwrap();
@@ -273,35 +271,30 @@ fn table_cell_visual_style_renders_custom_fills_borders_spans_and_cjk_fallback()
         BncVertAlign, BorderLineStyle, FpPt, PagePrimitive, PageScene, RenderedTableCell,
         RenderedTableRow, TableCellBorderEdge, TableCellVisualStyle,
     };
-    use pgx2_model::{CellAlign, PagesTable, TableCell, TableRichMetadata};
+    use pgx2_model::{CellAlign, PagesTable, TableCell};
     use pgx2_wire::ObjectId;
 
     let budget = SecurityBudget::strict_default();
     let mut doc = PagesDocument::new_blank_korean_a4("한글 ひらがな カタカナ 漢字").unwrap();
     let isolated_reg = pgx2_font::FontRegistry::new();
-    let lcfg = LayoutConfig {
-        font_registry: Some(isolated_reg),
-        ..LayoutConfig::default()
-    };
+    let mut lcfg = LayoutConfig::default();
+    lcfg.font_registry = Some(isolated_reg);
     let mut scene = paginate_document(&mut doc, &lcfg).unwrap();
 
-    let mut tbl = PagesTable {
-        attachment_id: ObjectId(8101),
-        table_info_id: ObjectId(8102),
-        table_model_id: ObjectId(8103),
-        tile_id: ObjectId(8104),
-        string_table_id: ObjectId(8105),
-        anchor_utf16: 0,
-        name: "VisualSidecar".to_string(),
-        rows: 2,
-        cols: 2,
-        header_rows: 1,
-        repeat_header_rows: false,
-        col_widths_pt: vec![140.0, 140.0],
-        default_row_height_pt: 26.0,
-        cells: std::collections::BTreeMap::new(),
-        ext: TableRichMetadata::default(),
-    };
+    let mut tbl = PagesTable::new(
+        ObjectId(8101),
+        ObjectId(8102),
+        ObjectId(8103),
+        ObjectId(8104),
+        ObjectId(8105),
+        0,
+        "VisualSidecar",
+        2,
+        2,
+    );
+    tbl.repeat_header_rows = false;
+    tbl.col_widths_pt = vec![140.0, 140.0];
+    tbl.default_row_height_pt = 26.0;
     let mut hdr_cell = TableCell::text("Merged Banner");
     hdr_cell.col_span = 2;
     hdr_cell.bold = true;
@@ -474,27 +467,25 @@ fn rotated_masked_raster_media_rotates_pixels_and_clips_to_circle() {
     ));
     let mut xf = pgx2_drawable::DrawableTransformSpec::from_xywh(120.0, 120.0, 120.0, 120.0);
     xf.rotation_deg = 90.0;
-    let node = pgx2_drawable::DrawableNode {
-        id: pgx2_wire::ObjectId(7001),
-        page_index: 0,
-        z_order: 1,
-        transform: xf,
-        style: pgx2_drawable::DrawableGraphicStyle {
-            fill: pgx2_drawable::DrawableFill::None,
-            stroke: Some(pgx2_drawable::DrawableStroke::solid(
-                ColorRgba8::rgb(20, 20, 20),
-                2.0,
-            )),
-            opacity: 1.0,
-            shadow: None,
-            reflection: None,
-            text_inset_ltrb_pt: [0.0; 4],
-        },
-        wrap: pgx2_drawable::DrawableWrapSpec::none_overlay(),
-        accessibility_description: "split".to_string(),
-        locked: false,
-        content: pgx2_drawable::DrawableContent::RasterMedia(media),
-    };
+    let node = pgx2_drawable::DrawableNode::new(
+        pgx2_wire::ObjectId(7001),
+        xf,
+        pgx2_drawable::DrawableContent::RasterMedia(media),
+    )
+    .with_page_and_z(0, 1)
+    .with_style(pgx2_drawable::DrawableGraphicStyle {
+        fill: pgx2_drawable::DrawableFill::None,
+        stroke: Some(pgx2_drawable::DrawableStroke::solid(
+            ColorRgba8::rgb(20, 20, 20),
+            2.0,
+        )),
+        opacity: 1.0,
+        shadow: None,
+        reflection: None,
+        text_inset_ltrb_pt: [0.0; 4],
+    })
+    .with_wrap(pgx2_drawable::DrawableWrapSpec::none_overlay())
+    .with_accessibility_description("split");
     scene.pages[0].drawable_scene.push_node(node);
 
     let pngs = render_scene_pages_png_parallel(&scene, &RasterConfig::default(), &budget).unwrap();
@@ -631,23 +622,21 @@ fn merged_table_omits_interior_borders_and_toc_renders_dot_leaders() {
     solid_edge.width = FpPt::from_f32(1.5);
     solid_edge.rgba = 0x0000_00FF;
 
-    let tmp_tbl = pgx2_model::PagesTable {
-        attachment_id: pgx2_wire::ObjectId(9001),
-        table_info_id: pgx2_wire::ObjectId(9002),
-        table_model_id: pgx2_wire::ObjectId(9003),
-        tile_id: pgx2_wire::ObjectId(9004),
-        string_table_id: pgx2_wire::ObjectId(9005),
-        anchor_utf16: 0,
-        name: "Merged".to_string(),
-        rows: 2,
-        cols: 3,
-        header_rows: 0,
-        repeat_header_rows: false,
-        col_widths_pt: vec![90.0, 90.0, 90.0],
-        default_row_height_pt: 30.0,
-        cells: std::collections::BTreeMap::new(),
-        ext: pgx2_model::TableRichMetadata::default(),
-    };
+    let mut tmp_tbl = pgx2_model::PagesTable::new(
+        pgx2_wire::ObjectId(9001),
+        pgx2_wire::ObjectId(9002),
+        pgx2_wire::ObjectId(9003),
+        pgx2_wire::ObjectId(9004),
+        pgx2_wire::ObjectId(9005),
+        0,
+        "Merged",
+        2,
+        3,
+    );
+    tmp_tbl.header_rows = 0;
+    tmp_tbl.repeat_header_rows = false;
+    tmp_tbl.col_widths_pt = vec![90.0, 90.0, 90.0];
+    tmp_tbl.default_row_height_pt = 30.0;
     let mut origin_vis = tmp_tbl.resolved_cell_visual(0, 0);
     origin_vis.row_span = 2;
     origin_vis.col_span = 2;
@@ -784,31 +773,28 @@ fn rotated_linear_gradient_and_svg_serif_family_fallback_render_cleanly() {
     let mut doc = PagesDocument::new_blank_korean_a4("").unwrap();
     let mut scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
     let mut dscene = DrawableSceneLayer::new();
-    let node = DrawableNode {
-        id: ObjectId(701),
-        page_index: 0,
-        z_order: 1,
-        transform: DrawableTransformSpec::from_xywh(40.0, 40.0, 140.0, 60.0).with_rotation(8.0),
-        style: DrawableGraphicStyle {
-            fill: DrawableFill::two_stop_linear(
-                135.0,
-                ColorRgba8::rgb(29, 78, 216),
-                ColorRgba8::rgb(16, 185, 129),
-            ),
-            stroke: Some(DrawableStroke::solid(ColorRgba8::rgb(15, 23, 42), 1.5)),
-            opacity: 1.0,
-            shadow: None,
-            reflection: None,
-            text_inset_ltrb_pt: [4.0; 4],
-        },
-        wrap: DrawableWrapSpec::none_overlay(),
-        accessibility_description: String::new(),
-        locked: false,
-        content: DrawableContent::VectorShape {
+    let node = DrawableNode::new(
+        ObjectId(701),
+        DrawableTransformSpec::from_xywh(40.0, 40.0, 140.0, 60.0).with_rotation(8.0),
+        DrawableContent::VectorShape {
             path_source: VectorPathSource::Preset(ParametricPresetSpec::with_corner_radius(10.0)),
             text_caption: String::new(),
         },
-    };
+    )
+    .with_page_and_z(0, 1)
+    .with_style(DrawableGraphicStyle {
+        fill: DrawableFill::two_stop_linear(
+            135.0,
+            ColorRgba8::rgb(29, 78, 216),
+            ColorRgba8::rgb(16, 185, 129),
+        ),
+        stroke: Some(DrawableStroke::solid(ColorRgba8::rgb(15, 23, 42), 1.5)),
+        opacity: 1.0,
+        shadow: None,
+        reflection: None,
+        text_inset_ltrb_pt: [4.0; 4],
+    })
+    .with_wrap(DrawableWrapSpec::none_overlay());
     dscene.push_node(node);
     scene.pages[0].drawable_scene = dscene;
     scene.pages[0].primitives.push(PagePrimitive::EquationBox {
@@ -851,11 +837,7 @@ fn large_text_stem_darkening_mid_contrast_and_thin_space_advance() {
     let budget = SecurityBudget::strict_default();
     let mut doc = PagesDocument::new_blank_korean_a4("A\u{2007}\u{2009}B").unwrap();
     let scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
-    let cfg = RasterConfig {
-        dpi: 96,
-        force_procedural_glyphs: true,
-        ..RasterConfig::default()
-    };
+    let cfg = RasterConfig::with_dpi(96).with_force_procedural_glyphs(true);
     let (img, _) = render_page_scene_rgba(&scene.pages[0], &cfg, &budget).unwrap();
     assert!(count_non_background_pixels(&img, ColorRgba8::WHITE, 4) > 20);
 
@@ -916,7 +898,7 @@ fn large_text_stem_darkening_mid_contrast_and_thin_space_advance() {
 fn group_textbox_bt601_contrast_and_adversarial_word_wrap_stay_bounded() {
     use pgx2_drawable::{
         DrawableContent, DrawableFill, DrawableGraphicStyle, DrawableNode, DrawableTransformSpec,
-        DrawableWrapSpec, ParametricPresetSpec, PresetShapeKind, VectorPathSource,
+        ParametricPresetSpec, PresetShapeKind, VectorPathSource,
     };
     use pgx2_wire::ObjectId;
 
@@ -924,71 +906,53 @@ fn group_textbox_bt601_contrast_and_adversarial_word_wrap_stay_bounded() {
     let mut doc = PagesDocument::new_blank_korean_a4("").unwrap();
     let mut scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
     let long_caption = "token ".repeat(120);
-    let dark_bg = DrawableNode {
-        id: ObjectId(101),
-        page_index: 0,
-        z_order: 1,
-        transform: DrawableTransformSpec::from_xywh(20.0, 20.0, 120.0, 60.0),
-        style: DrawableGraphicStyle {
-            fill: DrawableFill::Solid(ColorRgba8::rgb(24, 58, 128)),
-            stroke: None,
-            opacity: 1.0,
-            shadow: None,
-            reflection: None,
-            text_inset_ltrb_pt: [0.0; 4],
-        },
-        wrap: DrawableWrapSpec::default(),
-        content: DrawableContent::VectorShape {
+    let dark_bg = DrawableNode::new(
+        ObjectId(101),
+        DrawableTransformSpec::from_xywh(20.0, 20.0, 120.0, 60.0),
+        DrawableContent::VectorShape {
             path_source: VectorPathSource::Preset(ParametricPresetSpec::for_kind(
                 PresetShapeKind::Rectangle,
             )),
             text_caption: String::new(),
         },
-        accessibility_description: String::new(),
-        locked: false,
-    };
-    let overlay_txt = DrawableNode {
-        id: ObjectId(102),
-        page_index: 0,
-        z_order: 2,
-        transform: DrawableTransformSpec::from_xywh(24.0, 24.0, 112.0, 52.0),
-        style: DrawableGraphicStyle {
-            fill: DrawableFill::None,
-            stroke: None,
-            opacity: 1.0,
-            shadow: None,
-            reflection: None,
-            text_inset_ltrb_pt: [0.0; 4],
-        },
-        wrap: DrawableWrapSpec::default(),
-        content: DrawableContent::VectorShape {
+    )
+    .with_page_and_z(0, 1)
+    .with_style(DrawableGraphicStyle {
+        fill: DrawableFill::Solid(ColorRgba8::rgb(24, 58, 128)),
+        stroke: None,
+        opacity: 1.0,
+        shadow: None,
+        reflection: None,
+        text_inset_ltrb_pt: [0.0; 4],
+    });
+    let overlay_txt = DrawableNode::new(
+        ObjectId(102),
+        DrawableTransformSpec::from_xywh(24.0, 24.0, 112.0, 52.0),
+        DrawableContent::VectorShape {
             path_source: VectorPathSource::Preset(ParametricPresetSpec::for_kind(
                 PresetShapeKind::Rectangle,
             )),
             text_caption: long_caption,
         },
-        accessibility_description: String::new(),
-        locked: false,
-    };
-    let grp = DrawableNode {
-        id: ObjectId(100),
-        page_index: 0,
-        z_order: 0,
-        transform: DrawableTransformSpec::from_xywh(20.0, 20.0, 120.0, 60.0),
-        style: DrawableGraphicStyle::default(),
-        wrap: DrawableWrapSpec::default(),
-        content: DrawableContent::Group {
+    )
+    .with_page_and_z(0, 2)
+    .with_style(DrawableGraphicStyle {
+        fill: DrawableFill::None,
+        stroke: None,
+        opacity: 1.0,
+        shadow: None,
+        reflection: None,
+        text_inset_ltrb_pt: [0.0; 4],
+    });
+    let grp = DrawableNode::new(
+        ObjectId(100),
+        DrawableTransformSpec::from_xywh(20.0, 20.0, 120.0, 60.0),
+        DrawableContent::Group {
             children: vec![dark_bg, overlay_txt],
         },
-        accessibility_description: String::new(),
-        locked: false,
-    };
+    );
     scene.pages[0].drawable_scene.nodes.push(grp);
-    let cfg = RasterConfig {
-        dpi: 96,
-        force_procedural_glyphs: true,
-        ..RasterConfig::default()
-    };
+    let cfg = RasterConfig::with_dpi(96).with_force_procedural_glyphs(true);
     let (img, _stats) = render_page_scene_rgba(&scene.pages[0], &cfg, &budget).unwrap();
     let mut bright_px = 0usize;
     for y in 26..105 {

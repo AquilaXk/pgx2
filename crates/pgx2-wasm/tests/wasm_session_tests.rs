@@ -543,12 +543,12 @@ fn wasm_session_ops_rich_styles_page_setup_tables_ime_search_and_template() {
 
 #[test]
 fn wasm_session_ops_tracked_changes_comments_and_docx_import_metadata() {
-    use pgx2::pgx2_contracts::SecurityBudget;
-    use pgx2::pgx2_interop::{
+    use pgx2_contracts::SecurityBudget;
+    use pgx2_interop::{
         export_ir_with_extensions_to_docx, InteropBlock, InteropComment, InteropDocumentIr,
         InteropIrExtensions, InteropSpan, InteropSpanExt, InteropTrackedChange,
     };
-    use pgx2::pgx2_model::TextAlignment;
+    use pgx2_model::TextAlignment;
 
     let budget = SecurityBudget::strict_default();
     let mut ir = InteropDocumentIr {

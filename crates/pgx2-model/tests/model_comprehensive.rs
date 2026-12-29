@@ -329,23 +329,19 @@ fn table_archive_objects_encode_and_decode_cells_numbers_and_alignments() {
     cells.insert((0, 1), TableCell::text("Cost"));
     cells.insert((1, 0), TableCell::text("Engine"));
     cells.insert((1, 1), TableCell::number(42.5));
-    let tbl = PagesTable {
-        attachment_id: att_id,
+    let mut tbl = PagesTable::new(
+        att_id,
         table_info_id,
         table_model_id,
         tile_id,
         string_table_id,
-        anchor_utf16: 0,
-        name: "Budget".to_string(),
-        rows: 2,
-        cols: 2,
-        header_rows: 1,
-        repeat_header_rows: true,
-        col_widths_pt: vec![120.0, 120.0],
-        default_row_height_pt: 24.0,
-        cells,
-        ext: Default::default(),
-    };
+        0,
+        "Budget",
+        2,
+        2,
+    );
+    tbl.default_row_height_pt = 24.0;
+    tbl.cells = cells;
     let objs = encode_table_archive_objects(&tbl);
     doc.upsert_document_objects(objs).unwrap();
     let mut snap = doc.read_body_snapshot().unwrap();
@@ -797,23 +793,17 @@ fn extended_styles_number_attachments_and_table_visual_decode() {
     assert_eq!(num_atts[0].kind, NumberAttachmentKind::PageNumber);
     assert_eq!(num_atts[0].utf16_index, 5);
 
-    let mut tbl = PagesTable {
-        attachment_id: ObjectId(9001),
-        table_info_id: ObjectId(9002),
-        table_model_id: ObjectId(9003),
-        tile_id: ObjectId(9004),
-        string_table_id: ObjectId(9005),
-        anchor_utf16: 0,
-        name: "StyledTable".to_string(),
-        rows: 2,
-        cols: 2,
-        header_rows: 1,
-        repeat_header_rows: true,
-        col_widths_pt: vec![120.0, 120.0],
-        default_row_height_pt: 22.0,
-        cells: std::collections::BTreeMap::new(),
-        ext: TableRichMetadata::default(),
-    };
+    let mut tbl = PagesTable::new(
+        ObjectId(9001),
+        ObjectId(9002),
+        ObjectId(9003),
+        ObjectId(9004),
+        ObjectId(9005),
+        0,
+        "StyledTable",
+        2,
+        2,
+    );
     tbl.set_cell(1, 0, TableCell::number(42.0));
     let mut ts = TableTextStyleSpec::default();
     ts.align = Some(CellAlign::Auto);
@@ -1171,27 +1161,20 @@ fn table_style_6003_strokes_visibility_and_sidecar_6246_decode_accurately() {
     let sidecar_id = ObjectId(9203);
     let sidecar_obj = ArchiveObject::new_single(sidecar_id, 6246, vec![1, 0, 5], sidecar_msg);
 
-    let base_tbl = PagesTable {
-        attachment_id: ObjectId(9200),
-        table_info_id: ObjectId(9205),
-        table_model_id: ObjectId(9204),
-        tile_id: ObjectId(9206),
-        string_table_id: ObjectId(9207),
-        anchor_utf16: 0,
-        name: "StyledTable".to_string(),
-        rows: 4,
-        cols: 3,
-        header_rows: 1,
-        repeat_header_rows: true,
-        col_widths_pt: vec![100.0, 100.0, 100.0],
-        default_row_height_pt: 22.0,
-        cells: BTreeMap::new(),
-        ext: TableRichMetadata {
-            header_cols: 1,
-            footer_rows: 1,
-            ..TableRichMetadata::default()
-        },
-    };
+    let mut base_tbl = PagesTable::new(
+        ObjectId(9200),
+        ObjectId(9205),
+        ObjectId(9204),
+        ObjectId(9206),
+        ObjectId(9207),
+        0,
+        "StyledTable",
+        4,
+        3,
+    );
+    base_tbl.col_widths_pt = vec![100.0, 100.0, 100.0];
+    base_tbl.ext.header_cols = 1;
+    base_tbl.ext.footer_rows = 1;
     let mut base_objs = encode_table_archive_objects(&base_tbl);
     for obj in &mut base_objs {
         if obj.id == ObjectId(9204) {
@@ -1438,23 +1421,21 @@ fn sha1_boundary_vectors_sidecar_dos_cap_empty_stroke_and_drop_cap_override() {
     sidecar_msg.replace_repeated_bytes(6, refs);
     let sidecar_obj = ArchiveObject::new_single(sidecar_id, 6246, vec![1, 0, 5], sidecar_msg);
 
-    let base_tbl = PagesTable {
-        attachment_id: ObjectId(88_000),
-        table_info_id: ObjectId(88_005),
-        table_model_id: ObjectId(88_004),
-        tile_id: ObjectId(88_006),
-        string_table_id: ObjectId(88_007),
-        anchor_utf16: 0,
-        name: "BombTable".to_string(),
-        rows: 2,
-        cols: 2,
-        header_rows: 0,
-        repeat_header_rows: false,
-        col_widths_pt: vec![100.0, 100.0],
-        default_row_height_pt: 20.0,
-        cells: BTreeMap::new(),
-        ext: TableRichMetadata::default(),
-    };
+    let mut base_tbl = PagesTable::new(
+        ObjectId(88_000),
+        ObjectId(88_005),
+        ObjectId(88_004),
+        ObjectId(88_006),
+        ObjectId(88_007),
+        0,
+        "BombTable",
+        2,
+        2,
+    );
+    base_tbl.header_rows = 0;
+    base_tbl.repeat_header_rows = false;
+    base_tbl.col_widths_pt = vec![100.0, 100.0];
+    base_tbl.default_row_height_pt = 20.0;
     let mut base_objs = encode_table_archive_objects(&base_tbl);
     for obj in &mut base_objs {
         if obj.id == ObjectId(88_004) {

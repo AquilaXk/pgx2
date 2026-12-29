@@ -3,20 +3,31 @@
 //! Wave 1-5 interleaved performance benchmarks for `pgx2-cli`.
 
 use crate::hygiene::resolve_korean_fonts;
-use pgx2::pgx2_container::{crc32_ieee, read_zip_entries};
-use pgx2::pgx2_crypto::{pbkdf2_hmac_sha1_midstate, pbkdf2_hmac_sha1_naive};
-use pgx2::pgx2_edit::BitRankUtfIndex;
-use pgx2::pgx2_layout::{naive_resolve_band_scan, paginate_document, LayoutConfig};
-use pgx2::pgx2_legacy09::{gunzip_bytes, gzip_compress_bytes};
-use pgx2::pgx2_snappy::{compress_iwa_chunks, decompress_iwa_chunks, DEFAULT_MAX_STREAM_BYTES};
-use pgx2::pgx2_wire::{decode_projected_message, RawMessage};
 use pgx2::prelude::*;
-use pgx2::{
-    decode_image, naive_alpha_row_bounds_rgba, naive_polygon_line_wrap, probe_image_header,
-    sha256_digest, Affine2DQ26, ColumnMask, ContourBandPlacement, ContourObstacle,
-    FloatingWrapBitGrid, LinkedThreadFlowEngine, ObjectId, OpenTypeMetrics, PagesDocument,
-    PointQ26, Q26Pt, Utf8Offset, WrapObstacle,
+use pgx2::{CalcValue, CellCoord};
+use pgx2::{PagesDocument, Utf8Offset};
+use pgx2_container::{crc32_ieee, read_zip_entries};
+use pgx2_contracts::{Affine2DQ26, PointQ26, Q26Pt};
+use pgx2_crypto::sha256_digest;
+use pgx2_crypto::{pbkdf2_hmac_sha1_midstate, pbkdf2_hmac_sha1_naive};
+use pgx2_drawable::{naive_polygon_line_wrap, ContourBandPlacement, ContourObstacle};
+use pgx2_drawable::{
+    ContourWrapBitGrid, FillRule, ParametricPresetSpec, PresetShapeKind, RectF32, WrapFitMode,
+    WrapSidePolicy,
 };
+use pgx2_edit::BitRankUtfIndex;
+use pgx2_image::{decode_image, naive_alpha_row_bounds_rgba, probe_image_header};
+use pgx2_layout::{naive_resolve_band_scan, paginate_document, LayoutConfig};
+use pgx2_layout::{FloatingWrapBitGrid, LinkedThreadFlowEngine, OpenTypeMetrics, WrapObstacle};
+use pgx2_legacy09::{gunzip_bytes, gzip_compress_bytes};
+use pgx2_model::{
+    FrameColumnSpec, LinkedTextFrame, LinkedTextThreadGraph, ThreadColorTag, TocScope,
+};
+use pgx2_shaping::{OpenTypeFeatureSet, ParagraphDirection, ShapingWordCache, TextShaper};
+use pgx2_snappy::{compress_iwa_chunks, decompress_iwa_chunks, DEFAULT_MAX_STREAM_BYTES};
+use pgx2_table::{MergeRegion, TableSheetModel};
+use pgx2_wire::{decode_projected_message, RawMessage};
+use pgx2_wire::{ColumnMask, ObjectId};
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
@@ -201,7 +212,7 @@ pub(crate) fn run_interleaved_benchmarks() -> Result<(), String> {
                 let y = (58 + ln * 6) * 64;
                 if !matches!(
                     naive_resolve_band_scan(&obstacles, 54 * 64, 234 * 64, y, 16 * 64, 48 * 64),
-                    pgx2::BandPlacement::Unobstructed
+                    pgx2_layout::BandPlacement::Unobstructed
                 ) {
                     acc_naive += 1;
                 }
@@ -216,7 +227,7 @@ pub(crate) fn run_interleaved_benchmarks() -> Result<(), String> {
                 let y = (58 + ln * 6) * 64;
                 if !matches!(
                     bitgrid.resolve_band(54 * 64, 234 * 64, y, 16 * 64, 48 * 64),
-                    pgx2::BandPlacement::Unobstructed
+                    pgx2_layout::BandPlacement::Unobstructed
                 ) {
                     acc_fast += 1;
                 }
@@ -242,14 +253,14 @@ pub(crate) fn run_interleaved_benchmarks() -> Result<(), String> {
             let t0 = Instant::now();
             let full_ed = Editor::open_bytes_with_password(&enc_mag, "BenchSecret#1")
                 .map_err(|e| format!("{:?}", e))?;
-            let full_len = full_ed.session.snapshot().text.len();
+            let full_len = full_ed.session().snapshot().text.len();
             enc_full_us.push(t0.elapsed().as_micros());
 
             let t1 = Instant::now();
             let (sel_ed, _plan, dstats) =
                 Editor::open_encrypted_projected(&enc_mag, "BenchSecret#1", false, false)
                     .map_err(|e| format!("{:?}", e))?;
-            let sel_len = sel_ed.session.snapshot().text.len();
+            let sel_len = sel_ed.session().snapshot().text.len();
             enc_sel_us.push(t1.elapsed().as_micros());
             assert_eq!(full_len, sel_len);
             pruned_members = dstats.pruned_encrypted_members;
@@ -389,7 +400,7 @@ pub(crate) fn run_interleaved_benchmarks() -> Result<(), String> {
         let rep = if iter % 2 == 0 { "수정A" } else { "수정B" };
         let t1 = Instant::now();
         editor
-            .session
+            .session_mut()
             .replace_text_utf16(Utf16Offset(0), Utf16Offset(3), rep, "keystroke")
             .map_err(|e| format!("{:?}", e))?;
         let (sg_inc, analyze) = editor
@@ -550,7 +561,7 @@ pub(crate) fn run_interleaved_benchmarks() -> Result<(), String> {
         (lu_m as f64) / (lo_m.max(1) as f64)
     );
     if let Some(rep) = last_analyze {
-        print!("{}", rep.format_tree(&editor.optimizer.stats));
+        print!("{}", rep.format_tree(&editor.optimizer().stats));
     }
     run_wave3_image_and_drawable_benchmarks(&budget)
 }
@@ -838,7 +849,7 @@ pub(crate) fn run_wave3_image_and_drawable_benchmarks(
         let mut digest_toc_ns = Vec::with_capacity(7);
         for _ in 0..7 {
             let t0 = Instant::now();
-            let s_full = paginate_document(&mut ed.session.doc, &LayoutConfig::default())
+            let s_full = paginate_document(&mut ed.session_mut().doc, &LayoutConfig::default())
                 .map_err(|e| format!("{:?}", e))?;
             unmemo_toc_ns.push(t0.elapsed().as_nanos());
 
@@ -884,8 +895,8 @@ pub(crate) fn run_wave3_image_and_drawable_benchmarks(
             })
             .collect::<Result<Vec<_>, _>>()?;
         let prev_digests = scene_a.page_digests_fnv64.clone();
-        let end_u16 = ed24.session.utf_index().total_utf16();
-        ed24.session
+        let end_u16 = ed24.session().utf_index().total_utf16();
+        ed24.session_mut()
             .replace_text_utf16(
                 Utf16Offset(end_u16.0.saturating_sub(4)),
                 end_u16,
@@ -909,14 +920,8 @@ pub(crate) fn run_wave3_image_and_drawable_benchmarks(
             full_svg_ns.push(t0.elapsed().as_nanos());
 
             let t1 = Instant::now();
-            let (reused_vec, mask, _) = ed24.optimizer.execute_incremental_page_svgs(
-                &ed24.session.doc,
-                &ed24.session.dirty_paragraphs,
-                &prev_svgs,
-                &prev_digests,
-                &scene_b,
-                Dpi::Css96,
-            );
+            let (reused_vec, mask, _) =
+                ed24.reuse_scene_page_svgs(&prev_svgs, &prev_digests, &scene_b, Dpi::Css96);
             reuse_svg_ns.push(t1.elapsed().as_nanos());
             assert_eq!(full_vec.len(), reused_vec.len());
             assert_eq!(mask.changed_page_count(), 1);
@@ -972,7 +977,7 @@ pub(crate) fn run_wave5_table_calc_benchmarks() -> Result<(), String> {
                         for (c, &off) in enc_r.col_offsets.iter().take(12).enumerate() {
                             if off != 0xFFFF {
                                 if let Some(cur) =
-                                    pgx2::BncV5Cursor::open(&enc_r.storage_buf, off as usize)
+                                    pgx2_table::BncV5Cursor::open(&enc_r.storage_buf, off as usize)
                                 {
                                     let rec = cur.decode_record(false, &empty_map, &empty_map);
                                     if c == 5 {
@@ -1012,7 +1017,7 @@ pub(crate) fn run_wave5_table_calc_benchmarks() -> Result<(), String> {
                         for (c, &off) in enc_r.col_offsets.iter().take(12).enumerate() {
                             if off != 0xFFFF {
                                 if let Some(cur) =
-                                    pgx2::BncV5Cursor::open(&enc_r.storage_buf, off as usize)
+                                    pgx2_table::BncV5Cursor::open(&enc_r.storage_buf, off as usize)
                                 {
                                     let rec = cur.decode_record(false, &empty_map, &empty_map);
                                     if c == 5 {
@@ -1046,7 +1051,7 @@ pub(crate) fn run_wave5_table_calc_benchmarks() -> Result<(), String> {
 
     {
         let budget = SecurityBudget::batch_corpus();
-        let mut wb = pgx2::pgx2_calc::CalcWorkbook::new(budget);
+        let mut wb = pgx2_calc::CalcWorkbook::new(budget);
         let s0 = wb
             .add_sheet("원장", 1030, 8)
             .map_err(|e| format!("{:?}", e))?;

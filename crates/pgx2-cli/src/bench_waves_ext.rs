@@ -3,10 +3,10 @@
 //! Wave 6-10 chart, equation, raster, PDF, interop, WAND, and WASM benchmarks.
 
 use crate::bench_waves::median_u128;
-use pgx2::pgx2_layout::{paginate_document, LayoutConfig};
 use pgx2::prelude::*;
 use pgx2::PagesDocument;
-use pgx2::{pgx2_contracts, pgx2_drawable, pgx2_query, pgx2_raster};
+use pgx2_layout::{paginate_document, LayoutConfig};
+
 use std::time::Instant;
 
 pub(crate) fn run_wave6_chart_equation_benchmarks() -> Result<(), String> {
@@ -32,7 +32,7 @@ pub(crate) fn run_wave6_chart_equation_benchmarks() -> Result<(), String> {
                 let t0 = Instant::now();
                 let mut acc_n = 0usize;
                 for _ in 0..16 {
-                    let placed = pgx2::naive_pairwise_place_labels(960.0, 600.0, &anchors);
+                    let placed = pgx2_chart::naive_pairwise_place_labels(960.0, 600.0, &anchors);
                     acc_n = placed.len();
                 }
                 naive_kept = acc_n;
@@ -41,7 +41,7 @@ pub(crate) fn run_wave6_chart_equation_benchmarks() -> Result<(), String> {
                 let t1 = Instant::now();
                 let mut acc_b = 0usize;
                 for _ in 0..16 {
-                    let mut grid = pgx2::LabelOccupancyBitGrid::new(960.0, 600.0, 4.0);
+                    let mut grid = pgx2_chart::LabelOccupancyBitGrid::new(960.0, 600.0, 4.0);
                     let mut cnt = 0usize;
                     for &(ax, ay, w, h) in &anchors {
                         if grid.try_place_nudged(ax, ay, w, h).is_some() {
@@ -56,7 +56,7 @@ pub(crate) fn run_wave6_chart_equation_benchmarks() -> Result<(), String> {
                 let t1 = Instant::now();
                 let mut acc_b = 0usize;
                 for _ in 0..16 {
-                    let mut grid = pgx2::LabelOccupancyBitGrid::new(960.0, 600.0, 4.0);
+                    let mut grid = pgx2_chart::LabelOccupancyBitGrid::new(960.0, 600.0, 4.0);
                     let mut cnt = 0usize;
                     for &(ax, ay, w, h) in &anchors {
                         if grid.try_place_nudged(ax, ay, w, h).is_some() {
@@ -71,7 +71,7 @@ pub(crate) fn run_wave6_chart_equation_benchmarks() -> Result<(), String> {
                 let t0 = Instant::now();
                 let mut acc_n = 0usize;
                 for _ in 0..16 {
-                    let placed = pgx2::naive_pairwise_place_labels(960.0, 600.0, &anchors);
+                    let placed = pgx2_chart::naive_pairwise_place_labels(960.0, 600.0, &anchors);
                     acc_n = placed.len();
                 }
                 naive_kept = acc_n;
@@ -97,24 +97,24 @@ pub(crate) fn run_wave6_chart_equation_benchmarks() -> Result<(), String> {
 
     {
         let classes = [
-            pgx2::AtomClass::Ord,
-            pgx2::AtomClass::Op,
-            pgx2::AtomClass::Bin,
-            pgx2::AtomClass::Rel,
-            pgx2::AtomClass::Open,
-            pgx2::AtomClass::Close,
-            pgx2::AtomClass::Punct,
-            pgx2::AtomClass::Inner,
+            pgx2_equation::AtomClass::Ord,
+            pgx2_equation::AtomClass::Op,
+            pgx2_equation::AtomClass::Bin,
+            pgx2_equation::AtomClass::Rel,
+            pgx2_equation::AtomClass::Open,
+            pgx2_equation::AtomClass::Close,
+            pgx2_equation::AtomClass::Punct,
+            pgx2_equation::AtomClass::Inner,
         ];
         let styles = [
-            pgx2::MathStyle::DISPLAY,
-            pgx2::MathStyle::TEXT,
-            pgx2::MathStyle {
-                level: pgx2::MathStyleLevel::Script,
+            pgx2_equation::MathStyle::DISPLAY,
+            pgx2_equation::MathStyle::TEXT,
+            pgx2_equation::MathStyle {
+                level: pgx2_equation::MathStyleLevel::Script,
                 cramped: false,
             },
-            pgx2::MathStyle {
-                level: pgx2::MathStyleLevel::ScriptScript,
+            pgx2_equation::MathStyle {
+                level: pgx2_equation::MathStyleLevel::ScriptScript,
                 cramped: true,
             },
         ];
@@ -133,12 +133,13 @@ pub(crate) fn run_wave6_chart_equation_benchmarks() -> Result<(), String> {
                 let mut sum_a = 0u64;
                 for _ in 0..16 {
                     for &(lc, rc, st) in &queries {
-                        sum_a =
-                            sum_a.wrapping_add(std::hint::black_box(pgx2::naive_atom_spacing_mu(
+                        sum_a = sum_a.wrapping_add(std::hint::black_box(
+                            pgx2_equation::naive_atom_spacing_mu(
                                 std::hint::black_box(lc),
                                 std::hint::black_box(rc),
                                 std::hint::black_box(st),
-                            )) as u64);
+                            ),
+                        ) as u64);
                     }
                 }
                 naive_ns.push(t0.elapsed().as_nanos());
@@ -148,7 +149,7 @@ pub(crate) fn run_wave6_chart_equation_benchmarks() -> Result<(), String> {
                 for _ in 0..16 {
                     for &(lc, rc, st) in &queries {
                         sum_b = sum_b.wrapping_add(std::hint::black_box(
-                            pgx2::lookup_atom_spacing_mu_bitlut(
+                            pgx2_equation::lookup_atom_spacing_mu_bitlut(
                                 std::hint::black_box(lc),
                                 std::hint::black_box(rc),
                                 std::hint::black_box(st),
@@ -164,7 +165,7 @@ pub(crate) fn run_wave6_chart_equation_benchmarks() -> Result<(), String> {
                 for _ in 0..16 {
                     for &(lc, rc, st) in &queries {
                         sum_b = sum_b.wrapping_add(std::hint::black_box(
-                            pgx2::lookup_atom_spacing_mu_bitlut(
+                            pgx2_equation::lookup_atom_spacing_mu_bitlut(
                                 std::hint::black_box(lc),
                                 std::hint::black_box(rc),
                                 std::hint::black_box(st),
@@ -178,12 +179,13 @@ pub(crate) fn run_wave6_chart_equation_benchmarks() -> Result<(), String> {
                 let mut sum_a = 0u64;
                 for _ in 0..16 {
                     for &(lc, rc, st) in &queries {
-                        sum_a =
-                            sum_a.wrapping_add(std::hint::black_box(pgx2::naive_atom_spacing_mu(
+                        sum_a = sum_a.wrapping_add(std::hint::black_box(
+                            pgx2_equation::naive_atom_spacing_mu(
                                 std::hint::black_box(lc),
                                 std::hint::black_box(rc),
                                 std::hint::black_box(st),
-                            )) as u64);
+                            ),
+                        ) as u64);
                     }
                 }
                 naive_ns.push(t0.elapsed().as_nanos());
@@ -299,11 +301,7 @@ pub(crate) fn run_wave7_raster_pdf_benchmarks() -> Result<(), String> {
         let scene_b = paginate_document(&mut doc_a, &LayoutConfig::default())
             .map_err(|e| format!("{:?}", e))?;
 
-        let cfg = pgx2_raster::RasterConfig {
-            dpi: 96,
-            force_procedural_glyphs: true,
-            ..pgx2_raster::RasterConfig::default()
-        };
+        let cfg = pgx2_raster::RasterConfig::with_dpi(96).with_force_procedural_glyphs(true);
         let (mut fb, _) =
             pgx2_raster::IncrementalPageFramebuffer::new_for_page(&scene_a.pages[0], &cfg, &budget)
                 .map_err(|e| format!("{:?}", e))?;
@@ -371,7 +369,7 @@ pub(crate) fn run_wave7_raster_pdf_benchmarks() -> Result<(), String> {
 
 pub(crate) fn run_wave8_interop_wand_benchmarks() -> Result<(), String> {
     let budget = SecurityBudget::strict_default();
-    let mut index = pgx2::BlockMaxWandCorpusIndex::new();
+    let mut index = pgx2_query::BlockMaxWandCorpusIndex::new();
     let mut raw_docs: Vec<Vec<String>> = Vec::with_capacity(2048);
     for i in 0..2048usize {
         let body = if i % 97 == 0 {
@@ -532,7 +530,7 @@ pub(crate) fn run_wave9_and_wave10_benchmarks() -> Result<(), String> {
     let (scene1, _) = ed.layout(Dpi::Css96).map_err(|e| format!("{:?}", e))?;
     let mut vp = pgx2_wasm::WasmIncrementalViewport::new(96);
     let _ = vp.compile_next_frame(&scene1.pages[0]);
-    ed.session
+    ed.session_mut()
         .replace_text_utf16(Utf16Offset(0), Utf16Offset(0), "Δ", "bench_wasm")
         .map_err(|e| format!("{:?}", e))?;
     let (scene2, _) = ed.layout(Dpi::Css96).map_err(|e| format!("{:?}", e))?;

@@ -18,8 +18,8 @@ use pgx2_layout::{
     RenderedTableCell, RenderedTableRow, SceneGraph, TableCellBorderEdge, TableCellVisualStyle,
 };
 use pgx2_model::{
-    CellAlign, CommentScope, CommentSpan, PagesDocument, PagesTable, RgbaColor, TableRichMetadata,
-    TextAlignment, TocLeaderKind, TocNumberPosition, TocResolvedEntry,
+    CellAlign, CommentScope, CommentSpan, PagesDocument, PagesTable, RgbaColor, TextAlignment,
+    TocLeaderKind, TocNumberPosition, TocResolvedEntry,
 };
 use pgx2_pdf::{
     export_scene_to_pdf17, export_scene_to_pdf17_with_comments, Pdf17Inspector, PdfExportConfig,
@@ -187,10 +187,7 @@ fn per_family_truetype_cid_embedding_covers_ascii_and_unicode_with_tounicode_and
         12.0,
     ));
 
-    let cfg = PdfExportConfig {
-        compress_streams: false,
-        ..PdfExportConfig::default()
-    };
+    let cfg = PdfExportConfig::default().with_compress_streams(false);
     let (pdf1, stats1) = export_scene_to_pdf17(&scene, &[], &cfg, &budget).unwrap();
     let (pdf2, _) = export_scene_to_pdf17(&scene, &[], &cfg, &budget).unwrap();
     assert_eq!(pdf1, pdf2, "per-family TTF PDF must be byte-reproducible");
@@ -238,23 +235,19 @@ fn table_rendering_consumes_table_cell_visual_style_merges_borders_and_wrapping(
     let budget = SecurityBudget::strict_default();
     let mut scene = blank_scene();
 
-    let dummy_tbl = PagesTable {
-        attachment_id: ObjectId(1),
-        table_info_id: ObjectId(2),
-        table_model_id: ObjectId(3),
-        tile_id: ObjectId(4),
-        string_table_id: ObjectId(5),
-        anchor_utf16: 0,
-        name: "Styled".to_string(),
-        rows: 2,
-        cols: 2,
-        header_rows: 1,
-        repeat_header_rows: false,
-        col_widths_pt: vec![120.0, 120.0],
-        default_row_height_pt: 24.0,
-        cells: BTreeMap::new(),
-        ext: TableRichMetadata::default(),
-    };
+    let mut dummy_tbl = PagesTable::new(
+        ObjectId(1),
+        ObjectId(2),
+        ObjectId(3),
+        ObjectId(4),
+        ObjectId(5),
+        0,
+        "Styled",
+        2,
+        2,
+    );
+    dummy_tbl.repeat_header_rows = false;
+    dummy_tbl.default_row_height_pt = 24.0;
 
     let dashed_edge = build_dashed_red_border_edge();
     let mut hdr_vis = TableCellVisualStyle::from_resolved(dummy_tbl.resolved_cell_visual(0, 0));
@@ -337,10 +330,7 @@ fn table_rendering_consumes_table_cell_visual_style_merges_borders_and_wrapping(
         rows: vec![row0, row1],
     });
 
-    let cfg = PdfExportConfig {
-        compress_streams: false,
-        ..PdfExportConfig::default()
-    };
+    let cfg = PdfExportConfig::default().with_compress_streams(false);
     let (pdf, _) = export_scene_to_pdf17(&scene, &[], &cfg, &budget).unwrap();
     let rep = Pdf17Inspector::inspect(&pdf, &budget).unwrap();
     assert!(rep.extracted_unicode_text.contains("Merged Banner Header"));
@@ -395,118 +385,106 @@ fn multistop_type3_gradients_shadows_reflections_and_image_fill_render_determini
     assets.insert("tile_swatch.png".to_string(), png);
     scene.pages[0].raw_media_assets = Arc::new(assets);
 
-    let linear_3stop = DrawableNode {
-        id: ObjectId(5001),
-        page_index: 0,
-        z_order: 1,
-        locked: false,
-        transform: DrawableTransformSpec::from_xywh(60.0, 80.0, 180.0, 80.0),
-        wrap: DrawableWrapSpec::none_overlay(),
-        style: DrawableGraphicStyle {
-            fill: DrawableFill::LinearGradient {
-                angle_deg: 45.0,
-                stops: vec![
-                    GradientStop::new(0.0, ColorRgba8::rgb(239, 68, 68)),
-                    GradientStop::new(0.45, ColorRgba8::rgb(250, 204, 21)),
-                    GradientStop::new(1.0, ColorRgba8::rgb(37, 99, 235)),
-                ],
-                opacity: 0.9,
-            },
-            stroke: Some(DrawableStroke::solid(ColorRgba8::SLATE_900, 1.0)),
-            opacity: 1.0,
-            shadow: Some(DropShadowSpec {
-                color: ColorRgba8::rgba(15, 23, 42, 180),
-                angle_deg: 315.0,
-                offset_pt: 4.0,
-                blur_radius_pt: 5.0,
-                opacity: 0.35,
-            }),
-            reflection: Some(ReflectionSpec {
-                opacity: 0.32,
-                fade_height_ratio: 0.45,
-                gap_pt: 3.0,
-            }),
-            ..DrawableGraphicStyle::default()
-        },
-        accessibility_description: String::new(),
-        content: DrawableContent::VectorShape {
+    let linear_3stop = DrawableNode::new(
+        ObjectId(5001),
+        DrawableTransformSpec::from_xywh(60.0, 80.0, 180.0, 80.0),
+        DrawableContent::VectorShape {
             path_source: VectorPathSource::Preset(ParametricPresetSpec::with_corner_radius(8.0)),
             text_caption: "3-Stop Linear".to_string(),
         },
-    };
-
-    let radial_4stop = DrawableNode {
-        id: ObjectId(5002),
-        page_index: 0,
-        z_order: 2,
-        locked: false,
-        transform: DrawableTransformSpec::from_xywh(280.0, 80.0, 140.0, 100.0),
-        wrap: DrawableWrapSpec::none_overlay(),
-        style: DrawableGraphicStyle {
-            fill: DrawableFill::RadialGradient {
-                center_norm: PointF32::new(0.5, 0.5),
-                focal_norm: PointF32::new(0.35, 0.35),
-                radius_scale: 0.7,
-                stops: vec![
-                    GradientStop::new(0.0, ColorRgba8::WHITE),
-                    GradientStop::new(0.3, ColorRgba8::rgb(125, 211, 252)),
-                    GradientStop::new(0.7, ColorRgba8::rgb(59, 130, 246)),
-                    GradientStop::new(1.0, ColorRgba8::rgb(30, 58, 138)),
-                ],
-                opacity: 1.0,
-            },
-            stroke: None,
-            opacity: 1.0,
-            shadow: None,
-            reflection: None,
-            ..DrawableGraphicStyle::default()
+    )
+    .with_page_and_z(0, 1)
+    .with_wrap(DrawableWrapSpec::none_overlay())
+    .with_style(DrawableGraphicStyle {
+        fill: DrawableFill::LinearGradient {
+            angle_deg: 45.0,
+            stops: vec![
+                GradientStop::new(0.0, ColorRgba8::rgb(239, 68, 68)),
+                GradientStop::new(0.45, ColorRgba8::rgb(250, 204, 21)),
+                GradientStop::new(1.0, ColorRgba8::rgb(37, 99, 235)),
+            ],
+            opacity: 0.9,
         },
-        accessibility_description: String::new(),
-        content: DrawableContent::VectorShape {
+        stroke: Some(DrawableStroke::solid(ColorRgba8::SLATE_900, 1.0)),
+        opacity: 1.0,
+        shadow: Some(DropShadowSpec {
+            color: ColorRgba8::rgba(15, 23, 42, 180),
+            angle_deg: 315.0,
+            offset_pt: 4.0,
+            blur_radius_pt: 5.0,
+            opacity: 0.35,
+        }),
+        reflection: Some(ReflectionSpec {
+            opacity: 0.32,
+            fade_height_ratio: 0.45,
+            gap_pt: 3.0,
+        }),
+        ..DrawableGraphicStyle::default()
+    });
+
+    let radial_4stop = DrawableNode::new(
+        ObjectId(5002),
+        DrawableTransformSpec::from_xywh(280.0, 80.0, 140.0, 100.0),
+        DrawableContent::VectorShape {
             path_source: VectorPathSource::Preset(ParametricPresetSpec {
                 kind: PresetShapeKind::Ellipse,
                 ..ParametricPresetSpec::default()
             }),
             text_caption: String::new(),
         },
-    };
-
-    let image_fill_shape = DrawableNode {
-        id: ObjectId(5003),
-        page_index: 0,
-        z_order: 3,
-        locked: false,
-        transform: DrawableTransformSpec::from_xywh(60.0, 260.0, 120.0, 80.0),
-        wrap: DrawableWrapSpec::none_overlay(),
-        style: DrawableGraphicStyle {
-            fill: DrawableFill::ImageFill {
-                asset_name: "tile_swatch.png".to_string(),
-                technique: ImageFillTechnique::ScaleToFit,
-                tint: Some(ColorRgba8::rgba(37, 99, 235, 96)),
-                scale: 1.0,
-            },
-            stroke: None,
+    )
+    .with_page_and_z(0, 2)
+    .with_wrap(DrawableWrapSpec::none_overlay())
+    .with_style(DrawableGraphicStyle {
+        fill: DrawableFill::RadialGradient {
+            center_norm: PointF32::new(0.5, 0.5),
+            focal_norm: PointF32::new(0.35, 0.35),
+            radius_scale: 0.7,
+            stops: vec![
+                GradientStop::new(0.0, ColorRgba8::WHITE),
+                GradientStop::new(0.3, ColorRgba8::rgb(125, 211, 252)),
+                GradientStop::new(0.7, ColorRgba8::rgb(59, 130, 246)),
+                GradientStop::new(1.0, ColorRgba8::rgb(30, 58, 138)),
+            ],
             opacity: 1.0,
-            shadow: None,
-            reflection: None,
-            ..DrawableGraphicStyle::default()
         },
-        accessibility_description: String::new(),
-        content: DrawableContent::VectorShape {
+        stroke: None,
+        opacity: 1.0,
+        shadow: None,
+        reflection: None,
+        ..DrawableGraphicStyle::default()
+    });
+
+    let image_fill_shape = DrawableNode::new(
+        ObjectId(5003),
+        DrawableTransformSpec::from_xywh(60.0, 260.0, 120.0, 80.0),
+        DrawableContent::VectorShape {
             path_source: VectorPathSource::Preset(ParametricPresetSpec {
                 kind: PresetShapeKind::Rectangle,
                 ..ParametricPresetSpec::default()
             }),
             text_caption: String::new(),
         },
-    };
+    )
+    .with_page_and_z(0, 3)
+    .with_wrap(DrawableWrapSpec::none_overlay())
+    .with_style(DrawableGraphicStyle {
+        fill: DrawableFill::ImageFill {
+            asset_name: "tile_swatch.png".to_string(),
+            technique: ImageFillTechnique::ScaleToFit,
+            tint: Some(ColorRgba8::rgba(37, 99, 235, 96)),
+            scale: 1.0,
+        },
+        stroke: None,
+        opacity: 1.0,
+        shadow: None,
+        reflection: None,
+        ..DrawableGraphicStyle::default()
+    });
 
     scene.pages[0].drawable_scene.nodes = vec![linear_3stop, radial_4stop, image_fill_shape];
 
-    let cfg = PdfExportConfig {
-        compress_streams: false,
-        ..PdfExportConfig::default()
-    };
+    let cfg = PdfExportConfig::default().with_compress_streams(false);
     let (pdf1, _) = export_scene_to_pdf17(&scene, &[], &cfg, &budget).unwrap();
     let (pdf2, _) = export_scene_to_pdf17(&scene, &[], &cfg, &budget).unwrap();
     assert_eq!(
@@ -612,10 +590,7 @@ fn floating_shape_box_emits_bezier_paths_tail_arrows_1d_lines_and_measured_highl
     scene.pages[0].lines.push(narrow_hl);
     scene.pages[0].lines.push(wide_hl);
 
-    let cfg = PdfExportConfig {
-        compress_streams: false,
-        ..PdfExportConfig::default()
-    };
+    let cfg = PdfExportConfig::default().with_compress_streams(false);
     let (pdf, _) = export_scene_to_pdf17(&scene, &[], &cfg, &budget).unwrap();
     let rep = Pdf17Inspector::inspect(&pdf, &budget).unwrap();
     assert_eq!(rep.page_count, 1);
@@ -715,10 +690,7 @@ fn hierarchical_outlines_and_comment_text_annotations_are_nested_and_determinist
         },
     ];
 
-    let cfg = PdfExportConfig {
-        compress_streams: false,
-        ..PdfExportConfig::default()
-    };
+    let cfg = PdfExportConfig::default().with_compress_streams(false);
     let (pdf1, stats1) =
         export_scene_to_pdf17_with_comments(&scene, &[], &comments, &cfg, None, &budget).unwrap();
     let (pdf2, stats2) =

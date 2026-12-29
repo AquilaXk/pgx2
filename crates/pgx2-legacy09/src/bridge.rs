@@ -30,23 +30,22 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             (pi.page_width_pt, pi.page_height_pt)
         };
     let width_pad = (page_width_pt - pi.page_width_pt).max(0.0);
-    let setup = PageSetup {
-        page_width_pt,
-        page_height_pt,
-        left_margin_pt: pi.left_margin_pt,
-        right_margin_pt: pi.right_margin_pt + width_pad,
-        top_margin_pt: pi.top_margin_pt,
-        bottom_margin_pt: pi.bottom_margin_pt,
-        header_margin_pt: pi.header_margin_pt,
-        footer_margin_pt: pi.footer_margin_pt,
-        paper_id: if (pi.page_width_pt - 612.0).abs() < 4.0 {
-            "na-letter".to_string()
-        } else {
-            "iso-a4".to_string()
-        },
-        header_text: doc09.header_text.clone(),
-        footer_text: doc09.footer_text.clone(),
+    let mut setup = PageSetup::default();
+    setup.page_width_pt = page_width_pt;
+    setup.page_height_pt = page_height_pt;
+    setup.left_margin_pt = pi.left_margin_pt;
+    setup.right_margin_pt = pi.right_margin_pt + width_pad;
+    setup.top_margin_pt = pi.top_margin_pt;
+    setup.bottom_margin_pt = pi.bottom_margin_pt;
+    setup.header_margin_pt = pi.header_margin_pt;
+    setup.footer_margin_pt = pi.footer_margin_pt;
+    setup.paper_id = if (pi.page_width_pt - 612.0).abs() < 4.0 {
+        "na-letter".to_string()
+    } else {
+        "iso-a4".to_string()
     };
+    setup.header_text = doc09.header_text.clone();
+    setup.footer_text = doc09.footer_text.clone();
 
     let mut doc = PagesDocument::new_with_setup("", setup).map_err(Legacy09Error::Model)?;
 
@@ -575,14 +574,14 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                                 for (&(r, c), cell09) in &tbl09.cells {
                                     cells.insert(
                                         (r, c),
-                                        TableCell {
-                                            value: cell09.value.clone(),
-                                            align: cell09.align,
-                                            row_span: cell09.row_span.max(1),
-                                            col_span: cell09.col_span.max(1),
-                                            shaded: cell09.is_header,
-                                            bold: cell09.bold,
-                                        },
+                                        TableCell::from_value(
+                                            cell09.value.clone(),
+                                            cell09.align,
+                                            cell09.row_span.max(1),
+                                            cell09.col_span.max(1),
+                                            cell09.bold,
+                                            cell09.is_header,
+                                        ),
                                     );
                                     if cell09.explicit_left {
                                         let mut ts = pgx2_model::TableTextStyleSpec::default();
@@ -605,32 +604,31 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                                 }
                                 let is_modern_exported_09 =
                                     tbl09.header_cols > 0 || tbl09.footer_rows > 0;
-                                let ptbl = PagesTable {
-                                    attachment_id: att_id,
-                                    table_info_id: info_id,
-                                    table_model_id: model_id,
+                                let mut ptbl = PagesTable::new(
+                                    att_id,
+                                    info_id,
+                                    model_id,
                                     tile_id,
-                                    string_table_id: str_id,
-                                    anchor_utf16: u16_pos,
-                                    name: tbl09.name.clone(),
-                                    rows: tbl09.rows,
-                                    cols: tbl09.cols,
-                                    header_rows: tbl09.header_rows,
-                                    repeat_header_rows: true,
-                                    col_widths_pt: tbl09.col_widths_pt.clone(),
-                                    default_row_height_pt: tbl09.default_row_height_pt,
-                                    cells,
-                                    ext: pgx2_model::TableRichMetadata {
-                                        header_cols: tbl09.header_cols,
-                                        footer_rows: tbl09.footer_rows,
-                                        row_heights_pt: tbl09.row_heights_pt.clone(),
-                                        formulas,
-                                        borders: tbl09.borders.clone(),
-                                        rich_styles,
-                                        legacy_style: !is_modern_exported_09,
-                                        cell_text_styles,
-                                        ..pgx2_model::TableRichMetadata::default()
-                                    },
+                                    str_id,
+                                    u16_pos,
+                                    tbl09.name.clone(),
+                                    tbl09.rows,
+                                    tbl09.cols,
+                                );
+                                ptbl.header_rows = tbl09.header_rows;
+                                ptbl.col_widths_pt = tbl09.col_widths_pt.clone();
+                                ptbl.default_row_height_pt = tbl09.default_row_height_pt;
+                                ptbl.cells = cells;
+                                ptbl.ext = pgx2_model::TableRichMetadata {
+                                    header_cols: tbl09.header_cols,
+                                    footer_rows: tbl09.footer_rows,
+                                    row_heights_pt: tbl09.row_heights_pt.clone(),
+                                    formulas,
+                                    borders: tbl09.borders.clone(),
+                                    rich_styles,
+                                    legacy_style: !is_modern_exported_09,
+                                    cell_text_styles,
+                                    ..pgx2_model::TableRichMetadata::default()
                                 };
                                 let objs = encode_table_archive_objects(&ptbl);
                                 doc.upsert_document_objects(objs)
@@ -688,17 +686,17 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                                     utf16_index: u16_pos,
                                     style_id: Some(att_id),
                                 });
-                                pending_charts.push(PagesChart {
+                                pending_charts.push(PagesChart::new(
                                     chart_id,
-                                    anchor: ShapeAnchor::TextAnchored {
+                                    ShapeAnchor::TextAnchored {
                                         attachment_id: att_id,
                                         anchor_utf16: u16_pos,
                                     },
-                                    x_pt: ch09.x_pt,
-                                    y_pt: ch09.y_pt,
-                                    z_order: ch09.z_order,
-                                    spec: ch09.spec.clone(),
-                                });
+                                    ch09.x_pt,
+                                    ch09.y_pt,
+                                    ch09.z_order,
+                                    ch09.spec.clone(),
+                                ));
                                 snap.text.push(OBJECT_REPLACEMENT_CHAR);
                                 u16_pos += 1;
                             } else if let Some(eq09) = doc09.equations.get(attachment_id) {
@@ -800,16 +798,16 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
     }
     for fch in &doc09.floating_charts {
         let chart_id = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
-        doc.upsert_chart(&PagesChart {
+        doc.upsert_chart(&PagesChart::new(
             chart_id,
-            anchor: ShapeAnchor::PageFloating {
+            ShapeAnchor::PageFloating {
                 page_index: fch.page_index.unwrap_or(0),
             },
-            x_pt: fch.x_pt,
-            y_pt: fch.y_pt,
-            z_order: fch.z_order,
-            spec: fch.spec.clone(),
-        })
+            fch.x_pt,
+            fch.y_pt,
+            fch.z_order,
+            fch.spec.clone(),
+        ))
         .map_err(Legacy09Error::Model)?;
     }
     for peq in &pending_equations {
@@ -831,14 +829,14 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
         for (&(r, c), cell09) in &tbl09.cells {
             cells.insert(
                 (r, c),
-                TableCell {
-                    value: cell09.value.clone(),
-                    align: cell09.align,
-                    row_span: cell09.row_span.max(1),
-                    col_span: cell09.col_span.max(1),
-                    shaded: cell09.is_header,
-                    bold: cell09.bold,
-                },
+                TableCell::from_value(
+                    cell09.value.clone(),
+                    cell09.align,
+                    cell09.row_span.max(1),
+                    cell09.col_span.max(1),
+                    cell09.bold,
+                    cell09.is_header,
+                ),
             );
             if cell09.explicit_left {
                 let mut ts = pgx2_model::TableTextStyleSpec::default();
@@ -872,23 +870,22 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             cell_text_styles,
             ..pgx2_model::TableRichMetadata::default()
         };
-        let ptbl = PagesTable {
-            attachment_id: att_id,
-            table_info_id: info_id,
-            table_model_id: model_id,
+        let mut ptbl = PagesTable::new(
+            att_id,
+            info_id,
+            model_id,
             tile_id,
-            string_table_id: str_id,
-            anchor_utf16: 0,
-            name: tbl09.name.clone(),
-            rows: tbl09.rows,
-            cols: tbl09.cols,
-            header_rows: tbl09.header_rows,
-            repeat_header_rows: true,
-            col_widths_pt: tbl09.col_widths_pt.clone(),
-            default_row_height_pt: tbl09.default_row_height_pt,
-            cells,
-            ext,
-        };
+            str_id,
+            0,
+            tbl09.name.clone(),
+            tbl09.rows,
+            tbl09.cols,
+        );
+        ptbl.header_rows = tbl09.header_rows;
+        ptbl.col_widths_pt = tbl09.col_widths_pt.clone();
+        ptbl.default_row_height_pt = tbl09.default_row_height_pt;
+        ptbl.cells = cells;
+        ptbl.ext = ext;
         doc.register_floating_table(&ptbl, page_idx)
             .map_err(Legacy09Error::Model)?;
     }

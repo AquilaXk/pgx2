@@ -3,6 +3,7 @@
 use crate::budget::SecurityBudget;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ContainerFormatKind {
     ModernIwaFlatZip,
     ModernIwaNestedZip,
@@ -73,6 +74,7 @@ pub enum WaveStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WaveDescriptor {
     pub wave: u8,
     pub title: &'static str,
@@ -82,6 +84,7 @@ pub struct WaveDescriptor {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CliCommandSpec {
     pub name: &'static str,
     pub wave_introduced: u8,
@@ -89,6 +92,7 @@ pub struct CliCommandSpec {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct EngineCapabilityManifest {
     pub engine_version: &'static str,
     pub abi_version_hex: u32,
@@ -103,8 +107,8 @@ pub struct EngineCapabilityManifest {
 impl EngineCapabilityManifest {
     pub fn current() -> Self {
         Self {
-            engine_version: "1.1.4",
-            abi_version_hex: 0x0100_0000,
+            engine_version: "2.0.0",
+            abi_version_hex: 0x0200_0000,
             zero_external_crates: true,
             forbid_unsafe_code: true,
             active_wave: 10,
@@ -361,6 +365,7 @@ impl EngineCapabilityManifest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WorkCapsule {
     pub format_kind: ContainerFormatKind,
     pub input_bytes: usize,

@@ -4,26 +4,26 @@
 //! diagnostic conversions, and complete `Display` / `std::error::Error::source` coverage
 //! across workspace error enums.
 
-use pgx2::pgx2_calc::FormulaParseError;
-use pgx2::pgx2_container::{ContainerError, DeflateError};
-use pgx2::pgx2_contracts::SecurityBudget;
-use pgx2::pgx2_crypto::CryptoError;
-use pgx2::pgx2_drawable::DrawableError;
-use pgx2::pgx2_edit::EditError;
-use pgx2::pgx2_equation::EquationError;
-use pgx2::pgx2_font::FontError;
-use pgx2::pgx2_image::ImageError;
-use pgx2::pgx2_interop::InteropError;
-use pgx2::pgx2_layout::OpenTypeMetricsError;
-use pgx2::pgx2_model::ModelError;
-use pgx2::pgx2_pdf::PdfError;
-use pgx2::pgx2_raster::RasterError;
-use pgx2::pgx2_snappy::SnappyError;
-use pgx2::pgx2_wire::WireError;
 use pgx2::{
     build_sample_editor, build_sample_pages_bytes, EncryptedQueryError, Pgx2Diagnostic,
     RenderOptions,
 };
+use pgx2_calc::FormulaParseError;
+use pgx2_container::{ContainerError, DeflateError};
+use pgx2_contracts::SecurityBudget;
+use pgx2_crypto::CryptoError;
+use pgx2_drawable::DrawableError;
+use pgx2_edit::EditError;
+use pgx2_equation::EquationError;
+use pgx2_font::FontError;
+use pgx2_image::ImageError;
+use pgx2_interop::InteropError;
+use pgx2_layout::OpenTypeMetricsError;
+use pgx2_model::ModelError;
+use pgx2_pdf::PdfError;
+use pgx2_raster::RasterError;
+use pgx2_snappy::SnappyError;
+use pgx2_wire::WireError;
 use std::error::Error;
 
 #[test]
@@ -441,31 +441,31 @@ fn audit_media_diagnostics_and_write_losses_cover_heic_pdf_and_floating_shapes()
     let png_ok = pgx2_image::encode_png_rgba(2, 2, &[255u8; 16], None).expect("encode png");
 
     editor
-        .session
+        .session_mut()
         .doc
         .package
         .raw_assets
         .insert("Data/photo.heic".to_string(), heic_placeholder);
     editor
-        .session
+        .session_mut()
         .doc
         .package
         .raw_assets
         .insert("Data/diagram.pdf".to_string(), pdf_vector);
     editor
-        .session
+        .session_mut()
         .doc
         .package
         .raw_assets
         .insert("Data/empty.pdf".to_string(), pdf_placeholder);
     editor
-        .session
+        .session_mut()
         .doc
         .package
         .raw_assets
         .insert("Data/raster.pdf".to_string(), pdf_raster);
     editor
-        .session
+        .session_mut()
         .doc
         .package
         .raw_assets

@@ -2035,6 +2035,7 @@ fn format_cell_value(v: &CellValue, _col_w_pt: f32) -> String {
             }
         }
         CellValue::Bool(b) => if *b { "예" } else { "아니오" }.to_string(),
+        _ => String::new(),
     }
 }
 
@@ -3020,38 +3021,12 @@ mod r15_security_tests {
             .expect("bundled sans font");
         let sub =
             substitute_font_metrics("Helvetica", &face, 12.0, false).expect("helvetica substitute");
-        let mut shaped = pgx2_shaping::ShapedLine {
-            glyphs: vec![
-                pgx2_shaping::ShapedGlyph {
-                    face_id: 0,
-                    glyph_id: face.glyph_id('A'),
-                    cluster_utf16: 0,
-                    cluster_utf16_len: 1,
-                    x_advance: Q26Pt(i32::MAX / 2),
-                    y_advance: Q26Pt(0),
-                    x_offset: Q26Pt(i32::MAX / 2),
-                    y_offset: Q26Pt(0),
-                    bidi_level: 0,
-                    is_ligature: false,
-                    is_mark: false,
-                },
-                pgx2_shaping::ShapedGlyph {
-                    face_id: 0,
-                    glyph_id: face.glyph_id('V'),
-                    cluster_utf16: 1,
-                    cluster_utf16_len: 1,
-                    x_advance: Q26Pt(i32::MAX / 2),
-                    y_advance: Q26Pt(0),
-                    x_offset: Q26Pt(0),
-                    y_offset: Q26Pt(0),
-                    bidi_level: 0,
-                    is_ligature: false,
-                    is_mark: false,
-                },
-            ],
-            total_advance: Q26Pt(0),
-            ..pgx2_shaping::ShapedLine::default()
-        };
+        let mut g0 = pgx2_shaping::ShapedGlyph::new(0, face.glyph_id('A'), 0, Q26Pt(i32::MAX / 2));
+        g0.x_offset = Q26Pt(i32::MAX / 2);
+        let g1 = pgx2_shaping::ShapedGlyph::new(0, face.glyph_id('V'), 1, Q26Pt(i32::MAX / 2));
+        let mut shaped = pgx2_shaping::ShapedLine::default();
+        shaped.glyphs = vec![g0, g1];
+        shaped.total_advance = Q26Pt(0);
         let huge_q = Q26Pt(i32::MAX);
         apply_substitute_advances_and_kerning("AV", 0, &mut shaped, &face, None, 0, sub, huge_q);
         assert!(shaped.total_advance.0 >= 0);
@@ -3065,38 +3040,12 @@ mod r15_security_tests {
         let sub = substitute_font_metrics("ArialUnicodeMS", &face, 10.0, false)
             .expect("arial unicode substitute");
         let q10 = Q26Pt(10 * 64);
-        let mut shaped = pgx2_shaping::ShapedLine {
-            glyphs: vec![
-                pgx2_shaping::ShapedGlyph {
-                    face_id: 0,
-                    glyph_id: 0,
-                    cluster_utf16: 0,
-                    cluster_utf16_len: 1,
-                    x_advance: Q26Pt(320),
-                    y_advance: Q26Pt(0),
-                    x_offset: Q26Pt(0),
-                    y_offset: Q26Pt(0),
-                    bidi_level: 0,
-                    is_ligature: false,
-                    is_mark: false,
-                },
-                pgx2_shaping::ShapedGlyph {
-                    face_id: 0,
-                    glyph_id: 0,
-                    cluster_utf16: 1,
-                    cluster_utf16_len: 2,
-                    x_advance: Q26Pt(320),
-                    y_advance: Q26Pt(0),
-                    x_offset: Q26Pt(0),
-                    y_offset: Q26Pt(0),
-                    bidi_level: 0,
-                    is_ligature: false,
-                    is_mark: false,
-                },
-            ],
-            total_advance: Q26Pt(640),
-            ..pgx2_shaping::ShapedLine::default()
-        };
+        let g0 = pgx2_shaping::ShapedGlyph::new(0, 0, 0, Q26Pt(320));
+        let mut g1 = pgx2_shaping::ShapedGlyph::new(0, 0, 1, Q26Pt(320));
+        g1.cluster_utf16_len = 2;
+        let mut shaped = pgx2_shaping::ShapedLine::default();
+        shaped.glyphs = vec![g0, g1];
+        shaped.total_advance = Q26Pt(640);
         apply_substitute_advances_and_kerning("漢🚀", 0, &mut shaped, &face, None, 0, sub, q10);
         assert_eq!(shaped.glyphs[0].x_advance, q10);
         assert!(shaped.glyphs[1].x_advance.0 > q10.0);

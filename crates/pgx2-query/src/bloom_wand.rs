@@ -207,6 +207,7 @@ pub struct WandPostingList {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct CorpusSearchHit {
     pub doc_id: u32,
     pub doc_key: String,

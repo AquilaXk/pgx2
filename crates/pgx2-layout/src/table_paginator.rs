@@ -114,30 +114,25 @@ fn escape_xml(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pgx2_model::{CellAlign, TableCell, TableRichMetadata};
+    use pgx2_model::{CellAlign, TableCell};
     use pgx2_table::{BorderStroke, CellBorderBox, CellDataFormat, NegativeNumberStyle};
     use pgx2_wire::ObjectId;
-    use std::collections::BTreeMap;
 
     #[test]
     fn rich_table_paginator_emits_pixel_snapped_multipage_svgs() {
-        let mut tbl = PagesTable {
-            attachment_id: ObjectId(10),
-            table_info_id: ObjectId(11),
-            table_model_id: ObjectId(12),
-            tile_id: ObjectId(13),
-            string_table_id: ObjectId(14),
-            anchor_utf16: 0,
-            name: "분기 결산표".to_string(),
-            rows: 45,
-            cols: 3,
-            header_rows: 1,
-            repeat_header_rows: true,
-            col_widths_pt: vec![160.0, 140.0, 140.0],
-            default_row_height_pt: 24.0,
-            cells: BTreeMap::new(),
-            ext: TableRichMetadata::default(),
-        };
+        let mut tbl = PagesTable::new(
+            ObjectId(10),
+            ObjectId(11),
+            ObjectId(12),
+            ObjectId(13),
+            ObjectId(14),
+            0,
+            "분기 결산표",
+            45,
+            3,
+        );
+        tbl.col_widths_pt = vec![160.0, 140.0, 140.0];
+        tbl.default_row_height_pt = 24.0;
         tbl.set_cell(0, 0, TableCell::header("부문", CellAlign::Auto));
         tbl.set_cell(0, 1, TableCell::header("매출", CellAlign::Right));
         tbl.set_cell(0, 2, TableCell::header("증감", CellAlign::Right));

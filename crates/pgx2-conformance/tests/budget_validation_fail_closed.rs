@@ -3,7 +3,7 @@
 //! Comprehensive fail-closed tests verifying `SecurityBudget::validate()` (`PGX2-B027`)
 //! is enforced unconditionally across all untrusted-input entrypoints in every crate.
 
-use pgx2::{build_sample_pages_bytes, Editor, QueryOptimizer};
+use pgx2::{build_sample_pages_bytes, Editor};
 use pgx2_calc::{
     parse_formula_ast, CalcTableSheet, CalcValue, CellCoord, CellResolver, CompiledFormula,
 };
@@ -42,7 +42,6 @@ use pgx2_legacy09::{
 };
 use pgx2_model::{
     LinkedTextThreadGraph, PageSetup, PagesDocument, PagesEquation, PagesTable, ShapeAnchor,
-    TableRichMetadata,
 };
 use pgx2_pdf::{
     export_scene_to_pdf17, Pdf17Inspector, PdfDocumentBuilder, PdfExportConfig, PdfFontTable,
@@ -123,10 +122,9 @@ fn invalid_budget_rejected_across_facade_container_crypto_legacy09_and_ffi() {
         "Editor::export_epub3_bytes_with_budget",
     );
 
-    let mut opt = QueryOptimizer::new();
     assert_b027(
-        pgx2::open_encrypted_selective(&mut opt, &sample_bytes, "pw", &bad, true, true),
-        "pgx2::open_encrypted_selective",
+        Editor::open_encrypted_projected_with_budget(&sample_bytes, "pw", &bad, true, true),
+        "Editor::open_encrypted_projected_with_budget",
     );
 
     assert_b027(
@@ -565,23 +563,20 @@ fn invalid_budget_rejected_across_image_font_interop_raster_pdf_and_subcrates() 
         "LinkedThreadFlowEngine::flow_all_threads",
     );
 
-    let tbl = PagesTable {
-        attachment_id: ObjectId(1),
-        table_info_id: ObjectId(2),
-        table_model_id: ObjectId(3),
-        tile_id: ObjectId(4),
-        string_table_id: ObjectId(5),
-        anchor_utf16: 0,
-        name: "T".to_string(),
-        rows: 2,
-        cols: 2,
-        header_rows: 1,
-        repeat_header_rows: false,
-        col_widths_pt: vec![100.0, 100.0],
-        default_row_height_pt: 20.0,
-        cells: BTreeMap::new(),
-        ext: TableRichMetadata::default(),
-    };
+    let mut tbl = PagesTable::new(
+        ObjectId(1),
+        ObjectId(2),
+        ObjectId(3),
+        ObjectId(4),
+        ObjectId(5),
+        0,
+        "T",
+        2,
+        2,
+    );
+    tbl.repeat_header_rows = false;
+    tbl.col_widths_pt = vec![100.0, 100.0];
+    tbl.default_row_height_pt = 20.0;
     assert_b027(tbl.to_sheet_model(&bad), "PagesTable::to_sheet_model");
     assert_b027(
         RichTablePaginatedPlan::build(&tbl, &PageSetup::default(), 0.0, &bad),

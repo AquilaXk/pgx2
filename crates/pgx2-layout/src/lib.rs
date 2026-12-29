@@ -38,7 +38,9 @@ pub use master_header_footer::{
 pub use opentype::{OpenTypeMetrics, OpenTypeMetricsError};
 #[doc(hidden)]
 pub use pixel_grid::distribute_justify_glue_q26;
+#[doc(hidden)]
 pub use pixel_grid::Dpi;
+#[doc(hidden)]
 pub use shaping_bridge::GlyphRenderMode;
 #[doc(hidden)]
 pub use shaping_bridge::{
@@ -69,6 +71,7 @@ mod paginator_objects;
 mod scene_types;
 mod shaping_wrap;
 
+#[doc(hidden)]
 pub use fast_relayout::paginate_document;
 #[doc(hidden)]
 pub use fast_relayout::{paginate_document_cached, try_fast_single_block_relayout_in_place};
@@ -84,6 +87,7 @@ pub use scene_types::{
     TableCellMaskVerbQ26, TableCellRichParagraphLayout, TableCellRichRunLayout,
     TableCellVisualStyle,
 };
+#[doc(hidden)]
 pub use scene_types::{
     HitTarget, KoreanWrapMode, LayoutConfig, PagePrimitive, PageScene, SceneGraph,
 };

@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub struct MergeRegion {
     pub start_row: u32,
     pub start_col: u32,
@@ -377,6 +378,7 @@ impl BorderStroke {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct CellBorderBox {
     pub top: Option<BorderStroke>,
     pub right: Option<BorderStroke>,
@@ -391,6 +393,20 @@ impl CellBorderBox {
             right: Some(stroke),
             bottom: Some(stroke),
             left: Some(stroke),
+        }
+    }
+
+    pub const fn from_edges(
+        top: Option<BorderStroke>,
+        right: Option<BorderStroke>,
+        bottom: Option<BorderStroke>,
+        left: Option<BorderStroke>,
+    ) -> Self {
+        Self {
+            top,
+            right,
+            bottom,
+            left,
         }
     }
 

@@ -16,6 +16,7 @@ pub use bezier::{
     ArcLengthSample, BezierPath, CubicSegment, PathArcLengthTable, PathVerb, SubpathPolyline,
     KAPPA_CIRCLE_CUBIC,
 };
+#[doc(hidden)]
 pub use bezier::{DrawableError, PointF32, RectF32};
 #[doc(hidden)]
 pub use connector::{
@@ -34,6 +35,7 @@ pub use node::{
     MSG_TSD_CONNECTION_LINE, MSG_TSD_GROUP, MSG_TSD_IMAGE, MSG_TSD_MASK, MSG_TSD_MEDIA_STYLE,
     MSG_TSD_SHAPE,
 };
+#[doc(hidden)]
 pub use node::{DrawableNode, DrawableSceneLayer, PagesMaskPreset7};
 #[doc(hidden)]
 pub use path_ops::{
@@ -46,6 +48,7 @@ pub use path_ops::{
 };
 #[doc(hidden)]
 pub use presets::{ParametricPresetSpec, PresetShapeKind};
+#[doc(hidden)]
 pub use style::ColorRgba8;
 #[doc(hidden)]
 pub use style::{

@@ -1,11 +1,11 @@
 #![forbid(unsafe_code)]
 
 use pgx2::prelude::*;
-use pgx2::WaveStatus;
 use pgx2_conformance::{
     sample_pages_path, workspace_root, ENCRYPTED_REAL_CORPUS, EXTENDED_REAL_CORPUS,
     REAL_DIR_BUNDLE_FIXTURE, REAL_SAMPLE_CORPUS,
 };
+use pgx2_contracts::WaveStatus;
 use pgx2_corpus::{
     audit_real_pages_differential, run_deterministic_fuzz_campaign, run_host_integration_audit,
     verify_iwa_structural_roundtrip_editor, verify_structural_ast_roundtrip_editor,
@@ -77,8 +77,8 @@ fn suite_152_wave10_all_six_real_pages_samples_differential_full_matrix() {
 #[test]
 fn suite_153_wave10_host_selective_integration_go_verdict() {
     let audit = run_host_integration_audit();
-    assert_eq!(audit.engine_version, "1.1.4");
-    assert_eq!(audit.abi_version_hex, 0x0100_0000);
+    assert_eq!(audit.engine_version, "2.0.0");
+    assert_eq!(audit.abi_version_hex, 0x0200_0000);
     assert!(audit.all_11_waves_completed);
     assert!(audit.real_iwa_schema_verified);
     assert!(audit.ieee754_bid128_verified);
@@ -91,8 +91,8 @@ fn suite_153_wave10_host_selective_integration_go_verdict() {
 #[test]
 fn suite_154_wave10_v100_production_freeze_27_crates_mit_and_specs_audit() {
     let manifest = EngineCapabilityManifest::current();
-    assert_eq!(manifest.engine_version, "1.1.4");
-    assert_eq!(manifest.abi_version_hex, 0x0100_0000);
+    assert_eq!(manifest.engine_version, "2.0.0");
+    assert_eq!(manifest.abi_version_hex, 0x0200_0000);
     assert_eq!(manifest.active_wave, 10);
     assert_eq!(manifest.total_waves, 10);
     assert!(manifest.zero_external_crates);
@@ -147,7 +147,7 @@ fn suite_154_wave10_v100_production_freeze_27_crates_mit_and_specs_audit() {
     assert_eq!(count, 27);
 
     let readme = fs::read_to_string(root.join("README.md")).unwrap();
-    assert!(readme.contains("v1.0.0"));
+    assert!(readme.contains("v2.0.0"));
 }
 
 #[test]

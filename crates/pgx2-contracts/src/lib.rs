@@ -16,15 +16,15 @@ mod geometry;
 mod manifest;
 
 pub use budget::{BudgetViolation, SecurityBudget};
+#[doc(hidden)]
 pub use geometry::{
-    cos_deg_f32_q16, cos_deg_tenths_q16, sin_deg_f32_q16, sin_deg_tenths_q16, Affine2DQ26,
-    PgMicroPt, PointQ26, Q26Pt, RectQ26, SizeQ26, EMU_PER_PT, MICRO_PT_PER_INCH, MICRO_PT_PER_PT,
-    Q16_ONE, Q26_SCALE, TWIPS_PER_PT,
+    cos_deg_f32_q16, cos_deg_tenths_q16, sin_deg_f32_q16, sin_deg_tenths_q16, EMU_PER_PT,
+    MICRO_PT_PER_INCH, MICRO_PT_PER_PT, Q16_ONE, Q26_SCALE, TWIPS_PER_PT,
 };
-pub use manifest::{
-    fnv1a64_fingerprint, CliCommandSpec, ContainerFormatKind, EngineCapabilityManifest,
-    WaveDescriptor, WaveStatus, WorkCapsule,
-};
+pub use geometry::{Affine2DQ26, PgMicroPt, PointQ26, Q26Pt, RectQ26, SizeQ26};
+#[doc(hidden)]
+pub use manifest::{fnv1a64_fingerprint, CliCommandSpec, WorkCapsule};
+pub use manifest::{ContainerFormatKind, EngineCapabilityManifest, WaveDescriptor, WaveStatus};
 
 #[cfg(test)]
 mod tests {

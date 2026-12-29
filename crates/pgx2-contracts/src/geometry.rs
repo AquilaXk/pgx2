@@ -92,21 +92,25 @@ impl Q26Pt {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn saturating_add(self, rhs: Self) -> Self {
         Self(self.0.saturating_add(rhs.0))
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn saturating_sub(self, rhs: Self) -> Self {
         Self(self.0.saturating_sub(rhs.0))
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn abs(self) -> Self {
         Self(self.0.saturating_abs())
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn min(self, other: Self) -> Self {
         if self.0 <= other.0 {
             self
@@ -116,6 +120,7 @@ impl Q26Pt {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn max(self, other: Self) -> Self {
         if self.0 >= other.0 {
             self
@@ -125,6 +130,7 @@ impl Q26Pt {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn snap_to_pixel_grid(self, dpi: u32) -> i32 {
         let dpi_i64 = if dpi == 0 { 72 } else { dpi as i64 };
         let num = (self.0 as i64) * dpi_i64;
@@ -137,11 +143,13 @@ impl Q26Pt {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn snap_stroke_half_pixel(self, dpi: u32) -> f32 {
         (self.snap_to_pixel_grid(dpi) as f32) + 0.5
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn to_micro_pt(self) -> PgMicroPt {
         let num = (self.0 as i64) * MICRO_PT_PER_PT;
         if num >= 0 {
@@ -226,11 +234,13 @@ impl PgMicroPt {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn from_twips(twips: i64) -> Self {
         Self(twips.saturating_mul(5))
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn to_twips(self) -> i64 {
         if self.0 >= 0 {
             (self.0 + 2) / 5
@@ -240,6 +250,7 @@ impl PgMicroPt {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn from_emu(emu: i64) -> Self {
         if emu >= 0 {
             Self((emu + 63) / 127)
@@ -249,11 +260,13 @@ impl PgMicroPt {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn to_emu(self) -> i64 {
         self.0.saturating_mul(127)
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn from_mm(mm: f64) -> Self {
         if !mm.is_finite() {
             return Self::ZERO;
@@ -262,11 +275,13 @@ impl PgMicroPt {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn to_mm(self) -> f64 {
         ((self.0 as f64) * 25.4) / (MICRO_PT_PER_INCH as f64)
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn to_q26(self) -> Q26Pt {
         let num = self.0 * (Q26_SCALE as i64);
         let q = if num >= 0 {
@@ -382,11 +397,13 @@ impl RectQ26 {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn is_empty(self) -> bool {
         self.max_x.0 <= self.min_x.0 || self.max_y.0 <= self.min_y.0
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn center(self) -> PointQ26 {
         let cx = ((self.min_x.0 as i64 + self.max_x.0 as i64) / 2) as i32;
         let cy = ((self.min_y.0 as i64 + self.max_y.0 as i64) / 2) as i32;
@@ -394,6 +411,7 @@ impl RectQ26 {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn contains_point(self, p: PointQ26) -> bool {
         p.x.0 >= self.min_x.0
             && p.x.0 <= self.max_x.0
@@ -402,6 +420,7 @@ impl RectQ26 {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn overlaps(self, other: Self) -> bool {
         self.min_x.0 < other.max_x.0
             && self.max_x.0 > other.min_x.0
@@ -410,6 +429,7 @@ impl RectQ26 {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn expand(self, margin: Q26Pt) -> Self {
         Self {
             min_x: self.min_x.saturating_sub(margin),
@@ -420,6 +440,7 @@ impl RectQ26 {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn intersection(self, other: Self) -> Option<Self> {
         let ix0 = self.min_x.max(other.min_x);
         let iy0 = self.min_y.max(other.min_y);
@@ -438,6 +459,7 @@ impl RectQ26 {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn union(self, other: Self) -> Self {
         Self {
             min_x: self.min_x.min(other.min_x),
@@ -447,6 +469,7 @@ impl RectQ26 {
         }
     }
 
+    #[doc(hidden)]
     pub fn vertical_band_mask_64(self, page_height: Q26Pt) -> u64 {
         if page_height.0 <= 0 || self.is_empty() {
             return 0;
@@ -506,6 +529,7 @@ impl Affine2DQ26 {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn scale(sx: f32, sy: f32) -> Self {
         Self {
             a_q16: ((sx * (Q16_ONE as f32)).round()) as i32,
@@ -517,6 +541,7 @@ impl Affine2DQ26 {
         }
     }
 
+    #[doc(hidden)]
     pub fn rotation_deg_around(deg: f32, pivot: PointQ26) -> Self {
         let cos_q = cos_deg_f32_q16(deg);
         let sin_q = sin_deg_f32_q16(deg);
@@ -535,6 +560,7 @@ impl Affine2DQ26 {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub const fn transform_point(self, p: PointQ26) -> PointQ26 {
         let x = p.x.0 as i64;
         let y = p.y.0 as i64;
@@ -546,6 +572,7 @@ impl Affine2DQ26 {
         }
     }
 
+    #[doc(hidden)]
     pub fn compose(self, after: Self) -> Self {
         let mul_q16 = |x: i32, y: i32| -> i32 { (((x as i64) * (y as i64) + 32_768) >> 16) as i32 };
         let a = mul_q16(after.a_q16, self.a_q16).saturating_add(mul_q16(after.c_q16, self.b_q16));
@@ -563,6 +590,7 @@ impl Affine2DQ26 {
         }
     }
 
+    #[doc(hidden)]
     pub fn transformed_aabb(self, rect: RectQ26) -> RectQ26 {
         let corners = [
             self.transform_point(PointQ26::new(rect.min_x, rect.min_y)),

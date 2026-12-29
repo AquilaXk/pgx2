@@ -13,6 +13,7 @@ pub const MSG_PAGE_MASTER: u32 = 10_144;
 pub const MSG_PAGE_MASTER_LEGACY: u32 = 10_815;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum DocumentMode {
     #[default]
     WordProcessing = 0,
@@ -60,6 +61,7 @@ impl PageOrientation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum PaperPreset {
     IsoA3,
     IsoA4,

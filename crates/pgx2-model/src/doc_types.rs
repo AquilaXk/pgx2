@@ -68,6 +68,7 @@ impl TextAlignment {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct PageSetup {
     pub page_width_pt: f32,
     pub page_height_pt: f32,
@@ -155,6 +156,7 @@ impl Default for ParagraphBreakPolicy {
 }
 
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct BodyStorageSnapshot {
     pub text: String,
     pub para_runs: Vec<StyleRun>,

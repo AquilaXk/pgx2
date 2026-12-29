@@ -5,6 +5,7 @@ use pgx2_contracts::{fnv1a64_fingerprint, BudgetViolation, SecurityBudget};
 use pgx2_table::TableSheetModel;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChartKind {
     ColumnClustered = 0,
     ColumnStacked = 1,
@@ -232,6 +233,7 @@ impl ErrorBarSpec {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChartPalette {
     PagesClassic = 0,
     Oceanic = 1,
@@ -349,6 +351,7 @@ impl ChartPalette {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LegendPlacement {
     Top = 0,
     Bottom = 1,
@@ -526,6 +529,7 @@ fn format_a1_coord(row: u32, col: u32) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ChartSeries {
     pub name: String,
     pub values: Vec<f64>,
@@ -605,6 +609,7 @@ impl ChartSeries {
 pub struct ChartDigest64(pub u64);
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ChartSpec {
     pub title: String,
     pub subtitle: String,

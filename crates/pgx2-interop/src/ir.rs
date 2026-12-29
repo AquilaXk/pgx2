@@ -769,27 +769,25 @@ impl InteropDocumentIr {
                         }
                     }
 
-                    let ptbl = PagesTable {
-                        attachment_id: att_id,
-                        table_info_id: info_id,
-                        table_model_id: model_id,
+                    let mut ptbl = PagesTable::new(
+                        att_id,
+                        info_id,
+                        model_id,
                         tile_id,
-                        string_table_id: str_id,
-                        anchor_utf16: u16_pos,
-                        name: if itbl.name.is_empty() {
+                        str_id,
+                        u16_pos,
+                        if itbl.name.is_empty() {
                             "Table 1".to_string()
                         } else {
                             itbl.name.clone()
                         },
-                        rows: itbl.rows,
-                        cols: itbl.cols,
-                        header_rows: itbl.header_rows.min(itbl.rows),
-                        repeat_header_rows: true,
-                        col_widths_pt: col_widths,
-                        default_row_height_pt: 22.0,
-                        cells: cells_map,
-                        ext,
-                    };
+                        itbl.rows,
+                        itbl.cols,
+                    );
+                    ptbl.header_rows = itbl.header_rows.min(itbl.rows);
+                    ptbl.col_widths_pt = col_widths;
+                    ptbl.cells = cells_map;
+                    ptbl.ext = ext;
                     let objs = encode_table_archive_objects(&ptbl);
                     doc.upsert_document_objects(objs)?;
                     snap.attachment_runs.push(StyleRun {

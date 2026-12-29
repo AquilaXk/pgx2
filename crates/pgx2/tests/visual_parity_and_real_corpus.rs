@@ -4,12 +4,11 @@
 //! real `.iwpv2` archive decryption, and fluent DX API tests.
 
 use pgx2::prelude::*;
-use pgx2::{
-    decode_image, Dpi, Editor, LayoutConfig, PagePrimitive, PagesBuilder, PagesDocument, PgxError,
-    RenderOptions,
-};
+use pgx2::{Dpi, Editor, LayoutConfig, PagesBuilder, PagesDocument, PgxError, RenderOptions};
 use pgx2_container::read_zip_entries;
 use pgx2_crypto::{decrypt_zip_entries_all, inspect_encrypted_zip_entries, CryptoError};
+use pgx2_image::decode_image;
+use pgx2_layout::PagePrimitive;
 use pgx2_raster::{
     compute_visual_parity_metrics, render_page_scene_rgba, resize_rgba_bilinear, RasterConfig,
 };
@@ -631,7 +630,7 @@ fn real_apple_pages_14_5_iwpv2_decryption_and_tamper_rejection() {
 
     let mut ed = Editor::open_bytes_with_password(&raw, "pgx2-fixture-pass")
         .expect("open encrypted .pages fixture");
-    let text = ed.session.snapshot().text.clone();
+    let text = ed.session().snapshot().text.clone();
     assert!(
         !text.trim().is_empty(),
         "decrypted Pages 14.5 body text must be non-empty"

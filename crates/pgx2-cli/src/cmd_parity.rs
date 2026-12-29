@@ -3,10 +3,9 @@
 //! Parity CLI commands: `init-sample`, `roundtrip`, `validate`, `render-diff`, and `bench --json`.
 
 use pgx2::prelude::*;
-use pgx2::{
-    build_sample_pages_bytes, compute_psnr_rgba_db, compute_visual_parity_metrics, decode_png,
-    resize_rgba_bilinear, RasterImage,
-};
+use pgx2::{build_sample_pages_bytes, RasterImage};
+use pgx2_image::{compute_psnr_rgba_db, decode_png};
+use pgx2_raster::{compute_visual_parity_metrics, resize_rgba_bilinear};
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
@@ -78,7 +77,7 @@ pub(crate) fn run_validate(in_path: &Path, strict: bool, emit_json: bool) -> Res
     let charts = ed.inspect_charts(true).map_err(|e| e.to_string())?;
     let equations = ed.inspect_equations().map_err(|e| e.to_string())?;
     let iwa_cov = ed.audit_iwa_object_coverage().map_err(|e| e.to_string())?;
-    let text_chars = ed.session.snapshot().text.chars().count();
+    let text_chars = ed.session().snapshot().text.chars().count();
 
     if strict && scene.pages.is_empty() {
         return Err("strict validation failed: document produced 0 pages".to_string());
@@ -279,8 +278,8 @@ pub(crate) fn run_bench_json(in_opt: Option<&Path>, iterations: usize) -> Result
     }
     let layout_med_us = median_us(&mut layout_samples);
 
-    let mut index = pgx2::BlockMaxWandCorpusIndex::new();
-    let _ = index.index_pages_document("sample.pages", &mut ed.session.doc, &budget);
+    let mut index = pgx2_query::BlockMaxWandCorpusIndex::new();
+    let _ = index.index_pages_document("sample.pages", &mut ed.session_mut().doc, &budget);
     let (warm_hits, _, _) = ed.search_corpus_block_max_wand(&mut index, "Quarterly", 5);
     let mut query_hits = warm_hits.len();
     let mut query_samples = Vec::with_capacity(iters);

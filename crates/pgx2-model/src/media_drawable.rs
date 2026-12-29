@@ -321,29 +321,22 @@ impl PagesDocument {
     ) -> Result<pgx2_wire::ObjectId, ModelError> {
         let img_id = self.allocate_object_id()?;
         let media = pgx2_drawable::RasterMediaSpec::new(asset_name, data_id);
-        let node = DrawableNode {
-            id: img_id,
-            page_index,
-            z_order,
-            transform: DrawableTransformSpec::from_xywh(
-                x_pt,
-                y_pt,
-                width_pt.max(8.0),
-                height_pt.max(8.0),
-            ),
-            style: DrawableGraphicStyle {
-                fill: DrawableFill::None,
-                stroke: None,
-                opacity: 1.0,
-                shadow: None,
-                reflection: None,
-                text_inset_ltrb_pt: [0.0; 4],
-            },
-            wrap: DrawableWrapSpec::none_overlay(),
-            accessibility_description: asset_name.to_string(),
-            locked: false,
-            content: DrawableContent::RasterMedia(media),
-        };
+        let node = DrawableNode::new(
+            img_id,
+            DrawableTransformSpec::from_xywh(x_pt, y_pt, width_pt.max(8.0), height_pt.max(8.0)),
+            DrawableContent::RasterMedia(media),
+        )
+        .with_page_and_z(page_index, z_order)
+        .with_style(DrawableGraphicStyle {
+            fill: DrawableFill::None,
+            stroke: None,
+            opacity: 1.0,
+            shadow: None,
+            reflection: None,
+            text_inset_ltrb_pt: [0.0; 4],
+        })
+        .with_wrap(DrawableWrapSpec::none_overlay())
+        .with_accessibility_description(asset_name);
         self.upsert_drawable_node(node)?;
         Ok(img_id)
     }
@@ -411,27 +404,24 @@ pub fn floating_shape_to_drawable_node(sh: &FloatingShape) -> DrawableNode {
         },
     };
 
-    DrawableNode {
-        id: sh.shape_id,
-        page_index,
-        z_order: sh.z_order,
-        transform: DrawableTransformSpec::from_xywh(sh.x_pt, sh.y_pt, sh.width_pt, sh.height_pt),
-        style: DrawableGraphicStyle {
-            fill,
-            stroke,
-            opacity: 1.0,
-            shadow,
-            reflection: None,
-            text_inset_ltrb_pt: sh.padding_pt,
-        },
-        wrap,
-        accessibility_description: String::new(),
-        locked: false,
-        content: DrawableContent::VectorShape {
+    DrawableNode::new(
+        sh.shape_id,
+        DrawableTransformSpec::from_xywh(sh.x_pt, sh.y_pt, sh.width_pt, sh.height_pt),
+        DrawableContent::VectorShape {
             path_source: VectorPathSource::Preset(ParametricPresetSpec::with_corner_radius(
                 sh.corner_radius_pt,
             )),
             text_caption: sh.text.clone(),
         },
-    }
+    )
+    .with_page_and_z(page_index, sh.z_order)
+    .with_style(DrawableGraphicStyle {
+        fill,
+        stroke,
+        opacity: 1.0,
+        shadow,
+        reflection: None,
+        text_inset_ltrb_pt: sh.padding_pt,
+    })
+    .with_wrap(wrap)
 }

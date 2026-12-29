@@ -39,6 +39,7 @@ pub enum DurationDisplayUnit {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CellDataFormat {
     #[default]
     Automatic,

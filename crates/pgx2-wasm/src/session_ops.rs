@@ -9,16 +9,16 @@ use crate::session::{
     compute_line_caret_dx_pt, map_dpi, WasmDocSession, WasmSessionError, MAX_WASM_DOCUMENT_BYTES,
 };
 use crate::WasmIncrementalViewport;
-use pgx2::pgx2_contracts::SecurityBudget;
-use pgx2::pgx2_edit::{splice_style_run, EditorSession, ImeComposition};
-use pgx2::pgx2_layout::{FacingSpreadSlot, FpPt, HitTarget, SpreadLayoutPlan};
-use pgx2::pgx2_model::{
+use pgx2::{Dpi, Editor, Utf16Offset};
+use pgx2_contracts::SecurityBudget;
+use pgx2_edit::{splice_style_run, EditorSession, ImeComposition};
+use pgx2_layout::{FacingSpreadSlot, FpPt, HitTarget, SpreadLayoutPlan};
+use pgx2_model::{
     build_paragraph_style_rich, slice_utf16_range, CellAlign, CellValue, CharacterStyleSummary,
     ColumnLayoutSpec, DocumentMode, PageParity, TableCell, TextAlignment, TocScope,
     MSG_TP_DOCUMENT,
 };
-use pgx2::pgx2_wire::ObjectId;
-use pgx2::{Dpi, Editor, Utf16Offset};
+use pgx2_wire::ObjectId;
 
 impl WasmDocSession {
     fn finish_loaded_editor(&mut self, mut ed: Editor) -> Result<usize, WasmSessionError> {
@@ -52,7 +52,7 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        let setup = ed.session.doc.page_setup().unwrap_or_default();
+        let setup = ed.session_mut().doc.page_setup().unwrap_or_default();
         let (scene, _) = match ed.layout(Dpi::Css96) {
             Ok(v) => v,
             Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
@@ -61,6 +61,7 @@ impl WasmDocSession {
         let mode_str = match scene.document_mode {
             DocumentMode::WordProcessing => "word_processing",
             DocumentMode::PageLayout => "page_layout_canvas",
+            _ => "word_processing",
         };
         let mut json = format!(
             "{{\"pageCount\":{},\"documentMode\":\"{}\",\"facingPages\":{},\"spreadSlots\":[",
@@ -202,6 +203,7 @@ impl WasmDocSession {
                     self.last_out = json.into_bytes();
                     return Ok(self.last_out.len());
                 }
+                _ => {}
             }
         }
 
@@ -293,7 +295,7 @@ impl WasmDocSession {
         } else {
             (end_u16, start_u16)
         };
-        let slice = slice_utf16_range(&ed.session.snapshot().text, lo, hi);
+        let slice = slice_utf16_range(&ed.session().snapshot().text, lo, hi);
         self.last_out = slice.into_bytes();
         Ok(self.last_out.len())
     }
@@ -308,7 +310,10 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        if let Err(e) = ed.session.type_char_coalesced(Utf16Offset(offset), text) {
+        if let Err(e) = ed
+            .session_mut()
+            .type_char_coalesced(Utf16Offset(offset), text)
+        {
             return Err(self.fail(WasmSessionError::Engine(e.to_string())));
         }
         self.caret_utf16 = offset.saturating_add(text.encode_utf16().count() as u32);
@@ -329,7 +334,7 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        let total_u16 = ed.session.snapshot().text.encode_utf16().count() as u32;
+        let total_u16 = ed.session().snapshot().text.encode_utf16().count() as u32;
         let (rep_start, rep_end) = if let Some((prev_s, prev_e)) = self.ime_range {
             (prev_s.min(total_u16), prev_e.min(total_u16))
         } else {
@@ -337,7 +342,7 @@ impl WasmDocSession {
             let e = end_u16.min(total_u16).max(s);
             (s, e)
         };
-        if let Err(e) = ed.session.replace_text_utf16(
+        if let Err(e) = ed.session_mut().replace_text_utf16(
             Utf16Offset(rep_start),
             Utf16Offset(rep_end),
             text,
@@ -348,13 +353,13 @@ impl WasmDocSession {
         let new_end = rep_start.saturating_add(text.encode_utf16().count() as u32);
         if active {
             self.ime_range = Some((rep_start, new_end));
-            ed.session.ime_composing = Some(ImeComposition {
-                start: Utf16Offset(rep_start),
-                end: Utf16Offset(new_end),
-            });
+            ed.session_mut().ime_composing = Some(ImeComposition::new(
+                Utf16Offset(rep_start),
+                Utf16Offset(new_end),
+            ));
         } else {
             self.ime_range = None;
-            ed.session.ime_composing = None;
+            ed.session_mut().ime_composing = None;
         }
         self.caret_utf16 = new_end;
         self.revision += 1;
@@ -372,7 +377,7 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        let text = ed.session.snapshot().text.clone();
+        let text = ed.session().snapshot().text.clone();
         let (scene, _) = match ed.layout(Dpi::Css96) {
             Ok(v) => v,
             Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
@@ -564,27 +569,32 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        let _ = ed.session.flush_to_document();
-        let setup = ed.session.doc.page_setup().unwrap_or_default();
+        let _ = ed.session_mut().flush_to_document();
+        let setup = ed.session_mut().doc.page_setup().unwrap_or_default();
         let mode = ed
-            .session
+            .session_mut()
             .doc
             .document_mode()
             .unwrap_or(DocumentMode::WordProcessing);
-        let facing = ed.session.doc.facing_pages_spec().unwrap_or_default();
-        let text = ed.session.snapshot().text.clone();
+        let facing = ed.session_mut().doc.facing_pages_spec().unwrap_or_default();
+        let text = ed.session().snapshot().text.clone();
         let words = text.split_whitespace().count();
         let paragraphs = text.split('\n').count();
         let chars_u16 = text.encode_utf16().count();
-        let para_styles = ed.session.doc.paragraph_styles().unwrap_or_default();
-        let tables = ed.session.doc.tables().unwrap_or_default();
-        let charts_count = ed.session.doc.charts().map(|v| v.len()).unwrap_or(0);
-        let eq_count = ed.session.doc.equations().map(|v| v.len()).unwrap_or(0);
-        let footnotes = ed.session.doc.footnotes().unwrap_or_default();
-        let comments = ed.session.doc.comments().unwrap_or_default();
-        let tracked = ed.session.doc.tracked_changes().unwrap_or_default();
+        let para_styles = ed.session_mut().doc.paragraph_styles().unwrap_or_default();
+        let tables = ed.session_mut().doc.tables().unwrap_or_default();
+        let charts_count = ed.session_mut().doc.charts().map(|v| v.len()).unwrap_or(0);
+        let eq_count = ed
+            .session_mut()
+            .doc
+            .equations()
+            .map(|v| v.len())
+            .unwrap_or(0);
+        let footnotes = ed.session_mut().doc.footnotes().unwrap_or_default();
+        let comments = ed.session_mut().doc.comments().unwrap_or_default();
+        let tracked = ed.session_mut().doc.tracked_changes().unwrap_or_default();
         let drawables_count = ed
-            .session
+            .session_mut()
             .doc
             .combined_drawable_scene()
             .map(|d| d.nodes.len())
@@ -596,6 +606,7 @@ impl WasmDocSession {
         let mode_str = match mode {
             DocumentMode::WordProcessing => "word_processing",
             DocumentMode::PageLayout => "page_layout_canvas",
+            _ => "word_processing",
         };
         let fonts_json: Vec<String> = self
             .registered_fonts
@@ -749,9 +760,9 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        let snap = ed.session.snapshot().clone();
-        let p_styles = ed.session.doc.paragraph_styles().unwrap_or_default();
-        let c_styles = ed.session.doc.character_styles().unwrap_or_default();
+        let snap = ed.session().snapshot().clone();
+        let p_styles = ed.session_mut().doc.paragraph_styles().unwrap_or_default();
+        let c_styles = ed.session_mut().doc.character_styles().unwrap_or_default();
 
         let p_id = snap
             .para_runs
@@ -891,7 +902,7 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        let total = ed.session.snapshot().text.encode_utf16().count() as u32;
+        let total = ed.session().snapshot().text.encode_utf16().count() as u32;
         let lo = start.min(total);
         let hi = end.min(total);
         if lo >= hi {
@@ -899,9 +910,9 @@ impl WasmDocSession {
                 "character style requires non-empty range startUtf16 < endUtf16".to_string(),
             )));
         }
-        if let Err(e) = ed
-            .session
-            .apply_character_style(Utf16Offset(lo), Utf16Offset(hi), spec)
+        if let Err(e) =
+            ed.session_mut()
+                .apply_character_style(Utf16Offset(lo), Utf16Offset(hi), spec)
         {
             return Err(self.fail(WasmSessionError::Engine(e.to_string())));
         }
@@ -964,12 +975,12 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        let total = ed.session.snapshot().text.encode_utf16().count() as u32;
+        let total = ed.session().snapshot().text.encode_utf16().count() as u32;
         let clamped_off = offset.min(total);
 
         if let Some(cols) = columns_opt {
             let spec = ColumnLayoutSpec::equal(cols.clamp(1, 6), column_gap_pt.clamp(4.0, 72.0));
-            if let Err(e) = ed.session.set_column_layout_range(
+            if let Err(e) = ed.session_mut().set_column_layout_range(
                 Utf16Offset(0),
                 Utf16Offset(total),
                 spec,
@@ -983,7 +994,7 @@ impl WasmDocSession {
         if let Some(align) = alignment_opt {
             if !has_rich {
                 if let Err(e) = ed
-                    .session
+                    .session_mut()
                     .set_paragraph_alignment(Utf16Offset(clamped_off), align)
                 {
                     return Err(self.fail(WasmSessionError::Engine(e.to_string())));
@@ -996,16 +1007,19 @@ impl WasmDocSession {
         }
 
         if has_rich {
-            if let Err(e) = ed.session.flush_to_document() {
+            if let Err(e) = ed.session_mut().flush_to_document() {
                 return Err(self.fail(WasmSessionError::Engine(e.to_string())));
             }
-            let mut snap = match ed.session.doc.read_body_snapshot() {
+            let mut snap = match ed.session().doc.read_body_snapshot() {
                 Ok(v) => v,
                 Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
             };
-            let p_idx = ed.session.paragraph_spans().paragraph_at_utf16(clamped_off);
+            let p_idx = ed
+                .session()
+                .paragraph_spans()
+                .paragraph_at_utf16(clamped_off);
             let (p_start, p_len) = ed
-                .session
+                .session()
                 .paragraph_spans()
                 .unpack(p_idx)
                 .unwrap_or((0, total));
@@ -1017,14 +1031,14 @@ impl WasmDocSession {
                 .find(|r| r.utf16_index <= p_start && r.style_id.is_some())
                 .and_then(|r| r.style_id)
                 .unwrap_or(ObjectId(101));
-            let p_styles = ed.session.doc.paragraph_styles().unwrap_or_default();
+            let p_styles = ed.session_mut().doc.paragraph_styles().unwrap_or_default();
             let base = p_styles.iter().find(|s| s.id == base_id);
 
-            let new_id = match ed.session.doc.allocate_object_id() {
+            let new_id = match ed.session_mut().doc.allocate_object_id() {
                 Ok(v) => v,
                 Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
             };
-            let ss_id = ed.session.doc.stylesheet_id;
+            let ss_id = ed.session().doc.stylesheet_id;
             let obj_style = build_paragraph_style_rich(
                 new_id,
                 ss_id,
@@ -1062,17 +1076,19 @@ impl WasmDocSession {
                     .map(|v| (v as f32).clamp(0.8, 3.0))
                     .or_else(|| base.and_then(|b| b.line_spacing_multiple)),
             );
-            if let Err(e) = ed.session.doc.upsert_stylesheet_style(obj_style) {
+            if let Err(e) = ed.session_mut().doc.upsert_stylesheet_style(obj_style) {
                 return Err(self.fail(WasmSessionError::Engine(e.to_string())));
             }
             splice_style_run(&mut snap.para_runs, p_start, p_end, Some(new_id), total);
-            if let Err(e) = ed.session.doc.write_body_snapshot(&snap) {
+            if let Err(e) = ed.session_mut().doc.write_body_snapshot(&snap) {
                 return Err(self.fail(WasmSessionError::Engine(e.to_string())));
             }
             if let Some(owned) = self.editor.take() {
-                let layout_cfg = owned.layout_cfg;
-                let doc = owned.session.doc;
-                self.editor = Some(Editor::from_session(EditorSession::new(doc), layout_cfg));
+                let (session, layout_cfg) = owned.into_session_and_layout_config();
+                self.editor = Some(Editor::from_session(
+                    EditorSession::new(session.doc),
+                    layout_cfg,
+                ));
             }
         }
 
@@ -1095,11 +1111,11 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        if let Err(e) = ed.session.flush_to_document() {
+        if let Err(e) = ed.session_mut().flush_to_document() {
             return Err(self.fail(WasmSessionError::Engine(e.to_string())));
         }
 
-        let mut setup = ed.session.doc.page_setup().unwrap_or_default();
+        let mut setup = ed.session_mut().doc.page_setup().unwrap_or_default();
         if let Some(pid) = obj.get("paperId").and_then(JsonValue::as_str) {
             setup.paper_id = pid.to_string();
             match pid {
@@ -1155,7 +1171,7 @@ impl WasmDocSession {
         }
 
         if let Some(doc_comp) = ed
-            .session
+            .session_mut()
             .doc
             .package
             .iwa_components
@@ -1178,19 +1194,19 @@ impl WasmDocSession {
                         msg.set_str(44, &setup.paper_id);
                     }
                 }
-                if let pgx2::pgx2_container::ComponentSlot::Decoded { dirty, .. } = doc_comp {
+                if let pgx2_container::ComponentSlot::Decoded { dirty, .. } = doc_comp {
                     *dirty = true;
                 }
             }
         }
-        ed.session.doc.meta_generation = ed.session.doc.meta_generation.wrapping_add(1);
+        ed.session_mut().doc.meta_generation = ed.session().doc.meta_generation.wrapping_add(1);
 
         let header_override = obj.get("headerText").and_then(JsonValue::as_str);
         let footer_override = obj.get("footerText").and_then(JsonValue::as_str);
         if header_override.is_some() || footer_override.is_some() {
             let h = header_override.unwrap_or(&setup.header_text);
             let f = footer_override.unwrap_or(&setup.footer_text);
-            if let Err(e) = ed.session.doc.set_header_footer(h, f) {
+            if let Err(e) = ed.session_mut().doc.set_header_footer(h, f) {
                 return Err(self.fail(WasmSessionError::Engine(e.to_string())));
             }
         }
@@ -1230,7 +1246,7 @@ impl WasmDocSession {
             let _ = ed.set_section_background_color(0, color);
         }
 
-        ed.optimizer.memo_cache.doc_meta = None;
+        ed.optimizer_mut().memo_cache.doc_meta = None;
         self.invalidate_raster_cache();
         self.revision += 1;
         self.dirty = true;
@@ -1271,24 +1287,25 @@ impl WasmDocSession {
             Some("right") => CellAlign::Right,
             _ => CellAlign::Auto,
         };
-        let cell = TableCell {
+        let cell = TableCell::from_value(
             value,
             align,
-            row_span: 1,
-            col_span: 1,
-            bold: obj
-                .get("bold")
+            1,
+            1,
+            obj.get("bold")
                 .and_then(JsonValue::as_bool)
                 .unwrap_or(false),
-            shaded: obj
-                .get("shaded")
+            obj.get("shaded")
                 .and_then(JsonValue::as_bool)
                 .unwrap_or(false),
-        };
+        );
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        if let Err(e) = ed.session.mutate_table_cell(table_idx, row, col, cell) {
+        if let Err(e) = ed
+            .session_mut()
+            .mutate_table_cell(table_idx, row, col, cell)
+        {
             return Err(self.fail(WasmSessionError::Engine(e.to_string())));
         }
         self.invalidate_raster_cache();
@@ -1303,9 +1320,12 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        let total = ed.session.snapshot().text.encode_utf16().count() as u32;
+        let total = ed.session().snapshot().text.encode_utf16().count() as u32;
         let clamped = offset.min(total);
-        let oid = match ed.session.insert_footnote_at(Utf16Offset(clamped), text) {
+        let oid = match ed
+            .session_mut()
+            .insert_footnote_at(Utf16Offset(clamped), text)
+        {
             Ok(id) => id,
             Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
         };
@@ -1322,7 +1342,7 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        if let Err(e) = ed.session.delete_footnote_at(Utf16Offset(offset)) {
+        if let Err(e) = ed.session_mut().delete_footnote_at(Utf16Offset(offset)) {
             return Err(self.fail(WasmSessionError::Engine(e.to_string())));
         }
         self.invalidate_raster_cache();
@@ -1342,14 +1362,14 @@ impl WasmDocSession {
         let Some(ed) = self.editor.as_mut() else {
             return Err(self.fail(WasmSessionError::NoDocumentOpen));
         };
-        let oid =
-            match ed
-                .session
-                .insert_hyperlink(Utf16Offset(start_u16), Utf16Offset(end_u16), url)
-            {
-                Ok(id) => id,
-                Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
-            };
+        let oid = match ed.session_mut().insert_hyperlink(
+            Utf16Offset(start_u16),
+            Utf16Offset(end_u16),
+            url,
+        ) {
+            Ok(id) => id,
+            Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
+        };
         self.invalidate_raster_cache();
         self.revision += 1;
         self.dirty = true;
@@ -1435,7 +1455,7 @@ fn resolve_nearest_line_utf16(page: &pgx2::PageScene, x_pt: f32, y_pt: f32) -> u
         return line.utf16_end;
     }
     if let Some(shaped) = line.shaped.as_ref() {
-        let local_u16 = shaped.hit_test_utf16_at_x(pgx2::pgx2_contracts::Q26Pt::from_pt_f32(rel_x));
+        let local_u16 = shaped.hit_test_utf16_at_x(pgx2_contracts::Q26Pt::from_pt_f32(rel_x));
         if local_u16 >= line.utf16_start && local_u16 <= line.utf16_end {
             return local_u16;
         }
@@ -1452,7 +1472,7 @@ fn resolve_nearest_line_utf16(page: &pgx2::PageScene, x_pt: f32, y_pt: f32) -> u
 }
 
 fn locate_match_rect(
-    scene: &pgx2::pgx2_layout::SceneGraph,
+    scene: &pgx2_layout::SceneGraph,
     s_u16: u32,
     e_u16: u32,
 ) -> (usize, f32, f32, f32, f32) {

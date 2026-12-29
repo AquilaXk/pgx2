@@ -16,6 +16,7 @@
 
 pub(crate) mod projector;
 
+#[doc(hidden)]
 pub use projector::{
     decode_projected_message, scan_archive_headers_only, ArchiveHeaderEntry, ColumnMask,
     DirtyBitSet, ProjectionStats,
@@ -26,15 +27,21 @@ use pgx2_snappy::{
 };
 use std::fmt;
 
+#[doc(hidden)]
 pub const MAX_WIRE_NESTING_DEPTH: usize = 32;
+#[doc(hidden)]
 pub const MAX_FIELDS_PER_MESSAGE: usize = 65_536;
+#[doc(hidden)]
 pub const MAX_ARCHIVE_RECORDS: usize = 1_000_000;
+#[doc(hidden)]
 pub const MAX_DENSE_DIRTY_BITS: u64 = 1_048_576;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[doc(hidden)]
 pub struct ObjectId(pub u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum WireType {
     Varint,
     Fixed64,
@@ -46,6 +53,7 @@ pub enum WireType {
 
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum WireError {
     Snappy(SnappyError),
     UnexpectedEof,
@@ -102,16 +110,19 @@ impl std::error::Error for WireError {
 }
 
 #[inline]
+#[doc(hidden)]
 pub fn encode_zigzag_i64(n: i64) -> u64 {
     ((n << 1) ^ (n >> 63)) as u64
 }
 
 #[inline]
+#[doc(hidden)]
 pub fn decode_zigzag_i64(u: u64) -> i64 {
     ((u >> 1) as i64) ^ (-((u & 1) as i64))
 }
 
 #[inline]
+#[doc(hidden)]
 pub fn read_varint_u64(buf: &[u8], pos: &mut usize) -> Result<u64, WireError> {
     let rem = buf.len().saturating_sub(*pos);
     if rem >= 1 {
@@ -149,6 +160,7 @@ pub fn read_varint_u64(buf: &[u8], pos: &mut usize) -> Result<u64, WireError> {
 }
 
 #[inline]
+#[doc(hidden)]
 pub fn write_varint_u64(mut val: u64, out: &mut Vec<u8>) {
     while val >= 0x80 {
         out.push(((val as u8) & 0x7F) | 0x80);
@@ -158,6 +170,7 @@ pub fn write_varint_u64(mut val: u64, out: &mut Vec<u8>) {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum FieldValue {
     Varint(u64),
     Fixed64([u8; 8]),
@@ -167,6 +180,7 @@ pub enum FieldValue {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct RawField {
     pub field_number: u32,
     pub value: FieldValue,
@@ -312,6 +326,7 @@ pub(crate) fn skip_group(
     }
 }
 
+#[doc(hidden)]
 pub fn validate_submessage_nesting(buf: &[u8], max_depth: usize) -> Result<(), WireError> {
     fn walk(slice: &[u8], depth: usize, max_depth: usize) -> Result<(), WireError> {
         if depth > max_depth {
@@ -378,6 +393,7 @@ pub fn validate_submessage_nesting(buf: &[u8], max_depth: usize) -> Result<(), W
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct RawMessage {
     pub fields: Vec<RawField>,
 }
@@ -587,12 +603,14 @@ impl RawMessage {
     }
 }
 
+#[doc(hidden)]
 pub fn encode_reference(id: ObjectId) -> Vec<u8> {
     let mut msg = RawMessage::default();
     msg.set_varint(1, id.0);
     msg.encode()
 }
 
+#[doc(hidden)]
 pub fn decode_reference(bytes: &[u8]) -> Result<ObjectId, WireError> {
     let msg = RawMessage::decode(bytes)?;
     let id = msg
@@ -602,6 +620,7 @@ pub fn decode_reference(bytes: &[u8]) -> Result<ObjectId, WireError> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct MessageInfo {
     pub message_type: u32,
     pub version: Vec<u32>,
@@ -671,6 +690,7 @@ impl MessageInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct ArchiveObject {
     pub id: ObjectId,
     pub messages: Vec<(MessageInfo, RawMessage)>,
@@ -753,10 +773,12 @@ impl ArchiveObject {
     }
 }
 
+#[doc(hidden)]
 pub fn decode_iwa_objects(iwa_compressed: &[u8]) -> Result<Vec<ArchiveObject>, WireError> {
     decode_iwa_objects_with_limit(iwa_compressed, DEFAULT_MAX_STREAM_BYTES)
 }
 
+#[doc(hidden)]
 pub fn decode_iwa_objects_with_limit(
     iwa_compressed: &[u8],
     max_stream_bytes: usize,
@@ -765,6 +787,7 @@ pub fn decode_iwa_objects_with_limit(
     decode_uncompressed_archive_stream(&stream)
 }
 
+#[doc(hidden)]
 pub fn decode_uncompressed_archive_stream(stream: &[u8]) -> Result<Vec<ArchiveObject>, WireError> {
     let mut pos = 0usize;
     let mut objects = Vec::new();
@@ -823,6 +846,7 @@ pub fn decode_uncompressed_archive_stream(stream: &[u8]) -> Result<Vec<ArchiveOb
     Ok(objects)
 }
 
+#[doc(hidden)]
 pub fn encode_iwa_objects(objects: &[ArchiveObject]) -> Vec<u8> {
     let mut stream = Vec::new();
     for obj in objects {

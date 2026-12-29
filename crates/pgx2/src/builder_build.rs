@@ -83,6 +83,7 @@ impl DocumentBuilder {
     }
 
     #[cfg(feature = "layout")]
+    #[doc(hidden)]
     pub fn opentype_features(mut self, features: OpenTypeFeatureSet) -> Self {
         self.layout_cfg.opentype_features = features;
         self
@@ -134,6 +135,7 @@ impl DocumentBuilder {
         self
     }
 
+    #[doc(hidden)]
     pub fn section_break_columns(
         mut self,
         name: &str,
@@ -151,6 +153,7 @@ impl DocumentBuilder {
         self
     }
 
+    #[doc(hidden)]
     pub fn section_break_custom_columns(
         mut self,
         name: &str,
@@ -181,6 +184,7 @@ impl DocumentBuilder {
         self
     }
 
+    #[doc(hidden)]
     pub fn drawable_node(mut self, node: DrawableNode) -> Self {
         self.blocks.push(StagedBlock::Drawable {
             node,
@@ -190,6 +194,7 @@ impl DocumentBuilder {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[doc(hidden)]
     pub fn floating_preset_shape(
         mut self,
         page_index: u32,
@@ -203,21 +208,19 @@ impl DocumentBuilder {
         wrap: DrawableWrapSpec,
         caption: &str,
     ) -> Self {
-        let node = DrawableNode {
-            id: ObjectId(0),
-            page_index,
-            z_order: (self.blocks.len() as u32) + 1,
-            transform: DrawableTransformSpec::from_xywh(x_pt, y_pt, width_pt, height_pt)
+        let node = DrawableNode::new(
+            ObjectId(0),
+            DrawableTransformSpec::from_xywh(x_pt, y_pt, width_pt, height_pt)
                 .with_rotation(rotation_deg),
-            style,
-            wrap,
-            accessibility_description: preset.kind.canonical_name().to_string(),
-            locked: false,
-            content: DrawableContent::VectorShape {
+            DrawableContent::VectorShape {
                 path_source: VectorPathSource::Preset(preset),
                 text_caption: caption.to_string(),
             },
-        };
+        )
+        .with_page_and_z(page_index, (self.blocks.len() as u32) + 1)
+        .with_style(style)
+        .with_wrap(wrap)
+        .with_accessibility_description(preset.kind.canonical_name());
         self.blocks.push(StagedBlock::Drawable {
             node,
             extra_media: None,
@@ -226,6 +229,7 @@ impl DocumentBuilder {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[doc(hidden)]
     pub fn floating_masked_image(
         mut self,
         page_index: u32,
@@ -240,17 +244,15 @@ impl DocumentBuilder {
     ) -> Self {
         let mut media = RasterMediaSpec::new(file_name, 0);
         media.mask = mask;
-        let node = DrawableNode {
-            id: ObjectId(0),
-            page_index,
-            z_order: (self.blocks.len() as u32) + 1,
-            transform: DrawableTransformSpec::from_xywh(x_pt, y_pt, width_pt, height_pt),
-            style: DrawableGraphicStyle::pages_image_frame(),
-            wrap,
-            accessibility_description: file_name.to_string(),
-            locked: false,
-            content: DrawableContent::RasterMedia(media),
-        };
+        let node = DrawableNode::new(
+            ObjectId(0),
+            DrawableTransformSpec::from_xywh(x_pt, y_pt, width_pt, height_pt),
+            DrawableContent::RasterMedia(media),
+        )
+        .with_page_and_z(page_index, (self.blocks.len() as u32) + 1)
+        .with_style(DrawableGraphicStyle::pages_image_frame())
+        .with_wrap(wrap)
+        .with_accessibility_description(file_name);
         self.blocks.push(StagedBlock::Drawable {
             node,
             extra_media: Some((file_name.to_string(), bytes)),
@@ -902,23 +904,16 @@ impl DocumentBuilder {
                             cells_map.entry((fr, fc)).or_default();
                         }
                     }
-                    let ptbl = PagesTable {
-                        attachment_id: att_id,
-                        table_info_id: info_id,
-                        table_model_id: model_id,
-                        tile_id,
-                        string_table_id: str_id,
-                        anchor_utf16: u16_pos,
-                        name: tb.name,
-                        rows: total_rows,
-                        cols: tb.cols,
-                        header_rows: tb.header_rows,
-                        repeat_header_rows: tb.repeat_header,
-                        col_widths_pt: col_widths,
-                        default_row_height_pt: tb.row_height_pt,
-                        cells: cells_map,
-                        ext: tb.ext,
-                    };
+                    let mut ptbl = PagesTable::new(
+                        att_id, info_id, model_id, tile_id, str_id, u16_pos, tb.name, total_rows,
+                        tb.cols,
+                    );
+                    ptbl.header_rows = tb.header_rows;
+                    ptbl.repeat_header_rows = tb.repeat_header;
+                    ptbl.col_widths_pt = col_widths;
+                    ptbl.default_row_height_pt = tb.row_height_pt;
+                    ptbl.cells = cells_map;
+                    ptbl.ext = tb.ext;
                     let objs = encode_table_archive_objects(&ptbl);
                     doc.upsert_document_objects(objs)?;
                     snap.attachment_runs.push(StyleRun {
@@ -1054,14 +1049,9 @@ impl DocumentBuilder {
                             )
                         }
                     };
-                    doc.upsert_chart(&PagesChart {
-                        chart_id,
-                        anchor,
-                        x_pt,
-                        y_pt,
-                        z_order: cb.z_order,
-                        spec: cb.spec,
-                    })?;
+                    doc.upsert_chart(&PagesChart::new(
+                        chart_id, anchor, x_pt, y_pt, cb.z_order, cb.spec,
+                    ))?;
                 }
                 #[cfg(feature = "equation")]
                 StagedBlock::Equation {

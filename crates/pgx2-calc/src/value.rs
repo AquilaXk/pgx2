@@ -126,6 +126,7 @@ impl CalcMatrix {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
 pub enum CalcValue {
     #[default]
     Empty,

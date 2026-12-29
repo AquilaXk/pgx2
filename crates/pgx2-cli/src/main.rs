@@ -16,7 +16,7 @@ use bench_waves_ext::{
 use cmd_ops::*;
 use cmd_parity::{run_bench_json, run_init_sample, run_render_diff, run_roundtrip, run_validate};
 use hygiene::verify_hygiene;
-use pgx2::IWPV2_DEFAULT_ITERATIONS;
+use pgx2_crypto::IWPV2_DEFAULT_ITERATIONS;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -169,7 +169,7 @@ fn run_cli(args: &[String]) -> Result<(), String> {
         Some("explain-query") => {
             let dir_p = Path::new(req_arg(args, 2, "corpus_dir")?);
             let query = req_arg(args, 3, "query")?;
-            let mut goal = pgx2::OptimizationGoal::default();
+            let mut goal = pgx2_query::OptimizationGoal::default();
             let mut top_k = 5usize;
             let mut conjunctive = false;
             let mut idx = 4usize;
@@ -178,9 +178,9 @@ fn run_cli(args: &[String]) -> Result<(), String> {
                     "--goal" => {
                         if let Some(g) = args.get(idx + 1) {
                             goal = match g.as_str() {
-                                "latency" => pgx2::OptimizationGoal::MinimizeLatency,
-                                "memory" => pgx2::OptimizationGoal::MinimizeMemory,
-                                _ => pgx2::OptimizationGoal::default(),
+                                "latency" => pgx2_query::OptimizationGoal::MinimizeLatency,
+                                "memory" => pgx2_query::OptimizationGoal::MinimizeMemory,
+                                _ => pgx2_query::OptimizationGoal::default(),
                             };
                         }
                         idx += 2;

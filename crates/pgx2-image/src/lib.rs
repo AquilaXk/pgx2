@@ -38,6 +38,7 @@ pub use exif::{
 };
 #[doc(hidden)]
 pub use gif::{decode_gif, decode_gif_animation, encode_gif_rgba, GifFrame};
+#[doc(hidden)]
 pub use header::{probe_image_header, ImageError, ImageFormat, ImageHeader};
 #[doc(hidden)]
 pub use header::{
@@ -47,9 +48,11 @@ pub use header::{
 pub use jpeg::{decode_jpeg, encode_jpeg_rgba};
 #[doc(hidden)]
 pub use media_container::{inspect_heif_container, HeifContainerInfo};
+#[doc(hidden)]
 pub use media_container::{MediaContainerDiagnostic, MediaDecodeStatus};
 #[doc(hidden)]
 pub use png::decode_png;
+#[doc(hidden)]
 pub use png::encode_png_rgba;
 #[doc(hidden)]
 pub use resample::{
@@ -66,102 +69,111 @@ pub use zlib::{
 use pgx2_contracts::SecurityBudget;
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct RasterImage {
-    pub format: ImageFormat,
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-    pub original_color_model: ColorModel,
-    pub original_bit_depth: u8,
-    pub has_alpha: bool,
-    pub dpi: PhysicalDpi,
-    pub exif_orientation_applied: ExifOrientation,
-    pub icc_profile: Option<Vec<u8>>,
-    pub text_metadata: BTreeMap<String, String>,
-}
+mod facade_exports {
+    use super::*;
 
-impl RasterImage {
-    pub fn new_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, ImageError> {
-        let expected = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|p| p.checked_mul(4))
-            .ok_or(ImageError::InvalidDimensions { width, height })?;
-        if width == 0 || height == 0 || rgba.len() != expected {
-            return Err(ImageError::InvalidDimensions { width, height });
+    #[derive(Debug, Clone, PartialEq)]
+    #[non_exhaustive]
+    pub struct RasterImage {
+        pub format: ImageFormat,
+        pub width: u32,
+        pub height: u32,
+        pub rgba: Vec<u8>,
+        pub original_color_model: ColorModel,
+        pub original_bit_depth: u8,
+        pub has_alpha: bool,
+        pub dpi: PhysicalDpi,
+        pub exif_orientation_applied: ExifOrientation,
+        pub icc_profile: Option<Vec<u8>>,
+        pub text_metadata: BTreeMap<String, String>,
+    }
+
+    impl RasterImage {
+        pub fn new_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, ImageError> {
+            let expected = (width as usize)
+                .checked_mul(height as usize)
+                .and_then(|p| p.checked_mul(4))
+                .ok_or(ImageError::InvalidDimensions { width, height })?;
+            if width == 0 || height == 0 || rgba.len() != expected {
+                return Err(ImageError::InvalidDimensions { width, height });
+            }
+            let has_alpha = rgba.as_chunks::<4>().0.iter().any(|px| px[3] < 255);
+            Ok(Self {
+                format: ImageFormat::Png,
+                width,
+                height,
+                rgba,
+                original_color_model: if has_alpha {
+                    ColorModel::Rgba
+                } else {
+                    ColorModel::Rgb
+                },
+                original_bit_depth: 8,
+                has_alpha,
+                dpi: PhysicalDpi::default(),
+                exif_orientation_applied: ExifOrientation::Normal,
+                icc_profile: None,
+                text_metadata: BTreeMap::new(),
+            })
         }
-        let has_alpha = rgba.as_chunks::<4>().0.iter().any(|px| px[3] < 255);
-        Ok(Self {
-            format: ImageFormat::Png,
-            width,
-            height,
-            rgba,
-            original_color_model: if has_alpha {
-                ColorModel::Rgba
-            } else {
-                ColorModel::Rgb
-            },
-            original_bit_depth: 8,
-            has_alpha,
-            dpi: PhysicalDpi::default(),
-            exif_orientation_applied: ExifOrientation::Normal,
-            icc_profile: None,
-            text_metadata: BTreeMap::new(),
-        })
-    }
 
-    #[inline]
-    pub fn pixel_rgba(&self, x: u32, y: u32) -> [u8; 4] {
-        let idx = ((y as usize) * (self.width as usize) + (x as usize)) * 4;
-        [
-            self.rgba[idx],
-            self.rgba[idx + 1],
-            self.rgba[idx + 2],
-            self.rgba[idx + 3],
-        ]
-    }
+        #[inline]
+        pub fn pixel_rgba(&self, x: u32, y: u32) -> [u8; 4] {
+            let idx = ((y as usize) * (self.width as usize) + (x as usize)) * 4;
+            [
+                self.rgba[idx],
+                self.rgba[idx + 1],
+                self.rgba[idx + 2],
+                self.rgba[idx + 3],
+            ]
+        }
 
-    pub fn natural_size_pt(&self) -> (f32, f32) {
-        let dx = self.dpi.x_dpi.max(1.0);
-        let dy = self.dpi.y_dpi.max(1.0);
-        (
-            ((self.width as f32) * 72.0) / dx,
-            ((self.height as f32) * 72.0) / dy,
-        )
-    }
+        pub fn natural_size_pt(&self) -> (f32, f32) {
+            let dx = self.dpi.x_dpi.max(1.0);
+            let dy = self.dpi.y_dpi.max(1.0);
+            (
+                ((self.width as f32) * 72.0) / dx,
+                ((self.height as f32) * 72.0) / dy,
+            )
+        }
 
-    pub fn alpha_bitgrid(&self, threshold: u8) -> AlphaMaskBitGrid {
-        AlphaMaskBitGrid::from_image(self, threshold)
-    }
+        pub fn alpha_bitgrid(&self, threshold: u8) -> AlphaMaskBitGrid {
+            AlphaMaskBitGrid::from_image(self, threshold)
+        }
 
-    pub fn to_png_bytes(&self) -> Result<Vec<u8>, ImageError> {
-        encode_png_rgba(self.width, self.height, &self.rgba, Some(self.dpi))
-    }
+        pub fn to_png_bytes(&self) -> Result<Vec<u8>, ImageError> {
+            encode_png_rgba(self.width, self.height, &self.rgba, Some(self.dpi))
+        }
 
-    pub fn to_jpeg_bytes(&self, quality: u8) -> Result<Vec<u8>, ImageError> {
-        encode_jpeg_rgba(self.width, self.height, &self.rgba, quality, Some(self.dpi))
-    }
+        pub fn to_jpeg_bytes(&self, quality: u8) -> Result<Vec<u8>, ImageError> {
+            encode_jpeg_rgba(self.width, self.height, &self.rgba, quality, Some(self.dpi))
+        }
 
-    pub fn to_tiff_bytes(&self, compression: TiffCompression) -> Result<Vec<u8>, ImageError> {
-        encode_tiff_rgba(
-            self.width,
-            self.height,
-            &self.rgba,
-            compression,
-            Some(self.dpi),
-        )
-    }
+        pub fn to_tiff_bytes(&self, compression: TiffCompression) -> Result<Vec<u8>, ImageError> {
+            encode_tiff_rgba(
+                self.width,
+                self.height,
+                &self.rgba,
+                compression,
+                Some(self.dpi),
+            )
+        }
 
-    pub fn to_gif_bytes(&self) -> Result<Vec<u8>, ImageError> {
-        encode_gif_rgba(self.width, self.height, &self.rgba)
-    }
+        pub fn to_gif_bytes(&self) -> Result<Vec<u8>, ImageError> {
+            encode_gif_rgba(self.width, self.height, &self.rgba)
+        }
 
-    pub fn to_svg_data_uri(&self) -> Result<String, ImageError> {
-        let png = self.to_png_bytes()?;
-        Ok(format_data_uri(ImageFormat::Png.mime_type(), &png))
+        pub fn to_svg_data_uri(&self) -> Result<String, ImageError> {
+            let png = self.to_png_bytes()?;
+            Ok(format_data_uri(ImageFormat::Png.mime_type(), &png))
+        }
     }
 }
 
+#[doc(hidden)]
+pub use facade_exports::RasterImage;
+
+#[doc(hidden)]
 pub fn decode_image(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, ImageError> {
     budget.validate()?;
     match sniff_image_format(bytes).ok_or(ImageError::UnrecognizedSignature)? {
@@ -181,6 +193,7 @@ pub fn decode_image(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage
 
 /// Decodes any supported raster image, or extracts an embedded preview/raster/vector stream
 /// from HEIC/ISOBMFF and PDF assets with explicit structured diagnostics (never silent).
+#[doc(hidden)]
 pub fn decode_image_with_diagnostics(
     bytes: &[u8],
     budget: &SecurityBudget,
@@ -213,6 +226,7 @@ pub fn decode_image_with_diagnostics(
     }
 }
 
+#[doc(hidden)]
 pub fn decode_image_or_passthrough_placeholder(
     bytes: &[u8],
     budget: &SecurityBudget,

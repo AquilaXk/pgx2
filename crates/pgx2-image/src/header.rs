@@ -5,6 +5,7 @@ use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ImageFormat {
     Png,
     Jpeg,
@@ -169,6 +170,7 @@ impl PhysicalDpi {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ImageHeader {
     pub format: ImageFormat,
     pub width: u32,

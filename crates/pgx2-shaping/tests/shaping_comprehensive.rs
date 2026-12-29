@@ -259,18 +259,13 @@ fn multi_priority_justification_distributes_positive_slack() {
     let glyphs: Vec<ShapedGlyph> = chars
         .iter()
         .enumerate()
-        .map(|(i, &ch)| ShapedGlyph {
-            face_id: 0,
-            glyph_id: (ch as u16).max(1),
-            cluster_utf16: i as u32,
-            cluster_utf16_len: 1,
-            x_advance: Q26Pt(if ch == ' ' { 256 } else { 448 }),
-            y_advance: Q26Pt(0),
-            x_offset: Q26Pt(0),
-            y_offset: Q26Pt(0),
-            bidi_level: 0,
-            is_ligature: false,
-            is_mark: false,
+        .map(|(i, &ch)| {
+            ShapedGlyph::new(
+                0,
+                (ch as u16).max(1),
+                i as u32,
+                Q26Pt(if ch == ' ' { 256 } else { 448 }),
+            )
         })
         .collect();
     let natural_w: i32 = glyphs.iter().map(|g| g.x_advance.0).sum();

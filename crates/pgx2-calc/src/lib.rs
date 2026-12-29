@@ -24,6 +24,7 @@ mod fn_text_date;
 mod lexer_parser;
 mod value;
 
+#[doc(hidden)]
 pub use address::CellCoord;
 #[doc(hidden)]
 pub use address::{
@@ -38,6 +39,7 @@ pub use bytecode::{
 pub use dag_engine::{
     CalcCellSlot, CalcTableSheet, DirtyCellBitset, FormulaEvalContext, WorkbookNodeId,
 };
+#[doc(hidden)]
 pub use dag_engine::{CalcWorkbook, RecalcStats};
 #[doc(hidden)]
 pub use fn_finance_eng::{eval_finance_eng_function, FINANCE_ENG_FUNCTION_NAMES};
@@ -49,6 +51,7 @@ pub use fn_math::{eval_math_function, MATH_FUNCTION_NAMES};
 pub use fn_stats::{eval_stats_function, STATS_FUNCTION_NAMES};
 #[doc(hidden)]
 pub use fn_text_date::{eval_text_date_function, TEXT_DATE_FUNCTION_NAMES};
+#[doc(hidden)]
 pub use lexer_parser::FormulaParseError;
 #[doc(hidden)]
 pub use lexer_parser::{
@@ -61,8 +64,10 @@ pub use value::{
     ymd_to_serial_days, ymdhms_to_serial_days, CalcMatrix, CmpOp, CriteriaPredicate,
     APPLE_2001_TO_EXCEL_1900_DAYS, SECONDS_PER_DAY,
 };
+#[doc(hidden)]
 pub use value::{CalcError, CalcValue};
 
+#[doc(hidden)]
 pub fn all_builtin_function_names() -> Vec<&'static str> {
     let total = MATH_FUNCTION_NAMES.len()
         + STATS_FUNCTION_NAMES.len()
@@ -78,10 +83,12 @@ pub fn all_builtin_function_names() -> Vec<&'static str> {
     out
 }
 
+#[doc(hidden)]
 pub fn builtin_function_count() -> usize {
     all_builtin_function_names().len()
 }
 
+#[doc(hidden)]
 pub fn is_supported_builtin_function(name: &str) -> bool {
     let upper = name.trim().to_ascii_uppercase();
     MATH_FUNCTION_NAMES.contains(&upper.as_str())

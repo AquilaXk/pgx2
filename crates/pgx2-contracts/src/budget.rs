@@ -282,6 +282,7 @@ impl SecurityBudget {
         self.max_corpus_posting_entries
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_zip_entries(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -293,6 +294,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_entry_bytes(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -307,6 +309,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_total_bytes(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -321,6 +324,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_pbkdf2_bounds(
         mut self,
         min_iterations: u32,
@@ -337,6 +341,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_xml_depth(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -348,6 +353,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_xml_nodes(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -359,6 +365,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_xml_attributes_per_node(
         mut self,
         limit: usize,
@@ -373,6 +380,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_idref_hops(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -384,6 +392,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_object_graph_nodes(
         mut self,
         limit: usize,
@@ -398,6 +407,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_image_dimension_px(mut self, limit: u32) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -409,6 +419,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_image_pixels(mut self, limit: u64) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -420,6 +431,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_drawable_group_depth(
         mut self,
         limit: usize,
@@ -434,6 +446,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_linked_frame_hops(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -445,6 +458,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_toc_fixedpoint_passes(
         mut self,
         limit: usize,
@@ -459,6 +473,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_paginated_pages(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -470,6 +485,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_formula_ast_depth(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -481,6 +497,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_formula_eval_steps(
         mut self,
         limit: usize,
@@ -495,6 +512,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_table_cells(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -506,6 +524,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_chart_data_points(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -517,6 +536,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_equation_ast_depth(
         mut self,
         limit: usize,
@@ -531,6 +551,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_equation_nodes(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -542,6 +563,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_raster_framebuffer_pixels(
         mut self,
         limit: u64,
@@ -556,6 +578,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_raster_path_segments(
         mut self,
         limit: usize,
@@ -570,6 +593,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_pdf_objects(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -581,6 +605,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_interop_xml_depth(mut self, limit: usize) -> Result<Self, BudgetViolation> {
         if limit == 0 {
             return Err(BudgetViolation::InvalidBudgetConfiguration {
@@ -592,6 +617,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_interop_archive_entries(
         mut self,
         limit: usize,
@@ -606,6 +632,7 @@ impl SecurityBudget {
         Ok(self)
     }
 
+    #[doc(hidden)]
     pub fn try_with_max_corpus_posting_entries(
         mut self,
         limit: usize,
@@ -764,6 +791,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_zip_entry_count(&self, count: usize) -> Result<(), BudgetViolation> {
         if count > self.max_zip_entries {
             return Err(BudgetViolation::ZipEntryCountExceeded {
@@ -775,6 +803,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_entry_bytes(&self, bytes: usize) -> Result<(), BudgetViolation> {
         if bytes > self.max_entry_bytes {
             return Err(BudgetViolation::EntryBytesExceeded {
@@ -786,6 +815,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_total_bytes(&self, total: usize) -> Result<(), BudgetViolation> {
         if total > self.max_total_bytes {
             return Err(BudgetViolation::TotalBytesExceeded {
@@ -797,6 +827,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_pbkdf2_iterations(&self, iterations: u32) -> Result<(), BudgetViolation> {
         if iterations < self.min_pbkdf2_iterations || iterations > self.max_pbkdf2_iterations {
             return Err(BudgetViolation::Pbkdf2IterationsOutOfBounds {
@@ -809,6 +840,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_xml_depth(&self, depth: usize) -> Result<(), BudgetViolation> {
         if depth > self.max_xml_depth {
             return Err(BudgetViolation::XmlDepthExceeded {
@@ -820,6 +852,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_xml_nodes(&self, nodes: usize) -> Result<(), BudgetViolation> {
         if nodes > self.max_xml_nodes {
             return Err(BudgetViolation::XmlNodeLimitExceeded {
@@ -831,6 +864,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_xml_attributes(&self, count: usize) -> Result<(), BudgetViolation> {
         if count > self.max_xml_attributes_per_node {
             return Err(BudgetViolation::XmlAttributeLimitExceeded {
@@ -842,6 +876,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_idref_hops(&self, hops: usize) -> Result<(), BudgetViolation> {
         if hops > self.max_idref_hops {
             return Err(BudgetViolation::IdRefCycleOrDepthExceeded {
@@ -853,6 +888,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_image_dimensions(&self, width: u32, height: u32) -> Result<(), BudgetViolation> {
         if width == 0
             || height == 0
@@ -876,6 +912,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_drawable_group_depth(&self, depth: usize) -> Result<(), BudgetViolation> {
         if depth > self.max_drawable_group_depth {
             return Err(BudgetViolation::DrawableGroupDepthExceeded {
@@ -887,6 +924,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_linked_frame_hops(&self, hops: usize) -> Result<(), BudgetViolation> {
         if hops > self.max_linked_frame_hops {
             return Err(BudgetViolation::LinkedFrameHopsExceeded {
@@ -898,6 +936,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_toc_fixedpoint_passes(&self, passes: usize) -> Result<(), BudgetViolation> {
         if passes == 0 || passes > self.max_toc_fixedpoint_passes {
             return Err(BudgetViolation::TocFixedPointPassesExceeded {
@@ -909,6 +948,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_paginated_pages(&self, pages: usize) -> Result<(), BudgetViolation> {
         if pages > self.max_paginated_pages {
             return Err(BudgetViolation::PaginatedPageLimitExceeded {
@@ -920,6 +960,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_formula_ast_depth(&self, depth: usize) -> Result<(), BudgetViolation> {
         if depth > self.max_formula_ast_depth {
             return Err(BudgetViolation::FormulaAstDepthExceeded {
@@ -931,6 +972,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_formula_eval_steps(&self, steps: usize) -> Result<(), BudgetViolation> {
         if steps > self.max_formula_eval_steps {
             return Err(BudgetViolation::FormulaEvalStepsExceeded {
@@ -942,6 +984,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_table_cells(&self, rows: u32, cols: u32) -> Result<(), BudgetViolation> {
         let total = (rows as usize).saturating_mul(cols as usize);
         if total > self.max_table_cells {
@@ -955,6 +998,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_chart_data_points(&self, points: usize) -> Result<(), BudgetViolation> {
         if points > self.max_chart_data_points {
             return Err(BudgetViolation::ChartDataPointBudgetExceeded {
@@ -966,6 +1010,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_equation_ast_depth(&self, depth: usize) -> Result<(), BudgetViolation> {
         if depth > self.max_equation_ast_depth {
             return Err(BudgetViolation::EquationAstDepthExceeded {
@@ -977,6 +1022,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_equation_nodes(&self, nodes: usize) -> Result<(), BudgetViolation> {
         if nodes > self.max_equation_nodes {
             return Err(BudgetViolation::EquationNodeBudgetExceeded {
@@ -988,6 +1034,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_raster_framebuffer(&self, width: u32, height: u32) -> Result<(), BudgetViolation> {
         let pixels = (width as u64).saturating_mul(height as u64);
         if width == 0 || height == 0 || pixels > self.max_raster_framebuffer_pixels {
@@ -1002,6 +1049,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_raster_path_segments(&self, segments: usize) -> Result<(), BudgetViolation> {
         if segments > self.max_raster_path_segments {
             return Err(BudgetViolation::RasterPathSegmentsExceeded {
@@ -1013,6 +1061,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_pdf_objects(&self, objects: usize) -> Result<(), BudgetViolation> {
         if objects > self.max_pdf_objects {
             return Err(BudgetViolation::PdfObjectCountExceeded {
@@ -1024,6 +1073,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_interop_xml_depth(&self, depth: usize) -> Result<(), BudgetViolation> {
         if depth > self.max_interop_xml_depth {
             return Err(BudgetViolation::InteropXmlDepthExceeded {
@@ -1035,6 +1085,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_interop_archive_entries(&self, entries: usize) -> Result<(), BudgetViolation> {
         if entries > self.max_interop_archive_entries {
             return Err(BudgetViolation::InteropArchiveEntriesExceeded {
@@ -1046,6 +1097,7 @@ impl SecurityBudget {
     }
 
     #[inline]
+    #[doc(hidden)]
     pub fn check_corpus_posting_entries(&self, postings: usize) -> Result<(), BudgetViolation> {
         if postings > self.max_corpus_posting_entries {
             return Err(BudgetViolation::CorpusQueryPostingListExceeded {

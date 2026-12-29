@@ -19,6 +19,7 @@ pub use chart_equation::{
     encode_chart_archive_objects, encode_equation_archive_objects, MSG_CHART_ARCHIVE,
     MSG_EQUATION_ARCHIVE,
 };
+#[doc(hidden)]
 pub use chart_equation::{PagesChart, PagesEquation};
 #[doc(hidden)]
 pub use linked_thread::{
@@ -41,9 +42,11 @@ pub use page_master::{
     ResolvedHorizontalMarginsQ26, SectionMasterSet, SectionPageNumbering, SmartFieldContext,
     SmartFieldToken, MSG_PAGE_MASTER,
 };
+#[doc(hidden)]
 pub use page_master::{DocumentMode, PageOrientation, PaperPreset};
 #[doc(hidden)]
 pub use pgx2_table::{BorderStroke, CellBorderBox};
+#[doc(hidden)]
 pub use rich::RgbaColor;
 #[doc(hidden)]
 pub use rich::{
@@ -77,7 +80,9 @@ pub use table::{
     MSG_TABLE_STYLE, MSG_TABLE_STYLE_NETWORK, MSG_TABLE_STYLE_PRESET, TST_EMPTY_CELL_SENTINEL,
     TST_TILE_OFFSET_BYTES,
 };
+#[doc(hidden)]
 pub use table::{CellAlign, CellValue, PagesTable, TableCell};
+#[doc(hidden)]
 pub use toc_endnote::FootnotePlacementKind;
 #[doc(hidden)]
 pub use toc_endnote::{
@@ -97,6 +102,7 @@ mod doc_objects;
 mod doc_styles;
 mod doc_types;
 
+#[doc(hidden)]
 pub use doc_core::{known_iwa_message_name, IwaObjectCoverageReport, UnknownIwaTypeStat};
 #[doc(hidden)]
 pub use doc_objects::{
@@ -122,6 +128,7 @@ pub use doc_types::{
     MSG_TABLE_MODEL, MSG_TABLE_RICH_PAYLOAD, MSG_TABLE_TILE, MSG_TP_DOCUMENT, MSG_TP_SETTINGS,
     OBJECT_REPLACEMENT_CHAR,
 };
+#[doc(hidden)]
 pub use doc_types::{BodyStorageSnapshot, ModelError, PageSetup, PagesDocument, TextAlignment};
 
 #[cfg(test)]

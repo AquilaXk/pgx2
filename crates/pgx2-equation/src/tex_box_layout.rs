@@ -260,6 +260,7 @@ pub enum EquationPrimitive {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TypesetEquation {
     pub width_pt: f32,
     pub ascent_pt: f32,

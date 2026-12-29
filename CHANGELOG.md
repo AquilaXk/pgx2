@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-30
+
+### Breaking Changes
+- **Consolidated public API surface (`2,653` -> `614` items, `-76.9%` reduction)**: Narrowed all `20` internal engine library crates (`pgx2-calc`, `pgx2-chart`, `pgx2-container`, `pgx2-crypto`, `pgx2-drawable`, `pgx2-edit`, `pgx2-equation`, `pgx2-font`, `pgx2-image`, `pgx2-interop`, `pgx2-layout`, `pgx2-legacy09`, `pgx2-model`, `pgx2-pdf`, `pgx2-query`, `pgx2-raster`, `pgx2-shaping`, `pgx2-snappy`, `pgx2-table`, `pgx2-wire`) behind `#[doc(hidden)]` while preserving the `22`-crate parallel workspace graph, keeping the curated `pgx2` facade (`95` root exports / `437` items) and shared `pgx2-contracts` (`177` items) cleanly documented, and removing all `50` `#[doc(hidden)]` re-export shim blocks from `crates/pgx2/src/lib.rs`.
+- **Encapsulated `pgx2::Editor` fields**: Made `session`, `layout_cfg`, `optimizer`, and `exec_memo` private behind accessor methods (`session()`, `session_mut()`, `layout_config()`, `layout_config_mut()`, `optimizer()`, `optimizer_mut()`, `clear_render_cache()`) and removed `ExecutionMemoCache` from the public API.
+- **`#[non_exhaustive]` rollout across `66` extensible structs and `22` extensible enums**: Marked extensible configuration, report, and document-model structs (`Editor`, `PdfExportConfig`, `RasterConfig`, `LayoutConfig`, `PageSetup`, `PagesTable`, `PagesChart`, `PagesEquation`, `TableCell`, `DrawableNode`, `PhysicalPlan`, `*Stats`, `*Report`, etc.) and `22` extensible enums (`ContainerFormatKind`, `DocumentMode`, `FootnotePlacementKind`, `PaperPreset`, `CellValue`, `ImageFormat`, `Dpi`, `GlyphRenderMode`, `HitTarget`, `KoreanWrapMode`, `PagePrimitive`, `Script`, `WritingMode`, `ChartKind`, `ChartPalette`, `LegendPlacement`, `CalcValue`, `CellDataFormat`, `MathNode`, `OptimizationGoal`, `ComponentSlot`, `ContainerTopology`) `#[non_exhaustive]` while keeping closed math/wire PODs and `8` closed enums exhaustive.
+- **Unified `PdfExportConfig` bold font embedding**: Added `embedded_bold_truetype_font: Option<Vec<u8>>` and fluent `with_embedded_bold_font(...)` / `with_embedded_truetype_font(...)` / `with_title(...)` builders directly on `PdfExportConfig`, retiring the `1.1.1` additive shims `pgx2_pdf::export_scene_to_pdf17_with_bold_font` and `Editor::export_pdf_bytes_with_fonts`.
+- **ABI version bump (`0x0100_0000` -> `0x0200_0000`)**: Advanced `EngineCapabilityManifest::abi_version_hex` and `pgx2_ffi::PGX2_ABI_VERSION_HEX` to `0x0200_0000` for `v2.0.0`.
+
+| Area | `1.x` Surface | `2.0.0` Surface | Migration Path |
+| :--- | :--- | :--- | :--- |
+| Subcrate internals | `2,115` public items across `21` subcrates + `50` `#[doc(hidden)]` shims in `pgx2` | Curated `pgx2` facade (`95` root exports / `437` items) + `pgx2-contracts` (`177` items); `614` total items (`-76.9%`) | Import embedder types from `pgx2::*` / `pgx2::prelude::*` or `pgx2_contracts::*` |
+| `pgx2::Editor` fields | Public `session`, `layout_cfg`, `optimizer`, `exec_memo` | Private fields + accessor methods | Replace `ed.session` with `ed.session()` / `ed.session_mut()` |
+| Extensible structs | All-public struct literals (`RasterConfig`, `PdfExportConfig`, `LayoutConfig`, `PageSetup`, `*Report`) | `#[non_exhaustive]` + fluent constructors / `with_*` builders | Replace struct literals with `T::default().with_*()` or `T::new(...)` |
+| Extensible enums | Exhaustive `match` on `22` enums (`ContainerFormatKind`, `ImageFormat`, `ChartKind`, `PaperPreset`, `PagePrimitive`, etc.) | `#[non_exhaustive]` | Add a wildcard `_ => ...` arm to `match` expressions |
+| `PdfExportConfig` bold font | Separate `export_pdf_bytes_with_fonts` / `export_scene_to_pdf17_with_bold_font` helpers | Unified `PdfExportConfig::with_embedded_bold_font(...)` | Pass bold font through `PdfExportConfig` into `export_pdf_bytes_with_config` |
+| ABI version | `abi_version_hex = 0x0100_0000` | `abi_version_hex = 0x0200_0000` | Update FFI/WASM host ABI version checks |
+
+### Changed
+- Bumped workspace crates (`27` members / `22` publishable), `package.json`, `web/package.json`, `docs/api/public-api.snapshot.txt`, and `web/dist/pgx2_wasm.wasm` + `web/PROVENANCE.json` to `2.0.0` with zero visual parity regression (`macOS SSIM8 0.9615`, `9/9` `0-LSB` browser tests).
+
 ## [1.1.4] - 2026-12-30
 
 ### Added

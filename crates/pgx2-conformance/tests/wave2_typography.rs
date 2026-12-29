@@ -1,14 +1,20 @@
 #![forbid(unsafe_code)]
 
 use pgx2::prelude::*;
-use pgx2::{
+use pgx2::DiagnosticStage;
+use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
+use pgx2_contracts::{PointQ26, Q26Pt};
+use pgx2_font::compute_sfnt_table_checksum;
+use pgx2_font::SfntTag;
+use pgx2_font::{OutlineCommand, TrakTable, UvsLookup};
+use pgx2_layout::FpPt;
+use pgx2_query::PhysicalScanStrategy;
+use pgx2_shaping::{
     analyze_line_break_opportunities, compose_hangul_nfd_preserving_utf16,
     find_word_hyphenation_points, justify_shaped_line_multi_priority, solve_knuth_plass_breaks,
-    BidiParagraph, BreakKind, CjkLineWrapPolicy, DiagnosticStage, FpPt, OutlineCommand,
-    PhysicalScanStrategy, PointQ26, Q26Pt, ShapedGlyph, TrakTable, UvsLookup,
+    BidiParagraph, BreakKind, CjkLineWrapPolicy, ShapedGlyph,
 };
-use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
-use pgx2_font::compute_sfnt_table_checksum;
+use pgx2_shaping::{OpenTypeFeatureSet, ParagraphDirection, ShapingWordCache, TextShaper};
 
 fn push_be_u16(buf: &mut Vec<u8>, v: u16) {
     buf.extend_from_slice(&v.to_be_bytes());
@@ -124,7 +130,7 @@ fn build_minimal_sfnt_core_tables(
         tables.push((SfntTag::LOCA, loca));
     }
     tables.extend(extra_tables);
-    pgx2::assemble_sfnt_binary(tables, is_cff)
+    pgx2_font::assemble_sfnt_binary(tables, is_cff)
 }
 
 fn build_single_feature_otl_table(
@@ -1143,18 +1149,13 @@ fn suite_48_uax14_bitmatrix_knuth_plass_hyphenation_and_4priority_justification(
     let glyphs: Vec<ShapedGlyph> = chars
         .iter()
         .enumerate()
-        .map(|(i, &c)| ShapedGlyph {
-            face_id: 0,
-            glyph_id: (i as u16) + 1,
-            cluster_utf16: i as u32,
-            cluster_utf16_len: 1,
-            x_advance: Q26Pt(if c == ' ' { 200 } else { 700 }),
-            y_advance: Q26Pt::ZERO,
-            x_offset: Q26Pt::ZERO,
-            y_offset: Q26Pt::ZERO,
-            bidi_level: 0,
-            is_ligature: false,
-            is_mark: false,
+        .map(|(i, &c)| {
+            ShapedGlyph::new(
+                0,
+                (i as u16) + 1,
+                i as u32,
+                Q26Pt(if c == ' ' { 200 } else { 700 }),
+            )
         })
         .collect();
     let target = Q26Pt(3000);
@@ -1338,7 +1339,7 @@ fn suite_51_query_optimizer_font_table_bitmask_shaping_scan_and_word_cache_reuse
     } else {
         panic!("expected FontTableBitmaskShapingScan");
     }
-    let explain_txt = typo_plan.explain(&ed.optimizer.stats);
+    let explain_txt = typo_plan.explain(&ed.optimizer().stats);
     assert!(explain_txt.contains("FontTableBitmaskShapingScan"));
 }
 

@@ -25,6 +25,7 @@ use pgx2_model::{
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct PdfExportConfig {
     pub title: String,
     pub author: String,
@@ -33,6 +34,7 @@ pub struct PdfExportConfig {
     pub include_outlines: bool,
     pub include_hyperlinks: bool,
     pub embedded_truetype_font: Option<Vec<u8>>,
+    pub embedded_bold_truetype_font: Option<Vec<u8>>,
 }
 
 impl Default for PdfExportConfig {
@@ -45,11 +47,63 @@ impl Default for PdfExportConfig {
             include_outlines: true,
             include_hyperlinks: true,
             embedded_truetype_font: None,
+            embedded_bold_truetype_font: None,
         }
     }
 }
 
+impl PdfExportConfig {
+    /// Sets the PDF `/Info /Title` metadata string.
+    pub fn with_title(mut self, title: impl Into<String>) -> Self {
+        self.title = title.into();
+        self
+    }
+
+    /// Sets the PDF `/Info /Author` metadata string.
+    pub fn with_author(mut self, author: impl Into<String>) -> Self {
+        self.author = author.into();
+        self
+    }
+
+    /// Sets the PDF `/Info /Subject` metadata string.
+    pub fn with_subject(mut self, subject: impl Into<String>) -> Self {
+        self.subject = subject.into();
+        self
+    }
+
+    /// Enables or disables Flate stream compression for content and font streams.
+    pub fn with_compress_streams(mut self, enabled: bool) -> Self {
+        self.compress_streams = enabled;
+        self
+    }
+
+    /// Enables or disables hierarchical heading outline bookmarks.
+    pub fn with_include_outlines(mut self, enabled: bool) -> Self {
+        self.include_outlines = enabled;
+        self
+    }
+
+    /// Enables or disables clickable URI hyperlink annotations.
+    pub fn with_include_hyperlinks(mut self, enabled: bool) -> Self {
+        self.include_hyperlinks = enabled;
+        self
+    }
+
+    /// Embeds a regular-weight TrueType font face subset into the exported PDF.
+    pub fn with_embedded_truetype_font(mut self, font_bytes: Vec<u8>) -> Self {
+        self.embedded_truetype_font = Some(font_bytes);
+        self
+    }
+
+    /// Embeds a separate bold-weight TrueType font face subset into the exported PDF.
+    pub fn with_embedded_bold_font(mut self, font_bytes: Vec<u8>) -> Self {
+        self.embedded_bold_truetype_font = Some(font_bytes);
+        self
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PdfExportStats {
     pub pdf_bytes: usize,
     pub page_count: usize,
@@ -299,18 +353,14 @@ pub fn export_scene_to_pdf17(
     cfg: &PdfExportConfig,
     budget: &SecurityBudget,
 ) -> Result<(Vec<u8>, PdfExportStats), PdfError> {
-    export_scene_to_pdf17_with_comments(scene, hyperlinks, &[], cfg, None, budget)
-}
-
-/// Exports a paginated scene to PDF 1.7 with an optional separate bold TrueType font face.
-pub fn export_scene_to_pdf17_with_bold_font(
-    scene: &SceneGraph,
-    hyperlinks: &[HyperlinkSpan],
-    cfg: &PdfExportConfig,
-    bold_truetype_font: Option<&[u8]>,
-    budget: &SecurityBudget,
-) -> Result<(Vec<u8>, PdfExportStats), PdfError> {
-    export_scene_to_pdf17_with_comments(scene, hyperlinks, &[], cfg, bold_truetype_font, budget)
+    export_scene_to_pdf17_with_comments(
+        scene,
+        hyperlinks,
+        &[],
+        cfg,
+        cfg.embedded_bold_truetype_font.as_deref(),
+        budget,
+    )
 }
 
 /// Exports a paginated scene to PDF 1.7 with optional bold TrueType font and document comment
@@ -1097,6 +1147,7 @@ fn emit_single_page_pdf(
                 cs.emit_svg_group_fragment(fonts, svg_group_pt, x.to_f32(), y.to_f32());
             }
             PagePrimitive::FloatingShapeBox { .. } | PagePrimitive::LinkedTextFrameBox(_) => {}
+            _ => {}
         }
     }
 

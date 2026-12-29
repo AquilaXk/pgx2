@@ -71,6 +71,7 @@ impl CellAlign {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum CellValue {
     Empty,
     Text(String),
@@ -121,6 +122,7 @@ impl CellValue {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TableCell {
     pub value: CellValue,
     pub align: CellAlign,
@@ -144,6 +146,24 @@ impl Default for TableCell {
 }
 
 impl TableCell {
+    pub fn from_value(
+        value: CellValue,
+        align: CellAlign,
+        row_span: u16,
+        col_span: u16,
+        bold: bool,
+        shaded: bool,
+    ) -> Self {
+        Self {
+            value,
+            align,
+            row_span: row_span.max(1),
+            col_span: col_span.max(1),
+            bold,
+            shaded,
+        }
+    }
+
     pub fn text(s: &str) -> Self {
         Self {
             value: CellValue::Text(s.to_string()),
@@ -366,24 +386,24 @@ pub fn decode_cell_style_properties_message(props: &RawMessage) -> CellStyleProp
         _ => BncVertAlign::Middle,
     });
 
-    let borders = CellBorderBox {
-        top: props
+    let borders = CellBorderBox::from_edges(
+        props
             .get_bytes(10)
             .and_then(decode_tsd_stroke_archive)
             .or_else(|| props.get_bytes(4).and_then(decode_deprecated_table_stroke)),
-        right: props
+        props
             .get_bytes(11)
             .and_then(decode_tsd_stroke_archive)
             .or_else(|| props.get_bytes(5).and_then(decode_deprecated_table_stroke)),
-        bottom: props
+        props
             .get_bytes(12)
             .and_then(decode_tsd_stroke_archive)
             .or_else(|| props.get_bytes(6).and_then(decode_deprecated_table_stroke)),
-        left: props
+        props
             .get_bytes(13)
             .and_then(decode_tsd_stroke_archive)
             .or_else(|| props.get_bytes(7).and_then(decode_deprecated_table_stroke)),
-    };
+    );
 
     CellStyleProperties {
         fill_rgba,
@@ -1319,6 +1339,7 @@ pub struct TableRichMetadata {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct PagesTable {
     pub attachment_id: ObjectId,
     pub table_info_id: ObjectId,
@@ -1338,6 +1359,37 @@ pub struct PagesTable {
 }
 
 impl PagesTable {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        attachment_id: ObjectId,
+        table_info_id: ObjectId,
+        table_model_id: ObjectId,
+        tile_id: ObjectId,
+        string_table_id: ObjectId,
+        anchor_utf16: u32,
+        name: impl Into<String>,
+        rows: u32,
+        cols: u32,
+    ) -> Self {
+        Self {
+            attachment_id,
+            table_info_id,
+            table_model_id,
+            tile_id,
+            string_table_id,
+            anchor_utf16,
+            name: name.into(),
+            rows,
+            cols,
+            header_rows: 1.min(rows),
+            repeat_header_rows: true,
+            col_widths_pt: vec![120.0; cols as usize],
+            default_row_height_pt: 22.0,
+            cells: BTreeMap::new(),
+            ext: TableRichMetadata::default(),
+        }
+    }
+
     pub fn get_cell(&self, row: u32, col: u32) -> TableCell {
         self.cells.get(&(row, col)).cloned().unwrap_or_default()
     }
@@ -1653,12 +1705,7 @@ impl PagesTable {
                 gate(vis, region_v)
             };
 
-            let ts_box = CellBorderBox {
-                top,
-                bottom,
-                left,
-                right,
-            };
+            let ts_box = CellBorderBox::from_edges(top, right, bottom, left);
             merge_border_box_missing(&mut borders, &ts_box);
         }
 

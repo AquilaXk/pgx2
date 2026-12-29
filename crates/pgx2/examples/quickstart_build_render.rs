@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "Saved {} bytes, reopened {} chars, rendered {} PNG page(s) (page 0 = {} bytes).",
         archive_bytes.len(),
-        reopened.session.snapshot().text.chars().count(),
+        reopened.session().snapshot().text.chars().count(),
         png_pages.len(),
         png_pages.first().map_or(0, Vec::len),
     );

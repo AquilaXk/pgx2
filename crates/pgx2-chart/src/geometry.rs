@@ -269,6 +269,7 @@ pub struct GridTickLine {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ChartLayoutPlan {
     pub digest: ChartDigest64,
     pub kind: ChartKind,

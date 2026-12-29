@@ -17,12 +17,14 @@ pub use geometry::{
     ErrorWhiskerPrimitive, GridTickLine, LabelOccupancyBitGrid, LegendItemPrimitive,
     LineAreaPrimitive, PieWedgePrimitive, PlacedTextLabel, PointMarkerPrimitive, RadarWebPrimitive,
 };
+#[doc(hidden)]
 pub use geometry::{solve_chart_layout, ChartLayoutPlan};
 #[doc(hidden)]
 pub use model::{
     AxisConfig, ChartAxisRole, ChartDigest64, ComboSeriesGlyph, CurveInterpolation, ErrorBarSpec,
     MarkerSymbol, SheetCellSpan, TrendlineKind,
 };
+#[doc(hidden)]
 pub use model::{ChartKind, ChartPalette, ChartSeries, ChartSpec, LegendPlacement};
 #[doc(hidden)]
 pub use scale_ticks::{
@@ -38,6 +40,7 @@ pub use style_overrides::{
     ChartReferenceLine, ChartStrokeStyle, ChartStyleOverrides, ReferenceLinePrimitive,
     SecondaryAxisOverride, SeriesStyleOverride, StyledChartLayoutPlan,
 };
+#[doc(hidden)]
 pub use svg_emitter::render_chart_standalone_svg;
 #[doc(hidden)]
 pub use svg_emitter::{
@@ -48,6 +51,7 @@ pub use svg_emitter::{
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_table::TableSheetModel;
 
+#[doc(hidden)]
 pub fn bind_and_render_chart_svg(
     spec: &mut ChartSpec,
     sheets: &[TableSheetModel],

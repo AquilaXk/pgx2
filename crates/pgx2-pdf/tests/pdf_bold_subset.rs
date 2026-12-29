@@ -88,16 +88,13 @@ fn export(cfg: &PdfExportConfig) -> Vec<u8> {
 #[test]
 fn bold_cid_text_embeds_a_separate_font_file2_from_the_injected_bold_face() {
     let bold = font_bytes("Carlito-Bold.ttf");
-    let cfg = PdfExportConfig {
-        compress_streams: false,
-        embedded_truetype_font: Some(font_bytes("Carlito-Regular.ttf")),
-        ..PdfExportConfig::default()
-    };
+    let cfg = PdfExportConfig::default()
+        .with_compress_streams(false)
+        .with_embedded_truetype_font(font_bytes("Carlito-Regular.ttf"))
+        .with_embedded_bold_font(bold);
     let budget = SecurityBudget::strict_default();
     let scene = scene_with_regular_and_bold_accents();
-    let (pdf, stats) =
-        pgx2_pdf::export_scene_to_pdf17_with_bold_font(&scene, &[], &cfg, Some(&bold), &budget)
-            .unwrap();
+    let (pdf, stats) = pgx2_pdf::export_scene_to_pdf17(&scene, &[], &cfg, &budget).unwrap();
     assert_eq!(stats.page_count, 1);
     let report = Pdf17Inspector::inspect(&pdf, &budget).unwrap();
     assert!(report.extracted_unicode_text.contains("naïve"));
@@ -159,11 +156,9 @@ fn regular_only_injection_strokes_a_separate_bold_subset_instead_of_mixing_famil
     let table = PdfFontTable::with_system_or_injected_fonts(Some(&regular), None, &budget);
     assert!(table.bold_is_synthetic());
 
-    let cfg = PdfExportConfig {
-        compress_streams: false,
-        embedded_truetype_font: Some(regular),
-        ..PdfExportConfig::default()
-    };
+    let cfg = PdfExportConfig::default()
+        .with_compress_streams(false)
+        .with_embedded_truetype_font(regular);
     let pdf = export(&cfg);
     let refs = font_file2_refs(&pdf);
     assert_eq!(refs.len(), 2);

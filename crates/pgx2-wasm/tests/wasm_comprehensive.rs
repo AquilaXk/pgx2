@@ -3,7 +3,7 @@
 //! Comprehensive tests for `pgx2-wasm`: `WasmDocSession`, `WasmSessionStore`,
 //! Host office shell caret/paragraph/copilot RPCs, PGXW binary stream codec, and error handling.
 
-use pgx2::pgx2_contracts::SecurityBudget;
+use pgx2_contracts::SecurityBudget;
 use pgx2_wasm::*;
 
 #[test]

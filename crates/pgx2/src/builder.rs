@@ -99,11 +99,13 @@ impl TableBuilder {
         self
     }
 
+    #[doc(hidden)]
     pub fn format(&mut self, row: u32, col: u32, fmt: CellDataFormat) -> &mut Self {
         self.ext.formats.insert((row, col), fmt);
         self
     }
 
+    #[doc(hidden)]
     pub fn conditional(
         &mut self,
         row: u32,
@@ -114,6 +116,7 @@ impl TableBuilder {
         self
     }
 
+    #[doc(hidden)]
     pub fn borders(&mut self, row: u32, col: u32, borders: CellBorderBox) -> &mut Self {
         self.ext.borders.insert((row, col), borders);
         self
@@ -312,6 +315,7 @@ impl FloatingBoxBuilder {
         self
     }
 
+    #[doc(hidden)]
     pub fn vertical_align(&mut self, align: VerticalTextAlign) -> &mut Self {
         self.vertical_align = align;
         self

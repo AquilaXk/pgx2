@@ -8,6 +8,7 @@ use pgx2_contracts::{PointQ26, Q26Pt};
 use pgx2_font::{FontFace, SfntTag};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WritingMode {
     HorizontalTb,
     VerticalRl,

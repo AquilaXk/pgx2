@@ -3,6 +3,7 @@
 use crate::FpPt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Dpi {
     Points72,
     Css96,

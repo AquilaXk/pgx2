@@ -1,22 +1,26 @@
 #![forbid(unsafe_code)]
 
-use pgx2::pgx2_calc::{
+use pgx2::prelude::*;
+use pgx2::{CalcValue, CellCoord};
+use pgx2_calc::{
     all_builtin_function_names, builtin_function_count, is_supported_builtin_function,
     parse_formula_ast, ymd_to_serial_days, CalcWorkbook, FormulaParseError,
 };
-use pgx2::pgx2_table::{
+use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
+use pgx2_contracts::WaveStatus;
+use pgx2_layout::RichTablePaginatedPlan;
+use pgx2_legacy09::{export_iwa_to_pages09, migrate_pages09_to_iwa, write_pages09_xml};
+use pgx2_query::{LogicalPlan, PhysicalScanStrategy};
+use pgx2_table::{
     build_category_subtotals, collapse_priority_winner, resolve_grid_border_segments, BorderStroke,
     CategorySummaryOp, ColumnNumericSummary, ConditionalFormatRule, ConditionalRulePredicate,
     ConditionalStylePatch, DateDisplayPattern, Decimal128Payload, DurationDisplayUnit,
     FilterCombineMode, MergeCellRole, MergeConflictError, MergeOccupancyMap, NegativeNumberStyle,
     SortColumnKey, TableFilterClause, TableFilterSpec, COLOR_NEGATIVE_RED_RGBA,
 };
-use pgx2::prelude::*;
-use pgx2::{
-    export_iwa_to_pages09, migrate_pages09_to_iwa, write_pages09_xml, LogicalPlan,
-    PhysicalScanStrategy, WaveStatus,
+use pgx2_table::{
+    CellBorderBox, CellDataFormat, ConditionalFormatRuleSet, MergeRegion, TableSheetModel,
 };
-use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use std::collections::BTreeSet;
 use std::fs;
 
@@ -380,7 +384,7 @@ fn suite_91_bnc_v5_multi_tile_popcnt_cursor_and_decimal128_roundtrip() {
     assert!((dec.to_f64().unwrap() - 12345.6789).abs() < 1e-8);
 
     let mut sheets = vec![sheet];
-    pgx2::pgx2_table::evaluate_tables_with_calc_dag(&mut sheets, &budget).unwrap();
+    pgx2_table::evaluate_tables_with_calc_dag(&mut sheets, &budget).unwrap();
     let packed = sheets[0].pack_bnc_v5_tiles();
     assert_eq!(packed.tiles.len(), 3);
 
@@ -547,12 +551,7 @@ fn suite_94_merge_occupancy_bitset_and_collapsed_border_priority() {
     let mut borders = std::collections::BTreeMap::new();
     borders.insert(
         CellCoord::new(0, 0),
-        CellBorderBox {
-            top: Some(light),
-            right: Some(heavy_double),
-            bottom: Some(light),
-            left: Some(light),
-        },
+        CellBorderBox::from_edges(Some(light), Some(heavy_double), Some(light), Some(light)),
     );
     let col_x = vec![0.0, 100.0, 200.0];
     let row_y = vec![0.0, 24.0, 48.0];
@@ -649,7 +648,7 @@ fn suite_96_multipage_header_repeat_footer_tail_merge_atomic_and_ppi_svg_parity(
         .unwrap();
 
     let (tables, _) = editor.evaluate_tables().unwrap();
-    let setup = editor.session.doc.page_setup().unwrap();
+    let setup = editor.session_mut().doc.page_setup().unwrap();
     let budget = SecurityBudget::strict_default();
     let plan = RichTablePaginatedPlan::build(&tables[0], &setup, 0.0, &budget).unwrap();
     assert!(plan.slices.len() >= 2);
@@ -724,13 +723,7 @@ fn suite_98_query_optimizer_dirty_dag_and_bnc_popcnt_projection_plans() {
     wb.recalc_all().unwrap();
     wb.set_value(s0, CellCoord::new(3, 0), CalcValue::Number(99.0));
 
-    let (stats, plan) = pgx2::execute_incremental_workbook_recalc(
-        &mut editor.optimizer,
-        &editor.session.doc,
-        &editor.session.dirty_paragraphs,
-        &mut wb,
-    )
-    .unwrap();
+    let (stats, plan) = editor.incremental_workbook_recalc(&mut wb).unwrap();
     assert_eq!(stats.evaluated_cells, 1);
     assert!(matches!(
         plan.scan_strategy,
@@ -740,7 +733,7 @@ fn suite_98_query_optimizer_dirty_dag_and_bnc_popcnt_projection_plans() {
         }
     ));
     assert!(plan
-        .explain(&editor.optimizer.stats)
+        .explain(&editor.optimizer().stats)
         .contains("TableDirtySubgraphEvalPlan"));
 
     let mut sheet = TableSheetModel::new("Sparse512", 512, 10, &budget).unwrap();
@@ -748,13 +741,7 @@ fn suite_98_query_optimizer_dirty_dag_and_bnc_popcnt_projection_plans() {
         sheet.set_cell_value(CellCoord::new(r, 4), CalcValue::Number((r as f64) * 3.0));
     }
     let packed = sheet.pack_bnc_v5_tiles();
-    let (proj, bnc_plan) = pgx2::execute_bnc_column_projection_f64(
-        &mut editor.optimizer,
-        &editor.session.doc,
-        &editor.session.dirty_paragraphs,
-        &packed,
-        4,
-    );
+    let (proj, bnc_plan) = editor.bnc_column_projection_f64(&packed, 4);
     assert_eq!(proj.len(), 32);
     assert!(matches!(
         bnc_plan.scan_strategy,
@@ -765,16 +752,12 @@ fn suite_98_query_optimizer_dirty_dag_and_bnc_popcnt_projection_plans() {
             ..
         }
     ));
-    let fallback_plan = editor.optimizer.optimize(
-        &editor.session.doc,
-        &editor.session.dirty_paragraphs,
-        &LogicalPlan::TableDirtyRecalcQuery {
-            total_cells: 64,
-            formula_cells: 10,
-            dirty_subgraph_cells: 9,
-            has_cross_table_refs: false,
-        },
-    );
+    let fallback_plan = editor.optimize_logical_plan(&LogicalPlan::TableDirtyRecalcQuery {
+        total_cells: 64,
+        formula_cells: 10,
+        dirty_subgraph_cells: 9,
+        has_cross_table_refs: false,
+    });
     assert!(matches!(
         fallback_plan.scan_strategy,
         PhysicalScanStrategy::TableDirtySubgraphEvalPlan {
@@ -799,7 +782,7 @@ fn suite_99_legacy_pages09_and_encrypted_iwpv2_rich_table_roundtrip() {
         .unwrap();
     editor.evaluate_tables().unwrap();
 
-    let doc09 = export_iwa_to_pages09(&mut editor.session.doc).unwrap();
+    let doc09 = export_iwa_to_pages09(&mut editor.session_mut().doc).unwrap();
     let xml09 = write_pages09_xml(&doc09);
     assert!(xml09.contains("4500"));
     let mut migrated = migrate_pages09_to_iwa(&doc09).unwrap();

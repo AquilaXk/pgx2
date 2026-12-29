@@ -977,6 +977,7 @@ pub fn enhance_word_processing_scene(
                     }
                 }
             }
+            _ => {}
         }
     }
 

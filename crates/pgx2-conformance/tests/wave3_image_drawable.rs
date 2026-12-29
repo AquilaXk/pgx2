@@ -1,23 +1,40 @@
 #![forbid(unsafe_code)]
 
 use pgx2::prelude::*;
-use pgx2::{
-    adler32_fast, apply_exif_orientation_rgba, apply_image_adjustments,
-    build_minimal_exif_tiff_orientation, clip_polygon_to_rect_sutherland_hodgman,
-    compute_psnr_rgba_db, convex_hull_monotone_chain, crc32_png, crop_rgba_image, decode_base64,
-    decode_bmp, decode_gif, decode_image, decode_jpeg, decode_png, decode_tiff, encode_base64,
-    encode_bmp_rgba, format_data_uri, naive_alpha_row_bounds_rgba, naive_polygon_line_wrap,
-    offset_closed_polygon_outward, parse_exif_tiff_block, path_contains_point,
-    pixel_fingerprint_fnv1a64, premultiply_alpha_in_place, probe_image_header,
-    raw_bytes_to_svg_data_uri_fast, render_standalone_drawable_svg, resample_rgba_image,
-    sha256_digest, sniff_image_format, solve_fitted_rect_pt, unpremultiply_alpha_in_place,
-    zlib_compress, zlib_decompress, Affine2DQ26, ChromaSubsampling, ColorModel,
-    ContourBandPlacement, ContourObstacle, DashPattern, DiagnosticStage, DropShadowSpec, LineCap,
-    LineJoin, OffsetJoinStyle, PhysicalDpi, PhysicalScanStrategy, PointQ26, Q26Pt, RectQ26,
-    ReflectionSpec,
-};
+use pgx2::DiagnosticStage;
 use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2_container::read_zip_entries;
+use pgx2_contracts::{Affine2DQ26, PointQ26, Q26Pt, RectQ26};
+use pgx2_crypto::sha256_digest;
+use pgx2_drawable::{
+    clip_polygon_to_rect_sutherland_hodgman, convex_hull_monotone_chain, naive_polygon_line_wrap,
+    offset_closed_polygon_outward, path_contains_point, render_standalone_drawable_svg,
+    ContourBandPlacement, ContourObstacle, DashPattern, DropShadowSpec, LineCap, LineJoin,
+    OffsetJoinStyle, ReflectionSpec,
+};
+use pgx2_drawable::{
+    ArrowheadKind, BezierPath, ColorRgba8, ConnectorCurveKind, ConnectorEndpoint,
+    ContourWrapBitGrid, DrawableContent, DrawableFill, DrawableGraphicStyle, DrawableNode,
+    DrawableSceneLayer, DrawableStroke, DrawableTransformSpec, DrawableWrapSpec, FillRule,
+    ImageMaskSpec, MagnetAnchor, ParametricPresetSpec, PointF32, PresetShapeKind, RectF32,
+    VectorPathSource, WrapFitMode, WrapSidePolicy,
+};
+use pgx2_image::{
+    adler32_fast, apply_exif_orientation_rgba, apply_image_adjustments,
+    build_minimal_exif_tiff_orientation, compute_psnr_rgba_db, crc32_png, crop_rgba_image,
+    decode_base64, decode_bmp, decode_gif, decode_image, decode_jpeg, decode_png, decode_tiff,
+    encode_base64, encode_bmp_rgba, format_data_uri, naive_alpha_row_bounds_rgba,
+    parse_exif_tiff_block, pixel_fingerprint_fnv1a64, premultiply_alpha_in_place,
+    probe_image_header, raw_bytes_to_svg_data_uri_fast, resample_rgba_image, sniff_image_format,
+    solve_fitted_rect_pt, unpremultiply_alpha_in_place, zlib_compress, zlib_decompress,
+    ChromaSubsampling, ColorModel, PhysicalDpi,
+};
+use pgx2_image::{
+    ExifOrientation, ImageAdjustments, ImageScaleFit, ResampleFilter, TiffCompression,
+};
+use pgx2_layout::KoreanWrapMode;
+use pgx2_model::SectionStartKind;
+use pgx2_query::PhysicalScanStrategy;
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -445,7 +462,7 @@ fn suite_63_nonconvex_diamond_contour_wrap_shapes_korean_lines_tighter_than_aabb
     let frame = RectF32::from_xywh(300.0, 70.0, 220.0, 180.0);
     let path = ParametricPresetSpec::for_kind(PresetShapeKind::Diamond).build_bezier_path(frame);
     let obs = ContourObstacle::from_bezier_path(
-        pgx2::ObjectId(8101),
+        pgx2_wire::ObjectId(8101),
         &path,
         Affine2DQ26::IDENTITY,
         8.0,
@@ -498,7 +515,7 @@ fn suite_64_transparent_png_alpha_channel_silhouette_wraps_body_text_and_embeds_
         .paragraph_justified(&body)
         .build_editor()
         .unwrap();
-    ed.layout_cfg.wrap_mode = KoreanWrapMode::CjkCharacterBoundary;
+    ed.layout_config_mut().wrap_mode = KoreanWrapMode::CjkCharacterBoundary;
 
     let (scene, _) = ed.layout(Dpi::Css96).unwrap();
     let lines = &scene.pages[0].lines;
@@ -562,59 +579,65 @@ fn suite_65_manhattan_and_curved_connectors_route_with_gradients_shadows_and_ref
     };
 
     let mut scene = DrawableSceneLayer::new();
-    scene.push_node(DrawableNode {
-        id: pgx2::ObjectId(8201),
-        page_index: 0,
-        z_order: 1,
-        transform: DrawableTransformSpec::from_xywh(60.0, 80.0, 110.0, 60.0),
-        style: rich_style.clone(),
-        wrap: DrawableWrapSpec::none_overlay(),
-        accessibility_description: "Node A".to_string(),
-        locked: false,
-        content: DrawableContent::VectorShape {
-            path_source: VectorPathSource::Preset(ParametricPresetSpec::with_corner_radius(8.0)),
-            text_caption: "A".to_string(),
-        },
-    });
+    scene.push_node(
+        DrawableNode::new(
+            pgx2_wire::ObjectId(8201),
+            DrawableTransformSpec::from_xywh(60.0, 80.0, 110.0, 60.0),
+            DrawableContent::VectorShape {
+                path_source: VectorPathSource::Preset(ParametricPresetSpec::with_corner_radius(
+                    8.0,
+                )),
+                text_caption: "A".to_string(),
+            },
+        )
+        .with_page_and_z(0, 1)
+        .with_style(rich_style.clone())
+        .with_wrap(DrawableWrapSpec::none_overlay())
+        .with_accessibility_description("Node A"),
+    );
     rich_style.reflection = None;
-    scene.push_node(DrawableNode {
-        id: pgx2::ObjectId(8202),
-        page_index: 0,
-        z_order: 2,
-        transform: DrawableTransformSpec::from_xywh(340.0, 220.0, 110.0, 60.0),
-        style: rich_style,
-        wrap: DrawableWrapSpec::none_overlay(),
-        accessibility_description: "Node B".to_string(),
-        locked: false,
-        content: DrawableContent::VectorShape {
-            path_source: VectorPathSource::Preset(ParametricPresetSpec::with_corner_radius(8.0)),
-            text_caption: "B".to_string(),
-        },
-    });
-    scene.push_node(DrawableNode {
-        id: pgx2::ObjectId(8203),
-        page_index: 0,
-        z_order: 3,
-        transform: DrawableTransformSpec::from_xywh(170.0, 110.0, 170.0, 140.0),
-        style: DrawableGraphicStyle::pages_connector_slate(ArrowheadKind::StealthBarb),
-        wrap: DrawableWrapSpec::none_overlay(),
-        accessibility_description: "Connector AB".to_string(),
-        locked: false,
-        content: DrawableContent::ConnectionLine {
-            start: ConnectorEndpoint::Attached {
-                target_id: pgx2::ObjectId(8201),
-                magnet: MagnetAnchor::AutoNearest,
+    scene.push_node(
+        DrawableNode::new(
+            pgx2_wire::ObjectId(8202),
+            DrawableTransformSpec::from_xywh(340.0, 220.0, 110.0, 60.0),
+            DrawableContent::VectorShape {
+                path_source: VectorPathSource::Preset(ParametricPresetSpec::with_corner_radius(
+                    8.0,
+                )),
+                text_caption: "B".to_string(),
             },
-            end: ConnectorEndpoint::Attached {
-                target_id: pgx2::ObjectId(8202),
-                magnet: MagnetAnchor::AutoNearest,
+        )
+        .with_page_and_z(0, 2)
+        .with_style(rich_style)
+        .with_wrap(DrawableWrapSpec::none_overlay())
+        .with_accessibility_description("Node B"),
+    );
+    scene.push_node(
+        DrawableNode::new(
+            pgx2_wire::ObjectId(8203),
+            DrawableTransformSpec::from_xywh(170.0, 110.0, 170.0, 140.0),
+            DrawableContent::ConnectionLine {
+                start: ConnectorEndpoint::Attached {
+                    target_id: pgx2_wire::ObjectId(8201),
+                    magnet: MagnetAnchor::AutoNearest,
+                },
+                end: ConnectorEndpoint::Attached {
+                    target_id: pgx2_wire::ObjectId(8202),
+                    magnet: MagnetAnchor::AutoNearest,
+                },
+                curve: ConnectorCurveKind::OrthogonalManhattan {
+                    corner_radius_pt: 8.0,
+                    mid_offset_pt: 0.0,
+                },
             },
-            curve: ConnectorCurveKind::OrthogonalManhattan {
-                corner_radius_pt: 8.0,
-                mid_offset_pt: 0.0,
-            },
-        },
-    });
+        )
+        .with_page_and_z(0, 3)
+        .with_style(DrawableGraphicStyle::pages_connector_slate(
+            ArrowheadKind::StealthBarb,
+        ))
+        .with_wrap(DrawableWrapSpec::none_overlay())
+        .with_accessibility_description("Connector AB"),
+    );
 
     let svg = render_standalone_drawable_svg(&scene, 0, 595.0, 842.0, 96, &budget, &|_| None);
     assert!(svg.contains("data-kind=\"connection-line\""));
@@ -624,43 +647,39 @@ fn suite_65_manhattan_and_curved_connectors_route_with_gradients_shadows_and_ref
 
 #[test]
 fn suite_66_hierarchical_group_nesting_budget_guard_and_scene_hit_test() {
-    let mut leaf = DrawableNode {
-        id: pgx2::ObjectId(8300),
-        page_index: 0,
-        z_order: 1,
-        transform: DrawableTransformSpec::from_xywh(20.0, 20.0, 40.0, 40.0),
-        style: DrawableGraphicStyle::pages_accent_blue_gradient(),
-        wrap: DrawableWrapSpec::none_overlay(),
-        accessibility_description: "Leaf".to_string(),
-        locked: false,
-        content: DrawableContent::VectorShape {
+    let mut leaf = DrawableNode::new(
+        pgx2_wire::ObjectId(8300),
+        DrawableTransformSpec::from_xywh(20.0, 20.0, 40.0, 40.0),
+        DrawableContent::VectorShape {
             path_source: VectorPathSource::Preset(ParametricPresetSpec::for_kind(
                 PresetShapeKind::Ellipse,
             )),
             text_caption: String::new(),
         },
-    };
+    )
+    .with_page_and_z(0, 1)
+    .with_style(DrawableGraphicStyle::pages_accent_blue_gradient())
+    .with_wrap(DrawableWrapSpec::none_overlay())
+    .with_accessibility_description("Leaf");
     let mut shallow_scene = DrawableSceneLayer::new();
     shallow_scene.push_node(leaf.clone());
     let hit = shallow_scene
         .hit_test_page_q26(0, PointQ26::from_pt_f32(40.0, 40.0))
         .expect("hit ellipse center");
-    assert_eq!(hit.drawable_id, pgx2::ObjectId(8300));
+    assert_eq!(hit.drawable_id, pgx2_wire::ObjectId(8300));
 
     for d in 1..=6u64 {
-        leaf = DrawableNode {
-            id: pgx2::ObjectId(8300 + d),
-            page_index: 0,
-            z_order: 1,
-            transform: DrawableTransformSpec::from_xywh(0.0, 0.0, 100.0, 100.0),
-            style: DrawableGraphicStyle::pages_image_frame(),
-            wrap: DrawableWrapSpec::none_overlay(),
-            accessibility_description: "Group".to_string(),
-            locked: false,
-            content: DrawableContent::Group {
+        leaf = DrawableNode::new(
+            pgx2_wire::ObjectId(8300 + d),
+            DrawableTransformSpec::from_xywh(0.0, 0.0, 100.0, 100.0),
+            DrawableContent::Group {
                 children: vec![leaf],
             },
-        };
+        )
+        .with_page_and_z(0, 1)
+        .with_style(DrawableGraphicStyle::pages_image_frame())
+        .with_wrap(DrawableWrapSpec::none_overlay())
+        .with_accessibility_description("Group");
     }
     let mut deep_scene = DrawableSceneLayer::new();
     deep_scene.push_node(leaf);
@@ -689,23 +708,23 @@ fn suite_67_query_optimizer_media_lazy_header_scan_and_contour_wrap_bitgrid_plan
         panic!("expected MediaHeaderLazyMetadataScan");
     }
     assert!(mplan
-        .explain(&ed.optimizer.stats)
+        .explain(&ed.optimizer().stats)
         .contains("MediaHeaderLazyMetadataScan"));
 
-    ed.insert_drawable(DrawableNode {
-        id: pgx2::ObjectId(0),
-        page_index: 0,
-        z_order: 2,
-        transform: DrawableTransformSpec::from_xywh(200.0, 160.0, 140.0, 100.0),
-        style: DrawableGraphicStyle::pages_accent_blue_gradient(),
-        wrap: DrawableWrapSpec::contour(8.0),
-        accessibility_description: "Star".to_string(),
-        locked: false,
-        content: DrawableContent::VectorShape {
-            path_source: VectorPathSource::Preset(ParametricPresetSpec::with_star(5, 0.45)),
-            text_caption: String::new(),
-        },
-    })
+    ed.insert_drawable(
+        DrawableNode::new(
+            pgx2_wire::ObjectId(0),
+            DrawableTransformSpec::from_xywh(200.0, 160.0, 140.0, 100.0),
+            DrawableContent::VectorShape {
+                path_source: VectorPathSource::Preset(ParametricPresetSpec::with_star(5, 0.45)),
+                text_caption: String::new(),
+            },
+        )
+        .with_page_and_z(0, 2)
+        .with_style(DrawableGraphicStyle::pages_accent_blue_gradient())
+        .with_wrap(DrawableWrapSpec::contour(8.0))
+        .with_accessibility_description("Star"),
+    )
     .unwrap();
 
     let cplan = ed.explain_contour_wrap_plan(0, 128).unwrap();
@@ -723,7 +742,7 @@ fn suite_67_query_optimizer_media_lazy_header_scan_and_contour_wrap_bitgrid_plan
         panic!("expected ContourWrapBitGridPlan");
     }
     assert!(cplan
-        .explain(&ed.optimizer.stats)
+        .explain(&ed.optimizer().stats)
         .contains("ContourWrapBitGridPlan"));
 }
 

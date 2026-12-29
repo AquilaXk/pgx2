@@ -84,16 +84,8 @@ fn editor_session_fused_intervals_and_styles_hyperlinks_footnotes() {
     let mut ed = EditorSession::new(doc);
 
     let intervals = vec![
-        FusedReplaceInterval {
-            start_utf16: 0,
-            end_utf16: 3,
-            replacement: "1st".to_string(),
-        },
-        FusedReplaceInterval {
-            start_utf16: 8,
-            end_utf16: 13,
-            replacement: "3rd".to_string(),
-        },
+        FusedReplaceInterval::new(0, 3, "1st"),
+        FusedReplaceInterval::new(8, 13, "3rd"),
     ];
     ed.apply_fused_intervals(&intervals, "batch replace")
         .unwrap();

@@ -517,6 +517,7 @@ impl PdfDocumentBuilder {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Pdf17InspectionReport {
     pub version_header: String,
     pub has_binary_marker: bool,

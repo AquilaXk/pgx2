@@ -1,6 +1,8 @@
 # `pgx2` v2.0.0 Public API Consolidation & Migration Plan
 
-This document specifies the planned `v2.0.0` public API consolidation for `pgx2`. The `1.x` series remains **strictly SemVer-frozen** (`docs/api/public-api.snapshot.txt`, `scripts/run_semver_checks.sh`); none of the breaking changes below are applied during `1.x`.
+> **Status: Implemented in `v2.0.0` (Option A)** — Documented public API surface reduced from `2,653` items (`102` facade root exports) to **`614` items** (**`-76.9%` reduction**, `95` curated `pgx2` facade root exports + `177` `pgx2-contracts` shared embedder items), all `50` `#[doc(hidden)]` re-export shims removed from `crates/pgx2/src/lib.rs`, `Editor` fields encapsulated behind accessors, `#[non_exhaustive]` applied to `66` extensible structs and `22` extensible enums, `PdfExportConfig` bold font unified, and ABI bumped to `0x0200_0000`.
+
+This document records the executed `v2.0.0` public API consolidation for `pgx2` and the `1.x -> 2.0.0` migration guide. The `2.x` series now enforces strict SemVer compatibility against the frozen `2.0.0` baseline (`docs/api/public-api.snapshot.txt`, `docs/api/semver-baseline.txt`, `scripts/run_semver_checks.sh`).
 
 ## 1. Current `1.x` Public API Inventory
 

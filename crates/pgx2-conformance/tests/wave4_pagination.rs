@@ -1,14 +1,27 @@
 #![forbid(unsafe_code)]
 
 use pgx2::prelude::*;
-use pgx2::{
-    expand_smart_field_template, export_iwa_to_pages09, migrate_pages09_to_iwa, parse_pages09_xml,
-    solve_paragraph_line_split, write_pages09_xml, BalancedColumnSolver, BreakChainBitset,
-    BudgetViolation, FpPt, LogicalPlan, ObjectId, PagesDocument, ParagraphBreakFlags64,
-    ParagraphSplitDecision, PhysicalScanStrategy, SmartFieldContext, StyleRun, TocNumberPosition,
-};
+use pgx2::FootnotePlacementKind;
+use pgx2::{BudgetViolation, PagesDocument};
 use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2_layout::ParagraphMetricDescriptor;
+use pgx2_layout::{
+    solve_paragraph_line_split, BalancedColumnSolver, BreakChainBitset, FpPt,
+    ParagraphBreakFlags64, ParagraphSplitDecision,
+};
+use pgx2_layout::{FacingSpreadSlot, SpreadLayoutPlan};
+use pgx2_legacy09::{
+    export_iwa_to_pages09, migrate_pages09_to_iwa, parse_pages09_xml, write_pages09_xml,
+};
+use pgx2_model::{expand_smart_field_template, SmartFieldContext, StyleRun, TocNumberPosition};
+use pgx2_model::{
+    FacingPagesSpec, FootnoteLayoutPolicy, FootnoteMarkFormat, FrameColumnSpec, HeaderFooterTriad,
+    LinkedTextFrame, LinkedTextThreadGraph, MasterBackgroundWatermark, MasterBorderOrnament,
+    PageNumberFormat, SectionPageNumbering, SectionStartKind, ThreadColorTag, TocDefinition,
+    TocLeaderKind,
+};
+use pgx2_query::{LogicalPlan, PhysicalScanStrategy};
+use pgx2_wire::ObjectId;
 use std::fs;
 
 #[test]
@@ -34,7 +47,7 @@ fn suite_69_all_six_real_samples_wave4_layout_digests_and_facing_spread_svg() {
         }
 
         let _ = ed
-            .session
+            .session_mut()
             .doc
             .harvest_toc_headings()
             .expect("harvest headings");
@@ -47,7 +60,7 @@ fn suite_70_page_layout_dtp_mode_canvas_backgrounds_and_zip_roundtrip() {
     assert_eq!(ed.document_mode().unwrap(), DocumentMode::PageLayout);
 
     {
-        let mut graph = ed.session.doc.linked_thread_graph().unwrap();
+        let mut graph = ed.session_mut().doc.linked_thread_graph().unwrap();
         assert_eq!(graph.canvas_pages.len(), 4);
         graph.canvas_pages[0].background_rgba = Some(RgbaColor {
             r: 248,
@@ -56,7 +69,10 @@ fn suite_70_page_layout_dtp_mode_canvas_backgrounds_and_zip_roundtrip() {
             a: 255,
         });
         graph.canvas_pages[0].suppress_master_objects = true;
-        ed.session.doc.set_linked_thread_graph(&graph).unwrap();
+        ed.session_mut()
+            .doc
+            .set_linked_thread_graph(&graph)
+            .unwrap();
     }
 
     ed.set_three_slot_header_footer(
@@ -293,14 +309,17 @@ fn suite_76_multi_page_subcolumn_linked_text_threads_and_overflow_badge_svg() {
         .unwrap();
 
     {
-        let mut graph = ed.session.doc.linked_thread_graph().unwrap();
+        let mut graph = ed.session_mut().doc.linked_thread_graph().unwrap();
         for f in &mut graph.frames {
             if f.page_index == 1 {
                 f.columns = FrameColumnSpec::equal(2, 12.0);
                 f.columns.show_column_rule = true;
             }
         }
-        ed.session.doc.set_linked_thread_graph(&graph).unwrap();
+        ed.session_mut()
+            .doc
+            .set_linked_thread_graph(&graph)
+            .unwrap();
     }
 
     let (scene, _) = ed.layout(Dpi::Css96).unwrap();
@@ -341,7 +360,7 @@ fn suite_77_linked_thread_mutations_reflow_unlink_merge_hit_test_and_caret() {
     assert_eq!(caret1.page_index, 1);
 
     let f0_hit_rect = &scene1.thread_layout.frames[0].line_hits[0];
-    let graph_snap = ed.session.doc.linked_thread_graph().unwrap();
+    let graph_snap = ed.session_mut().doc.linked_thread_graph().unwrap();
     let hit = scene1
         .hit_test_linked_thread(
             &graph_snap,
@@ -355,7 +374,10 @@ fn suite_77_linked_thread_mutations_reflow_unlink_merge_hit_test_and_caret() {
     let mid_frame_id = graph_snap.ordered_frames_for_thread(tid)[1].frame_id;
     let mut graph_mut = graph_snap;
     assert!(graph_mut.remove_frame_and_reflow(mid_frame_id));
-    ed.session.doc.set_linked_thread_graph(&graph_mut).unwrap();
+    ed.session_mut()
+        .doc
+        .set_linked_thread_graph(&graph_mut)
+        .unwrap();
 
     let (scene2, _) = ed.layout(Dpi::Css96).unwrap();
     let sum2 = scene2.thread_layout.summaries.get(&tid).unwrap();
@@ -495,7 +517,7 @@ fn suite_80_oversized_footnote_splits_across_pages_with_typographic_marks() {
     assert!(scene.pages[1]
         .primitives
         .iter()
-        .any(|p| matches!(p, pgx2::PagePrimitive::FootnoteSeparator { .. })));
+        .any(|p| matches!(p, pgx2_layout::PagePrimitive::FootnoteSeparator { .. })));
 }
 
 #[test]
@@ -560,13 +582,13 @@ fn suite_82_multi_page_toc_fixed_point_ripple_convergence_and_svg_anchors() {
             );
     }
     let mut ed = builder.build_editor().unwrap();
-    let toc_id = ed.session.doc.allocate_object_id().unwrap();
+    let toc_id = ed.session_mut().doc.allocate_object_id().unwrap();
     let mut toc = TocDefinition::standard_document_toc(toc_id, "전체 목차", 0);
     if let Some(rule0) = toc.level_rules.first_mut() {
         rule0.leader = TocLeaderKind::Dots;
         rule0.number_position = TocNumberPosition::RightAlignedWithLeader;
     }
-    ed.session.doc.upsert_toc_definition(&toc).unwrap();
+    ed.session_mut().doc.upsert_toc_definition(&toc).unwrap();
 
     let (scene, _) = ed.layout(Dpi::Css96).unwrap();
     assert_eq!(scene.toc_entries.len(), 34);
@@ -589,10 +611,10 @@ fn suite_82_multi_page_toc_fixed_point_ripple_convergence_and_svg_anchors() {
     assert!(toc_svg.contains(&expected_href));
     assert!(toc_svg.contains("stroke-dasharray="));
 
-    if let Some(pgx2::PagePrimitive::TocBlockSlice(slice)) = scene.pages[0]
+    if let Some(pgx2_layout::PagePrimitive::TocBlockSlice(slice)) = scene.pages[0]
         .primitives
         .iter()
-        .find(|p| matches!(p, pgx2::PagePrimitive::TocBlockSlice(_)))
+        .find(|p| matches!(p, pgx2_layout::PagePrimitive::TocBlockSlice(_)))
     {
         let hr = &slice.entries[0].hit_rect;
         let nav = scene
@@ -616,7 +638,7 @@ fn suite_83_legacy_pages09_dual_mode_page_layout_and_linked_thread_roundtrip() {
     )
     .unwrap();
 
-    let doc09 = export_iwa_to_pages09(&mut ed.session.doc).unwrap();
+    let doc09 = export_iwa_to_pages09(&mut ed.session_mut().doc).unwrap();
     assert!(doc09.page_layout_mode);
     assert!(doc09.facing_pages);
 
@@ -663,8 +685,8 @@ fn suite_84_optimizer_page_prefix_digest_reuse_and_manifest_v080_audit() {
         .collect();
     let prev_digests = scene1.page_digests_fnv64.clone();
 
-    let total_u16 = ed.session.utf_index().total_utf16();
-    ed.session
+    let total_u16 = ed.session().utf_index().total_utf16();
+    ed.session_mut()
         .replace_text_utf16(
             Utf16Offset(total_u16.0.saturating_sub(3)),
             total_u16,

@@ -665,6 +665,7 @@ pub fn encrypt_iwpv2_member_seeded(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct EncryptedArchiveSummary {
     pub verifier_version: u16,
     pub pbkdf2_iterations: u32,
@@ -675,6 +676,7 @@ pub struct EncryptedArchiveSummary {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct DecryptionStats {
     pub pbkdf2_iterations: u32,
     pub decrypted_members: usize,

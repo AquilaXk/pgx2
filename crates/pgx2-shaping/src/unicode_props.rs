@@ -3,6 +3,7 @@
 use pgx2_font::SfntTag;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Script {
     Common,
     Inherited,

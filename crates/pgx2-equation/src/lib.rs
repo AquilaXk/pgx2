@@ -21,9 +21,11 @@ mod tex_box_layout;
 
 #[doc(hidden)]
 pub use latex_parser::{parse_latex_equation, strip_outer_math_delimiters, MatrixEnvKind};
+#[doc(hidden)]
 pub use latex_parser::{EquationError, MathNode};
 #[doc(hidden)]
 pub use mathml::{escape_mathml_text, math_node_to_mathml, parse_mathml_equation};
+#[doc(hidden)]
 pub use svg_renderer::render_equation_standalone_svg;
 #[doc(hidden)]
 pub use svg_renderer::{render_equation_at_baseline_svg, render_equation_group_svg};
@@ -33,6 +35,7 @@ pub use symbols::{
     lookup_latex_symbol, map_styled_unicode_string, AccentKind, AtomClass, DelimiterKind,
     MathFontVariant, ResolvedTexSymbol, TEX_SYMBOL_TABLE,
 };
+#[doc(hidden)]
 pub use tex_box_layout::TypesetEquation;
 #[doc(hidden)]
 pub use tex_box_layout::{
@@ -43,6 +46,7 @@ pub use tex_box_layout::{
 use pgx2_contracts::{fnv1a64_fingerprint, SecurityBudget};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[doc(hidden)]
 pub struct EquationDigest64(pub u64);
 
 impl EquationDigest64 {
@@ -57,15 +61,24 @@ impl EquationDigest64 {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct CompiledEquationBundle {
-    pub digest: EquationDigest64,
-    pub latex_source: String,
-    pub mathml: String,
-    pub ast: MathNode,
-    pub typeset: TypesetEquation,
+mod facade_exports {
+    use super::*;
+
+    #[derive(Debug, Clone, PartialEq)]
+    #[non_exhaustive]
+    pub struct CompiledEquationBundle {
+        pub digest: EquationDigest64,
+        pub latex_source: String,
+        pub mathml: String,
+        pub ast: MathNode,
+        pub typeset: TypesetEquation,
+    }
 }
 
+#[doc(hidden)]
+pub use facade_exports::CompiledEquationBundle;
+
+#[doc(hidden)]
 pub fn compile_latex_equation(
     latex: &str,
     base_font_size_pt: f32,
@@ -89,6 +102,7 @@ pub fn compile_latex_equation(
     })
 }
 
+#[doc(hidden)]
 pub fn compile_mathml_equation(
     mathml_xml: &str,
     base_font_size_pt: f32,

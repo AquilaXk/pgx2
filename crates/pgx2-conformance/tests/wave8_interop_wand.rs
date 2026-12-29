@@ -1,16 +1,19 @@
 #![forbid(unsafe_code)]
 
 use pgx2::prelude::*;
-use pgx2::{
-    decode_image_or_passthrough_placeholder, verify_ocf_uncompressed_mimetype,
-    BlockMaxWandCorpusIndex, Bloom256, CancelToken, DocxInspector, Epub3Inspector, PagesDocument,
-    PagesMaskPreset7, PhysicalScanStrategy, TabStopLeaderKind, IWPV2_DEFAULT_ITERATIONS,
-};
+use pgx2::{CancelToken, PagesDocument, TabStopLeaderKind};
 use pgx2_conformance::{sample_pages_path, REAL_SAMPLE_CORPUS};
 use pgx2_container::{
     properties_plist_indicates_encrypted, read_zip_entries_with_budget, write_stored_zip,
 };
+use pgx2_crypto::IWPV2_DEFAULT_ITERATIONS;
 use pgx2_crypto::{decrypt_zip_entries_all, encrypt_zip_entries_os_random};
+use pgx2_drawable::PagesMaskPreset7;
+use pgx2_drawable::{ImageMaskSpec, RectF32};
+use pgx2_image::decode_image_or_passthrough_placeholder;
+use pgx2_interop::{verify_ocf_uncompressed_mimetype, DocxInspector, Epub3Inspector};
+use pgx2_model::TocDefinition;
+use pgx2_query::{BlockMaxWandCorpusIndex, Bloom256, PhysicalScanStrategy};
 use pgx2_table::Decimal128Payload;
 use pgx2_wire::{DirtyBitSet, ObjectId};
 use std::fs;
@@ -100,10 +103,10 @@ fn suite_133_wave8_docx_ooxml_omml_bidirectional_roundtrip() {
     assert!(rep.extracted_text.contains("상호운용성"));
 
     let mut reimported = Editor::import_docx_bytes(&docx_bytes).unwrap();
-    assert!(reimported.session.snapshot().text.contains("상호운용성"));
-    assert_eq!(reimported.session.doc.tables().unwrap().len(), 1);
-    assert_eq!(reimported.session.doc.equations().unwrap().len(), 1);
-    assert_eq!(reimported.session.doc.footnotes().unwrap().len(), 1);
+    assert!(reimported.session().snapshot().text.contains("상호운용성"));
+    assert_eq!(reimported.session_mut().doc.tables().unwrap().len(), 1);
+    assert_eq!(reimported.session_mut().doc.equations().unwrap().len(), 1);
+    assert_eq!(reimported.session_mut().doc.footnotes().unwrap().len(), 1);
 }
 
 #[test]
@@ -134,11 +137,11 @@ fn suite_134_wave8_html5_mathml_svg_chart_bidirectional_roundtrip() {
 
     let mut reimported = Editor::import_html5(&html).unwrap();
     assert!(reimported
-        .session
+        .session()
         .snapshot()
         .text
         .contains("HTML5 시맨틱 문서"));
-    assert!(!reimported.session.doc.equations().unwrap().is_empty());
+    assert!(!reimported.session_mut().doc.equations().unwrap().is_empty());
 }
 
 #[test]
@@ -161,7 +164,7 @@ fn suite_135_wave8_epub33_ocf_stored_mimetype_and_nav_roundtrip() {
     assert!(rep.spine_chapter_count >= 2);
 
     let reimported = Editor::import_epub3_bytes(&epub_bytes).unwrap();
-    let txt = &reimported.session.snapshot().text;
+    let txt = &reimported.session().snapshot().text;
     assert!(txt.contains("제1장 전자책"));
     assert!(txt.contains("제2장 OPF"));
 }
@@ -260,7 +263,7 @@ fn suite_138_p0_1_real_apple_iwa_schema_ids_and_real_sample_decoding() {
         .build_editor()
         .unwrap();
     let toc = TocDefinition::standard_document_toc(ObjectId(0), "목차", 0);
-    built.session.doc.upsert_toc_definition(&toc).unwrap();
+    built.session_mut().doc.upsert_toc_definition(&toc).unwrap();
 
     let saved = built.flush_and_save_pages_bytes().unwrap();
     let mut reopened = PagesDocument::open_zip_bytes(&saved).unwrap();
@@ -323,7 +326,7 @@ fn suite_140_p0_2_iwpv2_pre_decrypt_mac_tamper_rejection_and_os_csprng_non_deter
     );
 
     let reopen1 = Editor::open_bytes_with_password(&enc1, "CorrectHorseBatteryStaple!").unwrap();
-    assert!(reopen1.session.snapshot().text.contains("OS CSPRNG"));
+    assert!(reopen1.session().snapshot().text.contains("OS CSPRNG"));
 
     let budget = SecurityBudget::strict_default();
     let mut entries = read_zip_entries_with_budget(&enc1, &budget).unwrap();
@@ -379,7 +382,7 @@ fn suite_141_p0_3_fail_closed_xml_dtd_xxe_zip_bomb_and_sparse_dirty_bitset() {
         .collect();
     let wrapped_zip = write_stored_zip(&prefixed).unwrap();
     let opened = Editor::open_bytes_with_budget(&wrapped_zip, &budget).unwrap();
-    assert!(!opened.session.snapshot().text.is_empty());
+    assert!(!opened.session().snapshot().text.is_empty());
 }
 
 #[test]
@@ -390,7 +393,7 @@ fn suite_142_p0_4_and_p0_5_gif_debug_u8_no_overflow_and_pdf17_embedded_cid_font(
     }
     let img = RasterImage::new_rgba(16, 16, rgba).unwrap();
     let gif_bytes = img.to_gif_bytes().unwrap();
-    let decoded = pgx2::decode_gif(&gif_bytes, &SecurityBudget::strict_default()).unwrap();
+    let decoded = pgx2_image::decode_gif(&gif_bytes, &SecurityBudget::strict_default()).unwrap();
     assert_eq!((decoded.width, decoded.height), (16, 16));
 
     let mut ed = DocumentBuilder::a4_korean()
@@ -412,7 +415,7 @@ fn suite_142_p0_4_and_p0_5_gif_debug_u8_no_overflow_and_pdf17_embedded_cid_font(
 fn suite_143_p1_1_and_p1_4_in_memory_font_registry_and_heic_pdf_passthrough() {
     let budget = SecurityBudget::strict_default();
     let heic_bytes = build_synthetic_heic_header_bytes(4032, 3024, 1);
-    let heic_hdr = pgx2::probe_image_header(&heic_bytes, &budget).unwrap();
+    let heic_hdr = pgx2_image::probe_image_header(&heic_bytes, &budget).unwrap();
     assert_eq!(heic_hdr.format, ImageFormat::Heic);
     assert_eq!((heic_hdr.width, heic_hdr.height), (4032, 3024));
     assert_eq!(
@@ -425,7 +428,7 @@ fn suite_143_p1_1_and_p1_4_in_memory_font_registry_and_heic_pdf_passthrough() {
     assert!(placeholder.width > 0 && placeholder.height > 0);
 
     let mini_pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /Page /MediaBox [0 0 320 180] >>\nendobj\n%%EOF";
-    let pdf_hdr = pgx2::probe_image_header(mini_pdf, &budget).unwrap();
+    let pdf_hdr = pgx2_image::probe_image_header(mini_pdf, &budget).unwrap();
     assert_eq!(pdf_hdr.format, ImageFormat::PdfVector);
     assert_eq!((pdf_hdr.width, pdf_hdr.height), (320, 180));
     let (_, pwarn) = decode_image_or_passthrough_placeholder(mini_pdf, &budget).unwrap();
@@ -453,7 +456,7 @@ fn suite_144_p1_2_and_p1_3_host_boundary_cancel_atomic_footnote_undo_and_p2_feat
     let tmpl_ed = Editor::open_template_bytes(&sample, &budget).unwrap();
     let doc_id = String::from_utf8(
         tmpl_ed
-            .session
+            .session()
             .doc
             .package
             .raw_assets
@@ -468,19 +471,19 @@ fn suite_144_p1_2_and_p1_3_host_boundary_cancel_atomic_footnote_undo_and_p2_feat
         .paragraph("각주 원자성 테스트 문장입니다.")
         .build_editor()
         .unwrap();
-    let before_txt = ed.session.snapshot().text.clone();
-    ed.session
+    let before_txt = ed.session().snapshot().text.clone();
+    ed.session_mut()
         .insert_footnote_at(Utf16Offset(2), "원자적 Undo 검증 각주")
         .unwrap();
-    assert_eq!(ed.session.undo_depth(), 1);
-    assert!(!ed.session.snapshot().footnote_runs.is_empty());
+    assert_eq!(ed.session_mut().undo_depth(), 1);
+    assert!(!ed.session().snapshot().footnote_runs.is_empty());
     ed.undo().unwrap();
-    assert_eq!(ed.session.snapshot().text, before_txt);
-    assert!(ed.session.snapshot().footnote_runs.is_empty());
+    assert_eq!(ed.session().snapshot().text, before_txt);
+    assert!(ed.session().snapshot().footnote_runs.is_empty());
 
-    ed.session = ed.session.with_max_undo_entries(8);
+    ed.session_mut().set_max_undo_entries(8);
     for i in 0..20u32 {
-        ed.session
+        ed.session_mut()
             .replace_text_utf16(
                 Utf16Offset(0),
                 Utf16Offset(0),
@@ -489,7 +492,7 @@ fn suite_144_p1_2_and_p1_3_host_boundary_cancel_atomic_footnote_undo_and_p2_feat
             )
             .unwrap();
     }
-    assert_eq!(ed.session.undo_depth(), 8);
+    assert_eq!(ed.session_mut().undo_depth(), 8);
 
     for preset in PagesMaskPreset7::ALL_7 {
         let mask = ImageMaskSpec::from_pages_preset7(preset);

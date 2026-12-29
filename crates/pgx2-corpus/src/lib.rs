@@ -2,14 +2,14 @@
 
 //! Real `.pages` corpus manifest, SHA-256 registry, and fixture indexing utilities.
 
-use pgx2::{
-    decode_image_or_passthrough_placeholder, verify_ocf_uncompressed_mimetype, CancelToken, Dpi,
-    Editor, ImageFormat, PagesDocument, PagesMaskPreset7, Utf16Offset, IWPV2_DEFAULT_ITERATIONS,
-};
+use pgx2::{CancelToken, Dpi, Editor, ImageFormat, PagesDocument, Utf16Offset};
 use pgx2_container::{read_zip_entries_with_budget, write_stored_zip, ComponentSlot, PagesPackage};
 use pgx2_contracts::{EngineCapabilityManifest, SecurityBudget, WaveStatus};
-use pgx2_crypto::{decrypt_zip_entries_all, encrypt_zip_entries_seeded};
+use pgx2_crypto::{decrypt_zip_entries_all, encrypt_zip_entries_seeded, IWPV2_DEFAULT_ITERATIONS};
+use pgx2_drawable::PagesMaskPreset7;
 use pgx2_ffi::{emit_c11_header, FfiHandleArena, Pgx2StatusCode};
+use pgx2_image::decode_image_or_passthrough_placeholder;
+use pgx2_interop::verify_ocf_uncompressed_mimetype;
 use pgx2_legacy09::parse_pages09_xml;
 use pgx2_snappy::{decompress_iwa_chunks, DEFAULT_MAX_STREAM_BYTES};
 use pgx2_table::Decimal128Payload;
@@ -423,7 +423,7 @@ fn ordered_paragraph_subsequence_pct(expected: &[String], actual: &[String]) -> 
     ((matched * 100) / expected.len()) as u32
 }
 
-fn classify_heading_level(style: &pgx2::pgx2_model::ParagraphStyleSummary) -> Option<u8> {
+fn classify_heading_level(style: &pgx2_model::ParagraphStyleSummary) -> Option<u8> {
     if let Some(lv) = style.heading_level {
         if (1..=6).contains(&lv) {
             return Some(lv);
@@ -618,16 +618,16 @@ fn find_first_run_mismatch(
 
 /// Extracts an ordered `StructuralAstSnapshot` directly from an open `Editor`.
 pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot {
-    let snap = ed.session.snapshot().clone();
-    let para_styles_vec = ed.session.doc.paragraph_styles().unwrap_or_default();
+    let snap = ed.session().snapshot().clone();
+    let para_styles_vec = ed.session_mut().doc.paragraph_styles().unwrap_or_default();
     let para_styles: std::collections::BTreeMap<
         pgx2_wire::ObjectId,
-        pgx2::pgx2_model::ParagraphStyleSummary,
+        pgx2_model::ParagraphStyleSummary,
     > = para_styles_vec.into_iter().map(|s| (s.id, s)).collect();
-    let char_styles = ed.session.doc.character_styles().unwrap_or_default();
-    let list_styles = ed.session.doc.list_styles().unwrap_or_default();
-    let footnote_entries = ed.session.doc.footnotes().unwrap_or_default();
-    let hyperlink_spans = ed.session.doc.hyperlinks().unwrap_or_default();
+    let char_styles = ed.session_mut().doc.character_styles().unwrap_or_default();
+    let list_styles = ed.session_mut().doc.list_styles().unwrap_or_default();
+    let footnote_entries = ed.session_mut().doc.footnotes().unwrap_or_default();
+    let hyperlink_spans = ed.session_mut().doc.hyperlinks().unwrap_or_default();
 
     let mut paragraphs = Vec::new();
     let mut paragraph_runs = Vec::new();
@@ -655,7 +655,7 @@ pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot
             .and_then(|r| r.style_id)
             .and_then(|id| list_styles.get(&id))
             .copied()
-            .unwrap_or(pgx2::pgx2_model::ListKind::None);
+            .unwrap_or(pgx2_model::ListKind::None);
 
         if !norm.is_empty() {
             let paragraph_index = paragraphs.len();
@@ -668,7 +668,7 @@ pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot
                     font_sizes.push((ps.font_size_pt * 10.0).round() as u16);
                 }
             }
-            if l_kind != pgx2::pgx2_model::ListKind::None {
+            if l_kind != pgx2_model::ListKind::None {
                 list_items.push(norm);
             }
 
@@ -834,7 +834,7 @@ pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot
     font_sizes.dedup();
 
     let tables: Vec<TableAstSummary> = ed
-        .session
+        .session_mut()
         .doc
         .tables()
         .unwrap_or_default()
@@ -860,7 +860,7 @@ pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot
         .collect();
 
     let floating_shapes: Vec<String> = ed
-        .session
+        .session_mut()
         .doc
         .floating_shapes()
         .unwrap_or_default()
@@ -870,7 +870,7 @@ pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot
         .collect();
 
     let mut headers_footers = Vec::new();
-    if let Ok(ps) = ed.session.doc.page_setup() {
+    if let Ok(ps) = ed.session_mut().doc.page_setup() {
         let h = normalize_ast_text(&ps.header_text);
         if !h.is_empty() {
             headers_footers.push(h);
@@ -888,7 +888,7 @@ pub fn capture_structural_ast_snapshot(ed: &mut Editor) -> StructuralAstSnapshot
         .collect();
 
     let comment_count = ed
-        .session
+        .session_mut()
         .doc
         .comments()
         .map(|c| c.len())
@@ -1090,11 +1090,21 @@ pub fn verify_iwa_structural_roundtrip_editor(
         detail,
     };
 
-    let snap_before = ed.session.snapshot().clone();
-    let tables_before = ed.session.doc.tables().map(|v| v.len()).unwrap_or(0);
-    let footnotes_before = ed.session.doc.footnotes().map(|v| v.len()).unwrap_or(0);
+    let snap_before = ed.session().snapshot().clone();
+    let tables_before = ed.session_mut().doc.tables().map(|v| v.len()).unwrap_or(0);
+    let footnotes_before = ed
+        .session_mut()
+        .doc
+        .footnotes()
+        .map(|v| v.len())
+        .unwrap_or(0);
     let comments_before = snap_before.comment_runs.len();
-    let hyperlinks_before = ed.session.doc.hyperlinks().map(|v| v.len()).unwrap_or(0);
+    let hyperlinks_before = ed
+        .session_mut()
+        .doc
+        .hyperlinks()
+        .map(|v| v.len())
+        .unwrap_or(0);
     let (scene_before, _) = ed
         .layout(Dpi::Points72)
         .map_err(|e| err(format!("layout before save failed: {}", e)))?;
@@ -1138,10 +1148,10 @@ pub fn verify_iwa_structural_roundtrip_editor(
                     })?;
                 }
                 if name == "Index/Document.iwa" {
-                    if obj.primary_type() == Some(pgx2::pgx2_model::MSG_TP_DOCUMENT) {
+                    if obj.primary_type() == Some(pgx2_model::MSG_TP_DOCUMENT) {
                         has_tp_document_root = true;
                     }
-                    if obj.primary_type() == Some(pgx2::pgx2_model::MSG_STORAGE) {
+                    if obj.primary_type() == Some(pgx2_model::MSG_STORAGE) {
                         has_body_storage = true;
                     }
                 }
@@ -1154,17 +1164,22 @@ pub fn verify_iwa_structural_roundtrip_editor(
     let cov = reopened
         .audit_iwa_object_coverage()
         .map_err(|e| err(format!("iwa coverage audit failed: {}", e)))?;
-    let snap_after = reopened.session.snapshot().clone();
-    let tables_after = reopened.session.doc.tables().map(|v| v.len()).unwrap_or(0);
+    let snap_after = reopened.session().snapshot().clone();
+    let tables_after = reopened
+        .session_mut()
+        .doc
+        .tables()
+        .map(|v| v.len())
+        .unwrap_or(0);
     let footnotes_after = reopened
-        .session
+        .session_mut()
         .doc
         .footnotes()
         .map(|v| v.len())
         .unwrap_or(0);
     let comments_after = snap_after.comment_runs.len();
     let hyperlinks_after = reopened
-        .session
+        .session_mut()
         .doc
         .hyperlinks()
         .map(|v| v.len())
@@ -1325,7 +1340,7 @@ pub fn audit_real_pages_differential(
 
     let mut ed = Editor::open_bytes_with_budget(raw_bytes, &budget)
         .map_err(|e| err(format!("editor open failed: {}", e)))?;
-    let orig_text = ed.session.snapshot().text.clone();
+    let orig_text = ed.session().snapshot().text.clone();
     let probe_tokens = extract_semantic_probe_tokens(&orig_text);
 
     let ast_before = capture_structural_ast_snapshot(&mut ed);
@@ -1334,20 +1349,20 @@ pub fn audit_real_pages_differential(
     let structural_rep = verify_iwa_structural_roundtrip_editor(sample_name, &mut ed, &budget)?;
     let structural_roundtrip_ok = structural_rep.is_valid();
 
-    ed.session
+    ed.session_mut()
         .replace_text_utf16(Utf16Offset(0), Utf16Offset(0), "가", "diff_probe")
         .map_err(|e| err(e.to_string()))?;
-    let after_insert_text = ed.session.snapshot().text.clone();
+    let after_insert_text = ed.session().snapshot().text.clone();
     ed.undo().map_err(|e| err(e.to_string()))?;
     let edit_undo_exact_match =
-        after_insert_text.starts_with('가') && ed.session.snapshot().text == orig_text;
+        after_insert_text.starts_with('가') && ed.session().snapshot().text == orig_text;
 
     let (docx_bytes, _) = ed
         .export_docx_bytes(Some(sample_name))
         .map_err(|e| err(e.to_string()))?;
     let (docx_token_match_pct, docx_ordered_para_pct) = Editor::import_docx_bytes(&docx_bytes)
         .map(|mut imported| {
-            let tok = semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text);
+            let tok = semantic_token_match_pct(&probe_tokens, &imported.session().snapshot().text);
             let ast_after = capture_structural_ast_snapshot(&mut imported);
             let para_pct =
                 compare_structural_ast(&ast_before, &ast_after).ordered_paragraph_match_pct;
@@ -1364,7 +1379,7 @@ pub fn audit_real_pages_differential(
         Editor::import_html5(&html5_str)
             .map(|mut imported| {
                 let tok =
-                    semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text);
+                    semantic_token_match_pct(&probe_tokens, &imported.session().snapshot().text);
                 let ast_after = capture_structural_ast_snapshot(&mut imported);
                 let para_pct =
                     compare_structural_ast(&ast_before, &ast_after).ordered_paragraph_match_pct;
@@ -1384,8 +1399,10 @@ pub fn audit_real_pages_differential(
         if verify_ocf_uncompressed_mimetype(&epub_bytes) {
             Editor::import_epub3_bytes(&epub_bytes)
                 .map(|mut imported| {
-                    let tok =
-                        semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text);
+                    let tok = semantic_token_match_pct(
+                        &probe_tokens,
+                        &imported.session().snapshot().text,
+                    );
                     let ast_after = capture_structural_ast_snapshot(&mut imported);
                     let para_pct =
                         compare_structural_ast(&ast_before, &ast_after).ordered_paragraph_match_pct;
@@ -1405,7 +1422,7 @@ pub fn audit_real_pages_differential(
         Editor::open_bytes_with_budget(&pages09_zip, &budget)
             .map(|mut imported| {
                 let tok =
-                    semantic_token_match_pct(&probe_tokens, &imported.session.snapshot().text);
+                    semantic_token_match_pct(&probe_tokens, &imported.session().snapshot().text);
                 let ast_after = capture_structural_ast_snapshot(&mut imported);
                 let para_pct =
                     compare_structural_ast(&ast_before, &ast_after).ordered_paragraph_match_pct;

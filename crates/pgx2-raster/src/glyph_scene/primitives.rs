@@ -413,6 +413,7 @@ fn render_page_filtered_into_canvas(
                 )?;
             }
             PagePrimitive::FloatingShapeBox { .. } | PagePrimitive::LinkedTextFrameBox(_) => {}
+            _ => {}
         }
     }
 

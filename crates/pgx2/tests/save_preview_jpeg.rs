@@ -3,7 +3,8 @@
 //! Tests for optional page-1 JPEG preview generation on save (`preview.jpg` and `QuickLook/Thumbnail.jpg`).
 
 use pgx2::prelude::*;
-use pgx2::{decode_jpeg, probe_image_header};
+use pgx2::DiagnosticStage;
+use pgx2_image::{decode_jpeg, probe_image_header};
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -41,7 +42,7 @@ fn save_pages_bytes_with_preview_writes_bounded_decodable_jpegs() {
 
     let reopened = Editor::open_bytes_with_budget(&zip_bytes, &budget).expect("reopen archive");
     let preview = reopened
-        .session
+        .session()
         .doc
         .package
         .raw_assets
@@ -94,6 +95,11 @@ fn save_package_dir_with_preview_and_byte_cap_fail_closed() {
     assert!(dst.join("QuickLook/Thumbnail.jpg").is_file());
 
     let reopened = Editor::open_path(&dst).expect("reopen dir bundle with preview");
-    assert!(reopened.session.doc.package.quicklook_thumbnail().is_some());
+    assert!(reopened
+        .session()
+        .doc
+        .package
+        .quicklook_thumbnail()
+        .is_some());
     let _ = fs::remove_dir_all(&root);
 }

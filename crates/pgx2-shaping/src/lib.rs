@@ -13,6 +13,7 @@ mod shaper;
 mod unicode_props;
 mod vertical;
 
+#[doc(hidden)]
 pub use bidi::ParagraphDirection;
 #[doc(hidden)]
 pub use bidi::{bidi_mirror_char, BidiClass, BidiParagraph, VisualBidiRun};
@@ -43,7 +44,9 @@ pub use otl_common::{
 };
 #[doc(hidden)]
 pub use shaper::ShapingWordCache;
+#[doc(hidden)]
 pub use shaper::{OpenTypeFeatureSet, ShapedGlyph, ShapedLine, TextShaper};
+#[doc(hidden)]
 pub use unicode_props::Script;
 #[doc(hidden)]
 pub use unicode_props::{
@@ -51,6 +54,7 @@ pub use unicode_props::{
     ArabicJoiningType, ArabicPositionalForm, GraphemeClusterSpan, GraphemeProp,
     VerticalOrientation,
 };
+#[doc(hidden)]
 pub use vertical::WritingMode;
 #[doc(hidden)]
 pub use vertical::{

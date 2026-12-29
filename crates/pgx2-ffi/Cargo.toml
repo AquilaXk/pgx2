@@ -10,6 +10,7 @@ repository.workspace = true
 homepage.workspace = true
 [dependencies]
 pgx2-contracts.workspace = true
+pgx2-query.workspace = true
 pgx2.workspace = true
 
 [lints]

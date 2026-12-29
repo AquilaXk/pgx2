@@ -54,6 +54,7 @@ pub struct PackedTableBncArchive {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TablePageSlice {
     pub vertical_slice_index: usize,
     pub horizontal_slice_index: usize,
@@ -66,6 +67,7 @@ pub struct TablePageSlice {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TableSheetModel {
     pub name: String,
     pub rows: u32,

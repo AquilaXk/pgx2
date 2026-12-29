@@ -934,6 +934,7 @@ impl FootnoteEndnotePaginator {
                 }]
             }
             FootnotePlacementKind::PageBottomFootnote => Vec::new(),
+            _ => Vec::new(),
         }
     }
 }

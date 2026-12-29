@@ -84,7 +84,7 @@ fn untouched_and_post_edit_reopen_preserve_exact_ast_text_and_visual_preview_par
             .unwrap_or_else(|e| panic!("open {}: {}", rel, e));
 
         let orig_ast = capture_structural_ast_snapshot(&mut orig);
-        let orig_text = orig.session.snapshot().text.clone();
+        let orig_text = orig.session().snapshot().text.clone();
         let orig_pngs = orig
             .render_pages_png(&opts)
             .unwrap_or_else(|e| panic!("render orig {}: {}", rel, e));
@@ -111,7 +111,7 @@ fn untouched_and_post_edit_reopen_preserve_exact_ast_text_and_visual_preview_par
         );
         assert_eq!(
             orig_text,
-            reopened.session.snapshot().text,
+            reopened.session().snapshot().text,
             "{}: roundtrip text mismatch",
             rel
         );
@@ -140,7 +140,7 @@ fn untouched_and_post_edit_reopen_preserve_exact_ast_text_and_visual_preview_par
                 b.insert(0, marker);
             })
             .unwrap_or_else(|e| panic!("edit {}: {}", rel, e));
-        let edited_text = reopened.session.snapshot().text.clone();
+        let edited_text = reopened.session().snapshot().text.clone();
         assert!(
             edited_text.starts_with(marker),
             "{}: edit marker missing in memory",
@@ -177,7 +177,7 @@ fn untouched_and_post_edit_reopen_preserve_exact_ast_text_and_visual_preview_par
         let mut reopened_edited = Editor::open_bytes_with_budget(&edited_saved, &budget)
             .unwrap_or_else(|e| panic!("post-edit reopen {}: {}", rel, e));
         assert_eq!(
-            reopened_edited.session.snapshot().text,
+            reopened_edited.session().snapshot().text,
             edited_text,
             "{}: post-edit text lost across save->reopen",
             rel
@@ -227,7 +227,7 @@ fn untouched_and_post_edit_reopen_preserve_exact_ast_text_and_visual_preview_par
         .expect("reopen synthetic")
         .with_system_font_registry();
     assert!(synth_reopen
-        .session
+        .session()
         .snapshot()
         .text
         .starts_with("Verified: Reopen Gate Synthesis"));

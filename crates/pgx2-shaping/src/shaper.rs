@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 const WORD_CACHE_SLOTS: usize = 2048;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct OpenTypeFeatureSet {
     pub mask_u64: u64,
     pub extra_tags: Vec<SfntTag>,
@@ -233,7 +234,8 @@ impl OpenTypeFeatureSet {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct ShapedGlyph {
     pub face_id: usize,
     pub glyph_id: u16,
@@ -248,7 +250,27 @@ pub struct ShapedGlyph {
     pub is_mark: bool,
 }
 
+impl ShapedGlyph {
+    /// Constructs a horizontal shaped glyph at zero offset with single UTF-16 cluster length.
+    pub const fn new(face_id: usize, glyph_id: u16, cluster_utf16: u32, x_advance: Q26Pt) -> Self {
+        Self {
+            face_id,
+            glyph_id,
+            cluster_utf16,
+            cluster_utf16_len: 1,
+            x_advance,
+            y_advance: Q26Pt::ZERO,
+            x_offset: Q26Pt::ZERO,
+            y_offset: Q26Pt::ZERO,
+            bidi_level: 0,
+            is_ligature: false,
+            is_mark: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ShapedLine {
     pub glyphs: Vec<ShapedGlyph>,
     pub total_advance: Q26Pt,

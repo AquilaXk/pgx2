@@ -6,9 +6,11 @@ pub(crate) mod crc32_fast;
 mod deflate;
 mod plist;
 
+#[doc(hidden)]
 pub use crc32_fast::{crc32_ieee_fast as crc32_ieee, fnv1a_64};
 #[doc(hidden)]
 pub use deflate::deflate_raw_compress;
+#[doc(hidden)]
 pub use deflate::{inflate_raw_deflate, DeflateError};
 #[doc(hidden)]
 pub use plist::{update_properties_plist_xml, PropertiesPlistUpdates};
@@ -22,19 +24,27 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[doc(hidden)]
 pub const MACOS_ALIAS_MAGIC: [u8; 16] = [
     0x62, 0x6F, 0x6F, 0x6B, 0x00, 0x00, 0x00, 0x00, 0x6D, 0x61, 0x72, 0x6B, 0x00, 0x00, 0x00, 0x00,
 ];
 
+#[doc(hidden)]
 pub const MAX_ZIP_ENTRIES: usize = 10_000;
+#[doc(hidden)]
 pub const MAX_ENTRY_BYTES: usize = 64 * 1024 * 1024;
+#[doc(hidden)]
 pub const MAX_TOTAL_BYTES: usize = 256 * 1024 * 1024;
+#[doc(hidden)]
 pub const MAX_ZIP_COMPRESSION_RATIO: usize = 100;
+#[doc(hidden)]
 pub const MAX_DIR_WALK_DEPTH: usize = 16;
 
 static ATOMIC_SAVE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+#[doc(hidden)]
 pub enum ContainerTopology {
     FlatZip,
     NestedIndexZip,
@@ -43,6 +53,7 @@ pub enum ContainerTopology {
 
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum ContainerError {
     MacOsAliasPlaceholder,
     EncryptedIwpv2 {
@@ -757,10 +768,12 @@ fn read_zip_via_central_directory(
     Ok(entries)
 }
 
+#[doc(hidden)]
 pub fn read_zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ContainerError> {
     read_zip_entries_with_budget(bytes, &SecurityBudget::strict_default())
 }
 
+#[doc(hidden)]
 pub fn read_zip_entries_with_budget(
     bytes: &[u8],
     budget: &SecurityBudget,
@@ -876,10 +889,12 @@ pub fn read_zip_entries_with_budget(
     Ok(entries)
 }
 
+#[doc(hidden)]
 pub fn extract_quicklook_thumbnail(bytes: &[u8]) -> Result<Option<Vec<u8>>, ContainerError> {
     extract_quicklook_thumbnail_with_budget(bytes, &SecurityBudget::strict_default())
 }
 
+#[doc(hidden)]
 pub fn extract_quicklook_thumbnail_with_budget(
     bytes: &[u8],
     budget: &SecurityBudget,
@@ -931,6 +946,7 @@ fn strip_single_bundle_prefix_path(name: &str) -> &str {
     name
 }
 
+#[doc(hidden)]
 pub fn normalize_bundle_outer_entries(
     entries: Vec<(String, Vec<u8>)>,
 ) -> Result<Vec<(String, Vec<u8>)>, ContainerError> {
@@ -990,6 +1006,7 @@ pub fn normalize_bundle_outer_entries(
     Ok(normalized)
 }
 
+#[doc(hidden)]
 pub fn properties_plist_indicates_encrypted(plist_bytes: &[u8]) -> bool {
     if plist_bytes.starts_with(b"bplist00") {
         if let Some(key_pos) = find_subslice(plist_bytes, b"isEncrypted") {
@@ -1138,10 +1155,12 @@ fn parse_bplist00_bool_key(buf: &[u8], target_key: &[u8]) -> Option<bool> {
     None
 }
 
+#[doc(hidden)]
 pub fn read_stored_zip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ContainerError> {
     read_zip_entries(bytes)
 }
 
+#[doc(hidden)]
 pub fn write_stored_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, ContainerError> {
     let refs: Vec<(&str, &[u8])> = entries
         .iter()
@@ -1397,11 +1416,14 @@ pub fn write_deflated_zip_slices(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, C
     write_zip_slices_with_options(entries, ZipWriteOptions::deflated())
 }
 
+#[doc(hidden)]
 pub fn write_stored_zip_slices(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, ContainerError> {
     write_zip_slices_with_options(entries, ZipWriteOptions::stored())
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
+#[doc(hidden)]
 pub enum ComponentSlot {
     Clean(Vec<u8>),
     Decoded {
@@ -1483,6 +1505,8 @@ impl ComponentSlot {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
+#[doc(hidden)]
 pub struct PagesPackage {
     pub topology: ContainerTopology,
     pub iwa_components: BTreeMap<String, ComponentSlot>,
@@ -2187,10 +2211,53 @@ fn collect_dir_assets(
     Ok(())
 }
 
-pub fn classify_container_bytes(bytes: &[u8]) -> Result<ContainerFormatKind, ContainerError> {
-    classify_container_bytes_with_budget(bytes, &SecurityBudget::strict_default())
+mod facade_exports {
+    use super::*;
+
+    pub fn classify_container_bytes(bytes: &[u8]) -> Result<ContainerFormatKind, ContainerError> {
+        classify_container_bytes_with_budget(bytes, &SecurityBudget::strict_default())
+    }
+
+    pub fn classify_container_path(path: &Path) -> Result<ContainerFormatKind, ContainerError> {
+        let meta =
+            fs::symlink_metadata(path).map_err(|e| ContainerError::IoError(e.to_string()))?;
+        if meta.file_type().is_symlink() {
+            return Err(ContainerError::UnsafeEntryPath(
+                path.to_string_lossy().into_owned(),
+            ));
+        }
+        if meta.is_dir() {
+            if path.join(".iwpv2").is_file() {
+                return Ok(ContainerFormatKind::EncryptedIwpv2PackageDir);
+            }
+            let plist_path = path.join("Metadata").join("Properties.plist");
+            if plist_path.is_file() {
+                if let Ok(pb) = fs::read(&plist_path) {
+                    if properties_plist_indicates_encrypted(&pb) {
+                        return Ok(ContainerFormatKind::EncryptedIwpv2PackageDir);
+                    }
+                }
+            }
+            if path.join("Index.zip").is_file() {
+                return Ok(ContainerFormatKind::ModernIwaNestedZip);
+            }
+            if path.join("Index").join("Document.iwa").is_file() {
+                return Ok(ContainerFormatKind::ModernIwaPackageDir);
+            }
+            if path.join("index.xml.gz").is_file() || path.join("index.xml").is_file() {
+                return Ok(ContainerFormatKind::LegacyPages09PackageDir);
+            }
+            return Ok(ContainerFormatKind::UnknownBinary);
+        }
+        let bytes = fs::read(path).map_err(|e| ContainerError::IoError(e.to_string()))?;
+        classify_container_bytes(&bytes)
+    }
 }
 
+#[doc(hidden)]
+pub use facade_exports::{classify_container_bytes, classify_container_path};
+
+#[doc(hidden)]
 pub fn classify_container_bytes_with_budget(
     bytes: &[u8],
     budget: &SecurityBudget,
@@ -2243,40 +2310,6 @@ pub fn classify_container_bytes_with_budget(
         return Ok(ContainerFormatKind::LegacyPages09XmlZip);
     }
     Ok(ContainerFormatKind::UnknownBinary)
-}
-
-pub fn classify_container_path(path: &Path) -> Result<ContainerFormatKind, ContainerError> {
-    let meta = fs::symlink_metadata(path).map_err(|e| ContainerError::IoError(e.to_string()))?;
-    if meta.file_type().is_symlink() {
-        return Err(ContainerError::UnsafeEntryPath(
-            path.to_string_lossy().into_owned(),
-        ));
-    }
-    if meta.is_dir() {
-        if path.join(".iwpv2").is_file() {
-            return Ok(ContainerFormatKind::EncryptedIwpv2PackageDir);
-        }
-        let plist_path = path.join("Metadata").join("Properties.plist");
-        if plist_path.is_file() {
-            if let Ok(pb) = fs::read(&plist_path) {
-                if properties_plist_indicates_encrypted(&pb) {
-                    return Ok(ContainerFormatKind::EncryptedIwpv2PackageDir);
-                }
-            }
-        }
-        if path.join("Index.zip").is_file() {
-            return Ok(ContainerFormatKind::ModernIwaNestedZip);
-        }
-        if path.join("Index").join("Document.iwa").is_file() {
-            return Ok(ContainerFormatKind::ModernIwaPackageDir);
-        }
-        if path.join("index.xml.gz").is_file() || path.join("index.xml").is_file() {
-            return Ok(ContainerFormatKind::LegacyPages09PackageDir);
-        }
-        return Ok(ContainerFormatKind::UnknownBinary);
-    }
-    let bytes = fs::read(path).map_err(|e| ContainerError::IoError(e.to_string()))?;
-    classify_container_bytes(&bytes)
 }
 
 #[cfg(test)]
