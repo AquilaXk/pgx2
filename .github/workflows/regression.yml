@@ -112,15 +112,15 @@ jobs:
             --platform macos \
             --max-page-size-delta-pt 2.0 \
             --baseline docs/visual-baseline.json \
-            --min-ssim 0.935 \
-            --min-fg-ssim 0.705 \
-            --min-ink-iou 0.740 \
-            --min-w16 93.5 \
-            --min-fg-w16 31.0 \
-            --min-doc-ssim 0.815 \
-            --min-doc-fg-ssim 0.285 \
-            --min-doc-ink-iou 0.435 \
-            --min-page-ssim 0.815 \
+            --min-ssim 0.945 \
+            --min-fg-ssim 0.755 \
+            --min-ink-iou 0.765 \
+            --min-w16 93.8 \
+            --min-fg-w16 32.5 \
+            --min-doc-ssim 0.860 \
+            --min-doc-fg-ssim 0.530 \
+            --min-doc-ink-iou 0.570 \
+            --min-page-ssim 0.860 \
             --max-aspect-delta-pct 2.5 \
             --require-distinct-tika-variants
 
@@ -196,15 +196,15 @@ jobs:
             --allow-missing-oracle \
             --max-page-size-delta-pt 2.0 \
             --baseline docs/visual-baseline.json \
-            --min-ssim 0.930 \
-            --min-fg-ssim 0.670 \
-            --min-ink-iou 0.705 \
-            --min-w16 93.0 \
-            --min-fg-w16 27.0 \
-            --min-doc-ssim 0.785 \
-            --min-doc-fg-ssim 0.195 \
-            --min-doc-ink-iou 0.320 \
-            --min-page-ssim 0.785 \
+            --min-ssim 0.940 \
+            --min-fg-ssim 0.715 \
+            --min-ink-iou 0.725 \
+            --min-w16 93.3 \
+            --min-fg-w16 28.0 \
+            --min-doc-ssim 0.825 \
+            --min-doc-fg-ssim 0.330 \
+            --min-doc-ink-iou 0.420 \
+            --min-page-ssim 0.825 \
             --max-aspect-delta-pct 2.5 \
             --require-distinct-tika-variants
 
