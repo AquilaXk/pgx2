@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 pgx2.workspace = true
 pgx2-container.workspace = true
 pgx2-contracts.workspace = true
+pgx2-crypto.workspace = true
 pgx2-drawable.workspace = true
 pgx2-edit.workspace = true
 pgx2-font.workspace = true

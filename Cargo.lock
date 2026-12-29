@@ -338,6 +338,7 @@ dependencies = [
  "pgx2",
  "pgx2-container",
  "pgx2-contracts",
+ "pgx2-crypto",
  "pgx2-drawable",
  "pgx2-edit",
  "pgx2-font",
