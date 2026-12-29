@@ -856,10 +856,11 @@ fn render_drawable_node(
                 } else {
                     None
                 };
-                let lines: Vec<&str> = text_caption.lines().collect();
+                let lines: Vec<&str> = text_caption.split(['\n', '\r']).collect();
                 let line_count = lines.len().max(1);
-                let is_transparent_overlay =
-                    node.style.fill == DrawableFill::None && node.style.stroke.is_none();
+                let is_transparent_overlay = node.style.fill == DrawableFill::None
+                    && node.style.stroke.is_none()
+                    && (lines.len() > 1 || node.transform.frame.width() > 170.0);
                 let is_dark_bg = match &node.style.fill {
                     DrawableFill::Solid(c) => (c.r as u16 + c.g as u16 + c.b as u16) < 380,
                     DrawableFill::LinearGradient { stops, .. }
@@ -1756,7 +1757,8 @@ fn render_table_slice(
 
     for &(ri, ci, rs, cs) in &cell_spans {
         let cell = &rows[ri].cells[ci];
-        if cell.display.is_empty() {
+        let clean_display: String = cell.display.chars().filter(|&c| c != '\u{FFFC}').collect();
+        if clean_display.trim().is_empty() {
             continue;
         }
         let vis = rows[ri].cell_visuals.get(ci);
@@ -1791,7 +1793,7 @@ fn render_table_slice(
         let max_w = (eff_cw - pad_l - pad_r).max(8.0);
         let cell_lines = wrap_cell_text_measured_px(
             page,
-            &cell.display,
+            &clean_display,
             fsz,
             font_family,
             bold,

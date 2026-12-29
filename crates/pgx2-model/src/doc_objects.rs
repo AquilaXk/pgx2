@@ -1098,14 +1098,29 @@ impl PagesDocument {
             let Some(obj) = map.get(&aid) else {
                 continue;
             };
-            if obj.primary_type() != Some(MSG_NUMBER_ATTACHMENT) {
+            if !matches!(obj.primary_type(), Some(MSG_NUMBER_ATTACHMENT | 2043)) {
                 continue;
             }
             let Some(m) = obj.primary_message() else {
                 continue;
             };
-            let kind = NumberAttachmentKind::from_u64(m.get_varint(2).unwrap_or(0));
-            let string_value = m.get_str(3).ok().flatten().map(|s| s.to_string());
+            let (kind, string_value) = if obj.primary_type() == Some(2043) {
+                let super_msg = m.get_bytes(1).and_then(|b| RawMessage::decode(b).ok());
+                let ntype = super_msg
+                    .as_ref()
+                    .and_then(|sm| sm.get_varint(2))
+                    .unwrap_or(0);
+                let s = super_msg
+                    .as_ref()
+                    .and_then(|sm| sm.get_str(3).ok().flatten())
+                    .map(|s| s.to_string());
+                (NumberAttachmentKind::from_u64(ntype), s)
+            } else {
+                (
+                    NumberAttachmentKind::from_u64(m.get_varint(2).unwrap_or(0)),
+                    m.get_str(3).ok().flatten().map(|s| s.to_string()),
+                )
+            };
             out.push(NumberAttachmentSpan {
                 attachment_id: aid,
                 utf16_index: run.utf16_index,

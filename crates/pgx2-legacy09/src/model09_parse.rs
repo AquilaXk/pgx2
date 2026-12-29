@@ -322,7 +322,7 @@ pub(crate) fn parse_tabular_attachment(
                         if let Some(bf) =
                             arena.first_child_element(pm, "SFTTableBandedCellFillProperty")
                         {
-                            if let Some(col) = extract_prop_color(arena, bf) {
+                            if let Some(col) = extract_prop_color(arena, bf, budget) {
                                 if col.a > 0 {
                                     banded_fill_rgba = Some(
                                         ((col.r as u32) << 24)
@@ -401,68 +401,95 @@ pub(crate) fn parse_tabular_attachment(
         rows = row_count_seen.max(1);
     }
 
-    let apply_para_style_props = |ps_root: NodeId,
-                                  align_info: &mut Option<(CellAlign, bool)>,
-                                  bold_opt: &mut Option<bool>| {
-        for ps_node in collect_style_parent_chain(arena, ps_root, budget) {
-            let Some(ppm) = arena.first_child_element(ps_node, "property-map") else {
-                continue;
-            };
-            if let Some(al) = arena.first_child_element(ppm, "alignment") {
-                if let Some(n) = extract_prop_number(arena, al) {
-                    let code = n.max(0.0) as u32;
-                    *align_info = Some(match code {
-                        0 => (CellAlign::Auto, true),
-                        1 => (CellAlign::Right, false),
-                        2 => (CellAlign::Center, false),
-                        _ => (CellAlign::Auto, false),
-                    });
-                } else if arena.children(al).next().is_none() {
-                    *align_info = Some((CellAlign::Auto, true));
-                }
+    type ParaStyleProps = (Option<(CellAlign, bool)>, Option<bool>);
+    type ResolvedCellStyle = (Option<u32>, Option<(CellAlign, bool)>, Option<bool>);
+    let mut para_style_cache: BTreeMap<u32, ParaStyleProps> = BTreeMap::new();
+    let mut layout_style_cache: BTreeMap<u32, ParaStyleProps> = BTreeMap::new();
+    let mut cell_style_cache: BTreeMap<u32, ResolvedCellStyle> = BTreeMap::new();
+
+    let resolve_para_style_props =
+        |ps_root: NodeId, cache: &mut BTreeMap<u32, ParaStyleProps>| -> ParaStyleProps {
+            if let Some(&cached) = cache.get(&ps_root.0) {
+                return cached;
             }
-            if let Some(bl) = arena.first_child_element(ppm, "bold") {
-                if let Some(v) = extract_prop_number(arena, bl) {
-                    *bold_opt = Some(v != 0.0);
-                }
-            }
-        }
-    };
-    let resolve_cell_style_node =
-        |cs_root: NodeId| -> (Option<u32>, Option<(CellAlign, bool)>, Option<bool>) {
-            let mut bg_rgba = None;
             let mut align_info: Option<(CellAlign, bool)> = None;
             let mut bold_opt: Option<bool> = None;
-            for cs_node in collect_style_parent_chain(arena, cs_root, budget) {
-                let Some(pm) = arena.first_child_element(cs_node, "property-map") else {
+            for ps_node in collect_style_parent_chain(arena, ps_root, budget) {
+                let Some(ppm) = arena.first_child_element(ps_node, "property-map") else {
                     continue;
                 };
-                for prop in arena.children(pm) {
-                    let Some((_, plocal)) = arena.element_names(prop) else {
-                        continue;
-                    };
-                    if plocal == "fill" {
-                        if let Some(col) = extract_prop_color(arena, prop) {
-                            if col.a > 0 {
-                                bg_rgba = Some(
-                                    ((col.r as u32) << 24)
-                                        | ((col.g as u32) << 16)
-                                        | ((col.b as u32) << 8)
-                                        | (col.a as u32),
-                                );
-                            }
+                if let Some(al) = arena.first_child_element(ppm, "alignment") {
+                    if let Some(n) = extract_prop_number(arena, al) {
+                        let code = n.max(0.0) as u32;
+                        align_info = Some(match code {
+                            0 => (CellAlign::Auto, true),
+                            1 => (CellAlign::Right, false),
+                            2 => (CellAlign::Center, false),
+                            _ => (CellAlign::Auto, false),
+                        });
+                    } else if arena.children(al).next().is_none() {
+                        align_info = Some((CellAlign::Auto, true));
+                    }
+                }
+                if let Some(bl) = arena.first_child_element(ppm, "bold") {
+                    if let Some(v) = extract_prop_number(arena, bl) {
+                        bold_opt = Some(v != 0.0);
+                    }
+                }
+            }
+            let out = (align_info, bold_opt);
+            cache.insert(ps_root.0, out);
+            out
+        };
+    let mut resolve_cell_style_node = |cs_root: NodeId| -> ResolvedCellStyle {
+        if let Some(&cached) = cell_style_cache.get(&cs_root.0) {
+            return cached;
+        }
+        let mut bg_rgba = None;
+        let mut align_info: Option<(CellAlign, bool)> = None;
+        let mut bold_opt: Option<bool> = None;
+        for cs_node in collect_style_parent_chain(arena, cs_root, budget) {
+            let Some(pm) = arena.first_child_element(cs_node, "property-map") else {
+                continue;
+            };
+            for prop in arena.children(pm) {
+                let Some((_, plocal)) = arena.element_names(prop) else {
+                    continue;
+                };
+                if plocal == "fill" {
+                    if let Some(col) = extract_prop_color(arena, prop, budget) {
+                        if col.a > 0 {
+                            bg_rgba = Some(
+                                ((col.r as u32) << 24)
+                                    | ((col.g as u32) << 16)
+                                    | ((col.b as u32) << 8)
+                                    | (col.a as u32),
+                            );
                         }
-                    } else if plocal == "SFTCellStylePropertyParagraphStyle" {
-                        for pc in arena.children(prop) {
-                            if let Ok(ps_root) = arena.resolve_ref_node(pc, budget) {
-                                apply_para_style_props(ps_root, &mut align_info, &mut bold_opt);
+                    }
+                } else if plocal == "SFTCellStylePropertyParagraphStyle" {
+                    for pc in arena.children(prop) {
+                        if let Ok(ps_root) = arena.resolve_ref_node(pc, budget) {
+                            let (pa, pb) = resolve_para_style_props(ps_root, &mut para_style_cache);
+                            if pa.is_some() {
+                                align_info = pa;
                             }
+                            if pb.is_some() {
+                                bold_opt = pb;
+                            }
+                            break;
                         }
-                    } else if plocal == "SFTCellStylePropertyLayoutStyle" {
-                        for lc in arena.children(prop) {
-                            let Ok(ls_root) = arena.resolve_ref_node(lc, budget) else {
-                                continue;
-                            };
+                    }
+                } else if plocal == "SFTCellStylePropertyLayoutStyle" {
+                    for lc in arena.children(prop) {
+                        let Ok(ls_root) = arena.resolve_ref_node(lc, budget) else {
+                            continue;
+                        };
+                        let (la, lb) = if let Some(&cached) = layout_style_cache.get(&ls_root.0) {
+                            cached
+                        } else {
+                            let mut la = None;
+                            let mut lb = None;
                             for ls_node in collect_style_parent_chain(arena, ls_root, budget) {
                                 let Some(lpm) = arena.first_child_element(ls_node, "property-map")
                                 else {
@@ -473,32 +500,43 @@ pub(crate) fn parse_tabular_attachment(
                                 {
                                     for pc in arena.children(lps) {
                                         if let Ok(ps_root) = arena.resolve_ref_node(pc, budget) {
-                                            apply_para_style_props(
+                                            let (pa, pb) = resolve_para_style_props(
                                                 ps_root,
-                                                &mut align_info,
-                                                &mut bold_opt,
+                                                &mut para_style_cache,
                                             );
+                                            if pa.is_some() {
+                                                la = pa;
+                                            }
+                                            if pb.is_some() {
+                                                lb = pb;
+                                            }
+                                            break;
                                         }
                                     }
                                 }
                             }
+                            layout_style_cache.insert(ls_root.0, (la, lb));
+                            (la, lb)
+                        };
+                        if la.is_some() {
+                            align_info = la;
                         }
+                        if lb.is_some() {
+                            bold_opt = lb;
+                        }
+                        break;
                     }
                 }
             }
-            (bg_rgba, align_info, bold_opt)
-        };
-    let resolve_cell_style_info =
-        |style_id: &str| -> (Option<u32>, Option<(CellAlign, bool)>, Option<bool>) {
-            let Some(cs_node) = arena.lookup_id(style_id) else {
-                return (None, None, None);
-            };
-            resolve_cell_style_node(cs_node)
-        };
-    let region_body_info = default_body_cell_style.map(resolve_cell_style_node);
-    let region_hdr_row_info = default_hdr_row_cell_style.map(resolve_cell_style_node);
-    let region_hdr_col_info = default_hdr_col_cell_style.map(resolve_cell_style_node);
-    let region_ftr_row_info = default_ftr_row_cell_style.map(resolve_cell_style_node);
+        }
+        let out = (bg_rgba, align_info, bold_opt);
+        cell_style_cache.insert(cs_root.0, out);
+        out
+    };
+    let region_body_info = default_body_cell_style.map(&mut resolve_cell_style_node);
+    let region_hdr_row_info = default_hdr_row_cell_style.map(&mut resolve_cell_style_node);
+    let region_hdr_col_info = default_hdr_col_cell_style.map(&mut resolve_cell_style_node);
+    let region_ftr_row_info = default_ftr_row_cell_style.map(&mut resolve_cell_style_node);
 
     let mut cells = BTreeMap::new();
     if let Some(ds) = arena.first_child_element(grid_node, "datasource") {
@@ -569,7 +607,8 @@ pub(crate) fn parse_tabular_attachment(
                 };
                 let (cell_bg, cell_align, cell_bold) = arena
                     .attr(cell_el, "s")
-                    .map(resolve_cell_style_info)
+                    .and_then(|sid| arena.lookup_id(sid))
+                    .map(&mut resolve_cell_style_node)
                     .unwrap_or((None, None, None));
                 let mut style_bg = cell_bg.or_else(|| region_fallback.and_then(|t| t.0));
                 let style_align = cell_align.or_else(|| region_fallback.and_then(|t| t.1));
@@ -747,13 +786,14 @@ fn parse_tabular_gridline_borders(
                         if width_pt <= 0.01 {
                             return None;
                         }
-                        let col =
-                            extract_prop_color(arena, stroke_el).unwrap_or(pgx2_model::RgbaColor {
+                        let col = extract_prop_color(arena, stroke_el, budget).unwrap_or(
+                            pgx2_model::RgbaColor {
                                 r: 0,
                                 g: 0,
                                 b: 0,
                                 a: 255,
-                            });
+                            },
+                        );
                         if col.a == 0 {
                             return None;
                         }
@@ -1284,4 +1324,57 @@ fn normalize_xml_inline_whitespace(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod r15_legacy09_security_tests {
+    use crate::parse_pages09_xml;
+    use pgx2_contracts::SecurityBudget;
+
+    #[test]
+    fn deep_cell_style_chain_and_tight_idref_budget_are_memoized_and_bounded() {
+        let mut styles_xml = String::new();
+        styles_xml.push_str(
+            r#"<sf:paragraphstyle sfa:ID="p0"><sf:property-map><sf:fontSize><sf:number sfa:number="11" sfa:type="f"/></sf:fontSize></sf:property-map></sf:paragraphstyle>"#,
+        );
+        for i in 1..=16usize {
+            let prev = i - 1;
+            styles_xml.push_str(&format!(
+                r#"<sf:paragraphstyle sfa:ID="p{i}" sf:parent-ident="p{prev}"><sf:property-map/></sf:paragraphstyle>"#
+            ));
+        }
+        styles_xml.push_str(
+            r#"<sf:cell-style sfa:ID="cs0"><sf:property-map><sf:SFTCellStylePropertyParagraphStyle><sf:paragraphstyle-ref sfa:IDREF="p16"/><sf:paragraphstyle-ref sfa:IDREF="p0"/></sf:SFTCellStylePropertyParagraphStyle></sf:property-map></sf:cell-style>"#,
+        );
+        for i in 1..=16usize {
+            let prev = i - 1;
+            styles_xml.push_str(&format!(
+                r#"<sf:cell-style sfa:ID="cs{i}" sf:parent-ident="cs{prev}"><sf:property-map/></sf:cell-style>"#
+            ));
+        }
+        let xml = format!(
+            r#"<?xml version="1.0"?><sl:document xmlns:sl="urn:sl" xmlns:sf="urn:sf" xmlns:sfa="urn:sfa"><sl:stylesheet><sf:styles>{styles_xml}</sf:styles></sl:stylesheet><sf:text-storage><sf:text-body><sf:p sf:style="p16">Hello<sf:attachment-ref sfa:IDREF="att1"/></sf:p></sf:text-body></sf:text-storage></sl:document>"#
+        );
+        let strict = SecurityBudget::strict_default();
+        let doc = parse_pages09_xml(&xml, &strict).expect("valid xml");
+        assert!(!doc.para_styles.is_empty());
+
+        let tight = SecurityBudget::strict_default().with_max_idref_hops(1);
+        let doc_tight = parse_pages09_xml(&xml, &tight).expect("bounded");
+        assert!(!doc_tight.para_styles.is_empty());
+    }
+
+    #[test]
+    fn non_finite_wrap_margin_is_rejected() {
+        let xml = r#"<?xml version="1.0"?><sl:document xmlns:sl="urn:sl" xmlns:sf="urn:sf" xmlns:sfa="urn:sfa"><sl:stylesheet><sf:styles><sf:graphic-style sfa:ID="gs1"><sf:property-map><sf:externalTextWrap><sf:external-text-wrap sf:margin="NaN"/></sf:externalTextWrap></sf:property-map></sf:graphic-style></sf:styles></sl:stylesheet><sf:text-storage><sf:text-body><sf:p>Body</sf:p></sf:text-body></sf:text-storage></sl:document>"#;
+        let doc =
+            parse_pages09_xml(xml, &SecurityBudget::strict_default()).expect("parses without NaN");
+        for gs in doc.graphic_styles.values() {
+            if let pgx2_model::TextWrapMode::AroundBoundingBox { margin_pt }
+            | pgx2_model::TextWrapMode::AboveAndBelow { margin_pt } = gs.wrap_mode
+            {
+                assert!(margin_pt.is_finite());
+            }
+        }
+    }
 }

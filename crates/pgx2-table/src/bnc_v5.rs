@@ -50,7 +50,7 @@ impl BncCellKind {
         match b {
             0 => BncCellKind::Empty,
             1 | 3 => BncCellKind::Text,
-            2 => BncCellKind::Number,
+            2 | 10 => BncCellKind::Number,
             4 | 5 => BncCellKind::Date,
             6 => BncCellKind::Bool,
             7 => BncCellKind::Duration,
@@ -802,7 +802,24 @@ impl<'a> BncV5Cursor<'a> {
         let rich_key = self.read_u32_slot_popcnt(BNC_FLAG_RICH_TEXT_KEY);
         let style_key = self.read_u32_slot_popcnt(BNC_FLAG_STYLE_KEY);
         let formula_key = self.read_u32_slot_popcnt(BNC_FLAG_FORMULA_KEY);
-        let format_key = self.read_u32_slot_popcnt(BNC_FLAG_FORMAT_KEY);
+        let format_key = if pgx2_ext_marker {
+            self.read_u32_slot_popcnt(BNC_FLAG_FORMAT_KEY)
+        } else {
+            let raw_type = self.buf[self.base + 1];
+            if raw_type == 10 {
+                self.read_u32_slot_popcnt(0x4000)
+                    .or_else(|| self.read_u32_slot_popcnt(0x2000))
+                    .or_else(|| self.read_u32_slot_popcnt(0x2_0000))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_FLAG_FORMAT_KEY))
+            } else {
+                self.read_u32_slot_popcnt(0x2000)
+                    .or_else(|| self.read_u32_slot_popcnt(0x4000))
+                    .or_else(|| self.read_u32_slot_popcnt(0x1_0000))
+                    .or_else(|| self.read_u32_slot_popcnt(0x8000))
+                    .or_else(|| self.read_u32_slot_popcnt(0x2_0000))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_FLAG_FORMAT_KEY))
+            }
+        };
         let cond_rule_key = self.read_u32_slot_popcnt(BNC_FLAG_COND_RULE_KEY);
         let comment_key = self.read_u32_slot_popcnt(BNC_FLAG_COMMENT_KEY);
         let border_key = self.read_u32_slot_popcnt(BNC_FLAG_BORDER_KEY);

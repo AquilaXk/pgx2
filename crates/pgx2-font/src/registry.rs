@@ -2986,8 +2986,8 @@ impl SubstituteFontMetrics {
     }
 
     /// Returns true when this calibration represents a CJK substitute face (such as Noto Sans KR
-    /// substituting for Apple SD Gothic Neo) whose Hangul/CJK glyphs already match advance widths
-    /// while Latin ASCII glyphs require optical X/Y normalization.
+    /// substituting for a macOS CJK gothic face) whose Hangul/CJK glyphs already match advance
+    /// widths while Latin ASCII glyphs require optical X/Y normalization.
     #[doc(hidden)]
     #[inline]
     pub const fn is_cjk_latin_substitute(self) -> bool {

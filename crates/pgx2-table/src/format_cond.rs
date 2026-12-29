@@ -188,6 +188,9 @@ impl CellDataFormat {
 
     pub fn format_value(&self, val: &CalcValue) -> FormattedCellDisplay {
         let scalar = val.scalar();
+        if matches!(scalar, CalcValue::Empty) {
+            return FormattedCellDisplay::default();
+        }
         if let CalcValue::Error(e) = scalar {
             return FormattedCellDisplay {
                 text: e.code_str().to_string(),
@@ -434,13 +437,32 @@ fn format_numeric_core(
     neg_style: NegativeNumberStyle,
     accounting_space: bool,
 ) -> FormattedCellDisplay {
-    let dec = decimals.min(12) as usize;
+    let auto_decimals = decimals == 253;
+    let dec = if auto_decimals {
+        6usize
+    } else {
+        decimals.min(12) as usize
+    };
     let factor = 10.0f64.powi(dec as i32);
     let abs_rounded = ((val.abs() * factor) + 0.5 + 1e-12).floor() / factor;
     let is_neg = val < 0.0 && abs_rounded != 0.0;
     let raw = format!("{:.*}", dec, abs_rounded);
     let (int_part, frac_opt) = match raw.split_once('.') {
-        Some((i, f)) => (i, Some(f)),
+        Some((i, f)) => {
+            if auto_decimals {
+                let trimmed = f.trim_end_matches('0');
+                (
+                    i,
+                    if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed)
+                    },
+                )
+            } else {
+                (i, Some(f))
+            }
+        }
         None => (raw.as_str(), None),
     };
 

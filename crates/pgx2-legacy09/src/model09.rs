@@ -550,7 +550,7 @@ fn parse_stylesheet(
                         child
                     };
                     if arena.is_element(target, "paragraphstyle") {
-                        let ps = parse_para_style(arena, target);
+                        let ps = parse_para_style(arena, target, budget);
                         if !ps.id.is_empty() {
                             doc.para_styles.entry(ps.id.clone()).or_insert(ps);
                         }
@@ -563,7 +563,7 @@ fn parse_stylesheet(
                         child
                     };
                     if arena.is_element(target, "characterstyle") {
-                        let cs = parse_char_style(arena, target);
+                        let cs = parse_char_style(arena, target, budget);
                         if !cs.id.is_empty() {
                             doc.char_styles.entry(cs.id.clone()).or_insert(cs);
                         }
@@ -673,16 +673,19 @@ pub(crate) fn collect_style_parent_chain(
     chain
 }
 
-pub(crate) fn extract_prop_color(arena: &XmlArena, prop_node: NodeId) -> Option<RgbaColor> {
-    let budget = SecurityBudget::strict_default();
+pub(crate) fn extract_prop_color(
+    arena: &XmlArena,
+    prop_node: NodeId,
+    budget: &SecurityBudget,
+) -> Option<RgbaColor> {
     let prop_res = arena
-        .resolve_ref_node(prop_node, &budget)
+        .resolve_ref_node(prop_node, budget)
         .unwrap_or(prop_node);
     if arena.is_element(prop_res, "color") {
         return decode_sfa_color(arena, prop_res);
     }
     for c in arena.children(prop_res) {
-        let rc = arena.resolve_ref_node(c, &budget).unwrap_or(c);
+        let rc = arena.resolve_ref_node(c, budget).unwrap_or(c);
         if arena.is_element(rc, "color") {
             if let Some(col) = decode_sfa_color(arena, rc) {
                 return Some(col);
@@ -752,7 +755,7 @@ fn decode_sfa_color(arena: &XmlArena, color_node: NodeId) -> Option<RgbaColor> {
     })
 }
 
-fn parse_para_style(arena: &XmlArena, node: NodeId) -> Pages09ParaStyle {
+fn parse_para_style(arena: &XmlArena, node: NodeId, budget: &SecurityBudget) -> Pages09ParaStyle {
     let id = arena
         .attr(node, "ID")
         .or_else(|| arena.attr(node, "ident"))
@@ -803,7 +806,7 @@ fn parse_para_style(arena: &XmlArena, node: NodeId) -> Pages09ParaStyle {
             match plocal {
                 "fontName" => ps.font_name = extract_prop_string(arena, prop),
                 "fontSize" => ps.font_size_pt = extract_prop_number(arena, prop),
-                "fontColor" => ps.font_color = extract_prop_color(arena, prop),
+                "fontColor" => ps.font_color = extract_prop_color(arena, prop, budget),
                 "lineSpacing" => {
                     for lc in arena.children(prop) {
                         if arena.is_element(lc, "linespacing") {
@@ -845,7 +848,7 @@ fn parse_para_style(arena: &XmlArena, node: NodeId) -> Pages09ParaStyle {
                     }
                 }
                 "paragraphFill" => {
-                    if extract_prop_color(arena, prop).is_some() {
+                    if extract_prop_color(arena, prop, budget).is_some() {
                         ps.is_callout = true;
                     }
                 }
@@ -863,7 +866,7 @@ fn parse_para_style(arena: &XmlArena, node: NodeId) -> Pages09ParaStyle {
     ps
 }
 
-fn parse_char_style(arena: &XmlArena, node: NodeId) -> Pages09CharStyle {
+fn parse_char_style(arena: &XmlArena, node: NodeId, budget: &SecurityBudget) -> Pages09CharStyle {
     let id = arena
         .attr(node, "ID")
         .or_else(|| arena.attr(node, "ident"))
@@ -879,8 +882,7 @@ fn parse_char_style(arena: &XmlArena, node: NodeId) -> Pages09CharStyle {
         ..Pages09CharStyle::default()
     };
 
-    let budget = SecurityBudget::strict_default();
-    for st_node in collect_style_parent_chain(arena, node, &budget) {
+    for st_node in collect_style_parent_chain(arena, node, budget) {
         if let Some(pm) = arena.first_child_element(st_node, "property-map") {
             for prop in arena.children(pm) {
                 let plocal = match arena.element_names(prop) {
@@ -924,7 +926,7 @@ fn parse_char_style(arena: &XmlArena, node: NodeId) -> Pages09CharStyle {
                         }
                     }
                     "fontColor" => {
-                        if let Some(c) = extract_prop_color(arena, prop) {
+                        if let Some(c) = extract_prop_color(arena, prop, budget) {
                             cs.color = Some(c);
                         }
                     }
@@ -1109,7 +1111,7 @@ fn parse_graphic_style(
                 None => continue,
             };
             match plocal {
-                "fill" => gs.fill_color = extract_prop_color(arena, prop),
+                "fill" => gs.fill_color = extract_prop_color(arena, prop, budget),
                 "stroke" => {
                     for sc_raw in arena.children(prop) {
                         let sc = arena.resolve_ref_node(sc_raw, budget).unwrap_or(sc_raw);
@@ -1130,7 +1132,7 @@ fn parse_graphic_style(
                                 let w = arena.attr_f32(sc, "width").unwrap_or(0.0);
                                 gs.stroke_width_pt = w;
                                 if w > 0.0 {
-                                    gs.stroke_color = extract_prop_color(arena, sc);
+                                    gs.stroke_color = extract_prop_color(arena, sc, budget);
                                 }
                             }
                         }
@@ -1167,7 +1169,11 @@ fn parse_graphic_style(
                             arena.attr_bool(wc, "floating-wrap-enabled").unwrap_or(true);
                         let inline_wrap =
                             arena.attr_bool(wc, "inline-wrap-enabled").unwrap_or(true);
-                        let margin = arena.attr_f32(wc, "margin").unwrap_or(10.0).max(0.0);
+                        let margin = arena
+                            .attr_f32(wc, "margin")
+                            .filter(|v| v.is_finite())
+                            .unwrap_or(10.0)
+                            .max(0.0);
                         let wrap_type = arena
                             .attr(wc, "floating-wrap-type")
                             .or_else(|| arena.attr(wc, "type"))

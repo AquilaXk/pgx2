@@ -147,6 +147,7 @@ struct DecodedShapeStyle {
     fill_color: Option<RgbaColor>,
     stroke_color: Option<RgbaColor>,
     stroke_width_pt: f32,
+    opacity: Option<f32>,
     has_shadow: bool,
     padding_pt: [f32; 4],
     has_explicit_padding: bool,
@@ -172,6 +173,7 @@ impl Default for DecodedShapeStyle {
                 a: 255,
             }),
             stroke_width_pt: 1.0,
+            opacity: None,
             has_shadow: false,
             padding_pt: [4.0, 4.0, 4.0, 4.0],
             has_explicit_padding: false,
@@ -314,6 +316,9 @@ fn decode_shape_style(obj: &ArchiveObject) -> Result<Option<DecodedShapeStyle>, 
                         out.stroke_width_pt = sm.get_f32(2).unwrap_or(1.0);
                     }
                 }
+            }
+            if let Some(op) = tp.get_f32(3).filter(|v| v.is_finite()) {
+                out.opacity = Some(op.clamp(0.0, 1.0));
             }
             if let Some(sh_b) = tp.get_bytes(4) {
                 if !sh_b.is_empty() {
@@ -678,6 +683,9 @@ pub fn decode_all_floating_shapes(
                 ds.stroke_color = p.stroke_color;
                 ds.stroke_width_pt = p.stroke_width_pt;
             }
+            if ds.opacity.is_none() {
+                ds.opacity = p.opacity;
+            }
             if !ds.has_shadow {
                 ds.has_shadow = p.has_shadow;
             }
@@ -691,6 +699,16 @@ pub fn decode_all_floating_shapes(
             }
             cur = p.parent_id;
             hops += 1;
+        }
+        if let Some(op) = ds.opacity {
+            if op < 0.999 {
+                if let Some(ref mut fc) = ds.fill_color {
+                    fc.a = ((fc.a as f32) * op).round().clamp(0.0, 255.0) as u8;
+                }
+                if let Some(ref mut sc) = ds.stroke_color {
+                    sc.a = ((sc.a as f32) * op).round().clamp(0.0, 255.0) as u8;
+                }
+            }
         }
         if !ds.has_explicit_vertical_align && ds.fill_color.is_some() {
             ds.vertical_align = VerticalTextAlign::Middle;

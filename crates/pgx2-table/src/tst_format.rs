@@ -61,17 +61,17 @@ impl NativeFormatKind {
     /// Decodes a native `TSKFormatType` enum code (both `256+` IWA codes and compact `0..=15` codes).
     pub const fn from_wire_code(code: u32) -> Self {
         match code {
-            0 | 256 => Self::Automatic,
-            1 | 257 => Self::Number,
-            2 | 258 => Self::Currency,
-            3 | 259 => Self::Percentage,
-            4 | 260 => Self::Scientific,
+            0 => Self::Automatic,
+            1 | 256 => Self::Number,
+            2 | 257 => Self::Currency,
+            3 | 258 => Self::Percentage,
+            4 | 259 => Self::Scientific,
+            7 | 260 => Self::Text,
             5 | 261 => Self::DateTime,
-            6 | 262 => Self::Duration,
-            7 | 263 => Self::Text,
-            8 | 264 => Self::Base,
-            9 | 265 => Self::Fraction,
-            10 | 266 => Self::Checkbox,
+            10 | 262 => Self::Checkbox,
+            6 | 268 => Self::Duration,
+            8 | 269 => Self::Base,
+            9 | 270 => Self::Fraction,
             11 | 267 => Self::StarRating,
             12 | 272 => Self::CustomNumber,
             13 | 273 => Self::CustomDateTime,
@@ -503,8 +503,13 @@ pub fn decode_tsk_format_struct(
     budget: &SecurityBudget,
 ) -> Result<NativeFormatSpec, NativeTableWireError> {
     let msg = decode_wire_msg_bounded(bytes, budget)?;
-    let kind = NativeFormatKind::from_wire_code(msg.get_varint(1).unwrap_or(256) as u32);
-    let decimals = msg.get_varint(2).unwrap_or(2).min(12) as u8;
+    let kind = NativeFormatKind::from_wire_code(msg.get_varint(1).unwrap_or(0) as u32);
+    let raw_dec = msg.get_varint(2).unwrap_or(2);
+    let decimals = if raw_dec == 253 {
+        253u8
+    } else {
+        raw_dec.min(12) as u8
+    };
     let currency_code = msg.get_str(3)?.unwrap_or("").to_string();
     let currency_symbol = currency_code_to_symbol(&currency_code);
     let negative_style = decode_negative_style(msg.get_varint(4).unwrap_or(0));

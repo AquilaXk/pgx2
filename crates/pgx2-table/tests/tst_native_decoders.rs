@@ -278,7 +278,7 @@ fn test_tsk_format_struct_and_601_custom_formats() {
     assert_eq!(cf_list.by_uid.len(), 2);
 
     let mut cur_msg = RawMessage::default();
-    cur_msg.set_varint(1, 258);
+    cur_msg.set_varint(1, 257);
     cur_msg.set_varint(2, 0);
     cur_msg.set_str(3, "KRW");
     cur_msg.set_varint(4, 3);
@@ -314,7 +314,7 @@ fn test_tsk_format_struct_and_601_custom_formats() {
     );
 
     let mut pct_msg = RawMessage::default();
-    pct_msg.set_varint(1, 259);
+    pct_msg.set_varint(1, 258);
     pct_msg.set_varint(2, 1);
     let mut dl_e = RawMessage::default();
     dl_e.set_varint(1, 9);
@@ -1110,7 +1110,7 @@ fn tsk_format_all_kinds_currencies_fractions_dates_durations_and_custom_conditio
     };
 
     for neg_style in 0..=3u64 {
-        let spec = make_fmt(257, &|m| {
+        let spec = make_fmt(256, &|m| {
             m.set_varint(2, 2);
             m.set_varint(4, neg_style);
             m.set_bool(5, true);
@@ -1121,7 +1121,7 @@ fn tsk_format_all_kinds_currencies_fractions_dates_durations_and_custom_conditio
             .is_empty());
     }
 
-    let acct = make_fmt(258, &|m| {
+    let acct = make_fmt(257, &|m| {
         m.set_str(3, "EUR");
         m.set_bool(6, true);
     });
@@ -1134,30 +1134,30 @@ fn tsk_format_all_kinds_currencies_fractions_dates_durations_and_custom_conditio
         .override_fg_rgba
         .is_some());
 
-    let sci = make_fmt(260, &|m| m.set_varint(2, 3));
+    let sci = make_fmt(259, &|m| m.set_varint(2, 3));
     assert!(sci
         .format_value(&CalcValue::Number(12345.0))
         .text
         .contains('E'));
 
-    let txt = make_fmt(263, &|_| {});
+    let txt = make_fmt(260, &|_| {});
     assert_eq!(
         txt.format_value(&CalcValue::Text("raw".to_string())).text,
         "raw"
     );
 
-    let base = make_fmt(264, &|m| {
+    let base = make_fmt(269, &|m| {
         m.set_varint(8, 16);
         m.set_varint(9, 4);
     });
     assert_eq!(base.format_value(&CalcValue::Number(255.0)).text, "00FF");
 
     for acc in [1u64, 2, 3, 4, 5, 6, 7, 8, 9, 32, 0] {
-        let frac = make_fmt(265, &|m| m.set_varint(7, acc));
+        let frac = make_fmt(270, &|m| m.set_varint(7, acc));
         assert!(!frac.format_value(&CalcValue::Number(0.5)).text.is_empty());
     }
 
-    let chk = make_fmt(266, &|_| {});
+    let chk = make_fmt(262, &|_| {});
     assert!(!chk.format_value(&CalcValue::Bool(true)).text.is_empty());
     let star = make_fmt(267, &|_| {});
     assert!(!star.format_value(&CalcValue::Number(4.0)).text.is_empty());
@@ -1187,7 +1187,7 @@ fn tsk_format_all_kinds_currencies_fractions_dates_durations_and_custom_conditio
     }
 
     for (style, largest, smallest) in [(1u64, 8, 1), (0, 4, 2), (0, 16, 1), (0, 8, 1)] {
-        let dur = make_fmt(262, &|m| {
+        let dur = make_fmt(268, &|m| {
             m.set_varint(11, style);
             m.set_varint(12, largest);
             m.set_varint(13, smallest);
@@ -1382,4 +1382,28 @@ fn hidden_state_6204_uid_col_bitsets_and_filter_6220_all_predicates() {
     let mut bad_fs = RawMessage::default();
     bad_fs.replace_repeated_bytes(4, vec![bad_pred.encode()]);
     assert!(decode_table_filter_set_6220(&bad_fs.encode(), None, &budget).is_err());
+}
+
+#[test]
+fn bnc_currency_type_10_and_empty_cell_formatting_are_clean() {
+    use pgx2_table::{BncCellKind, CellDataFormat, NegativeNumberStyle};
+
+    assert_eq!(BncCellKind::from_byte(10), BncCellKind::Number);
+
+    let curr = CellDataFormat::Currency {
+        symbol: "$".to_string(),
+        decimals: 2,
+        thousands_sep: true,
+        neg_style: NegativeNumberStyle::MinusSign,
+    };
+    assert_eq!(curr.format_value(&CalcValue::Empty).text, "");
+    assert_eq!(curr.format_value(&CalcValue::Number(145.0)).text, "$145.00");
+
+    let pct = CellDataFormat::Percentage {
+        decimals: 253,
+        thousands_sep: false,
+    };
+    assert_eq!(pct.format_value(&CalcValue::Empty).text, "");
+    assert_eq!(pct.format_value(&CalcValue::Number(0.085)).text, "8.5%");
+    assert_eq!(pct.format_value(&CalcValue::Number(0.10)).text, "10%");
 }

@@ -531,7 +531,7 @@ impl DrawableNode {
                     .style
                     .stroke
                     .as_ref()
-                    .filter(|s| s.width_pt > 0.0 && s.color.a > 0)
+                    .filter(|s| s.width_pt.is_finite() && s.width_pt > 0.0 && s.color.a > 0)
                     .map_or(0.0, |s| s.width_pt * 0.5);
                 out.push(ContourObstacle::from_bezier_path(
                     self.id,
@@ -548,7 +548,7 @@ impl DrawableNode {
                     .style
                     .stroke
                     .as_ref()
-                    .filter(|s| s.width_pt > 0.0 && s.color.a > 0)
+                    .filter(|s| s.width_pt.is_finite() && s.width_pt > 0.0 && s.color.a > 0)
                     .map_or(0.0, |s| s.width_pt * 0.5);
                 if let Some(mask) = &media.mask {
                     let f = self.transform.frame;
@@ -605,7 +605,7 @@ impl DrawableNode {
                     let max_stroke_pad = children
                         .iter()
                         .filter_map(|c| c.style.stroke.as_ref())
-                        .filter(|s| s.width_pt > 0.0 && s.color.a > 0)
+                        .filter(|s| s.width_pt.is_finite() && s.width_pt > 0.0 && s.color.a > 0)
                         .map(|s| s.width_pt * 0.5)
                         .fold(0.0f32, f32::max);
                     out.push(ContourObstacle::from_bounding_box(
@@ -1919,7 +1919,13 @@ fn decode_node_recursive(
                 .or(adjusted_ref)
                 .or_else(|| read_data_ref(11))
                 .unwrap_or(0);
-            let asset_name = msg.get_str(12).ok().flatten().unwrap_or("").to_string();
+            let asset_name = msg
+                .get_str(12)
+                .ok()
+                .flatten()
+                .filter(|s| !s.is_empty() && !s.chars().any(|c| c.is_control()))
+                .unwrap_or("")
+                .to_string();
             if asset_name.is_empty() && data_id == 0 {
                 return Ok(None);
             }

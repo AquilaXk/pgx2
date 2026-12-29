@@ -711,7 +711,238 @@ impl PagesDocument {
     pub fn resolved_section_masters(&mut self) -> Result<Vec<SectionMasterSet>, ModelError> {
         let setup = self.page_setup()?;
         let sections = self.sections()?;
-        let explicit = self.section_masters()?;
+        let mut explicit = self.section_masters()?;
+        let styles = self.paragraph_styles().unwrap_or_default();
+        let style_by_id: BTreeMap<ObjectId, ParagraphStyleSummary> =
+            styles.into_iter().map(|s| (s.id, s)).collect();
+        if let Some(slot) = self.package.iwa_components.get_mut("Index/Document.iwa") {
+            let doc_objs = slot.ensure_decoded()?;
+            let read_hf_slot =
+                |sid: ObjectId| -> (HeaderFooterSlotSpec, bool, Option<TextAlignment>) {
+                    let mut slot_spec = HeaderFooterSlotSpec::default();
+                    let mut has_rule = false;
+                    let mut para_align = None;
+                    let Some(sobj) = doc_objs
+                        .iter()
+                        .find(|o| o.id == sid && o.primary_type() == Some(MSG_STORAGE))
+                    else {
+                        return (slot_spec, false, None);
+                    };
+                    let Some(m) = sobj.primary_message() else {
+                        return (slot_spec, false, None);
+                    };
+                    let mut raw = String::new();
+                    for ch in m.get_all_bytes(3) {
+                        if let Ok(part) = std::str::from_utf8(ch) {
+                            raw.push_str(part);
+                        }
+                    }
+                    let att_runs = m
+                        .get_bytes(9)
+                        .and_then(|b| decode_object_attribute_table(b).ok())
+                        .unwrap_or_default();
+                    let mut out = String::with_capacity(raw.len() + 8);
+                    let mut u16_pos = 0u32;
+                    for ch in raw.chars() {
+                        if ch == OBJECT_REPLACEMENT_CHAR {
+                            let ph = att_runs
+                                .iter()
+                                .find(|r| r.utf16_index == u16_pos)
+                                .and_then(|r| r.style_id)
+                                .and_then(|aid| {
+                                    doc_objs.iter().find(|o| {
+                                        o.id == aid
+                                            && matches!(
+                                                o.primary_type(),
+                                                Some(MSG_NUMBER_ATTACHMENT | 2043)
+                                            )
+                                    })
+                                })
+                                .and_then(|o| {
+                                    let nm = o.primary_message()?;
+                                    let ntype = if o.primary_type() == Some(2043) {
+                                        nm.get_bytes(1)
+                                            .and_then(|b| RawMessage::decode(b).ok())
+                                            .and_then(|sm| sm.get_varint(2))
+                                            .unwrap_or(0)
+                                    } else {
+                                        nm.get_varint(2).unwrap_or(0)
+                                    };
+                                    Some(match ntype {
+                                        1 | 2 => "{pages}",
+                                        _ => "{page}",
+                                    })
+                                });
+                            if let Some(tok) = ph {
+                                out.push_str(tok);
+                            }
+                        } else {
+                            out.push(ch);
+                        }
+                        u16_pos += ch.len_utf16() as u32;
+                    }
+                    slot_spec.template = out.trim().to_string();
+                    if let Some(pruns) = m
+                        .get_bytes(5)
+                        .and_then(|b| decode_object_attribute_table(b).ok())
+                    {
+                        if let Some(st) = pruns
+                            .first()
+                            .and_then(|r| r.style_id)
+                            .and_then(|psid| style_by_id.get(&psid))
+                        {
+                            if st.font_size_pt > 4.0 && st.font_size_pt < 36.0 {
+                                slot_spec.font_size_pt = st.font_size_pt;
+                            }
+                            if !st.font_family.is_empty() {
+                                slot_spec.font_family = st.font_family.clone();
+                            }
+                            slot_spec.bold = st.bold_heading;
+                            slot_spec.italic = st.italic;
+                            if let Some(col) = st.text_color {
+                                slot_spec.color = col;
+                            }
+                            if st.border_sides != 0 && st.border_width_pt > 0.05 {
+                                has_rule = true;
+                            }
+                            para_align = Some(st.alignment);
+                        }
+                    }
+                    (slot_spec, has_rule, para_align)
+                };
+            let read_frag_triads = |fid: ObjectId| -> (HeaderFooterTriad, HeaderFooterTriad, bool) {
+                let mut hdr = HeaderFooterTriad::default();
+                let mut ftr = HeaderFooterTriad::default();
+                let mut any_rule = false;
+                let Some(fobj) = doc_objs
+                    .iter()
+                    .find(|o| o.id == fid && o.primary_type() == Some(MSG_HEADER_FOOTER_FRAGMENT))
+                else {
+                    return (hdr, ftr, false);
+                };
+                let Some(fm) = fobj.primary_message() else {
+                    return (hdr, ftr, false);
+                };
+                let mut hdr_center_align = None;
+                let mut ftr_center_align = None;
+                for (i, rb) in fm.get_all_bytes(1).into_iter().take(3).enumerate() {
+                    if let Ok(sid) = decode_reference(rb) {
+                        let (sp, r, al) = read_hf_slot(sid);
+                        any_rule |= r;
+                        match i {
+                            0 => hdr.left = sp,
+                            1 => {
+                                hdr.center = sp;
+                                hdr_center_align = al;
+                            }
+                            _ => hdr.right = sp,
+                        }
+                    }
+                }
+                if hdr.left.template.is_empty()
+                    && hdr.right.template.is_empty()
+                    && !hdr.center.template.is_empty()
+                {
+                    if hdr_center_align == Some(TextAlignment::Right) {
+                        hdr.right = std::mem::take(&mut hdr.center);
+                    } else if hdr_center_align == Some(TextAlignment::Left) {
+                        hdr.left = std::mem::take(&mut hdr.center);
+                    }
+                }
+                for (i, rb) in fm.get_all_bytes(2).into_iter().take(3).enumerate() {
+                    if let Ok(sid) = decode_reference(rb) {
+                        let (sp, r, al) = read_hf_slot(sid);
+                        any_rule |= r;
+                        match i {
+                            0 => ftr.left = sp,
+                            1 => {
+                                ftr.center = sp;
+                                ftr_center_align = al;
+                            }
+                            _ => ftr.right = sp,
+                        }
+                    }
+                }
+                if ftr.left.template.is_empty()
+                    && ftr.right.template.is_empty()
+                    && !ftr.center.template.is_empty()
+                {
+                    if ftr_center_align == Some(TextAlignment::Right) {
+                        ftr.right = std::mem::take(&mut ftr.center);
+                    } else if ftr_center_align == Some(TextAlignment::Left) {
+                        ftr.left = std::mem::take(&mut ftr.center);
+                    }
+                }
+                (hdr, ftr, any_rule)
+            };
+            for sec_obj in doc_objs
+                .iter()
+                .filter(|o| o.primary_type() == Some(MSG_SECTION))
+            {
+                if explicit.contains_key(&sec_obj.id) {
+                    continue;
+                }
+                let Some(sm) = sec_obj.primary_message() else {
+                    continue;
+                };
+                let diff_first = sm.get_bool(18).unwrap_or(false);
+                let diff_even_odd = sm.get_bool(19).unwrap_or(false);
+                let f_first = sm.get_bytes(23).and_then(|b| decode_reference(b).ok());
+                let f_even = sm.get_bytes(24).and_then(|b| decode_reference(b).ok());
+                let f_odd = sm.get_bytes(25).and_then(|b| decode_reference(b).ok());
+                if f_first.is_none() && f_even.is_none() && f_odd.is_none() {
+                    continue;
+                }
+                let mut master = SectionMasterSet {
+                    section_id: sec_obj.id,
+                    different_left_right: diff_even_odd,
+                    ..SectionMasterSet::default()
+                };
+                let mut any_rule = false;
+                if let Some(fid) = f_odd {
+                    let (h, f, r) = read_frag_triads(fid);
+                    master.odd_recto_header = h;
+                    master.odd_recto_footer = f;
+                    any_rule |= r;
+                }
+                if diff_even_odd {
+                    if let Some(fid) = f_even {
+                        let (h, f, r) = read_frag_triads(fid);
+                        master.even_verso_header = h;
+                        master.even_verso_footer = f;
+                        any_rule |= r;
+                    }
+                }
+                if diff_first {
+                    if let Some(fid) = f_first {
+                        let (h, f, r) = read_frag_triads(fid);
+                        master.first_page_header = h;
+                        master.first_page_footer = f;
+                        any_rule |= r;
+                    }
+                } else if master.odd_recto_header.is_empty() && master.odd_recto_footer.is_empty() {
+                    if let Some(fid) = f_first.or(f_even) {
+                        let (h, f, r) = read_frag_triads(fid);
+                        master.odd_recto_header = h;
+                        master.odd_recto_footer = f;
+                        any_rule |= r;
+                    }
+                }
+                if any_rule {
+                    master.background.border_ornament =
+                        crate::MasterBorderOrnament::AcademicHeaderFooterRules;
+                }
+                if !master.odd_recto_header.is_empty()
+                    || !master.odd_recto_footer.is_empty()
+                    || !master.first_page_header.is_empty()
+                    || !master.first_page_footer.is_empty()
+                    || !master.even_verso_header.is_empty()
+                    || !master.even_verso_footer.is_empty()
+                {
+                    explicit.insert(sec_obj.id, master);
+                }
+            }
+        }
         let sec_ids: Vec<ObjectId> = sections.iter().map(|s| s.section_id).collect();
         Ok(resolve_section_master_chain(
             &sec_ids,
@@ -1404,13 +1635,26 @@ impl PagesDocument {
                                 .and_then(|aid| {
                                     doc_objs.iter().find(|o| {
                                         o.id == aid
-                                            && o.primary_type() == Some(MSG_NUMBER_ATTACHMENT)
+                                            && matches!(
+                                                o.primary_type(),
+                                                Some(MSG_NUMBER_ATTACHMENT | 2043)
+                                            )
                                     })
                                 })
-                                .and_then(|o| o.primary_message())
-                                .map(|nm| match nm.get_varint(2).unwrap_or(0) {
-                                    1 | 2 => "{pages}",
-                                    _ => "{page}",
+                                .and_then(|o| {
+                                    let m = o.primary_message()?;
+                                    let ntype = if o.primary_type() == Some(2043) {
+                                        m.get_bytes(1)
+                                            .and_then(|b| RawMessage::decode(b).ok())
+                                            .and_then(|sm| sm.get_varint(2))
+                                            .unwrap_or(0)
+                                    } else {
+                                        m.get_varint(2).unwrap_or(0)
+                                    };
+                                    Some(match ntype {
+                                        1 | 2 => "{pages}",
+                                        _ => "{page}",
+                                    })
                                 });
                             if let Some(ph) = placeholder {
                                 out.push_str(ph);
@@ -1811,6 +2055,7 @@ pub const fn known_iwa_message_name(type_id: u32) -> Option<&'static str> {
         2026 => Some("TSWP.TOCEntryStyleArchive"),
         2031 => Some("TSWP.BookmarkFieldArchive"),
         MSG_HYPERLINK_FIELD => Some("TSWP.HyperlinkFieldArchive"),
+        2043 => Some("TSWP.PageNumberAttachmentArchive"),
         2051 => Some("TSWP.TOCSettingsArchive"),
         2052 => Some("TSWP.TOCEntryDataArchive"),
         MSG_CHANGE => Some("TSWP.ChangeArchive"),
@@ -1849,6 +2094,7 @@ pub const fn known_iwa_message_name(type_id: u32) -> Option<&'static str> {
         crate::table::MSG_TABLE_HEADER_BUCKET => Some("TST.HeaderStorageBucket"),
         crate::table::MSG_TABLE_STYLE_PRESET => Some("TST.TableStylePresetArchive"),
         6030 => Some("TST.TableViewStateArchive"),
+        6198 => Some("TST.TableEditorSelectionArchive"),
         6204 => Some("TST.HiddenStateFormulaOwnerArchive"),
         MSG_TABLE_RICH_PAYLOAD => Some("TST.TableRichPayloadArchive"),
         6220 => Some("TST.TableFilterSetArchive"),
@@ -1878,6 +2124,7 @@ pub const fn known_iwa_message_name(type_id: u32) -> Option<&'static str> {
         10_133 => Some("TP.CanvasSelectionArchive"),
         MSG_HEADER_FOOTER_FRAGMENT => Some("TP.HeaderFooterFragmentArchive"),
         10_147 => Some("TP.DocumentViewStateArchive"),
+        10_166 => Some("TP.ViewStateSelectionArchive"),
         MSG_PAGE_MASTER => Some("TP.PageMasterArchive"),
         crate::page_master::MSG_PAGE_MASTER_LEGACY => Some("TP.PageMasterLegacyArchive"),
         MSG_PACKAGE_METADATA => Some("TSP.PackageMetadata"),
@@ -1902,5 +2149,26 @@ pub const fn known_iwa_message_name(type_id: u32) -> Option<&'static str> {
         pgx2_drawable::MSG_TSD_GROUP => Some("TSD.GroupArchive"),
         pgx2_drawable::MSG_TSD_CONNECTION_LINE => Some("TSD.ConnectionLineArchive"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod r15_iwa_coverage_tests {
+    use super::*;
+
+    #[test]
+    fn r15_showcase_iwa_message_types_are_registered() {
+        assert_eq!(
+            known_iwa_message_name(2043),
+            Some("TSWP.PageNumberAttachmentArchive")
+        );
+        assert_eq!(
+            known_iwa_message_name(6198),
+            Some("TST.TableEditorSelectionArchive")
+        );
+        assert_eq!(
+            known_iwa_message_name(10_166),
+            Some("TP.ViewStateSelectionArchive")
+        );
     }
 }

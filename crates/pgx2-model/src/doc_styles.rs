@@ -49,7 +49,11 @@ fn decode_list_label_types(msg: &RawMessage) -> Vec<u64> {
             continue;
         }
         match &f.value {
-            pgx2_wire::FieldValue::Varint(v) => out.push(*v),
+            pgx2_wire::FieldValue::Varint(v) => {
+                if out.len() < 32 {
+                    out.push(*v);
+                }
+            }
             pgx2_wire::FieldValue::LengthDelimited(bytes) => {
                 let mut idx = 0usize;
                 while idx < bytes.len() && out.len() < 32 {
@@ -394,6 +398,139 @@ impl PagesDocument {
                     text_indents_em,
                 },
             );
+        }
+        Ok(out)
+    }
+
+    /// Decodes per-level list formatting (`f15` number types, `f16` custom bullet strings,
+    /// `f25` tiered flags) with parent inheritance for `TSWP.ListStyleArchive` (`2023`).
+    #[doc(hidden)]
+    #[allow(clippy::type_complexity)]
+    pub fn list_style_level_specs(
+        &mut self,
+    ) -> Result<BTreeMap<ObjectId, (Vec<u32>, Vec<String>, Vec<bool>)>, ModelError> {
+        let mut raw_num: BTreeMap<ObjectId, Vec<u32>> = BTreeMap::new();
+        let mut raw_str: BTreeMap<ObjectId, Vec<String>> = BTreeMap::new();
+        let mut raw_tiered: BTreeMap<ObjectId, Vec<bool>> = BTreeMap::new();
+        let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+        let mut all_ids = Vec::new();
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+                for o in slot.ensure_decoded()? {
+                    if o.primary_type() != Some(MSG_LIST_STYLE) {
+                        continue;
+                    }
+                    all_ids.push(o.id);
+                    if let Some(msg) = o.primary_message() {
+                        if let Some(sup_b) = msg.get_bytes(1) {
+                            if let Ok(sup) = RawMessage::decode(sup_b) {
+                                if let Some(pb) = sup.get_bytes(3) {
+                                    if let Ok(pid) = decode_reference(pb) {
+                                        parents.insert(o.id, pid);
+                                    }
+                                }
+                            }
+                        }
+                        let mut f15 = Vec::new();
+                        let mut f16 = Vec::new();
+                        let mut f25 = Vec::new();
+                        for f in &msg.fields {
+                            match f.field_number {
+                                15 => match &f.value {
+                                    pgx2_wire::FieldValue::Varint(v) if f15.len() < 16 => {
+                                        f15.push(*v as u32);
+                                    }
+                                    pgx2_wire::FieldValue::LengthDelimited(bytes) => {
+                                        let mut idx = 0usize;
+                                        while idx < bytes.len() && f15.len() < 16 {
+                                            let mut val = 0u64;
+                                            let mut shift = 0u32;
+                                            while idx < bytes.len() && shift < 64 {
+                                                let b = bytes[idx];
+                                                idx += 1;
+                                                val |= ((b & 0x7F) as u64) << shift;
+                                                if (b & 0x80) == 0 {
+                                                    break;
+                                                }
+                                                shift += 7;
+                                            }
+                                            f15.push(val as u32);
+                                        }
+                                    }
+                                    _ => {}
+                                },
+                                16 => {
+                                    if let pgx2_wire::FieldValue::LengthDelimited(bytes) = &f.value
+                                    {
+                                        if f16.len() < 16 {
+                                            if let Ok(s) = std::str::from_utf8(bytes) {
+                                                f16.push(s.to_string());
+                                            }
+                                        }
+                                    }
+                                }
+                                25 => match &f.value {
+                                    pgx2_wire::FieldValue::Varint(v) if f25.len() < 16 => {
+                                        f25.push(*v != 0);
+                                    }
+                                    pgx2_wire::FieldValue::LengthDelimited(bytes) => {
+                                        for &b in bytes.iter().take(16) {
+                                            f25.push(b != 0);
+                                        }
+                                    }
+                                    _ => {}
+                                },
+                                _ => {}
+                            }
+                        }
+                        if !f15.is_empty() {
+                            raw_num.insert(o.id, f15);
+                        }
+                        if !f16.is_empty() {
+                            raw_str.insert(o.id, f16);
+                        }
+                        if !f25.is_empty() {
+                            raw_tiered.insert(o.id, f25);
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        for id in all_ids {
+            let mut n = raw_num.get(&id).cloned().unwrap_or_default();
+            let mut s = raw_str.get(&id).cloned().unwrap_or_default();
+            let mut t = raw_tiered.get(&id).cloned().unwrap_or_default();
+            let mut cur = parents.get(&id).copied();
+            let mut hops = 0usize;
+            while (n.is_empty() || s.is_empty() || t.is_empty()) && hops < 16 {
+                let Some(pid) = cur else {
+                    break;
+                };
+                if pid == id {
+                    break;
+                }
+                if n.is_empty() {
+                    if let Some(v) = raw_num.get(&pid) {
+                        n = v.clone();
+                    }
+                }
+                if s.is_empty() {
+                    if let Some(v) = raw_str.get(&pid) {
+                        s = v.clone();
+                    }
+                }
+                if t.is_empty() {
+                    if let Some(v) = raw_tiered.get(&pid) {
+                        t = v.clone();
+                    }
+                }
+                cur = parents.get(&pid).copied();
+                hops += 1;
+            }
+            if !n.is_empty() || !s.is_empty() || !t.is_empty() {
+                out.insert(id, (n, s, t));
+            }
         }
         Ok(out)
     }
@@ -797,6 +934,94 @@ impl PagesDocument {
         let all_map = self.decoded_object_map();
         let vec_objs: Vec<&ArchiveObject> = all_map.values().copied().collect();
         Ok(decode_column_styles_resolved(&vec_objs)?)
+    }
+
+    /// Decodes `TSWP.ColumnStylePropertiesArchive.f9` (`PaddingArchive`: `[left, top, right, bottom]`)
+    /// with parent style inheritance for every `TSWP.ColumnStyleArchive` (`2024`).
+    #[doc(hidden)]
+    pub fn column_style_paddings(&mut self) -> Result<BTreeMap<ObjectId, [f32; 4]>, ModelError> {
+        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
+            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+                let _ = slot.ensure_decoded()?;
+            }
+        }
+        let all_map = self.decoded_object_map();
+        let mut raw_pad: BTreeMap<ObjectId, Option<[f32; 4]>> = BTreeMap::new();
+        let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+        for (&oid, &obj) in &all_map {
+            if obj.primary_type() != Some(MSG_COLUMN_STYLE) {
+                continue;
+            }
+            let Some(msg) = obj.primary_message() else {
+                continue;
+            };
+            if let Some(sup_b) = msg.get_bytes(1) {
+                if let Ok(sup) = RawMessage::decode(sup_b) {
+                    if let Some(pb) = sup.get_bytes(3).or_else(|| sup.get_bytes(4)) {
+                        if let Ok(pid) = decode_reference(pb) {
+                            parents.insert(oid, pid);
+                        }
+                    }
+                }
+            }
+            let pad = msg
+                .get_bytes(11)
+                .and_then(|b| RawMessage::decode(b).ok())
+                .and_then(|props| {
+                    props
+                        .get_bytes(9)
+                        .and_then(|pb| RawMessage::decode(pb).ok())
+                })
+                .and_then(|pm| {
+                    let l = pm
+                        .get_f32(1)
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.0)
+                        .max(0.0);
+                    let t = pm
+                        .get_f32(2)
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.0)
+                        .max(0.0);
+                    let r = pm
+                        .get_f32(3)
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.0)
+                        .max(0.0);
+                    let b = pm
+                        .get_f32(4)
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.0)
+                        .max(0.0);
+                    if l > 0.0 || t > 0.0 || r > 0.0 || b > 0.0 {
+                        Some([l.min(288.0), t.min(288.0), r.min(288.0), b.min(288.0)])
+                    } else {
+                        None
+                    }
+                });
+            raw_pad.insert(oid, pad);
+        }
+        let mut out = BTreeMap::new();
+        for (&oid, &own) in &raw_pad {
+            let mut resolved = own;
+            let mut cur = parents.get(&oid).copied();
+            let mut hops = 0usize;
+            while resolved.is_none() && hops < 16 {
+                let Some(pid) = cur else {
+                    break;
+                };
+                if pid == oid {
+                    break;
+                }
+                resolved = raw_pad.get(&pid).copied().flatten();
+                cur = parents.get(&pid).copied();
+                hops += 1;
+            }
+            if let Some(p) = resolved {
+                out.insert(oid, p);
+            }
+        }
+        Ok(out)
     }
 
     pub fn sections(&mut self) -> Result<Vec<PagesSection>, ModelError> {
@@ -1920,7 +2145,9 @@ impl PagesDocument {
                 continue;
             };
             for obj in slot.ensure_decoded()? {
-                if obj.primary_type() != Some(MSG_CHAR_STYLE) || raw.contains_key(&obj.id) {
+                if !matches!(obj.primary_type(), Some(MSG_CHAR_STYLE | MSG_PARA_STYLE))
+                    || raw.contains_key(&obj.id)
+                {
                     continue;
                 }
                 let Some(msg) = obj.primary_message() else {
@@ -1946,7 +2173,8 @@ impl PagesDocument {
                     .or_else(|| props.get_f32(4))
                     .filter(|v| v.is_finite());
                 let capitalization = props
-                    .get_varint(23)
+                    .get_varint(13)
+                    .or_else(|| props.get_varint(23))
                     .map(TextCapitalization::from_u64)
                     .unwrap_or(TextCapitalization::None);
                 let ligatures = props.get_varint(21).map(|v| v as u32);

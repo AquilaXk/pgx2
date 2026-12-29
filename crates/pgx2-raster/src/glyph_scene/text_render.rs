@@ -89,7 +89,22 @@ pub(super) fn render_positioned_line(
                 indent_px.clamp(8.5 * pt_px, 12.0 * pt_px)
             }
         } else {
-            indent_px.clamp(14.0 * pt_px, 22.0 * pt_px)
+            let measured_w = measure_text_run_styled_px(
+                page,
+                marker,
+                0.0,
+                fsz_px,
+                &line.font_family,
+                false,
+                false,
+                false,
+                0.0,
+                q26_px,
+                cfg.force_procedural_glyphs,
+            );
+            (measured_w + 5.5 * pt_px)
+                .max(indent_px.clamp(14.0 * pt_px, 22.0 * pt_px))
+                .min(indent_px.max(14.0 * pt_px))
         };
         let mx = (lx - marker_offset).max(4.0);
         let marker_col = parse_css_color(&line.color_hex, ColorRgba8::rgb(0, 0, 0));
@@ -594,36 +609,41 @@ pub(super) fn wrap_cell_text_measured_px(
         force_procedural,
     )
     .max(font_size_px * 0.25);
-    let mut cur = String::new();
-    let mut cur_w = 0.0f32;
-    for word in text.split_whitespace() {
-        let ww = measure_text_run_styled_px(
-            page,
-            word,
-            0.0,
-            font_size_px,
-            font_family,
-            bold,
-            italic,
-            false,
-            0.0,
-            q26_px,
-            force_procedural,
-        );
-        let sp = if cur.is_empty() { 0.0 } else { space_w };
-        if !cur.is_empty() && cur_w + sp + ww > max_width_px {
-            lines.push(std::mem::take(&mut cur));
-            cur_w = 0.0;
+    for para in text.split(['\n', '\r']) {
+        let mut cur = String::new();
+        let mut cur_w = 0.0f32;
+        for word in para.split_whitespace() {
+            let ww = measure_text_run_styled_px(
+                page,
+                word,
+                0.0,
+                font_size_px,
+                font_family,
+                bold,
+                italic,
+                false,
+                0.0,
+                q26_px,
+                force_procedural,
+            );
+            let sp = if cur.is_empty() { 0.0 } else { space_w };
+            if !cur.is_empty() && cur_w + sp + ww > max_width_px {
+                lines.push(std::mem::take(&mut cur));
+                cur_w = 0.0;
+            }
+            if !cur.is_empty() {
+                cur.push(' ');
+                cur_w += sp;
+            }
+            cur.push_str(word);
+            cur_w += ww;
         }
         if !cur.is_empty() {
-            cur.push(' ');
-            cur_w += sp;
+            lines.push(cur);
         }
-        cur.push_str(word);
-        cur_w += ww;
     }
-    if !cur.is_empty() || lines.is_empty() {
-        lines.push(cur);
+    if lines.is_empty() {
+        lines.push(String::new());
     }
     lines
 }
@@ -1008,6 +1028,79 @@ fn render_text_run_styled_inner(
     let mut prev_ch: Option<char> = None;
 
     let chars: Vec<char> = text.chars().collect();
+    if !force_procedural
+        && rotation.is_none()
+        && chars.iter().any(|&c| {
+            let cp = c as u32;
+            (0x0590..=0x06FF).contains(&cp)
+                || (0x0750..=0x077F).contains(&cp)
+                || (0x08A0..=0x08FF).contains(&cp)
+        })
+    {
+        if let Some(reg) = page.font_registry.as_ref() {
+            let primary_id = reg
+                .resolve_font_style(font_family, bold, italic, monospace)
+                .map(|(id, _)| id)
+                .unwrap_or(0);
+            let mut wc = pgx2_shaping::ShapingWordCache::default();
+            let feats = pgx2_shaping::OpenTypeFeatureSet::default();
+            let first_strong_ltr = chars.iter().find_map(|&c| {
+                let cp = c as u32;
+                if (0x0590..=0x06FF).contains(&cp)
+                    || (0x0750..=0x077F).contains(&cp)
+                    || (0x08A0..=0x08FF).contains(&cp)
+                {
+                    Some(false)
+                } else if c.is_ascii_alphabetic() {
+                    Some(true)
+                } else {
+                    None
+                }
+            });
+            let starts_with_num_heading = chars.first().is_some_and(|c| c.is_ascii_digit())
+                && chars.iter().any(|c| c.is_ascii_alphabetic());
+            let dir = if starts_with_num_heading || first_strong_ltr == Some(true) {
+                pgx2_shaping::ParagraphDirection::LeftToRight
+            } else {
+                pgx2_shaping::ParagraphDirection::Auto
+            };
+            if let Some(shaped) = pgx2_shaping::TextShaper::shape_line_with_registry(
+                text, 0, reg, primary_id, q_size, &feats, dir, &mut wc,
+            ) {
+                let mut pen_q26 = (start_x_px / q26_px).round() as i32;
+                let base_y_q26 = (baseline_y_px / q26_px).round() as i32;
+                for g in &shaped.glyphs {
+                    if let Some(face) = reg.face(g.face_id) {
+                        if g.glyph_id != 0 {
+                            let origin = PointQ26::new(
+                                Q26Pt(pen_q26.saturating_add(g.x_offset.0)),
+                                Q26Pt(base_y_q26.saturating_sub(g.y_offset.0)),
+                            );
+                            if let Ok(outline) =
+                                face.extract_scaled_outline(g.glyph_id, q_size, origin, false)
+                            {
+                                if !outline.commands.is_empty() {
+                                    let gp = RasterPath2D::from_glyph_outline_px(
+                                        &outline, q26_px, 0.0, 0.0,
+                                    );
+                                    canvas.fill_text_path(
+                                        &gp,
+                                        FillRule::NonZero,
+                                        &shader,
+                                        BlendMode::SrcOver,
+                                        0.0,
+                                        budget,
+                                    )?;
+                                }
+                            }
+                        }
+                    }
+                    pen_q26 = pen_q26.saturating_add(g.x_advance.0);
+                }
+                return Ok((pen_q26 as f32) * q26_px);
+            }
+        }
+    }
     let mut idx = 0usize;
     while idx < chars.len() {
         let ch = chars[idx];

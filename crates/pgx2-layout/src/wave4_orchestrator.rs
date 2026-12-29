@@ -214,6 +214,14 @@ pub fn paginate_page_layout_mode(
     let mut shapes_sorted: Vec<_> = meta.floating_shapes.iter().collect();
     shapes_sorted.sort_by_key(|s| s.z_order);
     for sh in shapes_sorted {
+        if meta
+            .drawable_scene
+            .nodes
+            .iter()
+            .any(|n| n.id == sh.shape_id && n.transform.rotation_deg.abs() > 0.1)
+        {
+            continue;
+        }
         let p_idx = match sh.anchor {
             ShapeAnchor::PageFloating { page_index } => (page_index as usize).min(total_pages - 1),
             ShapeAnchor::TextAnchored { .. } => 0,
@@ -607,7 +615,7 @@ pub fn enhance_word_processing_scene(
             || policy.numbering_restart != FootnoteNumberingRestart::Continuous
             || policy.start_number != 1
             || policy.max_page_height_ratio < 0.44
-            || meta.footnotes.iter().any(|f| f.text.chars().count() > 140));
+            || meta.footnotes.iter().any(|f| f.text.chars().count() > 600));
 
     if needs_advanced_footnotes {
         strip_legacy_footnotes_from_pages(&mut pages);

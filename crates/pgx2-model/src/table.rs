@@ -346,13 +346,17 @@ fn decode_deprecated_table_stroke(bytes: &[u8]) -> Option<BorderStroke> {
 
 /// Decodes a single `TST.CellStylePropertiesArchive` wire message.
 pub fn decode_cell_style_properties_message(props: &RawMessage) -> CellStyleProperties {
-    let fill_rgba = props
-        .get_bytes(1)
-        .and_then(|fb| RawMessage::decode(fb).ok())
-        .and_then(|fill| fill.get_bytes(1).map(|b| b.to_vec()))
-        .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(&cb).ok())
-        .filter(|c| c.a > 0)
-        .map(pack_rgba_u32);
+    let fill_rgba = props.get_bytes(1).and_then(|fb| {
+        if fb.is_empty() {
+            return Some(0u32);
+        }
+        RawMessage::decode(fb)
+            .ok()
+            .and_then(|fill| fill.get_bytes(1).map(|b| b.to_vec()))
+            .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(&cb).ok())
+            .filter(|c| c.a > 0)
+            .map(pack_rgba_u32)
+    });
 
     let vert_align = props.get_varint(8).map(|v| match v {
         0 => BncVertAlign::Top,
@@ -2875,21 +2879,7 @@ pub fn decode_table_from_info_object(
             .get_bytes(4)
             .ok_or(ModelError::CorruptTableGraph)?,
     )?;
-    let header_rows = match explicit_hdr {
-        Some(v) => v,
-        None => {
-            let hdr_bucket = ds_msg
-                .get_bytes(1)
-                .and_then(|b| RawMessage::decode(b).ok())
-                .and_then(|m| m.get_varint(1))
-                .unwrap_or(0) as u32;
-            if hdr_bucket > 0 {
-                hdr_bucket.min(rows)
-            } else {
-                0
-            }
-        }
-    };
+    let header_rows = explicit_hdr.unwrap_or(0).min(rows);
 
     let col_bucket_ids = ds_msg
         .get_bytes(2)
@@ -2973,14 +2963,19 @@ pub fn decode_table_from_info_object(
 
     let format_map = decode_referenced_or_inline_datalist(&ds_msg, 11, 92, all_objs)?;
     let mut native_format_map: BTreeMap<u32, CellDataFormat> = BTreeMap::new();
-    if let Some(f11_bytes) =
-        resolve_referenced_or_inline_payload(&ds_msg, 11, &[MSG_TABLE_DATA_LIST], all_objs)
-    {
-        if let Ok(decoded_fmts) =
-            decode_format_datalist_f11(&f11_bytes, custom_formats.as_ref(), &native_budget)
-        {
-            for (k, spec) in decoded_fmts {
-                native_format_map.insert(k, spec.to_cell_data_format());
+    for fmt_field in [11u32, 22u32] {
+        if let Some(fb) = resolve_referenced_or_inline_payload(
+            &ds_msg,
+            fmt_field,
+            &[MSG_TABLE_DATA_LIST],
+            all_objs,
+        ) {
+            if let Ok(decoded_fmts) =
+                decode_format_datalist_f11(&fb, custom_formats.as_ref(), &native_budget)
+            {
+                for (k, spec) in decoded_fmts {
+                    native_format_map.insert(k, spec.to_cell_data_format());
+                }
             }
         }
     }

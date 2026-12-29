@@ -515,6 +515,7 @@ impl PageScene {
 #[derive(Debug, Clone)]
 pub struct CachedDocMetadata {
     pub key: (ObjectId, u64),
+    pub(crate) is_legacy09: bool,
     pub setup: PageSetup,
     pub document_mode: DocumentMode,
     pub facing_pages: FacingPagesSpec,
@@ -537,7 +538,10 @@ pub struct CachedDocMetadata {
     pub(crate) number_attachments: Vec<NumberAttachmentSpan>,
     pub list_styles: BTreeMap<ObjectId, ListKind>,
     pub(crate) list_style_metrics: BTreeMap<ObjectId, pgx2_model::ListStyleMetrics>,
+    #[allow(clippy::type_complexity)]
+    pub(crate) list_level_specs: BTreeMap<ObjectId, (Vec<u32>, Vec<String>, Vec<bool>)>,
     pub column_styles: BTreeMap<ObjectId, ColumnStyleSummary>,
+    pub(crate) column_style_paddings: BTreeMap<ObjectId, [f32; 4]>,
     pub section_objects: BTreeMap<ObjectId, (String, SectionStartKind, bool)>,
     pub floating_shapes: Vec<FloatingShape>,
     pub drawable_scene: DrawableSceneLayer,

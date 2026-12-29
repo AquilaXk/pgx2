@@ -66,6 +66,22 @@ pub(crate) fn measure_char_q26(ch: char, font_size: FpPt, bold: bool, cfg: &Layo
         if (ch as u32) >= 0x1F300 {
             return ((font_size.0 as i64 * 134) / 100) as i32;
         }
+        let cp = ch as u32;
+        if (0x0590..=0x06FF).contains(&cp)
+            || (0x0750..=0x077F).contains(&cp)
+            || (0x08A0..=0x08FF).contains(&cp)
+        {
+            if let Some(reg) = cfg.font_registry.as_ref() {
+                if let Some((fb_id, fb_gid)) = reg.resolve_char_fallback(0, ch) {
+                    if let Some(fb_face) = reg.face(fb_id) {
+                        let adv = fb_face.glyph_advance_q26(fb_gid, q_size).0;
+                        if adv > 0 {
+                            return adv;
+                        }
+                    }
+                }
+            }
+        }
         let fb = fallback_glyph_metrics(ch);
         if fb.is_fullwidth {
             return fb.advance_q26(q_size).0;
@@ -157,12 +173,13 @@ pub(crate) fn compute_line_metrics_for_style_ext(
         if let Some(sub) =
             substitute_font_metrics(&style.font_family, face, style.font_size_pt, is_mono)
         {
-            let is_ios_helv_sub = style.font_family == "Helvetica"
+            let is_helv_core =
+                style.font_family == "Helvetica" || style.font_family.starts_with("Helvetica-");
+            let is_ios_helv_sub = is_helv_core
                 && style
                     .line_spacing_multiple
                     .is_some_and(|m| (m - 1.052).abs() < 0.01);
-            let is_helv_small_sub =
-                style.font_family == "Helvetica" && !is_ios_helv_sub && style.font_size_pt < 12.5;
+            let is_helv_small_sub = is_helv_core && !is_ios_helv_sub && style.font_size_pt < 12.5;
             let is_hn_reg_display = !style.bold_heading
                 && style.font_size_pt >= 19.5
                 && (style.font_family == "HelveticaNeue" || style.font_family == "Helvetica Neue");
@@ -229,7 +246,9 @@ pub(crate) fn compute_line_metrics_for_style_ext(
             };
             (lh.max(font_size.0), bo.max((font_size.0 * 75) / 100))
         } else {
-            let helv_no_gap = style.font_family == "Helvetica" && face.typographic_line_gap() == 0;
+            let is_helv_core =
+                style.font_family == "Helvetica" || style.font_family.starts_with("Helvetica-");
+            let helv_no_gap = is_helv_core && face.typographic_line_gap() == 0;
             let is_hn_small = (style.font_family == "HelveticaNeue"
                 || style.font_family == "Helvetica Neue")
                 && !style.bold_heading
@@ -1205,8 +1224,12 @@ fn apply_substitute_advances_and_kerning(
                         None
                     };
                     if let Some(t) = target {
-                        let t_q26 = Q26Pt(t as i32);
-                        g.x_offset = Q26Pt(g.x_offset.0 + (t_q26.0 - old_adv.0) / 2);
+                        let t_q26 = Q26Pt(t.clamp(i32::MIN as i64, i32::MAX as i64) as i32);
+                        g.x_offset = Q26Pt(
+                            g.x_offset
+                                .0
+                                .saturating_add(t_q26.0.saturating_sub(old_adv.0) / 2),
+                        );
                         t_q26
                     } else {
                         old_adv
@@ -1218,7 +1241,7 @@ fn apply_substitute_advances_and_kerning(
                 old_adv
             };
             g.x_advance = new_adv;
-            total += new_adv.0;
+            total = total.saturating_add(new_adv.0);
             continue;
         }
         if g.glyph_id != 0 {
@@ -1230,7 +1253,7 @@ fn apply_substitute_advances_and_kerning(
                 _ => sub.scale_advance_q26(base_adv, q_size),
             };
             let delta = sub.outline_x_offset_q26(base_adv, scaled_base);
-            g.x_offset = Q26Pt(g.x_offset.0 + delta);
+            g.x_offset = Q26Pt(g.x_offset.0.saturating_add(delta));
             let kern = if i + 1 < glyph_len {
                 match (glyph_chars[i], glyph_chars[i + 1]) {
                     (Some(l), Some(r)) => sub.pair_kerning_q26(l, r, q_size),
@@ -1239,9 +1262,9 @@ fn apply_substitute_advances_and_kerning(
             } else {
                 0
             };
-            g.x_advance = Q26Pt((scaled_base.0 + kern).max(0));
+            g.x_advance = Q26Pt(scaled_base.0.saturating_add(kern).max(0));
         }
-        total += g.x_advance.0;
+        total = total.saturating_add(g.x_advance.0);
     }
     shaped.total_advance = Q26Pt(total);
 }
@@ -1939,11 +1962,13 @@ pub(crate) fn ensure_doc_metadata<'a>(
         let drop_cap_styles = doc.paragraph_drop_cap_styles()?;
         let number_attachments = doc.number_attachments()?;
         let list_style_metrics = doc.list_style_metrics()?;
+        let list_level_specs = doc.list_style_level_specs().unwrap_or_default();
         let list_styles = list_style_metrics
             .iter()
             .map(|(&id, m)| (id, m.kind))
             .collect();
         let column_styles = doc.column_styles()?;
+        let column_style_paddings = doc.column_style_paddings().unwrap_or_default();
         let floating_shapes = doc.floating_shapes()?;
         let drawable_scene = doc.drawable_scene()?;
         let budget_ce = SecurityBudget::strict_default();
@@ -2049,12 +2074,18 @@ pub(crate) fn ensure_doc_metadata<'a>(
             }
         }
 
+        let is_legacy09 = doc.package.raw_assets.contains_key("index.xml")
+            || !doc
+                .package
+                .iwa_components
+                .contains_key("Index/DocumentMetadata.iwa");
         let mut style_map = BTreeMap::new();
         for s in styles {
             style_map.insert(s.id, s);
         }
         cache.doc_meta = Some(CachedDocMetadata {
             key,
+            is_legacy09,
             setup,
             document_mode,
             facing_pages,
@@ -2073,7 +2104,9 @@ pub(crate) fn ensure_doc_metadata<'a>(
             number_attachments,
             list_styles,
             list_style_metrics,
+            list_level_specs,
             column_styles,
+            column_style_paddings,
             section_objects,
             floating_shapes,
             drawable_scene,
@@ -2709,8 +2742,20 @@ pub(crate) fn layout_floating_shape_box(
         width: bw,
         height: bh,
         corner_radius: FpPt::from_f32(shape.corner_radius_pt),
-        fill_hex: shape.fill_color.map(|c| c.to_css_hex()),
-        stroke_hex: shape.stroke_color.map(|c| c.to_css_hex()),
+        fill_hex: shape.fill_color.map(|c| {
+            if c.a < 255 {
+                format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a)
+            } else {
+                c.to_css_hex()
+            }
+        }),
+        stroke_hex: shape.stroke_color.map(|c| {
+            if c.a < 255 {
+                format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a)
+            } else {
+                c.to_css_hex()
+            }
+        }),
         stroke_width: FpPt::from_f32(shape.stroke_width_pt),
         has_shadow: shape.has_shadow,
         bezier_path: shape.bezier_path.clone(),
@@ -2727,4 +2772,54 @@ pub(crate) fn layout_floating_shape_box(
         line_hits,
     };
     (prim, fhit)
+}
+
+#[cfg(test)]
+mod r15_security_tests {
+    use super::*;
+    use pgx2_font::FontFace;
+
+    #[test]
+    fn substitute_advances_saturate_under_extreme_font_size() {
+        let font_bytes = include_bytes!("../../../assets/fonts/LiberationSans-Regular.ttf");
+        let face = FontFace::from_bytes(font_bytes, 0, &SecurityBudget::strict_default())
+            .expect("bundled sans font");
+        let sub =
+            substitute_font_metrics("Helvetica", &face, 12.0, false).expect("helvetica substitute");
+        let mut shaped = pgx2_shaping::ShapedLine {
+            glyphs: vec![
+                pgx2_shaping::ShapedGlyph {
+                    face_id: 0,
+                    glyph_id: face.glyph_id('A'),
+                    cluster_utf16: 0,
+                    cluster_utf16_len: 1,
+                    x_advance: Q26Pt(i32::MAX / 2),
+                    y_advance: Q26Pt(0),
+                    x_offset: Q26Pt(i32::MAX / 2),
+                    y_offset: Q26Pt(0),
+                    bidi_level: 0,
+                    is_ligature: false,
+                    is_mark: false,
+                },
+                pgx2_shaping::ShapedGlyph {
+                    face_id: 0,
+                    glyph_id: face.glyph_id('V'),
+                    cluster_utf16: 1,
+                    cluster_utf16_len: 1,
+                    x_advance: Q26Pt(i32::MAX / 2),
+                    y_advance: Q26Pt(0),
+                    x_offset: Q26Pt(0),
+                    y_offset: Q26Pt(0),
+                    bidi_level: 0,
+                    is_ligature: false,
+                    is_mark: false,
+                },
+            ],
+            total_advance: Q26Pt(0),
+            ..pgx2_shaping::ShapedLine::default()
+        };
+        let huge_q = Q26Pt(i32::MAX);
+        apply_substitute_advances_and_kerning("AV", 0, &mut shaped, &face, None, 0, sub, huge_q);
+        assert!(shaped.total_advance.0 >= 0);
+    }
 }
