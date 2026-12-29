@@ -283,6 +283,10 @@ pub(super) fn render_positioned_line(
         extra_space_px
     };
 
+    let line_force_ltr = line.alignment != TextAlignment::Right
+        && line.text.chars().next().is_some_and(|c| c.is_ascii_digit())
+        && line.text.chars().any(|c| c.is_ascii_alphabetic());
+
     let mut pen_x = lx;
     for seg in segs {
         let seg_start_x = pen_x;
@@ -355,9 +359,6 @@ pub(super) fn render_positioned_line(
         }
 
         let text_start_x = pen_x;
-        let line_force_ltr = line.alignment != TextAlignment::Right
-            && line.text.chars().next().is_some_and(|c| c.is_ascii_digit())
-            && line.text.chars().any(|c| c.is_ascii_alphabetic());
         pen_x = render_text_run_styled_inner(
             canvas,
             page,

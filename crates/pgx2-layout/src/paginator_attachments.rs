@@ -311,7 +311,7 @@ pub(crate) fn try_paginate_inline_attachment(
             } else {
                 3.0
             };
-            *cur_y += FpPt::from_f32(post_table_gap).0;
+            *cur_y = cur_y.saturating_add(FpPt::from_f32(post_table_gap).0);
             st.prev_space_after = 0;
             *col_max_y = (*col_max_y).max(*cur_y);
             block_metrics.push(BlockLayoutMetric {
@@ -471,11 +471,11 @@ pub(crate) fn try_paginate_inline_attachment(
                 .map(|s| FpPt::from_f32(s.space_before_pt.max(0.0)).0)
                 .unwrap_or(0);
             let eff_img_sb = if *cur_y > *sec_band_top_y {
-                (img_sb - st.prev_space_after).max(0)
+                img_sb.saturating_sub(st.prev_space_after).max(0)
             } else {
                 0
             };
-            let iy = *cur_y + eff_img_sb;
+            let iy = cur_y.saturating_add(eff_img_sb);
             cur_prims.push(PagePrimitive::ImageBox {
                 x: img_x,
                 y: FpPt(iy),
@@ -490,7 +490,7 @@ pub(crate) fn try_paginate_inline_attachment(
                 .map(|v| v + if cols_geom.len() > 1 { 4.5 } else { 1.5 })
                 .unwrap_or(5.5);
             let img_sa_q26 = FpPt::from_f32(img_sa_pt).0;
-            *cur_y = iy + ih.0 + img_sa_q26;
+            *cur_y = iy.saturating_add(ih.0).saturating_add(img_sa_q26);
             *col_max_y = (*col_max_y).max(*cur_y);
             block_metrics.push(BlockLayoutMetric {
                 block_index: b_idx,

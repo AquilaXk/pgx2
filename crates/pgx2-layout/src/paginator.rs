@@ -3131,9 +3131,11 @@ pub fn paginate_snapshot_cached(
         } else {
             space_after
         };
-        cur_y += eff_space_after;
+        cur_y = cur_y.saturating_add(eff_space_after);
         col_max_y = col_max_y.max(cur_y);
-        sec_remaining_h = (sec_remaining_h - (eff_space_before + eff_space_after)).max(0);
+        sec_remaining_h = sec_remaining_h
+            .saturating_sub(eff_space_before.saturating_add(eff_space_after))
+            .max(0);
         prev_space_after = eff_space_after;
 
         if trailing_col_break

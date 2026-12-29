@@ -116,6 +116,17 @@ pub(crate) fn measure_char_q26(ch: char, font_size: FpPt, bold: bool, cfg: &Layo
 }
 
 #[inline]
+fn scale_q26_pct_capped(font_q26: i32, pct: i64, lh: i32, shift: u32) -> i32 {
+    let scaled = ((font_q26 as i64) * pct / 100).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    scaled.min(lh.saturating_sub(font_q26 >> shift))
+}
+
+#[inline]
+fn scale_q26_x64_clamped(font_q26: i32, mult_x64: i64) -> i32 {
+    (((font_q26 as i64) * mult_x64) >> 6).clamp(FpPt::SCALE as i64, i32::MAX as i64) as i32
+}
+
+#[inline]
 pub(crate) fn compute_line_metrics(font_size: FpPt, bold: bool, cfg: &LayoutConfig) -> (i32, i32) {
     if let Some(face) = cfg.active_shaping_face(bold) {
         let lh = if cfg.line_height_ratio_x64 == 78 {
@@ -223,17 +234,18 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                     || face.names.postscript_name.contains("NotoSansKR"));
             let lh = if cfg.line_height_ratio_x64 == 78 {
                 if is_true_ios_helv_sub && style.font_size_pt >= 12.5 {
-                    ((font_size.0 as i64 * 79) >> 6) as i32
+                    scale_q26_x64_clamped(font_size.0, 79)
                 } else if is_modern_helv_105_sub && style.font_size_pt >= 12.5 {
                     let mult_x64 = if style.font_size_pt >= 16.5 { 77 } else { 79 };
-                    ((font_size.0 as i64 * mult_x64) >> 6) as i32
+                    scale_q26_x64_clamped(font_size.0, mult_x64)
                 } else if is_helv_small_sub || (is_ios_helv_sub && style.font_size_pt < 12.5) {
                     let snap_helv_int = (style.font_size_pt - style.font_size_pt.round()).abs()
                         < 0.05
                         || style.font_size_pt < 10.0;
-                    let raw = ((font_size.0 as i64 * 77) >> 6) as i32;
+                    let raw = scale_q26_x64_clamped(font_size.0, 77);
                     if snap_helv_int {
-                        ((raw + (FpPt::SCALE >> 1)) / FpPt::SCALE) * FpPt::SCALE
+                        (raw.saturating_add(FpPt::SCALE >> 1) / FpPt::SCALE)
+                            .saturating_mul(FpPt::SCALE)
                     } else {
                         raw
                     }
@@ -259,7 +271,7 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 && style.font_size_pt < 10.8
                 && (style.font_size_pt - style.font_size_pt.round()).abs() >= 0.05;
             let bo = if is_true_ios_helv_sub {
-                ((font_size.0 * 97) / 100).min(lh - (font_size.0 >> 3))
+                scale_q26_pct_capped(font_size.0, 97, lh, 3)
             } else if is_modern_helv_105_sub {
                 let pct = if style.font_size_pt < 12.5 {
                     94
@@ -268,23 +280,25 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 } else {
                     96
                 };
-                ((font_size.0 * pct) / 100).min(lh - (font_size.0 >> 3))
+                scale_q26_pct_capped(font_size.0, pct, lh, 3)
             } else if is_helv_frac_small {
-                ((font_size.0 * 98) / 100).min(lh - (font_size.0 >> 3))
+                scale_q26_pct_capped(font_size.0, 98, lh, 3)
             } else if is_helv_small_sub {
-                ((font_size.0 * 88) / 100).min(lh - (font_size.0 >> 3))
+                scale_q26_pct_capped(font_size.0, 88, lh, 3)
             } else if is_hn_reg_display {
-                ((font_size.0 * 99) / 100).min(lh - (font_size.0 >> 3))
+                scale_q26_pct_capped(font_size.0, 99, lh, 3)
             } else if is_hn_bold_display_multi_sub {
-                ((font_size.0 * 102) / 100).min(lh - (font_size.0 >> 3))
+                scale_q26_pct_capped(font_size.0, 102, lh, 3)
             } else if is_hn_bold_mid_multi_sub {
-                ((font_size.0 * 103) / 100).min(lh - (font_size.0 >> 3))
+                scale_q26_pct_capped(font_size.0, 103, lh, 3)
             } else {
                 sub.baseline_offset_q26(Q26Pt(font_size.0))
                     .0
-                    .min(lh - (font_size.0 >> 3))
+                    .min(lh.saturating_sub(font_size.0 >> 3))
             };
-            (lh.max(font_size.0), bo.max((font_size.0 * 75) / 100))
+            let min_bo =
+                ((font_size.0 as i64) * 75 / 100).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+            (lh.max(font_size.0), bo.max(min_bo))
         } else {
             let is_helv_core =
                 style.font_family == "Helvetica" || style.font_family.starts_with("Helvetica-");
@@ -316,10 +330,10 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                     .is_some_and(|m| (m - 1.05).abs() < 0.0015);
             let lh = if cfg.line_height_ratio_x64 == 78 {
                 if is_true_ios_helv && style.font_size_pt >= 12.5 {
-                    ((font_size.0 as i64 * 79) >> 6) as i32
+                    scale_q26_x64_clamped(font_size.0, 79)
                 } else if is_modern_helv_105 && style.font_size_pt >= 12.5 {
                     let mult_x64 = if style.font_size_pt >= 16.5 { 77 } else { 79 };
-                    ((font_size.0 as i64 * mult_x64) >> 6) as i32
+                    scale_q26_x64_clamped(font_size.0, mult_x64)
                 } else {
                     let has_multi_spacing =
                         matches!(
@@ -391,7 +405,7 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 (font_size.0 * cfg.line_height_ratio_x64) >> 6
             };
             let bo = if is_true_ios_helv {
-                ((font_size.0 * 97) / 100).min(lh - (font_size.0 >> 3))
+                scale_q26_pct_capped(font_size.0, 97, lh, 3)
             } else if is_modern_helv_105 {
                 let pct = if style.font_size_pt < 12.5 {
                     94
@@ -400,18 +414,18 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                 } else {
                     96
                 };
-                ((font_size.0 * pct) / 100).min(lh - (font_size.0 >> 3))
+                scale_q26_pct_capped(font_size.0, pct, lh, 3)
             } else if helv_no_gap && style.font_size_pt >= 13.5 {
-                ((font_size.0 * 102) / 100).min(lh - (font_size.0 >> 3))
+                scale_q26_pct_capped(font_size.0, 102, lh, 3)
             } else if helv_no_gap
                 && style.font_size_pt < 10.8
                 && (style.font_size_pt - style.font_size_pt.round()).abs() >= 0.05
             {
-                ((font_size.0 * 98) / 100).min(lh - (font_size.0 >> 3))
+                scale_q26_pct_capped(font_size.0, 98, lh, 3)
             } else if helv_no_gap
                 && (style.font_size_pt < 12.5 || (style.font_size_pt < 13.5 && style.bold_heading))
             {
-                ((font_size.0 * 88) / 100).min(lh - (font_size.0 >> 3))
+                scale_q26_pct_capped(font_size.0, 88, lh, 3)
             } else if is_lucida {
                 ((font_size.0 * 980) / 1000).min(lh - (font_size.0 >> 3))
             } else if is_hn_reg_display {
@@ -437,7 +451,9 @@ pub(crate) fn compute_line_metrics_for_style_ext(
                     .0
                     .min(lh - (font_size.0 >> 3))
             };
-            (lh.max(font_size.0), bo.max((font_size.0 * 78) / 100))
+            let min_bo =
+                ((font_size.0 as i64) * 78 / 100).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+            (lh.max(font_size.0), bo.max(min_bo))
         }
     } else {
         compute_line_metrics(font_size, style.bold_heading, cfg)
@@ -476,10 +492,10 @@ pub(crate) fn compute_line_metrics_for_style_ext(
     if !exact_mode && ext_style.is_some_and(|e| e.writing_direction_rtl) {
         if style.font_family == "ArialMT" {
             lh = (((lh as i64) * 95 + 50) / 100).clamp(FpPt::SCALE as i64, i32::MAX as i64) as i32;
-            bo = bo.min(lh - (font_size.0 >> 3));
+            bo = bo.min(lh.saturating_sub(font_size.0 >> 3));
         } else if style.font_family == "Helvetica" || style.font_family.starts_with("Helvetica-") {
             lh = (((lh as i64) * 94 + 50) / 100).clamp(FpPt::SCALE as i64, i32::MAX as i64) as i32;
-            bo = bo.min(lh - (font_size.0 >> 3));
+            bo = bo.min(lh.saturating_sub(font_size.0 >> 3));
         }
     }
     if exact_mode {
@@ -2784,11 +2800,9 @@ pub(crate) fn layout_floating_shape_box(
                 .is_some_and(|m| (m - 1.052).abs() < 0.01)
         {
             if !meta.is_legacy09 && shape.vertical_align != VerticalTextAlign::Middle {
-                shaped.baseline_off =
-                    ((box_font_fp * 102) / 100).min(shaped.line_h - (box_font_fp >> 4));
+                shaped.baseline_off = scale_q26_pct_capped(box_font_fp, 102, shaped.line_h, 4);
             } else {
-                shaped.baseline_off =
-                    ((box_font_fp * 88) / 100).min(shaped.line_h - (box_font_fp >> 3));
+                shaped.baseline_off = scale_q26_pct_capped(box_font_fp, 88, shaped.line_h, 3);
             }
         }
         total_est_h += (shaped.lines.len() as i32) * shaped.line_h
@@ -2905,7 +2919,7 @@ pub(crate) fn layout_floating_shape_box(
             max_used_y = max_used_y.max(cur_y);
         }
         let sa = FpPt::from_f32(st.space_after_pt).0;
-        cur_y += sa;
+        cur_y = cur_y.saturating_add(sa);
         prev_box_sa = sa;
     }
 
@@ -3124,5 +3138,42 @@ mod r15_security_tests {
             bo_105 < bo_1052,
             "1.05 17pt bo must stay tighter than 1.052"
         );
+    }
+
+    #[test]
+    fn extreme_font_size_and_spacing_do_not_overflow_in_metrics_or_floating_box() {
+        let font_bytes = include_bytes!("../../../assets/fonts/LiberationSans-Regular.ttf");
+        let face = FontFace::from_bytes(font_bytes, 0, &SecurityBudget::strict_default())
+            .expect("bundled sans font");
+        let mut reg = pgx2_font::FontRegistry::new();
+        let fid = reg.register_face(face);
+        reg.add_alias("Helvetica", fid);
+        let cfg = LayoutConfig {
+            font_registry: Some(reg),
+            ..LayoutConfig::default()
+        };
+        let mut rtl_ext = ExtendedParagraphStyle::default();
+        rtl_ext.writing_direction_rtl = true;
+        for fsz in [f32::MAX, 1.0e9, -1000.0, f32::MIN] {
+            for mult in [None, Some(1.05), Some(1.052)] {
+                let mut st = fallback_para_style();
+                st.font_family = "Helvetica".to_string();
+                st.font_size_pt = fsz;
+                st.line_spacing_multiple = mult;
+                let (lh, _bo) = compute_line_metrics_for_style_ext(
+                    FpPt::from_f32(fsz),
+                    &st,
+                    Some(&rtl_ext),
+                    &cfg,
+                );
+                assert!(lh >= FpPt::SCALE || lh >= FpPt::from_f32(fsz).0);
+            }
+        }
+        let capped_max = scale_q26_pct_capped(i32::MAX, 102, i32::MAX, 4);
+        assert!(capped_max >= 0);
+        let capped_min = scale_q26_pct_capped(i32::MIN, 94, FpPt::SCALE, 3);
+        assert!(capped_min <= FpPt::SCALE);
+        let clamped_lh = scale_q26_x64_clamped(i32::MAX, 79);
+        assert_eq!(clamped_lh, i32::MAX);
     }
 }
