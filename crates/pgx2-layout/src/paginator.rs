@@ -465,7 +465,7 @@ pub fn paginate_snapshot_cached(
             c == ' ' || c == '\t' || c == '\u{0005}' || c == SECTION_BREAK_CHAR
         });
         if trimmed_att == "\u{FFFC}" {
-            let mut para_align_by_u16 = BTreeMap::new();
+            let mut para_style_by_u16 = BTreeMap::new();
             let att_off = u16_cursor
                 + (raw_para
                     .chars()
@@ -480,7 +480,7 @@ pub fn paginate_snapshot_cached(
                 .and_then(|r| r.style_id)
                 .and_then(|id| meta.style_map.get(&id))
             {
-                para_align_by_u16.insert(att_off, st.alignment);
+                para_style_by_u16.insert(att_off, st);
             }
             let mut inline_toc_by_u16 = BTreeMap::new();
             if let Some(&(tid, est_h, first_sb)) = inline_toc_heights.get(&att_off) {
@@ -494,7 +494,7 @@ pub fn paginate_snapshot_cached(
                 chart_by_u16: chart_by_u16.clone(),
                 equation_by_u16: equation_by_u16.clone(),
                 anchored_shapes_by_u16: anchored_shapes_by_u16.clone(),
-                para_align_by_u16,
+                para_style_by_u16,
                 inline_toc_by_u16,
             };
             let mut st = PaginatorFlowState {
@@ -543,7 +543,7 @@ pub fn paginate_snapshot_cached(
             col_max_y = st.col_max_y;
             u16_cursor = st.u16_cursor;
             if handled {
-                prev_space_after = 0;
+                prev_space_after = st.prev_space_after;
                 continue;
             }
         }
@@ -846,11 +846,19 @@ pub fn paginate_snapshot_cached(
                     let fig_w =
                         measure_char_q26('\u{2007}', eq_font_fp, active_style.bold_heading, cfg)
                             .max(1);
-                    let pad_chars = ((FpPt::from_f32(target_w_pt).0 as f32 / fig_w as f32).round()
-                        as usize)
-                        .max(2);
-                    for _ in 0..pad_chars {
+                    let thin_w =
+                        measure_char_q26('\u{2009}', eq_font_fp, active_style.bold_heading, cfg)
+                            .max(1);
+                    let target_q26 = FpPt::from_f32(target_w_pt).0.max(fig_w * 2);
+                    let pad_figs = (target_q26 / fig_w).max(2) as usize;
+                    let rem_q26 = (target_q26 - (pad_figs as i32) * fig_w).max(0);
+                    let pad_thins = ((rem_q26 as f32 / thin_w as f32).round() as usize).min(2);
+                    for _ in 0..pad_figs {
                         clean_para.push('\u{2007}');
+                        clean_u16_cursor += 1;
+                    }
+                    for _ in 0..pad_thins {
+                        clean_para.push('\u{2009}');
                         clean_u16_cursor += 1;
                     }
                     para_inline_eqs.push((eq_clean_pos, eq_item.clone(), tset, false));
@@ -1618,6 +1626,19 @@ pub fn paginate_snapshot_cached(
                 col_max_y = col_max_y.max(cur_y);
             }
         } else if !needs_dynamic_wrap {
+            let forced_break_u16s: Vec<u32> = if clean_para.contains('\u{2028}') {
+                let mut acc = 0u32;
+                let mut pos = Vec::new();
+                for ch in clean_para.chars() {
+                    if ch == '\u{2028}' {
+                        pos.push(acc);
+                    }
+                    acc += ch.len_utf16() as u32;
+                }
+                pos
+            } else {
+                Vec::new()
+            };
             for (l_idx, (l_text, u_start, u_end, l_w)) in shaped_memo.lines.iter().enumerate() {
                 let fn_res = if !fns_attached && !para_fns.is_empty() {
                     measure_footnotes_reserve(&cur_footnotes, &para_fns, &mut cache.word_cache)
@@ -1723,26 +1744,9 @@ pub fn paginate_snapshot_cached(
                         .max(FpPt::SCALE * 32);
 
                 let is_last_line = l_idx + 1 == shaped_memo.lines.len();
-                let ends_forced_break = clean_para.contains('\u{2028}') && {
+                let ends_forced_break = !forced_break_u16s.is_empty() && {
                     let rel_end = u_end.saturating_sub(para_content_u16_base);
-                    if rel_end > 0 {
-                        let target = rel_end - 1;
-                        let mut acc = 0u32;
-                        let mut matched = false;
-                        for ch in clean_para.chars() {
-                            if acc == target {
-                                matched = ch == '\u{2028}';
-                                break;
-                            }
-                            acc += ch.len_utf16() as u32;
-                            if acc > target {
-                                break;
-                            }
-                        }
-                        matched
-                    } else {
-                        false
-                    }
+                    rel_end > 0 && forced_break_u16s.binary_search(&(rel_end - 1)).is_ok()
                 };
                 let line_align = if active_style.alignment == TextAlignment::Justified
                     && (is_last_line || ends_forced_break)

@@ -1136,6 +1136,7 @@ impl PagesDocument {
     ) -> Result<BTreeMap<ObjectId, DropCapStyleSummary>, ModelError> {
         let mut raw: BTreeMap<ObjectId, DropCapStyleSummary> = BTreeMap::new();
         let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+        let mut explicit_shape_enabled: BTreeMap<ObjectId, bool> = BTreeMap::new();
 
         for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
             let Some(slot) = self.package.iwa_components.get_mut(comp) else {
@@ -1260,6 +1261,7 @@ impl PagesDocument {
                                 }
                                 if let Some(se) = dc_m.get_bool(7) {
                                     summary.shape_enabled = se;
+                                    explicit_shape_enabled.insert(obj.id, se);
                                 }
                                 if let Some(chars) = dc_m.get_varint(10) {
                                     summary.number_of_characters =
@@ -1371,7 +1373,10 @@ impl PagesDocument {
                     if merged.italic.is_none() {
                         merged.italic = p.italic;
                     }
-                    if !merged.shape_enabled && p.shape_enabled {
+                    if !explicit_shape_enabled.contains_key(&id)
+                        && !merged.shape_enabled
+                        && p.shape_enabled
+                    {
                         merged.shape_enabled = true;
                     }
                     if merged.outdent_fraction.is_none() {

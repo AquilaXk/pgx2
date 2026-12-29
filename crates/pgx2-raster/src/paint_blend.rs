@@ -345,7 +345,8 @@ pub(crate) fn blend_pixel_gamma_rgba8(
         let dark_cov = TEXT_STEM_DARKEN_LUT[cov_alpha as usize] as u32;
         let base_cov = cov_alpha as u32;
         let contrast = dst_luma - src_luma;
-        let weight = (contrast * (stem_scale as u32) + 127) / 255;
+        let eff_contrast = ((contrast * (510 - contrast) + 127) / 255).min(255);
+        let weight = (eff_contrast * (stem_scale as u32) + 127) / 255;
         let keep = 255 - weight;
         ((base_cov * keep + dark_cov * weight + 127) / 255).min(255) as u8
     } else {
@@ -1206,10 +1207,13 @@ impl RasterCanvas {
             (44.0 + 211.0 * t).round() as u8
         } else if font_size_px <= 14.5 {
             255u8
-        } else {
+        } else if font_size_px <= 17.0 {
             let ratio = 14.5 / font_size_px;
             let curve = ratio * ratio;
             (155.0 + 100.0 * curve).round().clamp(155.0, 255.0) as u8
+        } else {
+            let t = ((font_size_px - 17.0) / 6.0).clamp(0.0, 1.0);
+            (228.0 + 18.0 * t).round().clamp(228.0, 246.0) as u8
         };
         let smooth_radius_px = if bold_dilate_px <= 1.0e-4 && font_size_px < 9.8 {
             let dark_solid = match shader {

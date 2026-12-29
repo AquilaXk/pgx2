@@ -338,7 +338,7 @@ fn init_chart_plan(
             16.0
         };
         let diam = (h - 44.0).min(w - right_reserve).max(64.0);
-        ChartBoxF32::new(0.0, 40.0, diam, diam)
+        ChartBoxF32::new(0.0, 38.5, diam, diam)
     } else if is_native_tsch && !is_radial {
         let pad_left = 34.0 + leg_left + title_pad(&spec.primary_y_axis.title);
         let pad_right = if has_secondary {
@@ -576,10 +576,20 @@ fn build_legend_items(
                 let total_w: f32 =
                     widths.iter().sum::<f32>() + gap * (entries.len().saturating_sub(1) as f32);
                 let (mut cur_x, y) = if let Some((lx, ly, _, _)) = leg_geom {
-                    let gx = (plot_box.x + plot_box.w * 0.5 + lx + 7.5).max(8.0);
-                    let gy = (plot_box.y + plot_box.h * 0.5 + ly - 0.5)
-                        .clamp(4.0, (spec.height_pt - sw_sz - 1.0).max(4.0));
-                    (gx, gy)
+                    if lx.is_finite() && ly.is_finite() {
+                        let gx = (plot_box.x + plot_box.w * 0.5 + lx + 7.5).max(8.0);
+                        let gy = (plot_box.y + plot_box.h * 0.5 + ly - 0.5)
+                            .clamp(4.0, (spec.height_pt - sw_sz - 1.0).max(4.0));
+                        (gx, gy)
+                    } else {
+                        let gx = (plot_box.x + (plot_box.w - total_w) * 0.5).max(8.0);
+                        let gy = if spec.legend == LegendPlacement::Top {
+                            top_title_h + 4.0
+                        } else {
+                            spec.height_pt - 15.0
+                        };
+                        (gx, gy)
+                    }
                 } else {
                     let gx = (plot_box.x + (plot_box.w - total_w) * 0.5).max(8.0);
                     let gy = if spec.legend == LegendPlacement::Top {
@@ -622,10 +632,19 @@ fn build_legend_items(
             if is_native_tsch && spec.kind.is_circular() && spec.legend == LegendPlacement::Right {
                 let sw_sz = (leg_fs * 0.82).clamp(7.2, 9.5);
                 let (x, start_y, row_step) = if let Some((lx, ly, _, lh)) = leg_geom {
-                    let gx = (plot_box.x + plot_box.w * 0.5 + lx + 5.0)
-                        .clamp(plot_box.x + plot_box.w + 8.0, spec.width_pt - 40.0);
-                    let gy = (plot_box.y + plot_box.h * 0.5 + ly - 1.2).max(4.0);
-                    let rs = if !entries.is_empty() && lh > 12.0 {
+                    let lo = plot_box.x + plot_box.w + 8.0;
+                    let hi = (spec.width_pt - 40.0).max(lo);
+                    let gx = if lx.is_finite() {
+                        (plot_box.x + plot_box.w * 0.5 + lx + 5.0).clamp(lo, hi)
+                    } else {
+                        lo
+                    };
+                    let gy = if ly.is_finite() {
+                        (plot_box.y + plot_box.h * 0.5 + ly + 0.3).max(4.0)
+                    } else {
+                        (plot_box.y + 4.0).max(4.0)
+                    };
+                    let rs = if !entries.is_empty() && lh.is_finite() && lh > 12.0 {
                         ((lh * 0.82) / (entries.len() as f32)).clamp(10.5, 13.8)
                     } else {
                         12.2

@@ -609,7 +609,7 @@ impl ContourWrapBitGrid {
 
 fn contour_effective_bottom_q26(y_top_q26: i32, line_h_q26: i32) -> i32 {
     if line_h_q26 >= 8 * Q26_SCALE {
-        y_top_q26 + (line_h_q26 * 93) / 100
+        y_top_q26 + (line_h_q26 * 86) / 100
     } else {
         y_top_q26 + line_h_q26
     }

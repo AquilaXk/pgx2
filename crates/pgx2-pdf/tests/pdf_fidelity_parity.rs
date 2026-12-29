@@ -115,7 +115,7 @@ fn build_dashed_red_border_edge() -> TableCellBorderEdge {
     color_msg.set_f32(6, 1.0);
 
     let mut pat_msg = RawMessage::default();
-    pat_msg.set_varint(1, 2);
+    pat_msg.set_varint(1, 0);
     pat_msg.set_f32(4, 4.0);
     pat_msg.set_f32(4, 2.0);
 

@@ -975,7 +975,7 @@ impl PdfFontTable {
 
         let mut glyph_info: Vec<(u16, u16, u16, char)> = Vec::with_capacity(text.len());
         for raw_ch in text.chars() {
-            let ch = if raw_ch == '\u{2007}' || (raw_ch as u32) < 0x20 {
+            let ch = if raw_ch == '\u{2007}' || raw_ch == '\u{2009}' || (raw_ch as u32) < 0x20 {
                 continue;
             } else if raw_ch == '\u{00A0}' {
                 ' '
@@ -1264,7 +1264,7 @@ impl PdfFontTable {
         let mut has_prev = false;
 
         for raw_ch in text.chars() {
-            let ch = if raw_ch == '\u{2007}' || (raw_ch as u32) < 0x20 {
+            let ch = if raw_ch == '\u{2007}' || raw_ch == '\u{2009}' || (raw_ch as u32) < 0x20 {
                 continue;
             } else if raw_ch == '\u{00A0}' {
                 ' '
@@ -1350,7 +1350,7 @@ impl PdfFontTable {
         };
 
         for ch in text.chars() {
-            if ch == '\u{2007}' {
+            if ch == '\u{2007}' || ch == '\u{2009}' {
                 continue;
             }
             if ch == '\u{00A0}' {

@@ -171,7 +171,7 @@ impl PagesEquation {
             } else {
                 h_scale
             };
-            let scale = h_scale.min(w_scale);
+            let scale = w_scale.min(h_scale * 1.22).clamp(1.0, 1.32);
             if scale > 1.04 {
                 let scaled_fs = (self.font_size_pt * scale).clamp(7.5, 24.0);
                 compile_at(scaled_fs)?
@@ -1012,7 +1012,7 @@ pub fn decode_all_equations(
             .or_else(|| m.get_f64(6).map(|v| v as f32))
             .unwrap_or(24.0);
         let width_pt = if is_3005_eq && !display_mode && raw_width_pt > 8.0 {
-            raw_width_pt * 1.02
+            raw_width_pt * 1.12
         } else {
             raw_width_pt
         };

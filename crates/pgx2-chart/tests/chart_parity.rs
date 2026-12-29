@@ -809,3 +809,96 @@ fn test_tsch_wave2_chart_types_stroke_pattern_2d_fills_and_nonstyle_flags() {
     let radar = decode_chart_archive_5021(&build_chart(27, 2), &store, &budget).unwrap();
     assert_eq!(radar.spec.kind, ChartKind::Radar);
 }
+
+#[test]
+fn narrow_pie_chart_and_non_finite_legend_geometry_do_not_panic() {
+    let budget = SecurityBudget::strict_default();
+    let store = TschStyleObjectStore::default();
+
+    let mut grid = Vec::new();
+    for rn in ["Alpha", "Beta"] {
+        push_bytes(&mut grid, 1, rn.as_bytes());
+    }
+    push_bytes(&mut grid, 2, b"Share");
+    for v in [60.0, 40.0] {
+        let mut cell = Vec::new();
+        push_f64(&mut cell, 1, v);
+        let mut row = Vec::new();
+        push_bytes(&mut row, 1, &cell);
+        push_bytes(&mut grid, 3, &row);
+    }
+
+    let mut pos = Vec::new();
+    push_f32(&mut pos, 1, 0.0);
+    push_f32(&mut pos, 2, 0.0);
+    let mut sz = Vec::new();
+    push_f32(&mut sz, 1, 60.0);
+    push_f32(&mut sz, 2, 100.0);
+    let mut geom = Vec::new();
+    push_bytes(&mut geom, 1, &pos);
+    push_bytes(&mut geom, 2, &sz);
+    let mut drawable = Vec::new();
+    push_bytes(&mut drawable, 1, &geom);
+
+    let mut lpos = Vec::new();
+    push_f32(&mut lpos, 1, 40.0);
+    push_f32(&mut lpos, 2, 0.0);
+    let mut lsz = Vec::new();
+    push_f32(&mut lsz, 1, 30.0);
+    push_f32(&mut lsz, 2, 40.0);
+    let mut lgeom = Vec::new();
+    push_bytes(&mut lgeom, 1, &lpos);
+    push_bytes(&mut lgeom, 2, &lsz);
+
+    let mut m10k = Vec::new();
+    push_varint(&mut m10k, 1, 5);
+    push_bytes(&mut m10k, 3, &lgeom);
+    push_bytes(&mut m10k, 7, &grid);
+
+    let mut narrow_chart = Vec::new();
+    push_bytes(&mut narrow_chart, 1, &drawable);
+    push_bytes(&mut narrow_chart, 10_000, &m10k);
+
+    let decoded = decode_chart_archive_5021(&narrow_chart, &store, &budget).unwrap();
+    assert_eq!(decoded.spec.kind, ChartKind::Pie);
+    assert_eq!(decoded.spec.legend, LegendPlacement::Right);
+    let plan =
+        solve_chart_layout_with_overrides(&decoded.spec, &decoded.overrides, &budget).unwrap();
+    let svg = render_styled_chart_standalone_svg(&plan, 96);
+    assert!(!svg.contains("NaN") && !svg.contains("inf"));
+    assert!(!plan.base.legend_items.is_empty());
+
+    let mut inf_sz = Vec::new();
+    push_f32(&mut inf_sz, 1, f32::INFINITY);
+    push_f32(&mut inf_sz, 2, f32::NAN);
+    let mut inf_geom = Vec::new();
+    push_bytes(&mut inf_geom, 1, &pos);
+    push_bytes(&mut inf_geom, 2, &inf_sz);
+    let mut inf_drawable = Vec::new();
+    push_bytes(&mut inf_drawable, 1, &inf_geom);
+
+    let mut nan_lpos = Vec::new();
+    push_f32(&mut nan_lpos, 1, f32::NAN);
+    push_f32(&mut nan_lpos, 2, f32::INFINITY);
+    let mut nan_lgeom = Vec::new();
+    push_bytes(&mut nan_lgeom, 1, &nan_lpos);
+    push_bytes(&mut nan_lgeom, 2, &lsz);
+
+    let mut nan_m10k = Vec::new();
+    push_varint(&mut nan_m10k, 1, 5);
+    push_bytes(&mut nan_m10k, 3, &nan_lgeom);
+    push_bytes(&mut nan_m10k, 7, &grid);
+
+    let mut nan_chart = Vec::new();
+    push_bytes(&mut nan_chart, 1, &inf_drawable);
+    push_bytes(&mut nan_chart, 10_000, &nan_m10k);
+
+    let nan_decoded = decode_chart_archive_5021(&nan_chart, &store, &budget).unwrap();
+    assert!(nan_decoded.spec.width_pt.is_finite());
+    assert!(nan_decoded.spec.height_pt.is_finite());
+    let nan_plan =
+        solve_chart_layout_with_overrides(&nan_decoded.spec, &nan_decoded.overrides, &budget)
+            .unwrap();
+    let nan_svg = render_styled_chart_standalone_svg(&nan_plan, 96);
+    assert!(!nan_svg.contains("NaN") && !nan_svg.contains("inf"));
+}

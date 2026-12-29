@@ -1303,3 +1303,229 @@ fn register_media_asset_computes_sha1_and_deduplicates_and_nan_attachment_is_saf
         "NaN attachment offset must not propagate"
     );
 }
+
+#[test]
+fn sha1_boundary_vectors_sidecar_dos_cap_empty_stroke_and_drop_cap_override() {
+    use pgx2_table::BorderLineStyle;
+    use pgx2_wire::{encode_reference, ArchiveObject, RawMessage};
+    use std::time::Instant;
+
+    let mut doc = PagesDocument::new_blank_korean_a4("Security").unwrap();
+    let vectors: &[(&str, Vec<u8>, [u8; 20])] = &[
+        (
+            "empty.bin",
+            Vec::new(),
+            [
+                0xDA, 0x39, 0xA3, 0xEE, 0x5E, 0x6B, 0x4B, 0x0D, 0x32, 0x55, 0xBF, 0xEF, 0x95, 0x60,
+                0x18, 0x90, 0xAF, 0xD8, 0x07, 0x09,
+            ],
+        ),
+        (
+            "a55.bin",
+            vec![b'a'; 55],
+            [
+                0xC1, 0xC8, 0xBB, 0xDC, 0x22, 0x79, 0x6E, 0x28, 0xC0, 0xE1, 0x51, 0x63, 0xD2, 0x08,
+                0x99, 0xB6, 0x56, 0x21, 0xD6, 0x5A,
+            ],
+        ),
+        (
+            "a56.bin",
+            vec![b'a'; 56],
+            [
+                0xC2, 0xDB, 0x33, 0x0F, 0x60, 0x83, 0x85, 0x4C, 0x99, 0xD4, 0xB5, 0xBF, 0xB6, 0xE8,
+                0xF2, 0x9F, 0x20, 0x1B, 0xE6, 0x99,
+            ],
+        ),
+        (
+            "a64.bin",
+            vec![b'a'; 64],
+            [
+                0x00, 0x98, 0xBA, 0x82, 0x4B, 0x5C, 0x16, 0x42, 0x7B, 0xD7, 0xA1, 0x12, 0x2A, 0x5A,
+                0x44, 0x2A, 0x25, 0xEC, 0x64, 0x4D,
+            ],
+        ),
+    ];
+    for (name, bytes, _) in vectors {
+        doc.register_media_asset(name, bytes.clone()).unwrap();
+    }
+    let meta_objs = doc
+        .package
+        .iwa_components
+        .get_mut("Index/Metadata.iwa")
+        .unwrap()
+        .ensure_decoded()
+        .unwrap();
+    let meta = meta_objs
+        .iter()
+        .find(|o| o.primary_type() == Some(MSG_PACKAGE_METADATA))
+        .unwrap();
+    let entries: Vec<RawMessage> = meta
+        .primary_message()
+        .unwrap()
+        .get_all_bytes(4)
+        .into_iter()
+        .map(|b| RawMessage::decode(b).unwrap())
+        .collect();
+    assert_eq!(entries.len(), 4);
+    for (idx, (_, _, expected)) in vectors.iter().enumerate() {
+        assert_eq!(entries[idx].get_bytes(2), Some(&expected[..]));
+    }
+
+    let mut empty_pat = RawMessage::default();
+    empty_pat.set_varint(1, 2);
+    empty_pat.set_f32(4, 4.0);
+    let mut empty_stroke = RawMessage::default();
+    empty_stroke.set_bytes(
+        1,
+        RgbaColor {
+            r: 255,
+            g: 0,
+            b: 0,
+            a: 255,
+        }
+        .to_tsp_color_bytes(),
+    );
+    empty_stroke.set_f32(2, 2.0);
+    empty_stroke.set_bytes(6, empty_pat.encode());
+    let decoded_empty = decode_tsd_stroke_archive(&empty_stroke.encode()).unwrap();
+    assert_eq!(decoded_empty.style, BorderLineStyle::None);
+
+    let solid_stroke = {
+        let mut sm = RawMessage::default();
+        sm.set_bytes(
+            1,
+            RgbaColor {
+                r: 12,
+                g: 34,
+                b: 56,
+                a: 255,
+            }
+            .to_tsp_color_bytes(),
+        );
+        sm.set_f32(2, 1.5);
+        sm.encode()
+    };
+    let mut run_msg = RawMessage::default();
+    run_msg.set_varint(1, 0);
+    run_msg.set_varint(2, 512);
+    run_msg.set_bytes(3, solid_stroke.clone());
+    run_msg.set_varint(4, 1);
+    let run_bytes = run_msg.encode();
+
+    let mut wrap_run = RawMessage::default();
+    wrap_run.set_varint(1, 1u64 << 32);
+    wrap_run.set_varint(2, 1);
+    wrap_run.set_bytes(3, solid_stroke);
+    wrap_run.set_varint(4, 99);
+
+    let layer_id = ObjectId(88_001);
+    let mut layer_msg = RawMessage::default();
+    layer_msg.set_varint(1, 0);
+    layer_msg.replace_repeated_bytes(2, vec![run_bytes; 1_024]);
+    let layer_obj = ArchiveObject::new_single(layer_id, 6201, vec![1, 0, 5], layer_msg);
+
+    let wrap_layer_id = ObjectId(88_002);
+    let mut wrap_layer_msg = RawMessage::default();
+    wrap_layer_msg.set_varint(1, 1u64 << 32);
+    wrap_layer_msg.replace_repeated_bytes(2, vec![wrap_run.encode()]);
+    let wrap_layer_obj =
+        ArchiveObject::new_single(wrap_layer_id, 6201, vec![1, 0, 5], wrap_layer_msg);
+
+    let sidecar_id = ObjectId(88_003);
+    let mut sidecar_msg = RawMessage::default();
+    let mut refs = vec![encode_reference(layer_id); 4_096];
+    refs.push(encode_reference(wrap_layer_id));
+    sidecar_msg.replace_repeated_bytes(6, refs);
+    let sidecar_obj = ArchiveObject::new_single(sidecar_id, 6246, vec![1, 0, 5], sidecar_msg);
+
+    let base_tbl = PagesTable {
+        attachment_id: ObjectId(88_000),
+        table_info_id: ObjectId(88_005),
+        table_model_id: ObjectId(88_004),
+        tile_id: ObjectId(88_006),
+        string_table_id: ObjectId(88_007),
+        anchor_utf16: 0,
+        name: "BombTable".to_string(),
+        rows: 2,
+        cols: 2,
+        header_rows: 0,
+        repeat_header_rows: false,
+        col_widths_pt: vec![100.0, 100.0],
+        default_row_height_pt: 20.0,
+        cells: BTreeMap::new(),
+        ext: TableRichMetadata::default(),
+    };
+    let mut base_objs = encode_table_archive_objects(&base_tbl);
+    for obj in &mut base_objs {
+        if obj.id == ObjectId(88_004) {
+            obj.primary_message_mut()
+                .unwrap()
+                .set_bytes(49, encode_reference(sidecar_id));
+        }
+    }
+    let mut all_objs: BTreeMap<ObjectId, &ArchiveObject> = BTreeMap::new();
+    all_objs.insert(layer_id, &layer_obj);
+    all_objs.insert(wrap_layer_id, &wrap_layer_obj);
+    all_objs.insert(sidecar_id, &sidecar_obj);
+    for obj in &base_objs {
+        all_objs.insert(obj.id, obj);
+    }
+
+    let t0 = Instant::now();
+    let decoded_tbl =
+        decode_table_from_info_object(ObjectId(88_000), ObjectId(88_005), 0, None, &all_objs)
+            .unwrap()
+            .expect("decoded sidecar bomb table");
+    assert!(
+        t0.elapsed().as_secs() < 2,
+        "duplicated sidecar stroke layers must stay bounded (elapsed={:?})",
+        t0.elapsed()
+    );
+    let c00 = decoded_tbl.resolved_cell_visual(0, 0);
+    assert_eq!(
+        c00.borders.top.map(|b| b.rgba),
+        Some(0x0C22_38FF),
+        "valid row 0 stroke applies while 1<<32 wrapped layer is rejected"
+    );
+
+    let mut dc_doc = PagesDocument::new_blank_korean_a4("DropCap").unwrap();
+    let parent_id = ObjectId(88_101);
+    let child_id = ObjectId(88_102);
+    let make_dc = |parent: Option<ObjectId>, shape_enabled: bool| -> RawMessage {
+        let mut sup = RawMessage::default();
+        if let Some(pid) = parent {
+            sup.set_bytes(3, encode_reference(pid));
+        }
+        let mut inner = RawMessage::default();
+        inner.set_varint(2, 3);
+        inner.set_bool(7, shape_enabled);
+        let mut f12 = RawMessage::default();
+        f12.set_bytes(1, inner.encode());
+        let mut m = RawMessage::default();
+        m.set_bytes(1, sup.encode());
+        m.set_bytes(12, f12.encode());
+        m
+    };
+    dc_doc
+        .upsert_stylesheet_style(ArchiveObject::new_single(
+            parent_id,
+            10_024,
+            vec![1, 0, 5],
+            make_dc(None, true),
+        ))
+        .unwrap();
+    dc_doc
+        .upsert_stylesheet_style(ArchiveObject::new_single(
+            child_id,
+            10_024,
+            vec![1, 0, 5],
+            make_dc(Some(parent_id), false),
+        ))
+        .unwrap();
+    let dcs = dc_doc.drop_cap_styles().unwrap();
+    assert!(dcs.get(&parent_id).unwrap().shape_enabled);
+    assert!(
+        !dcs.get(&child_id).unwrap().shape_enabled,
+        "explicit child shape_enabled=false must not be overridden by parent"
+    );
+}

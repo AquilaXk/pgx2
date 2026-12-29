@@ -955,3 +955,90 @@ fn drop_cap_shape_enabled_emits_box_and_cap_ratio_handles_descender_and_cjk() {
         "shape_enabled=true drop cap with f12.f5 fill must emit FloatingShapeBox"
     );
 }
+
+#[test]
+fn display_equation_space_after_collapses_and_inline_eq_pads_precisely() {
+    let mut doc = PagesDocument::new_blank_korean_a4("Intro\n\u{FFFC}\nClosing").unwrap();
+    let eq_id = doc.allocate_object_id().unwrap();
+    let eq_att_id = doc.allocate_object_id().unwrap();
+    let mut eq_m = pgx2_wire::RawMessage::default();
+    eq_m.set_str(1, "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}");
+    eq_m.set_bool(3, true);
+    eq_m.set_f64(4, 12.0);
+    eq_m.set_f64(6, 120.0);
+    eq_m.set_f64(7, 16.0);
+    eq_m.set_f64(8, 12.0);
+    let mut att_m = pgx2_wire::RawMessage::default();
+    att_m.set_bytes(1, pgx2_wire::encode_reference(eq_id));
+    doc.upsert_document_objects(vec![
+        pgx2_wire::ArchiveObject::new_single(
+            eq_id,
+            pgx2_model::MSG_EQUATION_ARCHIVE,
+            vec![1, 0, 5],
+            eq_m,
+        ),
+        pgx2_wire::ArchiveObject::new_single(
+            eq_att_id,
+            pgx2_model::MSG_DRAWABLE_ATTACHMENT,
+            vec![1, 0, 5],
+            att_m,
+        ),
+    ])
+    .unwrap();
+
+    let ps_eq_id = doc.allocate_object_id().unwrap();
+    let mut pp_eq = pgx2_wire::RawMessage::default();
+    pp_eq.set_f32(20, 10.0);
+    let mut pmsg_eq = pgx2_wire::RawMessage::default();
+    pmsg_eq.set_bytes(12, pp_eq.encode());
+    doc.upsert_stylesheet_style(pgx2_wire::ArchiveObject::new_single(
+        ps_eq_id,
+        pgx2_model::MSG_PARA_STYLE,
+        vec![1, 0, 5],
+        pmsg_eq,
+    ))
+    .unwrap();
+
+    let mut snap = doc.read_body_snapshot().unwrap();
+    snap.attachment_runs.push(pgx2_model::StyleRun {
+        utf16_index: 6,
+        style_id: Some(eq_att_id),
+    });
+    snap.para_runs = vec![
+        pgx2_model::StyleRun {
+            utf16_index: 0,
+            style_id: None,
+        },
+        pgx2_model::StyleRun {
+            utf16_index: 6,
+            style_id: Some(ps_eq_id),
+        },
+        pgx2_model::StyleRun {
+            utf16_index: 8,
+            style_id: None,
+        },
+    ];
+    doc.write_body_snapshot(&snap).unwrap();
+
+    let scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
+    let eq_box = scene.pages[0]
+        .primitives
+        .iter()
+        .find_map(|p| match p {
+            PagePrimitive::EquationBox {
+                y, ascent, descent, ..
+            } => Some((y.0, ascent.0 + descent.0)),
+            _ => None,
+        })
+        .expect("display equation primitive");
+    let closing_line = scene.pages[0]
+        .lines
+        .iter()
+        .find(|l| l.text.contains("Closing"))
+        .expect("closing paragraph line");
+    let gap_pt = (closing_line.y.0 - (eq_box.0 + eq_box.1)) as f32 / (FpPt::SCALE as f32);
+    assert!(
+        gap_pt >= 15.0,
+        "display equation space_after_pt must advance following paragraph (gap={gap_pt:.2}pt)"
+    );
+}

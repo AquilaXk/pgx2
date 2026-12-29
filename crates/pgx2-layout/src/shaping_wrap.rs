@@ -45,6 +45,12 @@ pub(crate) fn measure_char_q26(ch: char, font_size: FpPt, bold: bool, cfg: &Layo
     if ch == '\u{0005}' || ch == '\u{2028}' || ch == SECTION_BREAK_CHAR {
         return 0;
     }
+    if ch == '\u{2007}' {
+        return (font_size.0 * 55) / 100;
+    }
+    if ch == '\u{2009}' {
+        return (font_size.0 * 20) / 100;
+    }
     let q_size = Q26Pt(font_size.0);
     if let Some(face) = cfg.active_shaping_face(bold) {
         let gid = face.glyph_id(ch);
@@ -1131,12 +1137,12 @@ fn measure_char_for_style_at_u16(
     let para_mono = style.font_family.contains("Menlo")
         || style.font_family.contains("Mono")
         || style.font_family.contains("Courier");
-    let cs = char_runs
-        .iter()
-        .rev()
-        .find(|r| r.utf16_index <= u16_pos)
-        .and_then(|r| r.style_id)
-        .and_then(|id| char_styles.get(&id));
+    let cs = {
+        let idx = char_runs.partition_point(|r| r.utf16_index <= u16_pos);
+        idx.checked_sub(1)
+            .and_then(|i| char_runs[i].style_id)
+            .and_then(|id| char_styles.get(&id))
+    };
     let seg_bold = match cs.and_then(|c| c.bold_explicit) {
         Some(b) => b,
         None => style.bold_heading || cs.is_some_and(|c| c.bold),

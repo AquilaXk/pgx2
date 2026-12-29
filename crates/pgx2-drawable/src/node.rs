@@ -527,11 +527,17 @@ impl DrawableNode {
         match &self.content {
             DrawableContent::VectorShape { path_source, .. } => {
                 let (local_path, fill_rule) = path_source.resolve_local_path(self.transform.frame);
+                let stroke_pad = self
+                    .style
+                    .stroke
+                    .as_ref()
+                    .filter(|s| s.width_pt > 0.0 && s.color.a > 0)
+                    .map_or(0.0, |s| s.width_pt * 0.5);
                 out.push(ContourObstacle::from_bezier_path(
                     self.id,
                     &local_path,
                     world_xf,
-                    self.wrap.margin_pt,
+                    self.wrap.margin_pt + stroke_pad,
                     self.wrap.fit_mode,
                     self.wrap.side_policy,
                     fill_rule,
@@ -1294,7 +1300,11 @@ fn decode_tsp_path_message(pm: &RawMessage, sx: f32, sy: f32) -> Option<(BezierP
             .get_all_bytes(2)
             .into_iter()
             .filter_map(|pb| RawMessage::decode(pb).ok())
-            .filter_map(|p| Some(PointF32::new(p.get_f32(1)? * sx, p.get_f32(2)? * sy)))
+            .filter_map(|p| {
+                let x = p.get_f32(1)? * sx;
+                let y = p.get_f32(2)? * sy;
+                (x.is_finite() && y.is_finite()).then_some(PointF32::new(x, y))
+            })
             .collect();
         match et {
             1 if !pts.is_empty() => {
@@ -1390,7 +1400,7 @@ fn decode_native_path_source(bytes: &[u8], frame_w: f32, frame_h: f32) -> Option
             let kind = sm.get_varint(1).unwrap_or(0);
             let scalar = sm.get_f32(2).unwrap_or(0.0);
             let spec = match kind {
-                0 if scalar > 0.1 => {
+                0 if scalar.is_finite() && scalar > 0.1 => {
                     let mut s = ParametricPresetSpec::for_kind(
                         crate::presets::PresetShapeKind::RoundedRectangle,
                     );
@@ -1509,7 +1519,9 @@ fn decode_native_path_source(bytes: &[u8], frame_w: f32, frame_h: f32) -> Option
                         };
                         let read_pt = |f: u32| -> Option<PointF32> {
                             let pm = RawMessage::decode(nm.get_bytes(f)?).ok()?;
-                            Some(PointF32::new(pm.get_f32(1)?, pm.get_f32(2)?))
+                            let x = pm.get_f32(1)?;
+                            let y = pm.get_f32(2)?;
+                            (x.is_finite() && y.is_finite()).then_some(PointF32::new(x, y))
                         };
                         if let Some(pos) = read_pt(2) {
                             let in_c = read_pt(1).unwrap_or(pos);

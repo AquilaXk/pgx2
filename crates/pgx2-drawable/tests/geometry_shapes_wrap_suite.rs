@@ -287,3 +287,106 @@ fn native_tsd_shadow_radial_gradient_and_contour_leading_behavior() {
     );
     assert!(matches!(placement, ContourBandPlacement::Available { .. }));
 }
+
+#[test]
+fn vector_shape_stroke_pad_and_non_finite_path_source_guard() {
+    use pgx2_wire::{ArchiveObject, RawMessage};
+
+    let mut node_no_stroke = DrawableNode {
+        id: ObjectId(501),
+        page_index: 0,
+        z_order: 0,
+        transform: DrawableTransformSpec::from_xywh(100.0, 100.0, 80.0, 80.0),
+        wrap: DrawableWrapSpec {
+            fit_mode: WrapFitMode::AroundContour,
+            side_policy: WrapSidePolicy::BothSides,
+            margin_pt: 6.0,
+        },
+        style: DrawableGraphicStyle {
+            stroke: None,
+            ..DrawableGraphicStyle::default()
+        },
+        content: DrawableContent::VectorShape {
+            path_source: VectorPathSource::Preset(ParametricPresetSpec::for_kind(
+                PresetShapeKind::Rectangle,
+            )),
+            text_caption: String::new(),
+        },
+        locked: false,
+        accessibility_description: String::new(),
+    };
+    let mut obs_plain = Vec::new();
+    let frames = BTreeMap::new();
+    node_no_stroke.append_wrap_obstacles(
+        Affine2DQ26::IDENTITY,
+        &|_, _| None,
+        &frames,
+        &mut obs_plain,
+    );
+    node_no_stroke.style.stroke = Some(DrawableStroke {
+        color: ColorRgba8::BLACK,
+        width_pt: 4.0,
+        ..DrawableStroke::default()
+    });
+    let mut obs_stroked = Vec::new();
+    node_no_stroke.append_wrap_obstacles(
+        Affine2DQ26::IDENTITY,
+        &|_, _| None,
+        &frames,
+        &mut obs_stroked,
+    );
+    assert!(
+        obs_stroked[0].margin_pt > obs_plain[0].margin_pt + 1.5,
+        "stroked vector shape wrap obstacle must expand by half stroke width"
+    );
+
+    let mut bad_pt = RawMessage::default();
+    bad_pt.set_f32(1, f32::NAN);
+    bad_pt.set_f32(2, 10.0);
+    let mut good_pt = RawMessage::default();
+    good_pt.set_f32(1, 20.0);
+    good_pt.set_f32(2, 30.0);
+    let mut el1 = RawMessage::default();
+    el1.set_varint(1, 1);
+    el1.replace_repeated_bytes(2, vec![bad_pt.encode()]);
+    let mut el2 = RawMessage::default();
+    el2.set_varint(1, 1);
+    el2.replace_repeated_bytes(2, vec![good_pt.encode()]);
+    let mut tsp_path = RawMessage::default();
+    tsp_path.replace_repeated_bytes(1, vec![el1.encode(), el2.encode()]);
+    let mut bez_src = RawMessage::default();
+    bez_src.set_bytes(3, tsp_path.encode());
+    let mut ps = RawMessage::default();
+    ps.set_bytes(5, bez_src.encode());
+
+    let mut geom_pos = RawMessage::default();
+    geom_pos.set_f32(1, 10.0);
+    geom_pos.set_f32(2, 10.0);
+    let mut geom_sz = RawMessage::default();
+    geom_sz.set_f32(1, 50.0);
+    geom_sz.set_f32(2, 50.0);
+    let mut geom = RawMessage::default();
+    geom.set_bytes(1, geom_pos.encode());
+    geom.set_bytes(2, geom_sz.encode());
+    let mut sup = RawMessage::default();
+    sup.set_bytes(1, geom.encode());
+    let mut shape_info = RawMessage::default();
+    shape_info.set_bytes(1, sup.encode());
+    shape_info.set_bytes(3, ps.encode());
+
+    let obj = ArchiveObject::new_single(ObjectId(502), 3004, vec![1, 0, 5], shape_info);
+    let layer = DrawableSceneLayer::decode_from_iwa_objects(&[obj]).unwrap();
+    for node in &layer.nodes {
+        if let DrawableContent::VectorShape { path_source, .. } = &node.content {
+            let (bp, _) = path_source.resolve_local_path(node.transform.frame);
+            for v in &bp.verbs {
+                match *v {
+                    pgx2_drawable::PathVerb::MoveTo(p) | pgx2_drawable::PathVerb::LineTo(p) => {
+                        assert!(p.x.is_finite() && p.y.is_finite());
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}

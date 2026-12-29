@@ -23,7 +23,7 @@ pub(crate) struct AttachmentMaps<'a> {
     pub(crate) chart_by_u16: BTreeMap<u32, &'a PagesChart>,
     pub(crate) equation_by_u16: BTreeMap<u32, &'a PagesEquation>,
     pub(crate) anchored_shapes_by_u16: BTreeMap<u32, Vec<&'a FloatingShape>>,
-    pub(crate) para_align_by_u16: BTreeMap<u32, pgx2_model::TextAlignment>,
+    pub(crate) para_style_by_u16: BTreeMap<u32, &'a pgx2_model::ParagraphStyleSummary>,
     pub(crate) inline_toc_by_u16: BTreeMap<u32, (&'a pgx2_model::TocDefinition, i32, i32)>,
 }
 
@@ -132,6 +132,7 @@ pub(crate) fn try_paginate_inline_attachment(
                 y_bottom: FpPt(*cur_y),
                 fingerprint: 0x70C0_0000_0000_0000 ^ toc_def.toc_id.0,
             });
+            st.prev_space_after = 0;
             *u16_cursor = para_u16_end + 1;
             return Ok(true);
         }
@@ -157,6 +158,7 @@ pub(crate) fn try_paginate_inline_attachment(
                 y_bottom: FpPt(*cur_y),
                 fingerprint: sh_list[0].shape_id.0,
             });
+            st.prev_space_after = 0;
             *u16_cursor = para_u16_end + 1;
             return Ok(true);
         }
@@ -314,6 +316,7 @@ pub(crate) fn try_paginate_inline_attachment(
                 y_bottom: FpPt(*cur_y),
                 fingerprint: fnv1a_64(&tbl.table_model_id.0.to_le_bytes()),
             });
+            st.prev_space_after = 0;
             *u16_cursor = para_u16_end + 1;
             return Ok(true);
         }
@@ -352,17 +355,10 @@ pub(crate) fn try_paginate_inline_attachment(
                 *col_max_y = top_m.0;
             }
             let base_col_x = left_m.0 + col_rel_x;
+            let para_st = maps.para_style_by_u16.get(&att_offset).copied();
             let is_centered = eq_item.display_mode
-                || maps
-                    .para_align_by_u16
-                    .get(&att_offset)
-                    .copied()
-                    .is_some_and(|a| a == pgx2_model::TextAlignment::Center);
-            let is_right = maps
-                .para_align_by_u16
-                .get(&att_offset)
-                .copied()
-                .is_some_and(|a| a == pgx2_model::TextAlignment::Right);
+                || para_st.is_some_and(|s| s.alignment == pgx2_model::TextAlignment::Center);
+            let is_right = para_st.is_some_and(|s| s.alignment == pgx2_model::TextAlignment::Right);
             let ex = if is_centered {
                 FpPt(base_col_x + ((col_w - ew.0).max(0) / 2))
             } else if is_right {
@@ -383,7 +379,10 @@ pub(crate) fn try_paginate_inline_attachment(
                 display_mode: is_centered,
                 svg_group_pt: esvg,
             });
-            *cur_y = ey + eh.0 + FpPt::from_f32(6.0).0;
+            let eq_sa_pt = para_st.map_or(0.0f32, |s| s.space_after_pt.max(0.0));
+            let eq_sa_q26 = FpPt::from_f32(eq_sa_pt).0;
+            *cur_y = ey + eh.0 + FpPt::from_f32(6.0).0 + eq_sa_q26;
+            st.prev_space_after = eq_sa_q26;
             *col_max_y = (*col_max_y).max(*cur_y);
             block_metrics.push(BlockLayoutMetric {
                 block_index: b_idx,
@@ -467,6 +466,7 @@ pub(crate) fn try_paginate_inline_attachment(
                 y_bottom: FpPt(*cur_y),
                 fingerprint: img.data_id,
             });
+            st.prev_space_after = 0;
             *u16_cursor = para_u16_end + 1;
             return Ok(true);
         }
@@ -541,6 +541,7 @@ pub(crate) fn try_paginate_inline_attachment(
                 y_bottom: FpPt(*cur_y),
                 fingerprint: cdigest,
             });
+            st.prev_space_after = 0;
             *u16_cursor = para_u16_end + 1;
             return Ok(true);
         }

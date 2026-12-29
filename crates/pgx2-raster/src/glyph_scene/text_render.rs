@@ -775,6 +775,11 @@ pub(super) fn measure_text_run_styled_px(
             prev_gid = 0;
             continue;
         }
+        if ch == '\u{2009}' {
+            pen_x += font_size_px * 0.20;
+            prev_gid = 0;
+            continue;
+        }
         if (ch as u32) < 0x20 || ch == '\u{FE0F}' || ch == '\u{FE0E}' || ch == '\u{200D}' {
             continue;
         }
@@ -958,6 +963,12 @@ fn render_text_run_styled_inner(
         }
         if ch == '\u{2007}' {
             pen_x += font_size_px * 0.55;
+            prev_gid = 0;
+            idx += 1;
+            continue;
+        }
+        if ch == '\u{2009}' {
+            pen_x += font_size_px * 0.20;
             prev_gid = 0;
             idx += 1;
             continue;

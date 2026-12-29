@@ -1283,24 +1283,20 @@ pub fn decode_chart_archive_5021(
             let gm = WireMsg::decode(geom_bytes, 3, budget)?;
             if let Some(pos_bytes) = gm.get_bytes(1) {
                 let pt = WireMsg::decode(pos_bytes, 4, budget)?;
-                if let Some(px) = pt.get_f32(1) {
+                if let Some(px) = pt.get_f32(1).filter(|v| v.is_finite()) {
                     x_pt = px;
                 }
-                if let Some(py) = pt.get_f32(2) {
+                if let Some(py) = pt.get_f32(2).filter(|v| v.is_finite()) {
                     y_pt = py;
                 }
             }
             if let Some(sz_bytes) = gm.get_bytes(2) {
                 let sz = WireMsg::decode(sz_bytes, 4, budget)?;
-                if let Some(sw) = sz.get_f32(1) {
-                    if sw >= 40.0 {
-                        width_pt = sw;
-                    }
+                if let Some(sw) = sz.get_f32(1).filter(|v| v.is_finite() && *v >= 40.0) {
+                    width_pt = sw;
                 }
-                if let Some(sh) = sz.get_f32(2) {
-                    if sh >= 40.0 {
-                        height_pt = sh;
-                    }
+                if let Some(sh) = sz.get_f32(2).filter(|v| v.is_finite() && *v >= 40.0) {
+                    height_pt = sh;
                 }
             }
         }
@@ -1383,13 +1379,15 @@ pub fn decode_chart_archive_5021(
                     .and_then(|b| WireMsg::decode(b, 4, budget).ok())
                     .and_then(|s| s.get_f32(2))
                     .unwrap_or(0.0);
-                modern_legend_geom = Some((lx, ly, lw, lh));
-                if lx > width_pt * 0.55 {
-                    modern_legend_override = Some(LegendPlacement::Right);
-                } else if ly < -10.0 {
-                    modern_legend_override = Some(LegendPlacement::Top);
-                } else {
-                    modern_legend_override = Some(LegendPlacement::Bottom);
+                if lx.is_finite() && ly.is_finite() && lw.is_finite() && lh.is_finite() {
+                    modern_legend_geom = Some((lx, ly, lw, lh));
+                    if lx > width_pt * 0.55 {
+                        modern_legend_override = Some(LegendPlacement::Right);
+                    } else if ly < -10.0 {
+                        modern_legend_override = Some(LegendPlacement::Top);
+                    } else {
+                        modern_legend_override = Some(LegendPlacement::Bottom);
+                    }
                 }
             }
         }

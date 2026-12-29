@@ -909,9 +909,9 @@ fn layout_fraction(
     let bar_w = inner_w + side_pad * 2.0;
 
     let min_gap = if eff_ctx.style.level == MathStyleLevel::Display {
-        theta * 3.0 + 1.5
+        theta * 1.8 + 0.6
     } else {
-        theta * 1.6 + 1.0
+        theta * 1.4 + 0.7
     };
 
     let numer_shift_up =

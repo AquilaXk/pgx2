@@ -22,7 +22,7 @@ use pgx2_table::{
 use pgx2_wire::{
     decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage, WireError,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const MSG_TABLE_STYLE: u32 = 6003;
 pub const MSG_TABLE_CELL_STYLE: u32 = 6004;
@@ -265,7 +265,8 @@ pub fn decode_tsd_stroke_archive(bytes: &[u8]) -> Option<BorderStroke> {
                 }
             }
             match pat.get_varint(1) {
-                Some(0) | Some(2) => {
+                Some(2) => return Some(BorderStroke::none()),
+                Some(0) => {
                     if let Some(&first_dash) = dashes.first() {
                         style = if first_dash <= (width_pt.max(0.5) * 1.5) {
                             BorderLineStyle::Dotted
@@ -303,20 +304,20 @@ pub fn encode_tsd_stroke_archive(stroke: BorderStroke) -> Vec<u8> {
     let mut pat = RawMessage::default();
     match stroke.style {
         BorderLineStyle::None => {
-            pat.set_varint(1, 0);
+            pat.set_varint(1, 2);
         }
         BorderLineStyle::Solid | BorderLineStyle::Hairline | BorderLineStyle::Double => {
             pat.set_varint(1, 1);
         }
         BorderLineStyle::Dashed => {
-            pat.set_varint(1, 2);
+            pat.set_varint(1, 0);
             let mut dash = Vec::with_capacity(8);
             dash.extend_from_slice(&4.0f32.to_le_bytes());
             dash.extend_from_slice(&2.0f32.to_le_bytes());
             pat.set_bytes(4, dash);
         }
         BorderLineStyle::Dotted => {
-            pat.set_varint(1, 2);
+            pat.set_varint(1, 0);
             let mut dash = Vec::with_capacity(8);
             dash.extend_from_slice(&1.0f32.to_le_bytes());
             dash.extend_from_slice(&1.0f32.to_le_bytes());
@@ -990,17 +991,30 @@ fn decode_stroke_layers_into_borders(
                     Some(MSG_TST_STROKE_SIDECAR_6246 | MSG_TABLE_STROKE_LAYER)
                 ) {
                     if let Some(sc_msg) = sc_obj.primary_message() {
+                        const MAX_SIDECAR_RUNS: usize = 65_536;
+                        const MAX_SIDECAR_CELLS: usize = 262_144;
                         let mut edge_orders: BTreeMap<(u32, u32, u8), u32> = BTreeMap::new();
-                        for (side_field, side_idx, is_col_layer) in [
+                        let mut visited_layers: BTreeSet<(u8, ObjectId)> = BTreeSet::new();
+                        let mut total_runs = 0usize;
+                        let mut total_cells = 0usize;
+                        'sidecar: for (side_field, side_idx, is_col_layer) in [
                             (4u32, 3u8, true),
                             (5u32, 1u8, true),
                             (6u32, 0u8, false),
                             (7u32, 2u8, false),
                         ] {
+                            let (rc_limit, span_limit) = if is_col_layer {
+                                (cols, rows)
+                            } else {
+                                (rows, cols)
+                            };
                             for lref in sc_msg.get_all_bytes(side_field).into_iter().take(4_096) {
                                 let Ok(lid) = decode_reference(lref) else {
                                     continue;
                                 };
+                                if !visited_layers.insert((side_idx, lid)) {
+                                    continue;
+                                }
                                 let Some(lobj) = all_objs.get(&lid) else {
                                     continue;
                                 };
@@ -1013,38 +1027,63 @@ fn decode_stroke_layers_into_borders(
                                 let Some(lmsg) = lobj.primary_message() else {
                                     continue;
                                 };
-                                let rc_idx = lmsg.get_varint(1).unwrap_or(0) as u32;
+                                let Ok(rc_idx) = u32::try_from(lmsg.get_varint(1).unwrap_or(0))
+                                else {
+                                    continue;
+                                };
+                                if rc_idx >= rc_limit {
+                                    continue;
+                                }
                                 for run_b in lmsg.get_all_bytes(2).into_iter().take(4_096) {
+                                    total_runs += 1;
+                                    if total_runs > MAX_SIDECAR_RUNS {
+                                        break 'sidecar;
+                                    }
                                     let Ok(run) = RawMessage::decode(run_b) else {
                                         continue;
                                     };
-                                    let origin = run.get_varint(1).unwrap_or(0) as u32;
-                                    let len = run.get_varint(2).unwrap_or(0) as u32;
+                                    let Ok(origin) = u32::try_from(run.get_varint(1).unwrap_or(0))
+                                    else {
+                                        continue;
+                                    };
+                                    if origin >= span_limit {
+                                        continue;
+                                    }
+                                    let Ok(len) = u32::try_from(run.get_varint(2).unwrap_or(0))
+                                    else {
+                                        continue;
+                                    };
                                     let Some(st) =
                                         run.get_bytes(3).and_then(decode_tsd_stroke_archive)
                                     else {
                                         continue;
                                     };
-                                    let order = run.get_varint(4).unwrap_or(0) as u32;
-                                    for off in 0..len.min(512) {
-                                        let idx = origin.saturating_add(off);
+                                    let Ok(order) = u32::try_from(run.get_varint(4).unwrap_or(0))
+                                    else {
+                                        continue;
+                                    };
+                                    let max_off = len.min(span_limit - origin).min(512);
+                                    for off in 0..max_off {
+                                        total_cells += 1;
+                                        if total_cells > MAX_SIDECAR_CELLS {
+                                            break 'sidecar;
+                                        }
+                                        let idx = origin + off;
                                         let (r, c) = if is_col_layer {
                                             (idx, rc_idx)
                                         } else {
                                             (rc_idx, idx)
                                         };
-                                        if r < rows && c < cols {
-                                            let key = (r, c, side_idx);
-                                            let prev_ord = edge_orders.get(&key).copied();
-                                            if prev_ord.is_none_or(|p| order >= p) {
-                                                edge_orders.insert(key, order);
-                                                let entry = borders.entry((r, c)).or_default();
-                                                match side_idx {
-                                                    0 => entry.top = Some(st),
-                                                    1 => entry.right = Some(st),
-                                                    2 => entry.bottom = Some(st),
-                                                    _ => entry.left = Some(st),
-                                                }
+                                        let key = (r, c, side_idx);
+                                        let prev_ord = edge_orders.get(&key).copied();
+                                        if prev_ord.is_none_or(|p| order >= p) {
+                                            edge_orders.insert(key, order);
+                                            let entry = borders.entry((r, c)).or_default();
+                                            match side_idx {
+                                                0 => entry.top = Some(st),
+                                                1 => entry.right = Some(st),
+                                                2 => entry.bottom = Some(st),
+                                                _ => entry.left = Some(st),
                                             }
                                         }
                                     }

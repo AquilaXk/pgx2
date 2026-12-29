@@ -845,3 +845,69 @@ fn rotated_linear_gradient_and_svg_serif_family_fallback_render_cleanly() {
         "SVG serif fallback text should paint visible ink pixels (ink={text_ink})"
     );
 }
+
+#[test]
+fn large_text_stem_darkening_mid_contrast_and_thin_space_advance() {
+    let budget = SecurityBudget::strict_default();
+    let mut doc = PagesDocument::new_blank_korean_a4("A\u{2007}\u{2009}B").unwrap();
+    let scene = paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
+    let cfg = RasterConfig {
+        dpi: 96,
+        force_procedural_glyphs: true,
+        ..RasterConfig::default()
+    };
+    let (img, _) = render_page_scene_rgba(&scene.pages[0], &cfg, &budget).unwrap();
+    assert!(count_non_background_pixels(&img, ColorRgba8::WHITE, 4) > 20);
+
+    let mut c1 = RasterCanvas::new_rgba(140, 60, 96, ColorRgba8::WHITE, &budget).unwrap();
+    render_plain_text_run(
+        &mut c1,
+        &scene.pages[0],
+        "A\u{2007}B",
+        10.0,
+        36.0,
+        22.0,
+        false,
+        false,
+        ColorRgba8::rgb(110, 110, 110),
+        true,
+        &budget,
+    )
+    .unwrap();
+    let im1 = c1.into_raster_image().unwrap();
+
+    let mut c2 = RasterCanvas::new_rgba(140, 60, 96, ColorRgba8::WHITE, &budget).unwrap();
+    render_plain_text_run(
+        &mut c2,
+        &scene.pages[0],
+        "A\u{2007}\u{2009}B",
+        10.0,
+        36.0,
+        22.0,
+        false,
+        false,
+        ColorRgba8::rgb(110, 110, 110),
+        true,
+        &budget,
+    )
+    .unwrap();
+    let im2 = c2.into_raster_image().unwrap();
+    let max_ink_x = |im: &pgx2_image::RasterImage| -> u32 {
+        let mut mx = 0u32;
+        for y in 0..im.height {
+            for x in 0..im.width {
+                let p = im.pixel_rgba(x, y);
+                if p[0] < 240 || p[1] < 240 || p[2] < 240 {
+                    mx = mx.max(x);
+                }
+            }
+        }
+        mx
+    };
+    let x1 = max_ink_x(&im1);
+    let x2 = max_ink_x(&im2);
+    assert!(
+        x2 >= x1 + 3,
+        "U+2009 thin space must advance pen_x right (x1={x1}, x2={x2})"
+    );
+}
