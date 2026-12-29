@@ -108,12 +108,34 @@ impl DesignGlyphOutline {
         origin: PointQ26,
         oblique_shear_q16: i32,
     ) -> GlyphOutline {
+        self.scale_to_page_q26_xy(
+            units_per_em,
+            font_size,
+            font_size,
+            origin,
+            oblique_shear_q16,
+        )
+    }
+
+    /// Scales design-unit glyph contours into page-space `Q26Pt` coordinates using independent
+    /// horizontal (`font_size_x`) and vertical (`font_size_y`) em scales for substitute-font
+    /// optical width calibration.
+    #[doc(hidden)]
+    pub fn scale_to_page_q26_xy(
+        &self,
+        units_per_em: u16,
+        font_size_x: Q26Pt,
+        font_size_y: Q26Pt,
+        origin: PointQ26,
+        oblique_shear_q16: i32,
+    ) -> GlyphOutline {
         let upem = (units_per_em.max(1)) as i64;
-        let size_q = font_size.0 as i64;
+        let size_x_q = font_size_x.0 as i64;
+        let size_y_q = font_size_y.0 as i64;
         let map_pt = |dp: DesignPoint| -> PointQ26 {
             let sheared_x = (dp.x as i64) + (((dp.y as i64) * (oblique_shear_q16 as i64)) >> 16);
-            let dx = divide_rounded_i64(sheared_x * size_q, upem) as i32;
-            let dy = divide_rounded_i64((dp.y as i64) * size_q, upem) as i32;
+            let dx = divide_rounded_i64(sheared_x * size_x_q, upem) as i32;
+            let dy = divide_rounded_i64((dp.y as i64) * size_y_q, upem) as i32;
             PointQ26 {
                 x: Q26Pt(origin.x.0.saturating_add(dx)),
                 y: Q26Pt(origin.y.0.saturating_sub(dy)),

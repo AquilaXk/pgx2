@@ -35,7 +35,7 @@ pub(crate) fn snap_baseline_px(raw_y: f32, font_size_px: f32, pt_px: f32) -> f32
     } else {
         (frac - 0.35) / 0.30
     };
-    base + frac + 0.72 * (snapped_frac - frac)
+    base + frac + 0.85 * (snapped_frac - frac)
 }
 
 pub(super) fn render_positioned_line(
@@ -292,8 +292,8 @@ pub(super) fn render_positioned_line(
                     cfg.force_procedural_glyphs,
                 );
                 if seg_w > 0.5 {
-                    let rect_y = eff_baseline - eff_fsz * 0.98;
-                    let rect_h = eff_fsz * 1.16;
+                    let rect_y = eff_baseline - eff_fsz * 1.03;
+                    let rect_h = eff_fsz * 1.21;
                     let bg_x = (seg_start_x - overhang_x).max(0.0);
                     let max_bg_w = if avail_w_px > 24.0 {
                         (max_right_px - bg_x).max(0.0)
@@ -411,6 +411,12 @@ fn render_shaped_line_from_font(
         seg_ranges.push((cur_u16, cur_u16 + len_u16, c, seg.italic || line.italic));
         cur_u16 += len_u16;
     }
+    let mut u16_to_char: Vec<(u32, char)> = Vec::with_capacity(line.text.len());
+    let mut char_u16 = line.utf16_start;
+    for ch in line.text.chars() {
+        u16_to_char.push((char_u16, ch));
+        char_u16 += ch.len_utf16() as u32;
+    }
     let default_col = parse_css_color(&line.color_hex, ColorRgba8::rgb(31, 35, 40));
     let mut rendered_any = false;
 
@@ -418,6 +424,11 @@ fn render_shaped_line_from_font(
         let active_face = registry_opt.and_then(|r| r.face(g.face_id)).unwrap_or(face);
         let gx = Q26Pt(pen_x_q26 + g.x_offset.0);
         let glyph_y_px = baseline_px + ((pen_y_off_q26 - g.y_offset.0) as f32) * q26_px;
+        let glyph_ch_opt = u16_to_char
+            .binary_search_by_key(&g.cluster_utf16, |&(u, _)| u)
+            .ok()
+            .map(|idx| u16_to_char[idx].1);
+        let glyph_is_latin = glyph_ch_opt.is_none_or(|c| (c as u32) < 0x0250);
         let (col, italic) = seg_ranges
             .iter()
             .find(|&&(s0, s1, _, _)| g.cluster_utf16 >= s0 && g.cluster_utf16 < s1)
@@ -494,20 +505,46 @@ fn render_shaped_line_from_font(
             let font_size_pt = (q_size.0 as f32) / 64.0;
             let sub_opt =
                 substitute_font_metrics(&line.font_family, active_face, font_size_pt, line_mono);
-            let eff_q_size = sub_opt
-                .map(|sub| sub.optical_font_size_q26(q_size))
-                .unwrap_or(q_size);
-            let fsz_px = ((eff_q_size.0 as f32) * q26_px).max(4.0);
+            let (eff_q_size_x, eff_q_size_y, adj_origin) = if let Some(sub) = sub_opt {
+                let raw_adv = active_face.glyph_advance_q26(g.glyph_id, q_size);
+                let target_adv = glyph_ch_opt
+                    .filter(|_| g.cluster_utf16_len <= 1)
+                    .map(|ch| sub.scale_char_advance_q26(ch, raw_adv, q_size))
+                    .unwrap_or_else(|| sub.scale_advance_q26(raw_adv, q_size));
+                let old_shift = sub.outline_x_offset_q26(raw_adv, target_adv);
+                let (sx, sy, new_shift) = sub.outline_anisotropic_xy_q26(
+                    raw_adv,
+                    target_adv,
+                    q_size,
+                    glyph_is_latin,
+                    line.bold || active_face.is_bold(),
+                );
+                let corr_x = if sub.is_cjk_latin_substitute() && !glyph_is_latin {
+                    0
+                } else {
+                    new_shift - old_shift
+                };
+                (
+                    sx,
+                    sy,
+                    PointQ26::new(Q26Pt(origin.x.0.saturating_add(corr_x)), origin.y),
+                )
+            } else {
+                (q_size, q_size, origin)
+            };
+            let fsz_px = ((eff_q_size_y.0 as f32) * q26_px).max(4.0);
             let synth_bold_px = if line.bold && !active_face.is_bold() {
                 (fsz_px * 0.045).clamp(0.45, 2.0)
-            } else if line.bold && sub_opt.is_some() && font_size_pt >= 15.0 {
-                (fsz_px * 0.025).clamp(0.25, 0.70)
             } else {
                 0.0
             };
-            if let Ok(outline) =
-                active_face.extract_scaled_outline(g.glyph_id, eff_q_size, origin, italic)
-            {
+            if let Ok(outline) = active_face.extract_scaled_outline_xy(
+                g.glyph_id,
+                eff_q_size_x,
+                eff_q_size_y,
+                adj_origin,
+                italic,
+            ) {
                 if !outline.commands.is_empty() {
                     let gp = RasterPath2D::from_glyph_outline_px(&outline, q26_px, 0.0, glyph_y_px);
                     canvas.fill_text_path_sized(
@@ -762,22 +799,26 @@ pub(super) fn measure_text_run_styled_px(
     let mut pen_x = start_x_px;
     let mut prev_face_fp: u64 = 0;
     let mut prev_gid: u16 = 0;
+    let mut prev_ch: Option<char> = None;
 
     let chars: Vec<char> = text.chars().collect();
     for &ch in &chars {
         if ch == '\t' {
             pen_x = next_tab_stop_px(pen_x, margin_left_px, pt_px, font_size_px);
             prev_gid = 0;
+            prev_ch = None;
             continue;
         }
         if ch == '\u{2007}' {
             pen_x += font_size_px * 0.55;
             prev_gid = 0;
+            prev_ch = None;
             continue;
         }
         if ch == '\u{2009}' {
             pen_x += font_size_px * 0.20;
             prev_gid = 0;
+            prev_ch = None;
             continue;
         }
         if (ch as u32) < 0x20 || ch == '\u{FE0F}' || ch == '\u{FE0E}' || ch == '\u{200D}' {
@@ -789,29 +830,41 @@ pub(super) fn measure_text_run_styled_px(
                     resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ' ')
                 {
                     let raw_adv = face.glyph_advance_q26(gid, q_size);
-                    let eff_adv =
-                        substitute_font_metrics(font_family, face, font_size_pt, monospace)
-                            .map(|sub| sub.scale_char_advance_q26(' ', raw_adv, q_size))
-                            .unwrap_or(raw_adv);
+                    let sub_opt =
+                        substitute_font_metrics(font_family, face, font_size_pt, monospace);
+                    if let (Some(sub), Some(pc)) = (sub_opt, prev_ch) {
+                        let k = sub.pair_kerning_q26(pc, ' ', q_size);
+                        if k != 0 {
+                            pen_x += (k as f32) * q26_px;
+                        }
+                    }
+                    let eff_adv = sub_opt
+                        .map(|sub| sub.scale_char_advance_q26(' ', raw_adv, q_size))
+                        .unwrap_or(raw_adv);
                     pen_x += (eff_adv.0 as f32) * q26_px + extra_space_px;
                     prev_gid = 0;
+                    prev_ch = Some(' ');
                     continue;
                 }
             }
             pen_x += font_size_px * 0.30 + extra_space_px;
             prev_gid = 0;
+            prev_ch = Some(' ');
             continue;
         }
         if !force_procedural {
             if let Some((face, gid)) =
                 resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ch)
             {
-                let sub_opt = if (ch as u32) < 0x0250 {
-                    substitute_font_metrics(font_family, face, font_size_pt, monospace)
-                } else {
-                    None
-                };
-                if sub_opt.is_none() && prev_gid != 0 && prev_face_fp == face.fingerprint {
+                let sub_opt = substitute_font_metrics(font_family, face, font_size_pt, monospace);
+                if let Some(sub) = sub_opt {
+                    if let Some(pc) = prev_ch {
+                        let k = sub.pair_kerning_q26(pc, ch, q_size);
+                        if k != 0 {
+                            pen_x += (k as f32) * q26_px;
+                        }
+                    }
+                } else if prev_gid != 0 && prev_face_fp == face.fingerprint {
                     let kern_units = face.pair_kerning_units(prev_gid, gid);
                     if kern_units != 0 {
                         pen_x +=
@@ -833,11 +886,13 @@ pub(super) fn measure_text_run_styled_px(
                 pen_x += adv;
                 prev_face_fp = face.fingerprint;
                 prev_gid = gid;
+                prev_ch = Some(ch);
                 continue;
             }
         }
         pen_x += char_advance_fallback_px(ch, font_size_px);
         prev_gid = 0;
+        prev_ch = Some(ch);
     }
     pen_x - start_x_px
 }
@@ -950,6 +1005,7 @@ fn render_text_run_styled_inner(
     let target_ppem = (font_size_px.ceil() as u16).clamp(16, 160);
     let mut prev_face_fp: u64 = 0;
     let mut prev_gid: u16 = 0;
+    let mut prev_ch: Option<char> = None;
 
     let chars: Vec<char> = text.chars().collect();
     let mut idx = 0usize;
@@ -958,18 +1014,21 @@ fn render_text_run_styled_inner(
         if ch == '\t' {
             pen_x = next_tab_stop_px(pen_x, margin_left_px, pt_px, font_size_px);
             prev_gid = 0;
+            prev_ch = None;
             idx += 1;
             continue;
         }
         if ch == '\u{2007}' {
             pen_x += font_size_px * 0.55;
             prev_gid = 0;
+            prev_ch = None;
             idx += 1;
             continue;
         }
         if ch == '\u{2009}' {
             pen_x += font_size_px * 0.20;
             prev_gid = 0;
+            prev_ch = None;
             idx += 1;
             continue;
         }
@@ -987,18 +1046,27 @@ fn render_text_run_styled_inner(
                     resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ' ')
                 {
                     let raw_adv = face.glyph_advance_q26(gid, q_size);
-                    let eff_adv =
-                        substitute_font_metrics(font_family, face, font_size_pt, monospace)
-                            .map(|sub| sub.scale_char_advance_q26(' ', raw_adv, q_size))
-                            .unwrap_or(raw_adv);
+                    let sub_opt =
+                        substitute_font_metrics(font_family, face, font_size_pt, monospace);
+                    if let (Some(sub), Some(pc)) = (sub_opt, prev_ch) {
+                        let k = sub.pair_kerning_q26(pc, ' ', q_size);
+                        if k != 0 {
+                            pen_x += (k as f32) * q26_px;
+                        }
+                    }
+                    let eff_adv = sub_opt
+                        .map(|sub| sub.scale_char_advance_q26(' ', raw_adv, q_size))
+                        .unwrap_or(raw_adv);
                     pen_x += (eff_adv.0 as f32) * q26_px + extra_space_px;
                     prev_gid = 0;
+                    prev_ch = Some(' ');
                     idx += 1;
                     continue;
                 }
             }
             pen_x += font_size_px * 0.30 + extra_space_px;
             prev_gid = 0;
+            prev_ch = Some(' ');
             idx += 1;
             continue;
         }
@@ -1102,21 +1170,29 @@ fn render_text_run_styled_inner(
                 resolve_char_face_and_gid(page, font_family, bold, italic, monospace, ch)
             {
                 let raw_adv = face.glyph_advance_q26(gid, q_size);
-                let sub_opt = if (ch as u32) < 0x0250 {
-                    substitute_font_metrics(font_family, face, font_size_pt, monospace)
-                } else {
-                    None
-                };
+                let sub_opt = substitute_font_metrics(font_family, face, font_size_pt, monospace);
                 let eff_adv = sub_opt
                     .map(|sub| sub.scale_char_advance_q26(ch, raw_adv, q_size))
                     .unwrap_or(raw_adv);
-                let eff_q_size = sub_opt
-                    .map(|sub| sub.optical_font_size_q26(q_size))
-                    .unwrap_or(q_size);
-                let x_center_delta_q26 = sub_opt
-                    .map(|sub| sub.outline_x_offset_q26(raw_adv, eff_adv))
-                    .unwrap_or(0);
-                if sub_opt.is_none() && prev_gid != 0 && prev_face_fp == face.fingerprint {
+                let (eff_q_size_x, eff_q_size_y, x_center_delta_q26) = if let Some(sub) = sub_opt {
+                    sub.outline_anisotropic_xy_q26(
+                        raw_adv,
+                        eff_adv,
+                        q_size,
+                        (ch as u32) < 0x0250,
+                        bold || face.is_bold(),
+                    )
+                } else {
+                    (q_size, q_size, 0)
+                };
+                if let Some(sub) = sub_opt {
+                    if let Some(pc) = prev_ch {
+                        let k = sub.pair_kerning_q26(pc, ch, q_size);
+                        if k != 0 {
+                            pen_x += (k as f32) * q26_px;
+                        }
+                    }
+                } else if prev_gid != 0 && prev_face_fp == face.fingerprint {
                     let kern_units = face.pair_kerning_units(prev_gid, gid);
                     if kern_units != 0 {
                         pen_x +=
@@ -1188,14 +1264,16 @@ fn render_text_run_styled_inner(
                 if !drawn_by_font {
                     let synth_bold_px = if bold && !face.is_bold() {
                         (font_size_px * 0.045).clamp(0.45, 2.0)
-                    } else if bold && sub_opt.is_some() && font_size_pt >= 15.0 {
-                        (font_size_px * 0.025).clamp(0.25, 0.70)
                     } else {
                         0.0
                     };
-                    if let Ok(outline) =
-                        face.extract_scaled_outline(gid, eff_q_size, origin, italic)
-                    {
+                    if let Ok(outline) = face.extract_scaled_outline_xy(
+                        gid,
+                        eff_q_size_x,
+                        eff_q_size_y,
+                        origin,
+                        italic,
+                    ) {
                         if !outline.commands.is_empty() {
                             let gp = apply_rot(RasterPath2D::from_glyph_outline_px(
                                 &outline,
@@ -1219,6 +1297,7 @@ fn render_text_run_styled_inner(
                 pen_x += (eff_adv.0 as f32) * q26_px;
                 prev_face_fp = face.fingerprint;
                 prev_gid = gid;
+                prev_ch = Some(ch);
                 if drawn_by_font || ch.is_whitespace() {
                     idx += 1;
                     continue;
@@ -1289,6 +1368,7 @@ fn render_text_run_styled_inner(
             }
             pen_x += adv;
             prev_gid = 0;
+            prev_ch = Some(ch);
         }
         idx += 1;
     }
@@ -1306,18 +1386,21 @@ fn resolve_underline_metrics_px(
 ) -> (f32, f32) {
     let font_size_pt = (font_size_px / (q26_px * 64.0)).max(1.0);
     if let Some(face) = face_opt {
-        if substitute_font_metrics(font_family, face, font_size_pt, monospace).is_none() {
-            if let Some(post) = &face.post {
-                let upem_u16 = face.units_per_em().max(1);
-                let upem = upem_u16 as f32;
-                let pos_ratio = (-(post.underline_position as f32) / upem).clamp(0.085, 0.16);
-                let thk_ratio =
-                    ((post.underline_thickness.max(1) as f32) / upem).clamp(0.048, 0.12);
-                let thk_px = (font_size_px * thk_ratio).max(0.5);
-                let half_thk = if upem_u16 > 1000 { 0.5 * thk_px } else { 0.0 };
-                let center_off = (font_size_px * pos_ratio + half_thk).max(0.8);
-                return (center_off, thk_px);
-            }
+        if let Some(sub) = substitute_font_metrics(font_family, face, font_size_pt, monospace) {
+            let (pos_ratio, thk_ratio) = sub.underline_ratios();
+            let thk_px = (font_size_px * thk_ratio).max(0.5);
+            let center_off = (font_size_px * pos_ratio).max(0.8);
+            return (center_off, thk_px);
+        }
+        if let Some(post) = &face.post {
+            let upem_u16 = face.units_per_em().max(1);
+            let upem = upem_u16 as f32;
+            let pos_ratio = (-(post.underline_position as f32) / upem).clamp(0.085, 0.16);
+            let thk_ratio = ((post.underline_thickness.max(1) as f32) / upem).clamp(0.048, 0.12);
+            let thk_px = (font_size_px * thk_ratio).max(0.5);
+            let half_thk = if upem_u16 > 1000 { 0.5 * thk_px } else { 0.0 };
+            let center_off = (font_size_px * pos_ratio + half_thk).max(0.8);
+            return (center_off, thk_px);
         }
     }
     let thk_px = (font_size_px * 0.052).max(0.5);

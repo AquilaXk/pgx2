@@ -504,8 +504,19 @@ fn tracked_changes_tint_insertions_only_and_cjk_breaks_preserve_latin_words() {
         .find(|l| l.text == "Heading 2" && l.tracked_change_bar_hex.is_some())
         .expect("Heading 2 tracked-change line");
     assert!(
-        h2_line.segments.iter().all(|s| s.color_hex == "#000000"),
-        "formatting/deletion tracked change on Heading 2 must remain black: {:?}",
+        h2_line
+            .segments
+            .iter()
+            .any(|s| s.text == "Heading" && s.color_hex == "#000000" && !s.strikethrough),
+        "unchanged prefix on Heading 2 must remain black without strikethrough: {:?}",
+        h2_line.segments
+    );
+    assert!(
+        h2_line
+            .segments
+            .iter()
+            .any(|s| s.text.contains('2') && s.color_hex != "#000000" && s.strikethrough),
+        "deleted '2' tracked change on Heading 2 must carry author color and strikethrough: {:?}",
         h2_line.segments
     );
 
@@ -1040,5 +1051,80 @@ fn display_equation_space_after_collapses_and_inline_eq_pads_precisely() {
     assert!(
         gap_pt >= 15.0,
         "display equation space_after_pt must advance following paragraph (gap={gap_pt:.2}pt)"
+    );
+}
+
+#[test]
+fn substitute_kerning_wrap_and_dynamic_wrap_preserve_resolved_face_id() {
+    let budget = pgx2_contracts::SecurityBudget::strict_default();
+    let mut reg = pgx2_font::FontRegistry::new();
+    let loaded = reg.load_font_dir(&repo_root().join("assets").join("fonts"), &budget);
+    assert_eq!(loaded, 16);
+
+    let fixture = repo_root()
+        .join("fixtures")
+        .join("samples")
+        .join("native_pages")
+        .join("native_advanced_image_mask_rotate.pages");
+    let mut doc = PagesDocument::open_path(&fixture).expect("open image mask fixture");
+    let cfg = LayoutConfig {
+        font_registry: Some(reg),
+        ..Default::default()
+    };
+    let scene = paginate_document(&mut doc, &cfg).expect("paginate with bundled fonts");
+    assert!(!scene.pages.is_empty());
+
+    let mut shaped_count = 0usize;
+    for line in &scene.pages[0].lines {
+        if let Some(ref shaped) = line.shaped {
+            if !shaped.glyphs.is_empty() {
+                shaped_count += 1;
+                let expected = cfg
+                    .resolve_face_for_style(&line.font_family, line.bold, line.italic, false)
+                    .map(|(fid, _)| fid);
+                for g in &shaped.glyphs {
+                    assert!(
+                        g.face_id < 16,
+                        "glyph face_id {} out of bundled registry bounds",
+                        g.face_id
+                    );
+                }
+                if let Some(exp_fid) = expected {
+                    assert!(
+                        shaped.glyphs.iter().any(|g| g.face_id == exp_fid),
+                        "expected resolved face_id {} for family '{}' bold={} on line '{}'",
+                        exp_fid,
+                        line.font_family,
+                        line.bold,
+                        line.text
+                    );
+                }
+            }
+        }
+    }
+    assert!(shaped_count >= 3, "expected shaped dynamic-wrap lines");
+}
+
+#[test]
+fn tracked_deletion_span_emits_strikethrough_and_author_color_segment() {
+    let fixture = repo_root()
+        .join("fixtures")
+        .join("samples")
+        .join("kitchen-sink.pages");
+    let mut doc = PagesDocument::open_path(&fixture).expect("open kitchen-sink fixture");
+    let scene = paginate_document(&mut doc, &LayoutConfig::default()).expect("paginate");
+    let deleted_seg = scene.pages[0]
+        .lines
+        .iter()
+        .flat_map(|l| l.segments.iter())
+        .find(|s| s.strikethrough && s.text.contains('2'));
+    assert!(
+        deleted_seg.is_some(),
+        "expected tracked deletion '2' segment with strikethrough"
+    );
+    let seg = deleted_seg.unwrap();
+    assert_ne!(
+        seg.color_hex, "#000000",
+        "tracked deletion must use tracked change author color"
     );
 }

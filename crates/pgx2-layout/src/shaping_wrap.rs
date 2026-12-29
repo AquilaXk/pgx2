@@ -794,6 +794,7 @@ pub(crate) fn shape_paragraph_with_runs(
     let mut cur_u16 = para_u16_base;
     let mut prev_face_fp: u64 = 0;
     let mut prev_gid: u16 = 0;
+    let mut prev_ch: Option<char> = None;
 
     for (b_off, ch) in display_text.char_indices() {
         char_byte_starts.push(b_off);
@@ -841,11 +842,11 @@ pub(crate) fn shape_paragraph_with_runs(
                     face.glyph_advance_q26(gid, Q26Pt(seg_fp.0))
                 };
                 let sub_opt = substitute_font_metrics(seg_fam, face, seg_size_pt, seg_mono);
-                let kern_q26 = if sub_opt.is_none()
-                    && prev_gid != 0
-                    && prev_face_fp == face.fingerprint
-                    && lookup_ch != ' '
-                {
+                let kern_q26 = if let Some(sub) = sub_opt {
+                    prev_ch
+                        .map(|pc| sub.pair_kerning_q26(pc, lookup_ch, Q26Pt(seg_fp.0)))
+                        .unwrap_or(0)
+                } else if prev_gid != 0 && prev_face_fp == face.fingerprint && lookup_ch != ' ' {
                     let ku = face.pair_kerning_units(prev_gid, gid);
                     if ku != 0 {
                         face.design_units_to_q26(ku as i32, Q26Pt(seg_fp.0)).0
@@ -861,18 +862,23 @@ pub(crate) fn shape_paragraph_with_runs(
                     prev_face_fp = face.fingerprint;
                     prev_gid = gid;
                 }
+                prev_ch = Some(lookup_ch);
                 if let Some(sub) = sub_opt {
-                    sub.scale_char_advance_q26(lookup_ch, raw_adv, Q26Pt(seg_fp.0))
+                    (sub.scale_char_advance_q26(lookup_ch, raw_adv, Q26Pt(seg_fp.0))
                         .0
+                        + kern_q26)
+                        .max(0)
                 } else {
                     (raw_adv.0 + kern_q26).max(0)
                 }
             } else {
                 prev_gid = 0;
+                prev_ch = Some(lookup_ch);
                 measure_char_q26(lookup_ch, seg_fp, seg_bold, cfg)
             }
         } else {
             prev_gid = 0;
+            prev_ch = Some(if ch == '\u{00A0}' { ' ' } else { ch });
             measure_char_q26(
                 if ch == '\u{00A0}' { ' ' } else { ch },
                 seg_fp,
@@ -990,6 +996,29 @@ pub(crate) fn shape_paragraph_unmemoized_ext(
         is_mono,
     ) {
         let sub = substitute_font_metrics(&style.font_family, face, style.font_size_pt, is_mono);
+        let q_size = Q26Pt(font_fp.0);
+        if let Some(sub) = sub {
+            let (lines, shaped_lines) = shape_and_wrap_substitute_paragraph(
+                display_text,
+                para_u16_base,
+                avail_width,
+                q_size,
+                cfg.wrap_mode,
+                cfg.use_knuth_plass,
+                face,
+                cfg.font_registry.as_ref(),
+                face_id,
+                &cfg.opentype_features,
+                word_cache,
+                sub,
+            );
+            return CachedShapedParagraph {
+                lines,
+                shaped_lines,
+                line_h,
+                baseline_off,
+            };
+        }
         let ot_lines = shape_and_wrap_paragraph_opentype_calibrated(
             display_text,
             para_u16_base,
@@ -1003,7 +1032,7 @@ pub(crate) fn shape_paragraph_unmemoized_ext(
             face_id,
             &cfg.opentype_features,
             word_cache,
-            sub,
+            None,
         );
         let mut lines = Vec::with_capacity(ot_lines.len());
         let mut shaped_lines = Vec::with_capacity(ot_lines.len());
@@ -1124,6 +1153,293 @@ pub(crate) fn shape_paragraph_unmemoized_ext(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn apply_substitute_advances_and_kerning(
+    text: &str,
+    base_u16: u32,
+    shaped: &mut pgx2_shaping::ShapedLine,
+    face: &pgx2_font::FontFace,
+    registry_opt: Option<&pgx2_font::FontRegistry>,
+    primary_face_id: usize,
+    sub: pgx2_font::SubstituteFontMetrics,
+    q_size: Q26Pt,
+) {
+    let mut u16_to_char: Vec<(u32, char)> = Vec::with_capacity(text.len());
+    let mut cur = base_u16;
+    for ch in text.chars() {
+        u16_to_char.push((cur, ch));
+        cur += ch.len_utf16() as u32;
+    }
+    let glyph_chars: Vec<Option<char>> = shaped
+        .glyphs
+        .iter()
+        .map(|g| {
+            u16_to_char
+                .binary_search_by_key(&g.cluster_utf16, |&(u, _)| u)
+                .ok()
+                .map(|idx| u16_to_char[idx].1)
+        })
+        .collect();
+    let glyph_len = shaped.glyphs.len();
+    let mut total = 0i32;
+    for i in 0..glyph_len {
+        let g = &mut shaped.glyphs[i];
+        let old_adv = g.x_advance;
+        if g.face_id != primary_face_id {
+            let is_noto_kr_fb = registry_opt
+                .and_then(|reg| reg.face(g.face_id))
+                .is_some_and(|fb| {
+                    fb.names.effective_family().contains("Noto Sans KR")
+                        || fb.names.postscript_name.contains("NotoSansKR")
+                });
+            let new_adv = if is_noto_kr_fb {
+                if let Some(ch) = glyph_chars[i] {
+                    let code = ch as u32;
+                    let target = if code == 0x30FB {
+                        Some(((q_size.0 as i64) * 303 + 500) / 1000)
+                    } else if (0x3040..=0x30FF).contains(&code)
+                        || (0x4E00..=0x9FFF).contains(&code)
+                        || (0x3400..=0x4DBF).contains(&code)
+                    {
+                        Some(((q_size.0 as i64) * 865 + 500) / 1000)
+                    } else {
+                        None
+                    };
+                    if let Some(t) = target {
+                        let t_q26 = Q26Pt(t as i32);
+                        g.x_offset = Q26Pt(g.x_offset.0 + (t_q26.0 - old_adv.0) / 2);
+                        t_q26
+                    } else {
+                        old_adv
+                    }
+                } else {
+                    old_adv
+                }
+            } else {
+                old_adv
+            };
+            g.x_advance = new_adv;
+            total += new_adv.0;
+            continue;
+        }
+        if g.glyph_id != 0 {
+            let base_adv = face.glyph_advance_q26(g.glyph_id, q_size);
+            let scaled_base = match glyph_chars[i] {
+                Some(ch) if g.cluster_utf16_len <= 1 => {
+                    sub.scale_char_advance_q26(ch, base_adv, q_size)
+                }
+                _ => sub.scale_advance_q26(base_adv, q_size),
+            };
+            let delta = sub.outline_x_offset_q26(base_adv, scaled_base);
+            g.x_offset = Q26Pt(g.x_offset.0 + delta);
+            let kern = if i + 1 < glyph_len {
+                match (glyph_chars[i], glyph_chars[i + 1]) {
+                    (Some(l), Some(r)) => sub.pair_kerning_q26(l, r, q_size),
+                    _ => 0,
+                }
+            } else {
+                0
+            };
+            g.x_advance = Q26Pt((scaled_base.0 + kern).max(0));
+        }
+        total += g.x_advance.0;
+    }
+    shaped.total_advance = Q26Pt(total);
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn shape_and_wrap_substitute_paragraph(
+    display_text: &str,
+    para_u16_base: u32,
+    avail_width_q26: i32,
+    q_size: Q26Pt,
+    wrap_mode: KoreanWrapMode,
+    use_knuth_plass: bool,
+    face: &pgx2_font::FontFace,
+    registry_opt: Option<&pgx2_font::FontRegistry>,
+    primary_face_id: usize,
+    features: &pgx2_shaping::OpenTypeFeatureSet,
+    word_cache: &mut ShapingWordCache,
+    sub: pgx2_font::SubstituteFontMetrics,
+) -> (
+    Vec<(String, u32, u32, i32)>,
+    Vec<Option<pgx2_shaping::ShapedLine>>,
+) {
+    if display_text.is_empty() {
+        return (
+            vec![(String::new(), para_u16_base, para_u16_base, 0)],
+            vec![None],
+        );
+    }
+    let policy = match wrap_mode {
+        KoreanWrapMode::KeepAllWordBoundary => pgx2_shaping::CjkLineWrapPolicy::KoreanKeepAllWord,
+        KoreanWrapMode::CjkCharacterBoundary => pgx2_shaping::CjkLineWrapPolicy::CjkStrictKinsoku,
+    };
+    let chars: Vec<char> = display_text.chars().collect();
+    let opportunities = pgx2_shaping::analyze_line_break_opportunities(display_text, policy);
+    let mut char_u16_starts = Vec::with_capacity(chars.len() + 1);
+    let mut char_byte_starts = Vec::with_capacity(chars.len() + 1);
+    let mut cur_u16 = para_u16_base;
+    for (b_off, ch) in display_text.char_indices() {
+        char_byte_starts.push(b_off);
+        char_u16_starts.push(cur_u16);
+        cur_u16 += ch.len_utf16() as u32;
+    }
+    char_byte_starts.push(display_text.len());
+    char_u16_starts.push(cur_u16);
+
+    let mut eff_features = features.clone();
+    eff_features.mask_u64 &= !((1u64 << pgx2_shaping::OpenTypeFeatureSet::BIT_LIGA)
+        | (1u64 << pgx2_shaping::OpenTypeFeatureSet::BIT_CLIG)
+        | (1u64 << pgx2_shaping::OpenTypeFeatureSet::BIT_DLIG));
+
+    let shape_span = |span: &str, base_u16: u32, wc: &mut ShapingWordCache| {
+        let mut sl = if let Some(reg) = registry_opt {
+            pgx2_shaping::TextShaper::shape_line_with_registry(
+                span,
+                base_u16,
+                reg,
+                primary_face_id,
+                q_size,
+                &eff_features,
+                pgx2_shaping::ParagraphDirection::Auto,
+                wc,
+            )
+            .unwrap_or_else(|| {
+                pgx2_shaping::TextShaper::shape_line_single_face(
+                    span,
+                    base_u16,
+                    face,
+                    q_size,
+                    &eff_features,
+                    pgx2_shaping::ParagraphDirection::Auto,
+                    wc,
+                )
+            })
+        } else {
+            pgx2_shaping::TextShaper::shape_line_single_face(
+                span,
+                base_u16,
+                face,
+                q_size,
+                &eff_features,
+                pgx2_shaping::ParagraphDirection::Auto,
+                wc,
+            )
+        };
+        apply_substitute_advances_and_kerning(
+            span,
+            base_u16,
+            &mut sl,
+            face,
+            registry_opt,
+            primary_face_id,
+            sub,
+            q_size,
+        );
+        sl
+    };
+
+    let full_shaped = shape_span(display_text, para_u16_base, word_cache);
+    let has_soft_break = display_text.contains('\u{2028}');
+    if full_shaped.total_advance.0 <= avail_width_q26 && !has_soft_break {
+        let adv = full_shaped.total_advance.0;
+        return (
+            vec![(display_text.to_string(), para_u16_base, cur_u16, adv)],
+            vec![Some(full_shaped)],
+        );
+    }
+
+    let mut per_char_adv = vec![0i32; chars.len()];
+    for g in &full_shaped.glyphs {
+        if let Ok(c_idx) = char_u16_starts[..chars.len()].binary_search(&g.cluster_utf16) {
+            let mut rem_u16 = g.cluster_utf16_len as usize;
+            let mut span_chars = 0usize;
+            for &ch in &chars[c_idx..] {
+                if rem_u16 == 0 {
+                    break;
+                }
+                span_chars += 1;
+                rem_u16 = rem_u16.saturating_sub(ch.len_utf16());
+            }
+            let span_chars = span_chars.max(1);
+            let share = g.x_advance.0 / (span_chars as i32);
+            let rem = g.x_advance.0 % (span_chars as i32);
+            for k in 0..span_chars {
+                if c_idx + k < per_char_adv.len() {
+                    per_char_adv[c_idx + k] += share + if k == 0 { rem } else { 0 };
+                }
+            }
+        }
+    }
+    for (i, &ch) in chars.iter().enumerate() {
+        if per_char_adv[i] == 0
+            && !matches!(
+                ch,
+                '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' | '\u{2028}'
+            )
+        {
+            let gid = face.glyph_id(ch);
+            if gid != 0 {
+                let raw = face.glyph_advance_q26(gid, q_size);
+                per_char_adv[i] = sub.scale_char_advance_q26(ch, raw, q_size).0;
+            } else {
+                let fb = fallback_glyph_metrics(ch);
+                per_char_adv[i] = if fb.is_fullwidth {
+                    fb.advance_q26(q_size).0
+                } else {
+                    face.char_advance_q26(ch, q_size).0
+                };
+            }
+        }
+    }
+
+    let line_char_ranges: Vec<(usize, usize)> = if use_knuth_plass {
+        let is_sp: Vec<bool> = chars.iter().map(|&c| c == ' ').collect();
+        pgx2_shaping::solve_knuth_plass_breaks(
+            &per_char_adv,
+            &is_sp,
+            &opportunities,
+            avail_width_q26,
+        )
+        .into_iter()
+        .map(|seg| (seg.start_idx, seg.end_idx))
+        .collect()
+    } else {
+        greedy_break_from_opportunities(&chars, &per_char_adv, &opportunities, avail_width_q26)
+    };
+
+    let mut lines = Vec::with_capacity(line_char_ranges.len().max(1));
+    let mut shaped_lines = Vec::with_capacity(line_char_ranges.len().max(1));
+    for (c_start, c_end) in line_char_ranges {
+        let mut trim_end = c_end;
+        while trim_end > c_start
+            && (chars[trim_end - 1] == ' ' || chars[trim_end - 1] == '\u{2028}')
+        {
+            trim_end -= 1;
+        }
+        let b0 = char_byte_starts[c_start];
+        let b1 = char_byte_starts[trim_end];
+        let line_txt = &display_text[b0..b1];
+        let u0 = char_u16_starts[c_start];
+        let u1 = char_u16_starts[c_end];
+        if line_txt.is_empty() {
+            lines.push((String::new(), u0, u1, 0));
+            shaped_lines.push(None);
+        } else {
+            let sl = shape_span(line_txt, u0, word_cache);
+            let adv = sl.total_advance.0;
+            lines.push((line_txt.to_string(), u0, u1, adv));
+            shaped_lines.push(Some(sl));
+        }
+    }
+    if lines.is_empty() {
+        lines.push((String::new(), para_u16_base, para_u16_base, 0));
+        shaped_lines.push(None);
+    }
+    (lines, shaped_lines)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn measure_char_for_style_at_u16(
     ch: char,
     u16_pos: u32,
@@ -1133,6 +1449,7 @@ fn measure_char_for_style_at_u16(
     cfg: &LayoutConfig,
     prev_face_fp: &mut u64,
     prev_gid: &mut u16,
+    prev_ch: &mut Option<char>,
 ) -> i32 {
     let para_mono = style.font_family.contains("Menlo")
         || style.font_family.contains("Mono")
@@ -1171,11 +1488,11 @@ fn measure_char_for_style_at_u16(
         if gid != 0 {
             let raw_adv = face.glyph_advance_q26(gid, Q26Pt(seg_fp.0));
             let sub_opt = substitute_font_metrics(seg_fam, face, seg_size_pt, seg_mono);
-            let kern_q26 = if sub_opt.is_none()
-                && *prev_gid != 0
-                && *prev_face_fp == face.fingerprint
-                && lookup_ch != ' '
-            {
+            let kern_q26 = if let Some(sub) = sub_opt {
+                prev_ch
+                    .map(|pc| sub.pair_kerning_q26(pc, lookup_ch, Q26Pt(seg_fp.0)))
+                    .unwrap_or(0)
+            } else if *prev_gid != 0 && *prev_face_fp == face.fingerprint && lookup_ch != ' ' {
                 let ku = face.pair_kerning_units(*prev_gid, gid);
                 if ku != 0 {
                     face.design_units_to_q26(ku as i32, Q26Pt(seg_fp.0)).0
@@ -1191,16 +1508,121 @@ fn measure_char_for_style_at_u16(
                 *prev_face_fp = face.fingerprint;
                 *prev_gid = gid;
             }
+            *prev_ch = Some(lookup_ch);
             return if let Some(sub) = sub_opt {
-                sub.scale_char_advance_q26(lookup_ch, raw_adv, Q26Pt(seg_fp.0))
+                (sub.scale_char_advance_q26(lookup_ch, raw_adv, Q26Pt(seg_fp.0))
                     .0
+                    + kern_q26)
+                    .max(0)
             } else {
                 (raw_adv.0 + kern_q26).max(0)
             };
         }
     }
     *prev_gid = 0;
+    *prev_ch = Some(lookup_ch);
     measure_char_q26(lookup_ch, seg_fp, seg_bold, cfg)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn measure_token_for_style_at_u16(
+    tok: &str,
+    u16_start: u32,
+    style: &ParagraphStyleSummary,
+    char_runs: &[StyleRun],
+    char_styles: &BTreeMap<ObjectId, CharacterStyleSummary>,
+    cfg: &LayoutConfig,
+) -> i32 {
+    let mut w = 0i32;
+    let mut u = u16_start;
+    let mut pfp = 0u64;
+    let mut pg = 0u16;
+    let mut pch = None;
+    for ch in tok.chars() {
+        w = w.saturating_add(measure_char_for_style_at_u16(
+            ch,
+            u,
+            style,
+            char_runs,
+            char_styles,
+            cfg,
+            &mut pfp,
+            &mut pg,
+            &mut pch,
+        ));
+        u += ch.len_utf16() as u32;
+    }
+    w
+}
+
+/// Shapes a single dynamically wrapped line using the resolved style face and registry so
+/// `ShapedGlyph.face_id` always indexes the actual face used to shape the line and substitute
+/// font advance metrics are applied consistently with static paragraph shaping.
+pub(crate) fn shape_single_line_for_style(
+    text: &str,
+    u16_start: u32,
+    font_fp: FpPt,
+    style: &ParagraphStyleSummary,
+    cfg: &LayoutConfig,
+    word_cache: &mut ShapingWordCache,
+) -> Option<pgx2_shaping::ShapedLine> {
+    let is_mono = style.font_family.contains("Menlo")
+        || style.font_family.contains("Mono")
+        || style.font_family.contains("Courier");
+    let (face_id, face) = cfg.resolve_face_for_style(
+        &style.font_family,
+        style.bold_heading,
+        style.italic,
+        is_mono,
+    )?;
+    let q_size = Q26Pt(font_fp.0);
+    let sub = substitute_font_metrics(&style.font_family, face, style.font_size_pt, is_mono);
+    let sub_features;
+    let eff_features = if sub.is_some() {
+        let mut f = cfg.opentype_features.clone();
+        f.mask_u64 &= !((1u64 << pgx2_shaping::OpenTypeFeatureSet::BIT_LIGA)
+            | (1u64 << pgx2_shaping::OpenTypeFeatureSet::BIT_CLIG)
+            | (1u64 << pgx2_shaping::OpenTypeFeatureSet::BIT_DLIG));
+        sub_features = f;
+        &sub_features
+    } else {
+        &cfg.opentype_features
+    };
+    let mut shaped = if let Some(reg) = cfg.font_registry.as_ref() {
+        pgx2_shaping::TextShaper::shape_line_with_registry(
+            text,
+            u16_start,
+            reg,
+            face_id,
+            q_size,
+            eff_features,
+            pgx2_shaping::ParagraphDirection::Auto,
+            word_cache,
+        )?
+    } else {
+        pgx2_shaping::TextShaper::shape_line_single_face(
+            text,
+            u16_start,
+            face,
+            q_size,
+            eff_features,
+            pgx2_shaping::ParagraphDirection::Auto,
+            word_cache,
+        )
+    };
+    if let Some(sub) = sub {
+        apply_substitute_advances_and_kerning(
+            text,
+            u16_start,
+            &mut shaped,
+            face,
+            cfg.font_registry.as_ref(),
+            face_id,
+            sub,
+            q_size,
+        );
+    }
+    Some(shaped)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1229,12 +1651,14 @@ pub(crate) fn pack_single_line_for_style(
     let mut cur_w = 0i32;
     let mut prev_face_fp = 0u64;
     let mut prev_gid = 0u16;
+    let mut prev_ch: Option<char> = None;
 
     let measure_slice = |s: &str, start_u16: u32| -> i32 {
         let mut w = 0i32;
         let mut u = start_u16;
         let mut pfp = 0u64;
         let mut pg = 0u16;
+        let mut pch = None;
         for c in s.chars() {
             w = w.saturating_add(measure_char_for_style_at_u16(
                 c,
@@ -1245,6 +1669,7 @@ pub(crate) fn pack_single_line_for_style(
                 cfg,
                 &mut pfp,
                 &mut pg,
+                &mut pch,
             ));
             u += c.len_utf16() as u32;
         }
@@ -1279,6 +1704,7 @@ pub(crate) fn pack_single_line_for_style(
                     cfg,
                     &mut prev_face_fp,
                     &mut prev_gid,
+                    &mut prev_ch,
                 );
                 let cu = ch.len_utf16() as u32;
                 if !cur_str.is_empty() && cur_w + cw > avail_width && !is_forbidden_line_start(ch) {
@@ -1299,6 +1725,7 @@ pub(crate) fn pack_single_line_for_style(
         let mut tu = line_u16_start + cur_u16_len;
         let mut pfp_try = prev_face_fp;
         let mut pg_try = prev_gid;
+        let mut pch_try = prev_ch;
         for c in tok.chars() {
             tok_w = tok_w.saturating_add(measure_char_for_style_at_u16(
                 c,
@@ -1309,6 +1736,7 @@ pub(crate) fn pack_single_line_for_style(
                 cfg,
                 &mut pfp_try,
                 &mut pg_try,
+                &mut pch_try,
             ));
             tu += c.len_utf16() as u32;
         }
@@ -1331,6 +1759,7 @@ pub(crate) fn pack_single_line_for_style(
                     cfg,
                     &mut prev_face_fp,
                     &mut prev_gid,
+                    &mut prev_ch,
                 );
                 let cu = ch.len_utf16() as u32;
                 if !cur_str.is_empty() && cur_w + cw > avail_width && !is_forbidden_line_start(ch) {
@@ -1352,123 +1781,12 @@ pub(crate) fn pack_single_line_for_style(
         cur_w += tok_w;
         prev_face_fp = pfp_try;
         prev_gid = pg_try;
+        prev_ch = pch_try;
         *tok_idx += 1;
     }
 
     let trimmed = cur_str.trim_end_matches(' ').to_string();
     let trimmed_w = measure_slice(&trimmed, line_u16_start);
-    *cur_u16 += cur_u16_len;
-    (
-        trimmed,
-        line_u16_start,
-        line_u16_start + cur_u16_len,
-        trimmed_w,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn pack_single_line_from_tokens(
-    tokens: &[&str],
-    tok_idx: &mut usize,
-    char_skip: &mut usize,
-    cur_u16: &mut u32,
-    avail_width: i32,
-    font_fp: FpPt,
-    bold: bool,
-    cfg: &LayoutConfig,
-) -> (String, u32, u32, i32) {
-    while *tok_idx < tokens.len() && *char_skip == 0 && tokens[*tok_idx] == " " {
-        *cur_u16 += tokens[*tok_idx].encode_utf16().count() as u32;
-        *tok_idx += 1;
-    }
-    if *tok_idx >= tokens.len() {
-        return (String::new(), *cur_u16, *cur_u16, 0);
-    }
-
-    let line_u16_start = *cur_u16;
-    let mut cur_str = String::new();
-    let mut cur_u16_len = 0u32;
-    let mut cur_w = 0i32;
-
-    while *tok_idx < tokens.len() {
-        let tok = tokens[*tok_idx];
-        if *char_skip == 0 && tok == "\u{2028}" {
-            let tok_u16 = tok.encode_utf16().count() as u32;
-            *tok_idx += 1;
-            let trimmed = cur_str.trim_end_matches(' ').to_string();
-            let trimmed_w: i32 = trimmed
-                .chars()
-                .map(|c| measure_char_q26(c, font_fp, bold, cfg))
-                .sum();
-            *cur_u16 += cur_u16_len + tok_u16;
-            return (
-                trimmed,
-                line_u16_start,
-                line_u16_start + cur_u16_len + tok_u16,
-                trimmed_w,
-            );
-        }
-        if *char_skip > 0 {
-            let chars: Vec<char> = tok.chars().collect();
-            while *char_skip < chars.len() {
-                let ch = chars[*char_skip];
-                let cw = measure_char_q26(ch, font_fp, bold, cfg);
-                let cu = ch.len_utf16() as u32;
-                if !cur_str.is_empty() && cur_w + cw > avail_width && !is_forbidden_line_start(ch) {
-                    *cur_u16 += cur_u16_len;
-                    return (cur_str, line_u16_start, line_u16_start + cur_u16_len, cur_w);
-                }
-                cur_str.push(ch);
-                cur_u16_len += cu;
-                cur_w += cw;
-                *char_skip += 1;
-            }
-            *char_skip = 0;
-            *tok_idx += 1;
-            continue;
-        }
-
-        let tok_w: i32 = tok
-            .chars()
-            .map(|c| measure_char_q26(c, font_fp, bold, cfg))
-            .sum();
-        let tok_u16 = tok.encode_utf16().count() as u32;
-
-        if !cur_str.is_empty() && cur_w + tok_w > avail_width && tok != " " {
-            break;
-        }
-        if cur_str.is_empty() && tok_w > avail_width {
-            let chars: Vec<char> = tok.chars().collect();
-            let mut idx_c = 0usize;
-            while idx_c < chars.len() {
-                let ch = chars[idx_c];
-                let cw = measure_char_q26(ch, font_fp, bold, cfg);
-                let cu = ch.len_utf16() as u32;
-                if !cur_str.is_empty() && cur_w + cw > avail_width && !is_forbidden_line_start(ch) {
-                    *char_skip = idx_c;
-                    *cur_u16 += cur_u16_len;
-                    return (cur_str, line_u16_start, line_u16_start + cur_u16_len, cur_w);
-                }
-                cur_str.push(ch);
-                cur_u16_len += cu;
-                cur_w += cw;
-                idx_c += 1;
-            }
-            *tok_idx += 1;
-            break;
-        }
-
-        cur_str.push_str(tok);
-        cur_u16_len += tok_u16;
-        cur_w += tok_w;
-        *tok_idx += 1;
-    }
-
-    let trimmed = cur_str.trim_end_matches(' ').to_string();
-    let trimmed_w: i32 = trimmed
-        .chars()
-        .map(|c| measure_char_q26(c, font_fp, bold, cfg))
-        .sum();
     *cur_u16 += cur_u16_len;
     (
         trimmed,
@@ -1962,8 +2280,9 @@ pub(crate) fn build_inline_segments_from_runs(
             Some(it) => it,
             None => active_style.italic || cs.is_some_and(|c| c.italic),
         };
+        let is_tc_del = tc.is_some_and(|t| t.kind == TrackedChangeKind::Deletion);
         let seg_under = in_link || cs.is_some_and(|c| c.underline);
-        let seg_strike = cs.is_some_and(|c| c.strikethru);
+        let seg_strike = cs.is_some_and(|c| c.strikethru) || is_tc_del;
         let seg_sup = is_fn_sup || cs.is_some_and(|c| c.superscript);
         let seg_sub = !seg_sup && cs.is_some_and(|c| c.subscript);
         let seg_mono = cs.map_or(para_mono, |c| c.monospace || para_mono);
@@ -1977,7 +2296,7 @@ pub(crate) fn build_inline_segments_from_runs(
             .map(|c| c.to_css_hex())
             .or_else(|| para_bg_hex.clone())
             .or_else(|| in_comment.then(|| "#fff7cc".to_string()));
-        let seg_color = if tc.is_some_and(|t| t.kind == TrackedChangeKind::Insertion) {
+        let seg_color = if tc.is_some() {
             tracked_change_color.to_string()
         } else if let Some(c) = cs.and_then(|x| x.color) {
             c.to_css_hex()

@@ -25,24 +25,105 @@ fn normalize_ios_unavailable_font(family: &mut String) -> bool {
     }
 }
 
+/// Extracts a solid `RgbaColor` from a `TSD.FillArchive` sub-message (`f46`), where field `1`
+/// carries the embedded `TSP.Color` payload.
+fn decode_tsd_fill_color(props: &RawMessage) -> Option<RgbaColor> {
+    let fill_bytes = props.get_bytes(46)?;
+    if fill_bytes.is_empty() {
+        return None;
+    }
+    let fill_msg = RawMessage::decode(fill_bytes).ok()?;
+    let color_bytes = fill_msg.get_bytes(1)?;
+    if color_bytes.is_empty() {
+        return None;
+    }
+    RgbaColor::from_tsp_color_bytes(color_bytes).ok()
+}
+
+/// Decodes `TSWP.ListStyleArchive` field `11` (`label_types`: `0=None, 1=Image, 2=String,
+/// 3=Number`) across both unpacked varints and packed length-delimited varint fields.
+fn decode_list_label_types(msg: &RawMessage) -> Vec<u64> {
+    let mut out = Vec::new();
+    for f in &msg.fields {
+        if f.field_number != 11 {
+            continue;
+        }
+        match &f.value {
+            pgx2_wire::FieldValue::Varint(v) => out.push(*v),
+            pgx2_wire::FieldValue::LengthDelimited(bytes) => {
+                let mut idx = 0usize;
+                while idx < bytes.len() && out.len() < 32 {
+                    let mut val = 0u64;
+                    let mut shift = 0u32;
+                    while idx < bytes.len() && shift < 64 {
+                        let b = bytes[idx];
+                        idx += 1;
+                        val |= ((b & 0x7F) as u64) << shift;
+                        if (b & 0x80) == 0 {
+                            break;
+                        }
+                        shift += 7;
+                    }
+                    out.push(val);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 impl PagesDocument {
     pub fn character_styles(
         &mut self,
     ) -> Result<BTreeMap<ObjectId, CharacterStyleSummary>, ModelError> {
         let mut raw = BTreeMap::new();
         let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+        let mut explicit_ul: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut explicit_st: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut explicit_sup: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut clear_color: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut clear_bg: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut clear_font: BTreeMap<ObjectId, bool> = BTreeMap::new();
         for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
             if let Some(slot) = self.package.iwa_components.get_mut(comp) {
                 for o in slot.ensure_decoded()? {
-                    if let Some(cs) = decode_character_style(o)? {
-                        if let Some(pid) = o
-                            .primary_message()
-                            .and_then(|m| m.get_bytes(1))
-                            .and_then(|b| RawMessage::decode(b).ok())
-                            .and_then(|sup| sup.get_bytes(3).map(|x| x.to_vec()))
-                            .and_then(|pb| decode_reference(&pb).ok())
-                        {
-                            parents.insert(cs.id, pid);
+                    if let Some(mut cs) = decode_character_style(o)? {
+                        if let Some(msg) = o.primary_message() {
+                            if let Some(pid) = msg
+                                .get_bytes(1)
+                                .and_then(|b| RawMessage::decode(b).ok())
+                                .and_then(|sup| sup.get_bytes(3).map(|x| x.to_vec()))
+                                .and_then(|pb| decode_reference(&pb).ok())
+                            {
+                                parents.insert(cs.id, pid);
+                            }
+                            if let Some(props) =
+                                msg.get_bytes(11).and_then(|b| RawMessage::decode(b).ok())
+                            {
+                                if cs.color.is_none() {
+                                    cs.color = decode_tsd_fill_color(&props);
+                                }
+                                if props.get_varint(11).is_some() {
+                                    explicit_ul.insert(cs.id, true);
+                                }
+                                if props.get_varint(12).is_some() {
+                                    explicit_st.insert(cs.id, true);
+                                }
+                                if props.get_varint(10).is_some() {
+                                    explicit_sup.insert(cs.id, true);
+                                }
+                                if props.get_bool(6) == Some(true) && cs.color.is_none() {
+                                    clear_color.insert(cs.id, true);
+                                }
+                                if props.get_bool(25) == Some(true) && cs.background_color.is_none()
+                                {
+                                    clear_bg.insert(cs.id, true);
+                                }
+                                if props.get_bool(4) == Some(true) && cs.font_family.is_none() {
+                                    clear_font.insert(cs.id, true);
+                                }
+                            }
                         }
                         raw.insert(cs.id, cs);
                     }
@@ -53,6 +134,12 @@ impl PagesDocument {
         let mut out = BTreeMap::new();
         for (&id, base) in &raw {
             let mut merged = base.clone();
+            let mut has_ul = *explicit_ul.get(&id).unwrap_or(&false);
+            let mut has_st = *explicit_st.get(&id).unwrap_or(&false);
+            let mut has_sup = *explicit_sup.get(&id).unwrap_or(&false);
+            let mut stop_color = *clear_color.get(&id).unwrap_or(&false);
+            let mut stop_bg = *clear_bg.get(&id).unwrap_or(&false);
+            let mut stop_font = *clear_font.get(&id).unwrap_or(&false);
             let mut cur = parents.get(&id).copied();
             let mut hops = 0usize;
             while let Some(pid) = cur {
@@ -76,15 +163,25 @@ impl PagesDocument {
                             merged.italic = true;
                         }
                     }
-                    if !merged.underline && p.underline {
+                    if !has_ul && !merged.underline && p.underline {
                         merged.underline = true;
+                        has_ul = true;
+                    } else if !has_ul && *explicit_ul.get(&pid).unwrap_or(&false) {
+                        has_ul = true;
                     }
-                    if !merged.strikethru && p.strikethru {
+                    if !has_st && !merged.strikethru && p.strikethru {
                         merged.strikethru = true;
+                        has_st = true;
+                    } else if !has_st && *explicit_st.get(&pid).unwrap_or(&false) {
+                        has_st = true;
                     }
-                    if !merged.superscript && !merged.subscript {
+                    if !has_sup && !merged.superscript && !merged.subscript {
                         merged.superscript = p.superscript;
                         merged.subscript = p.subscript;
+                        if p.superscript || p.subscript || *explicit_sup.get(&pid).unwrap_or(&false)
+                        {
+                            has_sup = true;
+                        }
                     }
                     if !merged.monospace && p.monospace {
                         merged.monospace = true;
@@ -92,14 +189,26 @@ impl PagesDocument {
                     if merged.font_size_pt.is_none() {
                         merged.font_size_pt = p.font_size_pt;
                     }
-                    if merged.font_family.is_none() {
-                        merged.font_family = p.font_family.clone();
+                    if !stop_font && merged.font_family.is_none() {
+                        if p.font_family.is_some() {
+                            merged.font_family = p.font_family.clone();
+                        } else if *clear_font.get(&pid).unwrap_or(&false) {
+                            stop_font = true;
+                        }
                     }
-                    if merged.color.is_none() {
-                        merged.color = p.color;
+                    if !stop_color && merged.color.is_none() {
+                        if p.color.is_some() {
+                            merged.color = p.color;
+                        } else if *clear_color.get(&pid).unwrap_or(&false) {
+                            stop_color = true;
+                        }
                     }
-                    if merged.background_color.is_none() {
-                        merged.background_color = p.background_color;
+                    if !stop_bg && merged.background_color.is_none() {
+                        if p.background_color.is_some() {
+                            merged.background_color = p.background_color;
+                        } else if *clear_bg.get(&pid).unwrap_or(&false) {
+                            stop_bg = true;
+                        }
                     }
                 }
                 cur = parents.get(&pid).copied();
@@ -136,6 +245,18 @@ impl PagesDocument {
                                 }
                             }
                         }
+                        let label_types = decode_list_label_types(msg);
+                        if !label_types.is_empty() {
+                            let kind_from_f11 = if label_types.contains(&3) {
+                                ListKind::Numbered
+                            } else if label_types.contains(&1) || label_types.contains(&2) {
+                                ListKind::Bullet
+                            } else {
+                                ListKind::None
+                            };
+                            raw_kind.insert(o.id, Some(kind_from_f11));
+                            continue;
+                        }
                         let has_explicit_name = msg
                             .get_bytes(1)
                             .and_then(|b| RawMessage::decode(b).ok())
@@ -144,11 +265,10 @@ impl PagesDocument {
                                     || !sup.get_str(2).ok().flatten().unwrap_or("").is_empty()
                             })
                             .unwrap_or(false);
-                        let has_explicit_num_or_bullet = msg.fields.iter().any(|f| {
-                            (f.field_number == 15
-                                && matches!(f.value, pgx2_wire::FieldValue::Varint(v) if v > 0))
-                                || f.field_number == 16
-                        });
+                        let has_explicit_num_or_bullet = msg
+                            .fields
+                            .iter()
+                            .any(|f| f.field_number == 15 || f.field_number == 16);
                         if has_explicit_name || has_explicit_num_or_bullet {
                             if let Some(k) = decode_list_style_kind(o)? {
                                 raw_kind.insert(o.id, Some(k));
@@ -293,6 +413,11 @@ impl PagesDocument {
         let mut raw_first_indent_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
         let mut raw_linespace_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
         let mut raw_border_opt: BTreeMap<ObjectId, Option<ParaBorderSpec>> = BTreeMap::new();
+        let mut raw_clear_color: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut raw_clear_bg: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut raw_clear_family: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut raw_clear_ls: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut raw_clear_border: BTreeMap<ObjectId, bool> = BTreeMap::new();
 
         for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
             let slot = match self.package.iwa_components.get_mut(comp) {
@@ -362,31 +487,42 @@ impl PagesDocument {
                     let color_opt = match char_msg.get_bytes(7) {
                         Some(b) if !b.is_empty() => RgbaColor::from_tsp_color_bytes(b).ok(),
                         _ => None,
-                    };
+                    }
+                    .or_else(|| decode_tsd_fill_color(&char_msg));
                     let bg_opt = match char_msg.get_bytes(26) {
                         Some(b) if !b.is_empty() => RgbaColor::from_tsp_color_bytes(b).ok(),
                         _ => None,
                     };
+                    let clear_color_flag =
+                        char_msg.get_bool(6) == Some(true) && color_opt.is_none();
+                    let clear_bg_flag = char_msg.get_bool(25) == Some(true) && bg_opt.is_none();
+                    let clear_family_flag =
+                        char_msg.get_bool(4) == Some(true) && family_opt.is_none();
                     let align_opt = props_msg.get_varint(1).map(TextAlignment::from_u64);
                     let first_indent_opt = props_msg.get_f32(7);
                     let left_indent_opt = props_msg.get_f32(11);
                     let after_opt = props_msg.get_f32(20);
                     let before_opt = props_msg.get_f32(21);
 
-                    let linespace_present = props_msg.get_bytes(13).is_some();
+                    let clear_ls_flag = props_msg.get_bool(12) == Some(true);
                     let linespace_opt = props_msg
                         .get_bytes(13)
                         .and_then(|b| RawMessage::decode(b).ok())
                         .and_then(|ls| {
                             let mode = ls.get_varint(1).unwrap_or(0);
                             let amt = ls.get_f32(2).unwrap_or(0.0);
-                            if mode == 0 && amt > 0.25 && amt < 6.0 {
-                                Some(amt)
+                            if mode == 0 {
+                                if amt > 0.25 && amt < 6.0 {
+                                    Some(amt)
+                                } else {
+                                    Some(1.0)
+                                }
                             } else {
                                 None
                             }
-                        })
-                        .or(if linespace_present { Some(1.0) } else { None });
+                        });
+                    let clear_border_flag =
+                        props_msg.get_bool(31) == Some(true) || props_msg.get_varint(15) == Some(0);
 
                     let border_sides_opt = props_msg.get_varint(15).map(|v| (v & 0x0F) as u8);
                     let border_offset = props_msg
@@ -423,6 +559,11 @@ impl PagesDocument {
                     raw_first_indent_opt.insert(obj.id, first_indent_opt);
                     raw_linespace_opt.insert(obj.id, linespace_opt);
                     raw_border_opt.insert(obj.id, border_opt);
+                    raw_clear_color.insert(obj.id, clear_color_flag);
+                    raw_clear_bg.insert(obj.id, clear_bg_flag);
+                    raw_clear_family.insert(obj.id, clear_family_flag);
+                    raw_clear_ls.insert(obj.id, clear_ls_flag);
+                    raw_clear_border.insert(obj.id, clear_border_flag);
 
                     let (b_sides, b_w, b_col, b_off) = border_opt.unwrap_or((0, 0.5, None, 0.0));
                     styles.push(ParagraphStyleSummary {
@@ -463,16 +604,21 @@ impl PagesDocument {
             let mut has_font = raw_font_opt.get(&s.id).copied().flatten().is_some();
             let mut has_bold = raw_bold_opt.get(&s.id).copied().flatten().is_some();
             let mut has_italic = raw_italic_opt.get(&s.id).copied().flatten().is_some();
-            let mut has_family = raw_family_opt.get(&s.id).and_then(|x| x.as_ref()).is_some();
-            let mut has_color = raw_color_opt.get(&s.id).copied().flatten().is_some();
-            let mut has_bg = raw_bg_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_family = raw_family_opt.get(&s.id).and_then(|x| x.as_ref()).is_some()
+                || *raw_clear_family.get(&s.id).unwrap_or(&false);
+            let mut has_color = raw_color_opt.get(&s.id).copied().flatten().is_some()
+                || *raw_clear_color.get(&s.id).unwrap_or(&false);
+            let mut has_bg = raw_bg_opt.get(&s.id).copied().flatten().is_some()
+                || *raw_clear_bg.get(&s.id).unwrap_or(&false);
             let mut has_align = raw_align_opt.get(&s.id).copied().flatten().is_some();
             let mut has_before = raw_before_opt.get(&s.id).copied().flatten().is_some();
             let mut has_after = raw_after_opt.get(&s.id).copied().flatten().is_some();
             let mut has_left_ind = raw_left_indent_opt.get(&s.id).copied().flatten().is_some();
             let mut has_first_ind = raw_first_indent_opt.get(&s.id).copied().flatten().is_some();
-            let mut has_ls = raw_linespace_opt.get(&s.id).copied().flatten().is_some();
-            let mut has_border = raw_border_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_ls = raw_linespace_opt.get(&s.id).copied().flatten().is_some()
+                || *raw_clear_ls.get(&s.id).unwrap_or(&false);
+            let mut has_border = raw_border_opt.get(&s.id).copied().flatten().is_some()
+                || *raw_clear_border.get(&s.id).unwrap_or(&false);
 
             while let Some(pid) = cur {
                 if pid == s.id || hops > snapshot_styles.len() {
@@ -501,17 +647,23 @@ impl PagesDocument {
                         if let Some(pfam) = raw_family_opt.get(&pid).and_then(|x| x.as_ref()) {
                             s.font_family = pfam.clone();
                             has_family = true;
+                        } else if *raw_clear_family.get(&pid).unwrap_or(&false) {
+                            has_family = true;
                         }
                     }
                     if !has_color {
                         if let Some(pc) = raw_color_opt.get(&pid).copied().flatten() {
                             s.text_color = Some(pc);
                             has_color = true;
+                        } else if *raw_clear_color.get(&pid).unwrap_or(&false) {
+                            has_color = true;
                         }
                     }
                     if !has_bg {
                         if let Some(pbg) = raw_bg_opt.get(&pid).copied().flatten() {
                             s.background_color = Some(pbg);
+                            has_bg = true;
+                        } else if *raw_clear_bg.get(&pid).unwrap_or(&false) {
                             has_bg = true;
                         }
                     }
@@ -549,6 +701,8 @@ impl PagesDocument {
                         if let Some(pls) = raw_linespace_opt.get(&pid).copied().flatten() {
                             s.line_spacing_multiple = Some(pls);
                             has_ls = true;
+                        } else if *raw_clear_ls.get(&pid).unwrap_or(&false) {
+                            has_ls = true;
                         }
                     }
                     if !has_border {
@@ -558,6 +712,8 @@ impl PagesDocument {
                             s.border_width_pt = bw;
                             s.border_color = bc;
                             s.border_offset_pt = bo;
+                            has_border = true;
+                        } else if *raw_clear_border.get(&pid).unwrap_or(&false) {
                             has_border = true;
                         }
                     }
@@ -1781,13 +1937,19 @@ impl PagesDocument {
                     Some(b) => RawMessage::decode(b)?,
                     None => RawMessage::default(),
                 };
-                let tracking = props.get_f32(19).filter(|v| v.is_finite());
-                let baseline_shift_pt = props.get_f32(4).filter(|v| v.is_finite());
+                let tracking = props
+                    .get_f32(27)
+                    .or_else(|| props.get_f32(19))
+                    .filter(|v| v.is_finite());
+                let baseline_shift_pt = props
+                    .get_f32(15)
+                    .or_else(|| props.get_f32(4))
+                    .filter(|v| v.is_finite());
                 let capitalization = props
-                    .get_varint(6)
+                    .get_varint(23)
                     .map(TextCapitalization::from_u64)
                     .unwrap_or(TextCapitalization::None);
-                let ligatures = props.get_varint(9).map(|v| v as u32);
+                let ligatures = props.get_varint(21).map(|v| v as u32);
                 let underline_color = props
                     .get_bytes(13)
                     .filter(|b| !b.is_empty())
@@ -2383,5 +2545,136 @@ mod wave2_style_tests {
         assert_eq!(rtl.widow_control, Some(false));
         assert_eq!(rtl.border_positions, Some(3));
         assert_eq!(rtl.rounded_corners, Some(true));
+
+        let pstyles = doc.paragraph_styles().unwrap();
+        let exact_ps = pstyles
+            .iter()
+            .find(|s| s.id == ids[2])
+            .expect("exact mode para style");
+        assert_eq!(
+            exact_ps.line_spacing_multiple, None,
+            "non-multiple line spacing modes must not be clobbered to Some(1.0)"
+        );
+    }
+
+    #[test]
+    fn list_f11_tsd_fill_f46_null_clear_flags_and_extended_char_tags() {
+        let mut doc = PagesDocument::new_blank_korean_a4("Style fidelity test.").unwrap();
+
+        let num_list_id = doc.allocate_object_id().unwrap();
+        let mut num_msg = RawMessage::default();
+        num_msg.set_bytes(11, vec![3, 3, 3]);
+        num_msg.set_varint(15, 0);
+        doc.upsert_stylesheet_style(ArchiveObject::new_single(
+            num_list_id,
+            MSG_LIST_STYLE,
+            vec![1, 0, 5],
+            num_msg,
+        ))
+        .unwrap();
+
+        let bullet_list_id = doc.allocate_object_id().unwrap();
+        let mut bul_msg = RawMessage::default();
+        bul_msg.set_varint(11, 2);
+        doc.upsert_stylesheet_style(ArchiveObject::new_single(
+            bullet_list_id,
+            MSG_LIST_STYLE,
+            vec![1, 0, 5],
+            bul_msg,
+        ))
+        .unwrap();
+
+        let none_list_id = doc.allocate_object_id().unwrap();
+        let mut none_msg = RawMessage::default();
+        none_msg.set_varint(11, 0);
+        doc.upsert_stylesheet_style(ArchiveObject::new_single(
+            none_list_id,
+            MSG_LIST_STYLE,
+            vec![1, 0, 5],
+            none_msg,
+        ))
+        .unwrap();
+
+        let lists = doc.list_styles().unwrap();
+        assert_eq!(lists.get(&num_list_id), Some(&ListKind::Numbered));
+        assert_eq!(lists.get(&bullet_list_id), Some(&ListKind::Bullet));
+        assert_eq!(lists.get(&none_list_id), Some(&ListKind::None));
+
+        let parent_cs_id = doc.allocate_object_id().unwrap();
+        let mut p_cprops = RawMessage::default();
+        p_cprops.set_str(5, "HelveticaNeue");
+        p_cprops.set_varint(11, 1);
+        p_cprops.set_varint(12, 1);
+        p_cprops.set_varint(10, 1);
+        let mut p_fill = RawMessage::default();
+        p_fill.set_bytes(1, encode_rgb_tsp_color(0.2, 0.5, 0.8, 1.0));
+        p_cprops.set_bytes(46, p_fill.encode());
+        p_cprops.set_bytes(26, encode_rgb_tsp_color(0.1, 0.1, 0.1, 1.0));
+        p_cprops.set_f32(27, 0.02);
+        p_cprops.set_f32(15, 1.5);
+        p_cprops.set_varint(23, 2);
+        p_cprops.set_varint(21, 1);
+        let mut p_cmsg = RawMessage::default();
+        p_cmsg.set_bytes(11, p_cprops.encode());
+        doc.upsert_stylesheet_style(ArchiveObject::new_single(
+            parent_cs_id,
+            MSG_CHAR_STYLE,
+            vec![1, 0, 5],
+            p_cmsg,
+        ))
+        .unwrap();
+
+        let child_cs_id = doc.allocate_object_id().unwrap();
+        let mut c_sup = RawMessage::default();
+        c_sup.set_bytes(3, encode_reference(parent_cs_id));
+        let mut c_cprops = RawMessage::default();
+        c_cprops.set_varint(11, 0);
+        c_cprops.set_varint(12, 0);
+        c_cprops.set_varint(10, 0);
+        c_cprops.set_bool(6, true);
+        c_cprops.set_bool(25, true);
+        c_cprops.set_bool(4, true);
+        let mut c_cmsg = RawMessage::default();
+        c_cmsg.set_bytes(1, c_sup.encode());
+        c_cmsg.set_bytes(11, c_cprops.encode());
+        doc.upsert_stylesheet_style(ArchiveObject::new_single(
+            child_cs_id,
+            MSG_CHAR_STYLE,
+            vec![1, 0, 5],
+            c_cmsg,
+        ))
+        .unwrap();
+
+        let cstyles = doc.character_styles().unwrap();
+        let pcs = cstyles.get(&parent_cs_id).expect("parent char style");
+        assert!(pcs.underline && pcs.strikethru && pcs.superscript);
+        assert!(pcs.color.is_some());
+        assert!(pcs.background_color.is_some());
+        let ccs = cstyles.get(&child_cs_id).expect("child char style");
+        assert!(!ccs.underline, "explicit f11=0 must clear parent underline");
+        assert!(
+            !ccs.strikethru,
+            "explicit f12=0 must clear parent strikethru"
+        );
+        assert!(
+            !ccs.superscript && !ccs.subscript,
+            "explicit f10=0 must clear parent superscript"
+        );
+        assert_eq!(ccs.color, None, "explicit f6 color_null must block inherit");
+        assert_eq!(
+            ccs.background_color, None,
+            "explicit f25 bg_null must block inherit"
+        );
+        assert_eq!(
+            ccs.font_family, None,
+            "explicit f4 font_name_null must block inherit"
+        );
+
+        let ext_cs = doc.extended_character_styles().unwrap();
+        let epcs = ext_cs.get(&parent_cs_id).expect("ext parent char style");
+        assert!((epcs.tracking.unwrap_or(0.0) - 0.02).abs() < 1e-6);
+        assert!((epcs.baseline_shift_pt.unwrap_or(0.0) - 1.5).abs() < 1e-6);
+        assert_eq!(epcs.capitalization, TextCapitalization::SmallCaps);
+        assert_eq!(epcs.ligatures, Some(1));
     }
 }

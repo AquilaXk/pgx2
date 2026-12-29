@@ -12,9 +12,9 @@ use crate::paginator_objects::{
 };
 use crate::shaping_wrap::{
     apply_cjk_fallback_line_metrics, build_inline_segments_from_runs, compute_line_metrics,
-    ensure_doc_metadata, fallback_para_style, measure_char_q26, pack_single_line_for_style,
-    pack_single_line_from_tokens, resolve_sections_for_snapshot, shape_paragraph_with_runs,
-    tokenize_line_units,
+    ensure_doc_metadata, fallback_para_style, measure_char_q26, measure_token_for_style_at_u16,
+    pack_single_line_for_style, resolve_sections_for_snapshot, shape_paragraph_with_runs,
+    shape_single_line_for_style, tokenize_line_units,
 };
 use crate::wave4_orchestrator::{enhance_word_processing_scene, paginate_page_layout_mode};
 use crate::*;
@@ -2095,10 +2095,14 @@ pub fn paginate_snapshot_cached(
                             peek += 1;
                         }
                         if peek < tokens.len() {
-                            let next_w: i32 = tokens[peek]
-                                .chars()
-                                .map(|c| measure_char_q26(c, font_fp, is_bold, cfg))
-                                .sum();
+                            let next_w = measure_token_for_style_at_u16(
+                                tokens[peek],
+                                dyn_u16,
+                                active_style,
+                                &snap.char_runs,
+                                &meta.char_styles,
+                                cfg,
+                            );
                             if next_w > band_w && (row_span_count > 1 || band_w < min_single_span_w)
                             {
                                 continue;
@@ -2110,30 +2114,29 @@ pub fn paginate_snapshot_cached(
                         tok_idx = tokens.len();
                         (String::new(), u16_cursor, u16_cursor, 0)
                     } else {
-                        pack_single_line_from_tokens(
+                        pack_single_line_for_style(
                             &tokens,
                             &mut tok_idx,
                             &mut char_skip,
                             &mut dyn_u16,
                             band_w,
-                            font_fp,
-                            is_bold,
+                            active_style,
+                            &snap.char_runs,
+                            &meta.char_styles,
                             cfg,
                         )
                     };
 
-                    let dyn_shaped = cfg.active_shaping_face(is_bold).map(|face| {
-                        let sh = pgx2_shaping::TextShaper::shape_line_single_face(
-                            &l_text,
-                            u_start,
-                            face,
-                            Q26Pt(font_fp.0),
-                            &cfg.opentype_features,
-                            pgx2_shaping::ParagraphDirection::Auto,
-                            &mut cache.word_cache,
-                        );
+                    let dyn_shaped = shape_single_line_for_style(
+                        &l_text,
+                        u_start,
+                        font_fp,
+                        active_style,
+                        cfg,
+                        &mut cache.word_cache,
+                    )
+                    .inspect(|sh| {
                         l_w = sh.total_advance.0;
-                        sh
                     });
 
                     if !fns_attached && !para_fns.is_empty() {

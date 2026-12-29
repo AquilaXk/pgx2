@@ -467,3 +467,67 @@ fn macos_system_registry_resolves_distinct_weights_families_gpos_and_emoji_hmtx(
         assert!(m.line_height.0 > Q26Pt::from_int_pt(12).0);
     }
 }
+
+#[test]
+fn substitute_font_metrics_static_tables_kerning_punct_and_anisotropic_outlines() {
+    let budget = SecurityBudget::strict_default();
+    let mut reg = FontRegistry::new();
+    let loaded = reg.load_font_dir(&repo_root().join("assets").join("fonts"), &budget);
+    assert_eq!(loaded, 16);
+
+    let (_, carlito_reg) = reg
+        .resolve_font_style("Carlito", false, false, false)
+        .expect("Carlito regular");
+    let (_, noto_kr_reg) = reg
+        .resolve_font_style("Noto Sans KR", false, false, false)
+        .expect("Noto Sans KR regular");
+
+    let hn = substitute_font_metrics("HelveticaNeue", carlito_reg, 12.0, false)
+        .expect("HelveticaNeue substitute");
+    assert_eq!(hn.pair_kerning_units_1000('T', 'a'), -111);
+    assert_eq!(hn.pair_kerning_units_1000('T', 'w'), -111);
+    assert_eq!(hn.pair_kerning_units_1000('A', '\u{2019}'), -74);
+    assert_eq!(hn.pair_kerning_units_1000('a', 'b'), 0);
+    let q12 = Q26Pt::from_int_pt(12);
+    assert!(hn.pair_kerning_q26('T', 'a', q12) < 0);
+    assert_eq!(hn.underline_ratios(), (0.100, 0.050));
+
+    let helv = substitute_font_metrics("Helvetica", carlito_reg, 13.0, false)
+        .expect("Helvetica substitute");
+    assert_eq!(helv.ascii_upem, 2048);
+    assert_eq!(helv.pair_kerning_units_1000(' ', 'A'), -55);
+    assert_eq!(helv.pair_kerning_units_1000('\u{2019}', 's'), -18);
+    let q13 = Q26Pt::from_int_pt(13);
+    let raw_a = carlito_reg.glyph_advance_q26(carlito_reg.glyph_id('a'), q13);
+    assert_eq!(helv.scale_char_advance_q26('a', raw_a, q13).0, 463);
+    let raw_dash = carlito_reg.glyph_advance_q26(carlito_reg.glyph_id('\u{2013}'), q13);
+    let scaled_dash = helv.scale_char_advance_q26('\u{2013}', raw_dash, q13);
+    assert_eq!(scaled_dash.0, (832 * 556 + 500) / 1000);
+
+    let lucida = substitute_font_metrics("LucidaGrande", carlito_reg, 16.0, false)
+        .expect("LucidaGrande substitute");
+    assert_eq!(lucida.asc_ratio_x1000, 980);
+    assert_eq!(lucida.underline_ratios(), (0.1225, 0.049));
+
+    let asg = substitute_font_metrics("AppleSDGothicNeo-Regular", noto_kr_reg, 12.0, false)
+        .expect("AppleSDGothicNeo substitute");
+    assert!(asg.is_cjk_latin_substitute());
+    assert_eq!(asg.pair_kerning_units_1000('T', 'a'), -76);
+    assert_eq!(asg.pair_kerning_units_1000('T', '-'), -106);
+    let (sx_cjk, sy_cjk, sh_cjk) = asg.outline_anisotropic_xy_q26(q12, q12, q12, false, false);
+    assert_eq!((sx_cjk, sy_cjk, sh_cjk), (q12, q12, 0));
+    let (sx_lat, sy_lat, _) =
+        asg.outline_anisotropic_xy_q26(Q26Pt(500), Q26Pt(450), q12, true, false);
+    assert!(sx_lat.0 < sy_lat.0);
+
+    let gid_h = carlito_reg.glyph_id('H');
+    let zero = pgx2_contracts::PointQ26::new(Q26Pt(0), Q26Pt(0));
+    let iso = carlito_reg
+        .extract_scaled_outline(gid_h, q12, zero, false)
+        .expect("iso outline");
+    let aniso = carlito_reg
+        .extract_scaled_outline_xy(gid_h, Q26Pt(q12.0 + 64), q12, zero, false)
+        .expect("aniso outline");
+    assert!(!iso.commands.is_empty());
+    assert!(aniso.bounds.max_x > iso.bounds.max_x);
+}
