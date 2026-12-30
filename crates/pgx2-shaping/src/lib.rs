@@ -54,7 +54,6 @@ pub use unicode_props::{
     ArabicJoiningType, ArabicPositionalForm, GraphemeClusterSpan, GraphemeProp,
     VerticalOrientation,
 };
-#[doc(hidden)]
 pub use vertical::WritingMode;
 #[doc(hidden)]
 pub use vertical::{

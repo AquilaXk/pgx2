@@ -24,7 +24,6 @@ pub use model::{
     AxisConfig, ChartAxisRole, ChartDigest64, ComboSeriesGlyph, CurveInterpolation, ErrorBarSpec,
     MarkerSymbol, SheetCellSpan, TrendlineKind,
 };
-#[doc(hidden)]
 pub use model::{ChartKind, ChartPalette, ChartSeries, ChartSpec, LegendPlacement};
 #[doc(hidden)]
 pub use scale_ticks::{

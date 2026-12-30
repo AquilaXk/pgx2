@@ -24,7 +24,6 @@ mod fn_text_date;
 mod lexer_parser;
 mod value;
 
-#[doc(hidden)]
 pub use address::CellCoord;
 #[doc(hidden)]
 pub use address::{
@@ -36,11 +35,12 @@ pub use bytecode::{
     dispatch_builtin_function, BytecodeOp, CellResolver, CompiledFormula, DependencyFootprint,
 };
 #[doc(hidden)]
+pub use dag_engine::CalcWorkbook;
+pub use dag_engine::RecalcStats;
+#[doc(hidden)]
 pub use dag_engine::{
     CalcCellSlot, CalcTableSheet, DirtyCellBitset, FormulaEvalContext, WorkbookNodeId,
 };
-#[doc(hidden)]
-pub use dag_engine::{CalcWorkbook, RecalcStats};
 #[doc(hidden)]
 pub use fn_finance_eng::{eval_finance_eng_function, FINANCE_ENG_FUNCTION_NAMES};
 #[doc(hidden)]
@@ -58,14 +58,15 @@ pub use lexer_parser::{
     parse_formula_ast, tokenize_formula, BinaryOp, FormulaExpr, FormulaToken, UnaryOp,
 };
 #[doc(hidden)]
+pub use value::CalcError;
+pub use value::CalcValue;
+#[doc(hidden)]
 pub use value::{
     apple_2001_seconds_to_serial_days, format_clean_f64, format_duration_human,
     parse_numeric_string, serial_days_to_apple_2001_seconds, serial_days_to_ymdhms,
     ymd_to_serial_days, ymdhms_to_serial_days, CalcMatrix, CmpOp, CriteriaPredicate,
     APPLE_2001_TO_EXCEL_1900_DAYS, SECONDS_PER_DAY,
 };
-#[doc(hidden)]
-pub use value::{CalcError, CalcValue};
 
 #[doc(hidden)]
 pub fn all_builtin_function_names() -> Vec<&'static str> {

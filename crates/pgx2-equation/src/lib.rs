@@ -19,10 +19,11 @@ mod svg_renderer;
 mod symbols;
 mod tex_box_layout;
 
+pub use latex_parser::EquationError;
+#[doc(hidden)]
+pub use latex_parser::MathNode;
 #[doc(hidden)]
 pub use latex_parser::{parse_latex_equation, strip_outer_math_delimiters, MatrixEnvKind};
-#[doc(hidden)]
-pub use latex_parser::{EquationError, MathNode};
 #[doc(hidden)]
 pub use mathml::{escape_mathml_text, math_node_to_mathml, parse_mathml_equation};
 #[doc(hidden)]
@@ -75,7 +76,6 @@ mod facade_exports {
     }
 }
 
-#[doc(hidden)]
 pub use facade_exports::CompiledEquationBundle;
 
 #[doc(hidden)]

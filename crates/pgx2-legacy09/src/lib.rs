@@ -113,7 +113,6 @@ mod facade_exports {
     }
 }
 
-#[doc(hidden)]
 pub use facade_exports::Legacy09Error;
 
 #[cfg(test)]

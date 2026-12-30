@@ -38,7 +38,6 @@ pub use master_header_footer::{
 pub use opentype::{OpenTypeMetrics, OpenTypeMetricsError};
 #[doc(hidden)]
 pub use pixel_grid::distribute_justify_glue_q26;
-#[doc(hidden)]
 pub use pixel_grid::Dpi;
 #[doc(hidden)]
 pub use shaping_bridge::GlyphRenderMode;
@@ -88,9 +87,8 @@ pub use scene_types::{
     TableCellVisualStyle,
 };
 #[doc(hidden)]
-pub use scene_types::{
-    HitTarget, KoreanWrapMode, LayoutConfig, PagePrimitive, PageScene, SceneGraph,
-};
+pub use scene_types::{HitTarget, KoreanWrapMode, PagePrimitive};
+pub use scene_types::{LayoutConfig, PageScene, SceneGraph};
 pub(crate) use shaping_wrap::{
     build_rendered_table_row, fallback_para_style, layout_floating_shape_box,
     shape_paragraph_unmemoized,

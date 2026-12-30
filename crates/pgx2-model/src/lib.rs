@@ -42,11 +42,9 @@ pub use page_master::{
     ResolvedHorizontalMarginsQ26, SectionMasterSet, SectionPageNumbering, SmartFieldContext,
     SmartFieldToken, MSG_PAGE_MASTER,
 };
-#[doc(hidden)]
 pub use page_master::{DocumentMode, PageOrientation, PaperPreset};
 #[doc(hidden)]
 pub use pgx2_table::{BorderStroke, CellBorderBox};
-#[doc(hidden)]
 pub use rich::RgbaColor;
 #[doc(hidden)]
 pub use rich::{
@@ -70,6 +68,8 @@ pub use shape::{
     encode_floating_shape_objects, FloatingShape, ShapeAnchor, TextWrapMode, VerticalTextAlign,
 };
 #[doc(hidden)]
+pub use table::PagesTable;
+#[doc(hidden)]
 pub use table::{
     decode_cell_style_properties_archive, decode_cell_style_properties_message,
     decode_table_from_info_object, decode_table_from_objects, decode_table_style_network,
@@ -80,9 +80,7 @@ pub use table::{
     MSG_TABLE_STYLE, MSG_TABLE_STYLE_NETWORK, MSG_TABLE_STYLE_PRESET, TST_EMPTY_CELL_SENTINEL,
     TST_TILE_OFFSET_BYTES,
 };
-#[doc(hidden)]
-pub use table::{CellAlign, CellValue, PagesTable, TableCell};
-#[doc(hidden)]
+pub use table::{CellAlign, CellValue, TableCell};
 pub use toc_endnote::FootnotePlacementKind;
 #[doc(hidden)]
 pub use toc_endnote::{
@@ -103,7 +101,8 @@ mod doc_styles;
 mod doc_types;
 
 #[doc(hidden)]
-pub use doc_core::{known_iwa_message_name, IwaObjectCoverageReport, UnknownIwaTypeStat};
+pub use doc_core::known_iwa_message_name;
+pub use doc_core::{IwaObjectCoverageReport, UnknownIwaTypeStat};
 #[doc(hidden)]
 pub use doc_objects::{
     BookmarkSpan, NumberAttachmentKind, NumberAttachmentSpan, TrackedChangeMetadata,
@@ -129,7 +128,8 @@ pub use doc_types::{
     OBJECT_REPLACEMENT_CHAR,
 };
 #[doc(hidden)]
-pub use doc_types::{BodyStorageSnapshot, ModelError, PageSetup, PagesDocument, TextAlignment};
+pub use doc_types::{BodyStorageSnapshot, ModelError};
+pub use doc_types::{PageSetup, PagesDocument, TextAlignment};
 
 #[cfg(test)]
 mod tests {

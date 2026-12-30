@@ -17,13 +17,15 @@ pub use font_cmap::{
     CID_BOLD_RESOURCE, CID_REGULAR_RESOURCE, SYNTHETIC_BOLD_STROKE_EM,
 };
 #[doc(hidden)]
-pub use objects::{Pdf17InspectionReport, Pdf17Inspector, PdfError};
+pub use objects::Pdf17Inspector;
+pub use objects::{Pdf17InspectionReport, PdfError};
 #[doc(hidden)]
 pub use objects::{PdfDocumentBuilder, PdfObjId, PdfObjectBody, PdfValue};
 #[doc(hidden)]
-pub use writer::export_scene_to_pdf17_with_comments;
+pub use writer::export_scene_to_pdf17;
 #[doc(hidden)]
-pub use writer::{export_scene_to_pdf17, PdfExportConfig, PdfExportStats};
+pub use writer::export_scene_to_pdf17_with_comments;
+pub use writer::{PdfExportConfig, PdfExportStats};
 
 #[cfg(test)]
 mod tests {

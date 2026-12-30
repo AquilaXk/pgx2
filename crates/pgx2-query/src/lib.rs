@@ -21,14 +21,12 @@ pub use cost_model::{
     CorpusScanStrategy, CostBasedQueryPlanner, CostModel, PlannedQueryStats, QueryPlan,
     QueryPredicate, StrategyCostEstimate,
 };
-#[doc(hidden)]
 pub use optimizer::QueryOptimizer;
 #[doc(hidden)]
 pub use plan_types::{
     fuse_edit_intervals, set_host_clock_ns, BlockZoneMap, CatalogStats, FloatingShapeZoneMap,
     LogicalPlan, PageDirtyMask256, PhysicalScanStrategy, SPARSE_SCAN_SELECTIVITY_THRESHOLD,
 };
-#[doc(hidden)]
 pub use plan_types::{ExplainAnalyzeReport, PhysicalPlan};
 
 #[cfg(test)]

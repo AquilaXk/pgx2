@@ -39,16 +39,16 @@ pub use exif::{
 #[doc(hidden)]
 pub use gif::{decode_gif, decode_gif_animation, encode_gif_rgba, GifFrame};
 #[doc(hidden)]
-pub use header::{probe_image_header, ImageError, ImageFormat, ImageHeader};
+pub use header::probe_image_header;
 #[doc(hidden)]
 pub use header::{
     sniff_image_format, ChromaSubsampling, ColorModel, ExifOrientation, PhysicalDpi, PNG_SIGNATURE,
 };
+pub use header::{ImageError, ImageFormat, ImageHeader};
 #[doc(hidden)]
 pub use jpeg::{decode_jpeg, encode_jpeg_rgba};
 #[doc(hidden)]
 pub use media_container::{inspect_heif_container, HeifContainerInfo};
-#[doc(hidden)]
 pub use media_container::{MediaContainerDiagnostic, MediaDecodeStatus};
 #[doc(hidden)]
 pub use png::decode_png;
@@ -170,7 +170,6 @@ mod facade_exports {
     }
 }
 
-#[doc(hidden)]
 pub use facade_exports::RasterImage;
 
 #[doc(hidden)]

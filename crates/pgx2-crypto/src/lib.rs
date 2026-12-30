@@ -33,9 +33,9 @@ pub use iwpv2::{
 #[doc(hidden)]
 pub use iwpv2::{
     decrypt_zip_entries_all, encrypt_zip_entries_os_random, encrypt_zip_entries_with_entropy,
-    inspect_encrypted_zip_entries, DecryptionStats, EncryptedArchiveSummary, EntropySource,
-    OsEntropy, IWPV2_DEFAULT_ITERATIONS,
+    inspect_encrypted_zip_entries, IWPV2_DEFAULT_ITERATIONS,
 };
+pub use iwpv2::{DecryptionStats, EncryptedArchiveSummary, EntropySource, OsEntropy};
 #[doc(hidden)]
 pub use sha1::{
     hmac_sha1_naive, pbkdf2_hmac_sha1_midstate, pbkdf2_hmac_sha1_naive, sha1_digest, Sha1,
@@ -150,7 +150,6 @@ mod facade_exports {
     }
 }
 
-#[doc(hidden)]
 pub use facade_exports::CryptoError;
 
 #[cfg(test)]

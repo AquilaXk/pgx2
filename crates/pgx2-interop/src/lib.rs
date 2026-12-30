@@ -11,20 +11,22 @@ mod markdown;
 mod rtf;
 pub(crate) mod xml_pull;
 
+pub use docx::DocxExportStats;
 #[doc(hidden)]
 pub use docx::{
     export_ir_to_docx, export_ir_with_extensions_to_docx, omml_node_to_latex,
     parse_docx_into_ir_with_extensions, write_omml_math_node, DocxInspectionReport, DocxInspector,
 };
 #[doc(hidden)]
-pub use docx::{export_pages_to_docx, import_docx_to_pages, DocxExportStats};
+pub use docx::{export_pages_to_docx, import_docx_to_pages};
+pub use epub3::Epub3ExportStats;
 #[doc(hidden)]
 pub use epub3::{
     export_ir_to_epub3, export_ir_to_epub3_with_options, export_pages_to_epub3_with_options,
     verify_ocf_uncompressed_mimetype, Epub3InspectionReport, Epub3Inspector, EpubExportOptions,
 };
 #[doc(hidden)]
-pub use epub3::{export_pages_to_epub3, import_epub3_to_pages, Epub3ExportStats};
+pub use epub3::{export_pages_to_epub3, import_epub3_to_pages};
 #[doc(hidden)]
 pub use extensions::{
     extract_ir_with_extensions, materialize_ir_with_extensions, InteropBlockExt, InteropBookmark,
@@ -32,12 +34,13 @@ pub use extensions::{
     InteropFloatingTextbox, InteropIrExtensions, InteropSectionExt, InteropSpanExt,
     InteropTrackedChange,
 };
+pub use html5::Html5ExportStats;
 #[doc(hidden)]
 pub use html5::{
     build_html5_stylesheet, export_ir_to_html5, parse_html_or_xhtml_into_ir, render_ir_blocks_xhtml,
 };
 #[doc(hidden)]
-pub use html5::{export_pages_to_html5, import_html5_to_pages, Html5ExportStats};
+pub use html5::{export_pages_to_html5, import_html5_to_pages};
 #[doc(hidden)]
 pub use ir::{
     InteropBlock, InteropChart, InteropDocumentIr, InteropEquation, InteropFootnote, InteropImage,
@@ -49,7 +52,6 @@ pub use markdown::{import_markdown_to_pages, parse_markdown_into_ir};
 pub use rtf::{
     export_ir_to_rtf, export_pages_to_rtf, import_rtf_to_pages, parse_rtf_into_ir, RtfExportStats,
 };
-#[doc(hidden)]
 pub use xml_pull::InteropError;
 #[doc(hidden)]
 pub use xml_pull::{

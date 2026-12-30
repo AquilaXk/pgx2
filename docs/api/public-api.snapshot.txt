@@ -4,7 +4,7 @@
 # publishable_crates: 22
 # non_publishable_crates: 5 (pgx2-cli, pgx2-conformance, pgx2-corpus, pgx2-ffi, pgx2-wasm)
 # facade_root_exports: 95
-# total_public_items: 614
+# total_public_items: 1444
 
 ## crate: pgx2 (437 items)
 pub const fn pgx2::TabStopLeaderKind::leader_glyph(self) -> Option<char>
@@ -445,11 +445,140 @@ pub variant pgx2::TabStopLeaderKind::MiddleDots
 pub variant pgx2::TabStopLeaderKind::None
 pub variant pgx2::TabStopLeaderKind::UnderlineSolid
 
-## crate: pgx2-calc (0 items)
+## crate: pgx2-calc (33 items)
+pub const fn pgx2_calc::CellCoord::new(row: u32, col: u32) -> Self
+pub enum pgx2_calc::CalcValue #[non_exhaustive]
+pub field pgx2_calc::CellCoord::col: u32
+pub field pgx2_calc::CellCoord::row: u32
+pub field pgx2_calc::RecalcStats::bytecode_steps_executed: usize
+pub field pgx2_calc::RecalcStats::cycle_cells_detected: usize
+pub field pgx2_calc::RecalcStats::evaluated_cells: usize
+pub field pgx2_calc::RecalcStats::generation: u64
+pub field pgx2_calc::RecalcStats::skipped_clean_formula_cells: usize
+pub field pgx2_calc::RecalcStats::total_formula_cells: usize
+pub fn pgx2_calc::CalcValue::check_error(&self) -> Result<(), CalcError>
+pub fn pgx2_calc::CalcValue::coerce_bool(&self) -> Result<bool, CalcError>
+pub fn pgx2_calc::CalcValue::coerce_f64(&self) -> Result<f64, CalcError>
+pub fn pgx2_calc::CalcValue::coerce_string(&self) -> Result<String, CalcError>
+pub fn pgx2_calc::CalcValue::display_text(&self) -> String
+pub fn pgx2_calc::CalcValue::number(n: f64) -> Self
+pub fn pgx2_calc::CalcValue::scalar(&self) -> CalcValue
+pub fn pgx2_calc::CalcValue::spreadsheet_cmp(&self, other: &Self) -> Result<Ordering, CalcError>
+pub fn pgx2_calc::CellCoord::parse_a1(s: &str) -> Option<Self>
+pub fn pgx2_calc::CellCoord::to_a1(self) -> String
+pub struct pgx2_calc::CellCoord
+pub struct pgx2_calc::RecalcStats #[non_exhaustive]
+pub use pgx2_calc::CalcValue = value::CalcValue
+pub use pgx2_calc::CellCoord = address::CellCoord
+pub use pgx2_calc::RecalcStats = dag_engine::RecalcStats
+pub variant pgx2_calc::CalcValue::Array(CalcMatrix)
+pub variant pgx2_calc::CalcValue::Bool(bool)
+pub variant pgx2_calc::CalcValue::DateSerial(f64)
+pub variant pgx2_calc::CalcValue::DurationSec(f64)
+pub variant pgx2_calc::CalcValue::Empty
+pub variant pgx2_calc::CalcValue::Error(CalcError)
+pub variant pgx2_calc::CalcValue::Number(f64)
+pub variant pgx2_calc::CalcValue::Text(String)
 
-## crate: pgx2-chart (0 items)
+## crate: pgx2-chart (92 items)
+pub const fn pgx2_chart::ChartKind::canonical_name(self) -> &'static str
+pub const fn pgx2_chart::ChartKind::is_circular(self) -> bool
+pub const fn pgx2_chart::ChartKind::is_polar_radar(self) -> bool
+pub const fn pgx2_chart::ChartKind::is_xy_numeric(self) -> bool
+pub const fn pgx2_chart::ChartPalette::color_for_index(self, idx: usize) -> u32
+pub const fn pgx2_chart::ChartPalette::swatches_rgba(self) -> [u32; 8]
+pub enum pgx2_chart::ChartKind #[non_exhaustive]
+pub enum pgx2_chart::ChartPalette #[non_exhaustive]
+pub enum pgx2_chart::LegendPlacement #[non_exhaustive]
+pub field pgx2_chart::ChartSeries::axis_role: ChartAxisRole
+pub field pgx2_chart::ChartSeries::bubble_sizes: Vec<f64>
+pub field pgx2_chart::ChartSeries::color_override_rgba: Option<u32>
+pub field pgx2_chart::ChartSeries::combo_glyph: ComboSeriesGlyph
+pub field pgx2_chart::ChartSeries::curve: CurveInterpolation
+pub field pgx2_chart::ChartSeries::error_bars: ErrorBarSpec
+pub field pgx2_chart::ChartSeries::explode_pie_ratio: f32
+pub field pgx2_chart::ChartSeries::marker: MarkerSymbol
+pub field pgx2_chart::ChartSeries::name: String
+pub field pgx2_chart::ChartSeries::show_data_labels: bool
+pub field pgx2_chart::ChartSeries::size_binding: Option<SheetCellSpan>
+pub field pgx2_chart::ChartSeries::trendline: TrendlineKind
+pub field pgx2_chart::ChartSeries::value_binding: Option<SheetCellSpan>
+pub field pgx2_chart::ChartSeries::values: Vec<f64>
+pub field pgx2_chart::ChartSeries::x_binding: Option<SheetCellSpan>
+pub field pgx2_chart::ChartSeries::x_values: Vec<f64>
+pub field pgx2_chart::ChartSpec::bar_gap_ratio: f32
+pub field pgx2_chart::ChartSpec::categories: Vec<String>
+pub field pgx2_chart::ChartSpec::category_binding: Option<SheetCellSpan>
+pub field pgx2_chart::ChartSpec::donut_inner_ratio: f32
+pub field pgx2_chart::ChartSpec::height_pt: f32
+pub field pgx2_chart::ChartSpec::kind: ChartKind
+pub field pgx2_chart::ChartSpec::legend: LegendPlacement
+pub field pgx2_chart::ChartSpec::max_lttb_points_per_series: usize
+pub field pgx2_chart::ChartSpec::palette: ChartPalette
+pub field pgx2_chart::ChartSpec::primary_y_axis: AxisConfig
+pub field pgx2_chart::ChartSpec::secondary_y_axis: AxisConfig
+pub field pgx2_chart::ChartSpec::series: Vec<ChartSeries>
+pub field pgx2_chart::ChartSpec::subtitle: String
+pub field pgx2_chart::ChartSpec::title: String
+pub field pgx2_chart::ChartSpec::width_pt: f32
+pub field pgx2_chart::ChartSpec::x_axis: AxisConfig
+pub fn pgx2_chart::ChartKind::from_code(code: u32) -> Self
+pub fn pgx2_chart::ChartKind::from_name(name: &str) -> Self
+pub fn pgx2_chart::ChartPalette::from_code(code: u32) -> Self
+pub fn pgx2_chart::ChartSeries::from_table_range(name: impl Into<String>, a1_range: &str) -> Option<Self>
+pub fn pgx2_chart::ChartSeries::new(name: impl Into<String>, values: Vec<f64>) -> Self
+pub fn pgx2_chart::ChartSeries::on_secondary_axis(self, glyph: ComboSeriesGlyph) -> Self
+pub fn pgx2_chart::ChartSeries::with_data_labels(self, show: bool) -> Self
+pub fn pgx2_chart::ChartSeries::with_error_bars(self, spec: ErrorBarSpec) -> Self
+pub fn pgx2_chart::ChartSeries::with_smooth_curve(self) -> Self
+pub fn pgx2_chart::ChartSeries::with_trendline(self, kind: TrendlineKind) -> Self
+pub fn pgx2_chart::ChartSpec::bind_from_table_sheets(&mut self, sheets: &[TableSheetModel], budget: &SecurityBudget) -> Result<usize, BudgetViolation>
+pub fn pgx2_chart::ChartSpec::compute_digest(&self) -> ChartDigest64
+pub fn pgx2_chart::ChartSpec::has_table_bindings(&self) -> bool
+pub fn pgx2_chart::ChartSpec::new(title: impl Into<String>, kind: ChartKind, width_pt: f32, height_pt: f32) -> Self
+pub fn pgx2_chart::ChartSpec::total_data_points(&self) -> usize
+pub fn pgx2_chart::ChartSpec::validate_budget(&self, budget: &SecurityBudget) -> Result<(), BudgetViolation>
+pub fn pgx2_chart::LegendPlacement::from_code(code: u32) -> Self
+pub struct pgx2_chart::ChartSeries #[non_exhaustive]
+pub struct pgx2_chart::ChartSpec #[non_exhaustive]
+pub use pgx2_chart::ChartKind = model::ChartKind
+pub use pgx2_chart::ChartPalette = model::ChartPalette
+pub use pgx2_chart::ChartSeries = model::ChartSeries
+pub use pgx2_chart::ChartSpec = model::ChartSpec
+pub use pgx2_chart::LegendPlacement = model::LegendPlacement
+pub variant pgx2_chart::ChartKind::AreaStacked
+pub variant pgx2_chart::ChartKind::BarHorizontal
+pub variant pgx2_chart::ChartKind::BarStacked
+pub variant pgx2_chart::ChartKind::Bubble
+pub variant pgx2_chart::ChartKind::ColumnClustered
+pub variant pgx2_chart::ChartKind::ColumnPercentStacked
+pub variant pgx2_chart::ChartKind::ColumnStacked
+pub variant pgx2_chart::ChartKind::Donut
+pub variant pgx2_chart::ChartKind::DualAxisCombo
+pub variant pgx2_chart::ChartKind::Line
+pub variant pgx2_chart::ChartKind::LineArea
+pub variant pgx2_chart::ChartKind::Pie
+pub variant pgx2_chart::ChartKind::Radar
+pub variant pgx2_chart::ChartKind::Scatter
+pub variant pgx2_chart::ChartPalette::EditorialInk
+pub variant pgx2_chart::ChartPalette::ForestEmerald
+pub variant pgx2_chart::ChartPalette::HighContrastAccessible
+pub variant pgx2_chart::ChartPalette::MonochromePrint
+pub variant pgx2_chart::ChartPalette::Oceanic
+pub variant pgx2_chart::ChartPalette::PagesClassic
+pub variant pgx2_chart::ChartPalette::PastelStudio
+pub variant pgx2_chart::ChartPalette::WarmTerracotta
+pub variant pgx2_chart::LegendPlacement::Bottom
+pub variant pgx2_chart::LegendPlacement::Hidden
+pub variant pgx2_chart::LegendPlacement::Left
+pub variant pgx2_chart::LegendPlacement::Right
+pub variant pgx2_chart::LegendPlacement::Top
 
-## crate: pgx2-container (0 items)
+## crate: pgx2-container (4 items)
+pub fn pgx2_container::classify_container_bytes(bytes: &[u8]) -> Result<pgx2_contracts::ContainerFormatKind, ContainerError>
+pub fn pgx2_container::classify_container_path(path: &std::path::Path) -> Result<pgx2_contracts::ContainerFormatKind, ContainerError>
+pub use pgx2_container::classify_container_bytes = facade_exports::classify_container_bytes
+pub use pgx2_container::classify_container_path = facade_exports::classify_container_path
 
 ## crate: pgx2-contracts (177 items)
 pub const fn pgx2_contracts::Affine2DQ26::translate(dx: Q26Pt, dy: Q26Pt) -> Self
@@ -630,33 +759,734 @@ pub variant pgx2_contracts::WaveStatus::Active
 pub variant pgx2_contracts::WaveStatus::Completed
 pub variant pgx2_contracts::WaveStatus::Planned
 
-## crate: pgx2-crypto (0 items)
+## crate: pgx2-crypto (35 items)
+pub const fn pgx2_crypto::CryptoError::code(&self) -> &'static str
+pub enum pgx2_crypto::CryptoError #[non_exhaustive]
+pub field pgx2_crypto::DecryptionStats::decrypted_members: usize
+pub field pgx2_crypto::DecryptionStats::decrypted_plaintext_bytes: usize
+pub field pgx2_crypto::DecryptionStats::passthrough_cleartext_members: usize
+pub field pgx2_crypto::DecryptionStats::pbkdf2_iterations: u32
+pub field pgx2_crypto::DecryptionStats::pruned_ciphertext_bytes: usize
+pub field pgx2_crypto::DecryptionStats::pruned_encrypted_members: usize
+pub field pgx2_crypto::EncryptedArchiveSummary::cleartext_members: Vec<String>
+pub field pgx2_crypto::EncryptedArchiveSummary::encrypted_members: Vec<String>
+pub field pgx2_crypto::EncryptedArchiveSummary::password_hint: Option<String>
+pub field pgx2_crypto::EncryptedArchiveSummary::pbkdf2_iterations: u32
+pub field pgx2_crypto::EncryptedArchiveSummary::total_encrypted_bytes: usize
+pub field pgx2_crypto::EncryptedArchiveSummary::verifier_version: u16
+pub fn pgx2_crypto::EntropySource::fill_bytes(&mut self, out: &mut [u8]) -> Result<(), CryptoError>
+pub struct pgx2_crypto::DecryptionStats #[non_exhaustive]
+pub struct pgx2_crypto::EncryptedArchiveSummary #[non_exhaustive]
+pub struct pgx2_crypto::OsEntropy
+pub trait pgx2_crypto::EntropySource
+pub use pgx2_crypto::CryptoError = facade_exports::CryptoError
+pub use pgx2_crypto::DecryptionStats = iwpv2::DecryptionStats
+pub use pgx2_crypto::EncryptedArchiveSummary = iwpv2::EncryptedArchiveSummary
+pub use pgx2_crypto::EntropySource = iwpv2::EntropySource
+pub use pgx2_crypto::OsEntropy = iwpv2::OsEntropy
+pub variant pgx2_crypto::CryptoError::Budget(pgx2_contracts::BudgetViolation)
+pub variant pgx2_crypto::CryptoError::Cipher(&'static str)
+pub variant pgx2_crypto::CryptoError::EmptyPassword
+pub variant pgx2_crypto::CryptoError::EntropyUnavailable(&'static str)
+pub variant pgx2_crypto::CryptoError::IntegrityCheckFailed(&'static str)
+pub variant pgx2_crypto::CryptoError::InvalidHex(&'static str)
+pub variant pgx2_crypto::CryptoError::InvalidPassword
+pub variant pgx2_crypto::CryptoError::MalformedEncryptedMember(&'static str)
+pub variant pgx2_crypto::CryptoError::MalformedVerifier(&'static str)
+pub variant pgx2_crypto::CryptoError::MissingVerifier
+pub variant pgx2_crypto::CryptoError::UnsupportedVerifierVersion { version: u16, format: u16 }
 
 ## crate: pgx2-drawable (0 items)
 
-## crate: pgx2-edit (0 items)
+## crate: pgx2-edit (39 items)
+pub field pgx2_edit::EditorSession::.. (private fields)
+pub field pgx2_edit::EditorSession::dirty_paragraphs: pgx2_wire::DirtyBitSet
+pub field pgx2_edit::EditorSession::doc: pgx2_model::PagesDocument
+pub field pgx2_edit::EditorSession::ime_composing: Option<ImeComposition>
+pub fn pgx2_edit::EditorSession::accept_all_tracked_changes(&mut self) -> Result<usize, EditError>
+pub fn pgx2_edit::EditorSession::apply_character_style(&mut self, start: Utf16Offset, end: Utf16Offset, spec: CharacterStyleSummary) -> Result<ObjectId, EditError>
+pub fn pgx2_edit::EditorSession::apply_fused_intervals(&mut self, intervals_asc: &[FusedReplaceInterval], label: &str) -> Result<(), EditError>
+pub fn pgx2_edit::EditorSession::clear_dirty_paragraphs(&mut self)
+pub fn pgx2_edit::EditorSession::delete_footnote_at(&mut self, anchor: Utf16Offset) -> Result<(), EditError>
+pub fn pgx2_edit::EditorSession::flush_to_document(&mut self) -> Result<(), EditError>
+pub fn pgx2_edit::EditorSession::insert_floating_shape(&mut self, shape: FloatingShape) -> Result<ObjectId, EditError>
+pub fn pgx2_edit::EditorSession::insert_footnote_at(&mut self, pos: Utf16Offset, note_text: &str) -> Result<ObjectId, EditError>
+pub fn pgx2_edit::EditorSession::insert_hyperlink(&mut self, start: Utf16Offset, end: Utf16Offset, url: &str) -> Result<ObjectId, EditError>
+pub fn pgx2_edit::EditorSession::insert_section_break(&mut self, pos: Utf16Offset, name: &str, start_kind: SectionStartKind, columns: ColumnLayoutSpec, show_column_rule: bool) -> Result<(ObjectId, ObjectId), EditError>
+pub fn pgx2_edit::EditorSession::max_undo_entries(&self) -> usize
+pub fn pgx2_edit::EditorSession::mutate_table_cell(&mut self, table_idx: usize, row: u32, col: u32, new_cell: TableCell) -> Result<(), EditError>
+pub fn pgx2_edit::EditorSession::new(doc: PagesDocument) -> Self
+pub fn pgx2_edit::EditorSession::paragraph_spans(&self) -> &ParagraphSpanIndex
+pub fn pgx2_edit::EditorSession::redo(&mut self) -> Result<Option<String>, EditError>
+pub fn pgx2_edit::EditorSession::redo_depth(&self) -> usize
+pub fn pgx2_edit::EditorSession::reject_all_tracked_changes(&mut self) -> Result<usize, EditError>
+pub fn pgx2_edit::EditorSession::replace_text_utf16(&mut self, start: Utf16Offset, end: Utf16Offset, replacement: &str, label: &str) -> Result<(), EditError>
+pub fn pgx2_edit::EditorSession::serialize_pages_bytes(&self) -> Result<Vec<u8>, EditError>
+pub fn pgx2_edit::EditorSession::set_column_layout_range(&mut self, start: Utf16Offset, end: Utf16Offset, columns: ColumnLayoutSpec, continuous: bool, show_column_rule: bool) -> Result<ObjectId, EditError>
+pub fn pgx2_edit::EditorSession::set_max_undo_entries(&mut self, max_entries: usize)
+pub fn pgx2_edit::EditorSession::set_paragraph_alignment(&mut self, paragraph_utf16_pos: Utf16Offset, alignment: TextAlignment) -> Result<ObjectId, EditError>
+pub fn pgx2_edit::EditorSession::snapshot(&self) -> &BodyStorageSnapshot
+pub fn pgx2_edit::EditorSession::split_layout_parts(&mut self) -> (&mut PagesDocument, &BodyStorageSnapshot, &DirtyBitSet)
+pub fn pgx2_edit::EditorSession::type_char_coalesced(&mut self, pos: Utf16Offset, ch_str: &str) -> Result<(), EditError>
+pub fn pgx2_edit::EditorSession::undo(&mut self) -> Result<Option<String>, EditError>
+pub fn pgx2_edit::EditorSession::undo_depth(&self) -> usize
+pub fn pgx2_edit::EditorSession::utf_index(&self) -> &BitRankUtfIndex
+pub fn pgx2_edit::EditorSession::with_max_undo_entries(self, max_entries: usize) -> Self
+pub struct pgx2_edit::EditorSession
+pub struct pgx2_edit::Utf16Offset(pub u32)
+pub struct pgx2_edit::Utf8Offset(pub usize)
+pub use pgx2_edit::EditorSession = session_core::EditorSession
+pub use pgx2_edit::Utf16Offset = session_core::Utf16Offset
+pub use pgx2_edit::Utf8Offset = session_core::Utf8Offset
 
-## crate: pgx2-equation (0 items)
+## crate: pgx2-equation (11 items)
+pub enum pgx2_equation::EquationError #[non_exhaustive]
+pub field pgx2_equation::CompiledEquationBundle::ast: latex_parser::MathNode
+pub field pgx2_equation::CompiledEquationBundle::digest: EquationDigest64
+pub field pgx2_equation::CompiledEquationBundle::latex_source: String
+pub field pgx2_equation::CompiledEquationBundle::mathml: String
+pub field pgx2_equation::CompiledEquationBundle::typeset: tex_box_layout::TypesetEquation
+pub struct pgx2_equation::CompiledEquationBundle #[non_exhaustive]
+pub use pgx2_equation::CompiledEquationBundle = facade_exports::CompiledEquationBundle
+pub use pgx2_equation::EquationError = latex_parser::EquationError
+pub variant pgx2_equation::EquationError::Budget(pgx2_contracts::BudgetViolation)
+pub variant pgx2_equation::EquationError::Syntax { offset: usize, message: String }
 
-## crate: pgx2-font (0 items)
+## crate: pgx2-font (103 items)
+pub enum pgx2_font::FontError #[non_exhaustive]
+pub field pgx2_font::FontFace::.. (private fields)
+pub field pgx2_font::FontFace::avar: Option<crate::varfont::AvarTable>
+pub field pgx2_font::FontFace::cff_meta: Option<crate::cff::CffFontMeta>
+pub field pgx2_font::FontFace::cmap: crate::cmap::GlyphMap
+pub field pgx2_font::FontFace::colr: Option<crate::colr_cpal::ColrTable>
+pub field pgx2_font::FontFace::cpal: Option<crate::colr_cpal::CpalTable>
+pub field pgx2_font::FontFace::directory: crate::sfnt::SfntDirectory
+pub field pgx2_font::FontFace::face_index: usize
+pub field pgx2_font::FontFace::fingerprint: u64
+pub field pgx2_font::FontFace::fvar: Option<crate::varfont::FvarTable>
+pub field pgx2_font::FontFace::gvar: Option<crate::gvar_subset::GvarTable>
+pub field pgx2_font::FontFace::head: crate::metrics::HeadTable
+pub field pgx2_font::FontFace::hhea: crate::metrics::HheaTable
+pub field pgx2_font::FontFace::hmtx: crate::metrics::HmtxTable
+pub field pgx2_font::FontFace::hvar: Option<crate::varfont::HvarTable>
+pub field pgx2_font::FontFace::kern: Option<crate::aat::KernTable>
+pub field pgx2_font::FontFace::loca: Option<crate::truetype::LocaTable>
+pub field pgx2_font::FontFace::maxp: crate::metrics::MaxpTable
+pub field pgx2_font::FontFace::morx: Option<crate::aat::MorxTable>
+pub field pgx2_font::FontFace::names: crate::metrics::NameTable
+pub field pgx2_font::FontFace::os2: Option<crate::metrics::Os2Table>
+pub field pgx2_font::FontFace::post: Option<crate::metrics::PostTable>
+pub field pgx2_font::FontFace::sbix: Option<crate::colr_cpal::SbixTable>
+pub field pgx2_font::FontFace::trak: Option<crate::metrics::TrakTable>
+pub field pgx2_font::FontFace::vhea: Option<crate::metrics::VheaTable>
+pub field pgx2_font::FontFace::vmtx: Option<crate::metrics::VmtxTable>
+pub field pgx2_font::FontFace::vorg: Option<crate::metrics::VorgTable>
+pub field pgx2_font::FontRegistry::.. (private fields)
+pub fn pgx2_font::FontFace::baseline_offset_q26(&self, font_size: Q26Pt) -> Q26Pt
+pub fn pgx2_font::FontFace::char_advance_q26(&self, ch: char, font_size: Q26Pt) -> Q26Pt
+pub fn pgx2_font::FontFace::design_units_to_q26(&self, units: i32, font_size: Q26Pt) -> Q26Pt
+pub fn pgx2_font::FontFace::extract_colored_outline_layers(&self, glyph_id: u16, palette_index: usize, foreground_rgba: [u8; 4], font_size: Q26Pt, origin: PointQ26) -> Result<Option<Vec<ColoredOutlineLayer>>, FontError>
+pub fn pgx2_font::FontFace::extract_design_outline(&self, glyph_id: u16) -> Result<DesignGlyphOutline, FontError>
+pub fn pgx2_font::FontFace::extract_sbix_bitmap(&self, glyph_id: u16, target_ppem: u16) -> Option<SbixGlyphBitmap<'_>>
+pub fn pgx2_font::FontFace::extract_scaled_outline(&self, glyph_id: u16, font_size: Q26Pt, origin: PointQ26, synthetic_italic: bool) -> Result<GlyphOutline, FontError>
+pub fn pgx2_font::FontFace::flavor(&self) -> SfntFlavor
+pub fn pgx2_font::FontFace::from_arc(backing: Arc<Vec<u8>>, face_index: usize, budget: &SecurityBudget) -> Result<Self, FontError>
+pub fn pgx2_font::FontFace::from_arc_matching(backing: Arc<Vec<u8>>, preferred_query: &str, budget: &SecurityBudget) -> Result<Self, FontError>
+pub fn pgx2_font::FontFace::from_bytes(raw: &[u8], face_index: usize, budget: &SecurityBudget) -> Result<Self, FontError>
+pub fn pgx2_font::FontFace::from_vec(raw: Vec<u8>, face_index: usize, budget: &SecurityBudget) -> Result<Self, FontError>
+pub fn pgx2_font::FontFace::glyph_advance_q26(&self, gid: u16, font_size: Q26Pt) -> Q26Pt
+pub fn pgx2_font::FontFace::glyph_advance_units(&self, gid: u16) -> i32
+pub fn pgx2_font::FontFace::glyph_id(&self, ch: char) -> u16
+pub fn pgx2_font::FontFace::glyph_id_with_variation(&self, base: char, selector: char) -> UvsLookup
+pub fn pgx2_font::FontFace::glyph_vert_origin_y_units(&self, gid: u16) -> i32
+pub fn pgx2_font::FontFace::glyph_vertical_advance_units(&self, gid: u16) -> i32
+pub fn pgx2_font::FontFace::has_color_glyph(&self, glyph_id: u16) -> bool
+pub fn pgx2_font::FontFace::is_bold(&self) -> bool
+pub fn pgx2_font::FontFace::is_italic(&self) -> bool
+pub fn pgx2_font::FontFace::load_path(path: &Path, face_index: usize, budget: &SecurityBudget) -> Result<Self, FontError>
+pub fn pgx2_font::FontFace::load_preferred_face(path: &Path, preferred_query: &str, budget: &SecurityBudget) -> Result<Self, FontError>
+pub fn pgx2_font::FontFace::natural_line_height_q26(&self, font_size: Q26Pt, multiplier_x64: i32) -> Q26Pt
+pub fn pgx2_font::FontFace::normalized_coords_q14(&self) -> &[i16]
+pub fn pgx2_font::FontFace::num_glyphs(&self) -> u16
+pub fn pgx2_font::FontFace::pair_kerning_units(&self, left_gid: u16, right_gid: u16) -> i16
+pub fn pgx2_font::FontFace::raw_table(&self, tag: SfntTag) -> Option<&[u8]>
+pub fn pgx2_font::FontFace::set_variation_coords(&mut self, user_coords: &[(SfntTag, f32)])
+pub fn pgx2_font::FontFace::supports_char(&self, ch: char) -> bool
+pub fn pgx2_font::FontFace::table_mask(&self) -> FontTableBitmask64
+pub fn pgx2_font::FontFace::typographic_ascender(&self) -> i16
+pub fn pgx2_font::FontFace::typographic_descender(&self) -> i16
+pub fn pgx2_font::FontFace::typographic_line_gap(&self) -> i16
+pub fn pgx2_font::FontFace::units_per_em(&self) -> u16
+pub fn pgx2_font::FontFace::verify_table_checksum(&self, tag: SfntTag) -> Option<bool>
+pub fn pgx2_font::FontFace::weight_class(&self) -> u16
+pub fn pgx2_font::FontFace::with_variation_coords(&self, user_coords: &[(SfntTag, f32)]) -> Self
+pub fn pgx2_font::FontFace::with_weight_variation(&self, target_weight: f32) -> Option<Self>
+pub fn pgx2_font::FontRegistry::add_alias(&mut self, alias_name: &str, face_id: usize)
+pub fn pgx2_font::FontRegistry::discover_default_unicode_bold_face(budget: &SecurityBudget) -> Option<FontFace>
+pub fn pgx2_font::FontRegistry::discover_default_unicode_face(budget: &SecurityBudget) -> Option<FontFace>
+pub fn pgx2_font::FontRegistry::discover_system_font_paths() -> Vec<PathBuf>
+pub fn pgx2_font::FontRegistry::face(&self, face_id: usize) -> Option<&FontFace>
+pub fn pgx2_font::FontRegistry::face_count(&self) -> usize
+pub fn pgx2_font::FontRegistry::load_font_dir(&mut self, dir: &Path, budget: &SecurityBudget) -> usize
+pub fn pgx2_font::FontRegistry::new() -> Self
+pub fn pgx2_font::FontRegistry::register_face(&mut self, face: FontFace) -> usize
+pub fn pgx2_font::FontRegistry::register_font_bytes(&mut self, bytes: Vec<u8>, face_index: usize, budget: &SecurityBudget) -> Result<usize, FontError>
+pub fn pgx2_font::FontRegistry::register_font_collection_bytes(&mut self, bytes: Vec<u8>, budget: &SecurityBudget) -> Result<Vec<usize>, FontError>
+pub fn pgx2_font::FontRegistry::resolve_char_fallback(&self, primary_face_id: usize, ch: char) -> Option<(usize, u16)>
+pub fn pgx2_font::FontRegistry::resolve_font_style(&self, pages_font_name: &str, bold: bool, italic: bool, monospace: bool) -> Option<(usize, &FontFace)>
+pub fn pgx2_font::FontRegistry::resolve_pages_font(&self, pages_font_name: &str, bold: bool) -> Option<(usize, &FontFace)>
+pub fn pgx2_font::FontRegistry::shared_emoji_face() -> Option<&'static FontFace>
+pub fn pgx2_font::FontRegistry::shared_system_defaults() -> Arc<Self>
+pub fn pgx2_font::FontRegistry::with_system_defaults(budget: &SecurityBudget) -> Self
+pub struct pgx2_font::FontFace
+pub struct pgx2_font::FontRegistry
+pub use pgx2_font::FontError = sfnt::FontError
+pub use pgx2_font::FontFace = registry::FontFace
+pub use pgx2_font::FontRegistry = registry::FontRegistry
+pub variant pgx2_font::FontError::BudgetExceeded(pgx2_contracts::BudgetViolation)
+pub variant pgx2_font::FontError::BufferTooShort { needed: usize, actual: usize }
+pub variant pgx2_font::FontError::CharStringFault(&'static str)
+pub variant pgx2_font::FontError::CorruptTable { tag: SfntTag, detail: &'static str }
+pub variant pgx2_font::FontError::CorruptTableDirectory(&'static str)
+pub variant pgx2_font::FontError::EmptyTtcCollection
+pub variant pgx2_font::FontError::FaceIndexOutOfBounds { index: usize, total: usize }
+pub variant pgx2_font::FontError::GlyphOutOfRange { glyph_id: u16, num_glyphs: u16 }
+pub variant pgx2_font::FontError::InvalidSfntSignature([u8; 4])
+pub variant pgx2_font::FontError::IoError(String)
+pub variant pgx2_font::FontError::MissingRequiredTable(SfntTag)
+pub variant pgx2_font::FontError::OutlineRecursionLimitExceeded(u8)
+pub variant pgx2_font::FontError::UnsupportedTableVersion { tag: SfntTag, major: u16, minor: u16 }
 
-## crate: pgx2-image (0 items)
+## crate: pgx2-image (84 items)
+pub const fn pgx2_image::ImageError::code(&self) -> &'static str
+pub const fn pgx2_image::ImageFormat::is_passthrough_container(self) -> bool
+pub const fn pgx2_image::ImageFormat::is_svg_native_embed(self) -> bool
+pub const fn pgx2_image::ImageFormat::mime_type(self) -> &'static str
+pub const fn pgx2_image::ImageFormat::short_name(self) -> &'static str
+pub const fn pgx2_image::MediaContainerDiagnostic::is_lossy_or_placeholder(&self) -> bool
+pub enum pgx2_image::ImageError #[non_exhaustive]
+pub enum pgx2_image::ImageFormat #[non_exhaustive]
+pub enum pgx2_image::MediaDecodeStatus #[non_exhaustive]
+pub field pgx2_image::ImageHeader::bit_depth: u8
+pub field pgx2_image::ImageHeader::color_model: ColorModel
+pub field pgx2_image::ImageHeader::dpi: PhysicalDpi
+pub field pgx2_image::ImageHeader::format: ImageFormat
+pub field pgx2_image::ImageHeader::frame_count: u32
+pub field pgx2_image::ImageHeader::has_alpha: bool
+pub field pgx2_image::ImageHeader::has_icc_profile: bool
+pub field pgx2_image::ImageHeader::height: u32
+pub field pgx2_image::ImageHeader::is_progressive_or_interlaced: bool
+pub field pgx2_image::ImageHeader::orientation: ExifOrientation
+pub field pgx2_image::ImageHeader::oriented_height: u32
+pub field pgx2_image::ImageHeader::oriented_width: u32
+pub field pgx2_image::ImageHeader::restart_interval: Option<u16>
+pub field pgx2_image::ImageHeader::subsampling: Option<ChromaSubsampling>
+pub field pgx2_image::ImageHeader::width: u32
+pub field pgx2_image::MediaContainerDiagnostic::codec_fourcc: Option<String>
+pub field pgx2_image::MediaContainerDiagnostic::container_brand: Option<String>
+pub field pgx2_image::MediaContainerDiagnostic::detail: String
+pub field pgx2_image::MediaContainerDiagnostic::embedded_item_count: usize
+pub field pgx2_image::MediaContainerDiagnostic::format: crate::header::ImageFormat
+pub field pgx2_image::MediaContainerDiagnostic::grid_dimensions: Option<(u8, u8)>
+pub field pgx2_image::MediaContainerDiagnostic::page_count: u32
+pub field pgx2_image::MediaContainerDiagnostic::status: MediaDecodeStatus
+pub field pgx2_image::MediaContainerDiagnostic::warning_code: Option<&'static str>
+pub field pgx2_image::RasterImage::dpi: header::PhysicalDpi
+pub field pgx2_image::RasterImage::exif_orientation_applied: header::ExifOrientation
+pub field pgx2_image::RasterImage::format: ImageFormat
+pub field pgx2_image::RasterImage::has_alpha: bool
+pub field pgx2_image::RasterImage::height: u32
+pub field pgx2_image::RasterImage::icc_profile: Option<Vec<u8>>
+pub field pgx2_image::RasterImage::original_bit_depth: u8
+pub field pgx2_image::RasterImage::original_color_model: header::ColorModel
+pub field pgx2_image::RasterImage::rgba: Vec<u8>
+pub field pgx2_image::RasterImage::text_metadata: std::collections::BTreeMap<String, String>
+pub field pgx2_image::RasterImage::width: u32
+pub fn pgx2_image::ImageHeader::natural_size_pt(&self) -> (f32, f32)
+pub fn pgx2_image::ImageHeader::pixel_count(&self) -> u64
+pub fn pgx2_image::RasterImage::alpha_bitgrid(&self, threshold: u8) -> AlphaMaskBitGrid
+pub fn pgx2_image::RasterImage::natural_size_pt(&self) -> (f32, f32)
+pub fn pgx2_image::RasterImage::new_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, ImageError>
+pub fn pgx2_image::RasterImage::pixel_rgba(&self, x: u32, y: u32) -> [u8; 4]
+pub fn pgx2_image::RasterImage::to_gif_bytes(&self) -> Result<Vec<u8>, ImageError>
+pub fn pgx2_image::RasterImage::to_jpeg_bytes(&self, quality: u8) -> Result<Vec<u8>, ImageError>
+pub fn pgx2_image::RasterImage::to_png_bytes(&self) -> Result<Vec<u8>, ImageError>
+pub fn pgx2_image::RasterImage::to_svg_data_uri(&self) -> Result<String, ImageError>
+pub fn pgx2_image::RasterImage::to_tiff_bytes(&self, compression: TiffCompression) -> Result<Vec<u8>, ImageError>
+pub struct pgx2_image::ImageHeader #[non_exhaustive]
+pub struct pgx2_image::MediaContainerDiagnostic #[non_exhaustive]
+pub struct pgx2_image::RasterImage #[non_exhaustive]
+pub use pgx2_image::ImageError = header::ImageError
+pub use pgx2_image::ImageFormat = header::ImageFormat
+pub use pgx2_image::ImageHeader = header::ImageHeader
+pub use pgx2_image::MediaContainerDiagnostic = media_container::MediaContainerDiagnostic
+pub use pgx2_image::MediaDecodeStatus = media_container::MediaDecodeStatus
+pub use pgx2_image::RasterImage = facade_exports::RasterImage
+pub variant pgx2_image::ImageError::Budget(pgx2_contracts::BudgetViolation)
+pub variant pgx2_image::ImageError::ChecksumMismatch { context: &'static str, expected: u32, actual: u32 }
+pub variant pgx2_image::ImageError::CorruptHeader(&'static str)
+pub variant pgx2_image::ImageError::EntropyDecodeFault(&'static str)
+pub variant pgx2_image::ImageError::InvalidDimensions { width: u32, height: u32 }
+pub variant pgx2_image::ImageError::UnexpectedEof(&'static str)
+pub variant pgx2_image::ImageError::UnrecognizedSignature
+pub variant pgx2_image::ImageError::UnsupportedFeature(&'static str)
+pub variant pgx2_image::ImageFormat::Bmp
+pub variant pgx2_image::ImageFormat::Gif
+pub variant pgx2_image::ImageFormat::Heic
+pub variant pgx2_image::ImageFormat::Jpeg
+pub variant pgx2_image::ImageFormat::PdfVector
+pub variant pgx2_image::ImageFormat::Png
+pub variant pgx2_image::ImageFormat::Tiff
+pub variant pgx2_image::MediaDecodeStatus::EmbeddedPreviewExtracted
+pub variant pgx2_image::MediaDecodeStatus::NativeDecoded
+pub variant pgx2_image::MediaDecodeStatus::PdfRasterStreamExtracted
+pub variant pgx2_image::MediaDecodeStatus::PdfVectorRasterized
+pub variant pgx2_image::MediaDecodeStatus::StructuredFallbackPlaceholder
 
-## crate: pgx2-interop (0 items)
+## crate: pgx2-interop (38 items)
+pub enum pgx2_interop::InteropError #[non_exhaustive]
+pub field pgx2_interop::DocxExportStats::archive_entries: usize
+pub field pgx2_interop::DocxExportStats::docx_bytes: usize
+pub field pgx2_interop::DocxExportStats::equation_count: usize
+pub field pgx2_interop::DocxExportStats::footnote_count: usize
+pub field pgx2_interop::DocxExportStats::hyperlink_count: usize
+pub field pgx2_interop::DocxExportStats::media_count: usize
+pub field pgx2_interop::DocxExportStats::paragraph_count: usize
+pub field pgx2_interop::DocxExportStats::table_count: usize
+pub field pgx2_interop::Epub3ExportStats::archive_entries: usize
+pub field pgx2_interop::Epub3ExportStats::chapter_count: usize
+pub field pgx2_interop::Epub3ExportStats::epub_bytes: usize
+pub field pgx2_interop::Epub3ExportStats::has_mathml: bool
+pub field pgx2_interop::Epub3ExportStats::has_svg: bool
+pub field pgx2_interop::Epub3ExportStats::toc_entry_count: usize
+pub field pgx2_interop::Html5ExportStats::data_uri_images: usize
+pub field pgx2_interop::Html5ExportStats::footnote_count: usize
+pub field pgx2_interop::Html5ExportStats::heading_count: usize
+pub field pgx2_interop::Html5ExportStats::html_bytes: usize
+pub field pgx2_interop::Html5ExportStats::mathml_equation_count: usize
+pub field pgx2_interop::Html5ExportStats::paragraph_count: usize
+pub field pgx2_interop::Html5ExportStats::svg_chart_count: usize
+pub field pgx2_interop::Html5ExportStats::table_count: usize
+pub struct pgx2_interop::DocxExportStats #[non_exhaustive]
+pub struct pgx2_interop::Epub3ExportStats #[non_exhaustive]
+pub struct pgx2_interop::Html5ExportStats #[non_exhaustive]
+pub use pgx2_interop::DocxExportStats = docx::DocxExportStats
+pub use pgx2_interop::Epub3ExportStats = epub3::Epub3ExportStats
+pub use pgx2_interop::Html5ExportStats = html5::Html5ExportStats
+pub use pgx2_interop::InteropError = xml_pull::InteropError
+pub variant pgx2_interop::InteropError::Budget(pgx2_contracts::BudgetViolation)
+pub variant pgx2_interop::InteropError::Container(pgx2_container::ContainerError)
+pub variant pgx2_interop::InteropError::Equation(pgx2_equation::EquationError)
+pub variant pgx2_interop::InteropError::Image(pgx2_image::ImageError)
+pub variant pgx2_interop::InteropError::InvalidEpubContainer(String)
+pub variant pgx2_interop::InteropError::MalformedXml(String)
+pub variant pgx2_interop::InteropError::MissingArchivePart(String)
+pub variant pgx2_interop::InteropError::Model(pgx2_model::ModelError)
 
-## crate: pgx2-layout (0 items)
+## crate: pgx2-layout (74 items)
+pub enum pgx2_layout::Dpi #[non_exhaustive]
+pub field pgx2_layout::LayoutConfig::bold_font: Option<opentype::OpenTypeMetrics>
+pub field pgx2_layout::LayoutConfig::bold_shaping_face: Option<pgx2_font::FontFace>
+pub field pgx2_layout::LayoutConfig::font_registry: Option<pgx2_font::FontRegistry>
+pub field pgx2_layout::LayoutConfig::glyph_render_mode: crate::shaping_bridge::GlyphRenderMode
+pub field pgx2_layout::LayoutConfig::line_height_ratio_x64: i32
+pub field pgx2_layout::LayoutConfig::opentype_features: pgx2_shaping::OpenTypeFeatureSet
+pub field pgx2_layout::LayoutConfig::primary_registry_face_id: usize
+pub field pgx2_layout::LayoutConfig::regular_font: Option<opentype::OpenTypeMetrics>
+pub field pgx2_layout::LayoutConfig::shaping_face: Option<pgx2_font::FontFace>
+pub field pgx2_layout::LayoutConfig::show_comments: bool
+pub field pgx2_layout::LayoutConfig::use_knuth_plass: bool
+pub field pgx2_layout::LayoutConfig::wrap_mode: KoreanWrapMode
+pub field pgx2_layout::LayoutConfig::writing_mode: pgx2_shaping::WritingMode
+pub field pgx2_layout::PageScene::bold_shaping_face: Option<pgx2_font::FontFace>
+pub field pgx2_layout::PageScene::canvas_background_hex: Option<String>
+pub field pgx2_layout::PageScene::drawable_scene: pgx2_drawable::DrawableSceneLayer
+pub field pgx2_layout::PageScene::floating_hit_rects: Vec<FloatingHitRect>
+pub field pgx2_layout::PageScene::font_registry: Option<pgx2_font::FontRegistry>
+pub field pgx2_layout::PageScene::footer_resolved: String
+pub field pgx2_layout::PageScene::footer_y: FpPt
+pub field pgx2_layout::PageScene::glyph_render_mode: crate::shaping_bridge::GlyphRenderMode
+pub field pgx2_layout::PageScene::header_resolved: String
+pub field pgx2_layout::PageScene::header_y: FpPt
+pub field pgx2_layout::PageScene::height: FpPt
+pub field pgx2_layout::PageScene::hit_rects: Vec<HitRect>
+pub field pgx2_layout::PageScene::left_margin: FpPt
+pub field pgx2_layout::PageScene::lines: Vec<PositionedLine>
+pub field pgx2_layout::PageScene::master_info: Option<crate::master_header_footer::ResolvedPageMasterInfo>
+pub field pgx2_layout::PageScene::page_number: usize
+pub field pgx2_layout::PageScene::primitives: Vec<PagePrimitive>
+pub field pgx2_layout::PageScene::raw_media_assets: std::sync::Arc<std::collections::BTreeMap<String, Vec<u8>>>
+pub field pgx2_layout::PageScene::right_margin: FpPt
+pub field pgx2_layout::PageScene::shaping_face: Option<pgx2_font::FontFace>
+pub field pgx2_layout::PageScene::width: FpPt
+pub field pgx2_layout::SceneGraph::block_metrics: Vec<BlockLayoutMetric>
+pub field pgx2_layout::SceneGraph::document_mode: pgx2_model::DocumentMode
+pub field pgx2_layout::SceneGraph::facing_pages: pgx2_model::FacingPagesSpec
+pub field pgx2_layout::SceneGraph::floating_metrics: Vec<FloatingLayoutMetric>
+pub field pgx2_layout::SceneGraph::page_digests_fnv64: Vec<u64>
+pub field pgx2_layout::SceneGraph::pages: Vec<PageScene>
+pub field pgx2_layout::SceneGraph::thread_layout: frame_threader::LinkedThreadLayoutResult
+pub field pgx2_layout::SceneGraph::toc_entries: Vec<pgx2_model::TocResolvedEntry>
+pub field pgx2_layout::SceneGraph::toc_report: toc_paginator::TocConvergenceReport
+pub fn pgx2_layout::Dpi::hairline_center_px(self, pt: FpPt) -> f32
+pub fn pgx2_layout::Dpi::ppi(self) -> i32
+pub fn pgx2_layout::Dpi::pt_to_px_f32(self, pt: FpPt) -> f32
+pub fn pgx2_layout::Dpi::pt_to_px_round(self, pt: FpPt) -> i32
+pub fn pgx2_layout::LayoutConfig::active_shaping_face(&self, bold: bool) -> Option<&FontFace>
+pub fn pgx2_layout::LayoutConfig::resolve_face_for_style(&self, family: &str, bold: bool, italic: bool, monospace: bool) -> Option<(usize, &FontFace)>
+pub fn pgx2_layout::LayoutConfig::with_system_fonts() -> Self
+pub fn pgx2_layout::SceneGraph::hit_test_drawable(&self, page_index: usize, x: FpPt, y: FpPt) -> Option<DrawableHitResult>
+pub fn pgx2_layout::SceneGraph::hit_test_glyph_utf16(&self, page_index: usize, x: FpPt, y: FpPt) -> Option<u32>
+pub fn pgx2_layout::SceneGraph::hit_test_linked_thread(&self, graph: &LinkedTextThreadGraph, page_index: usize, x: FpPt, y: FpPt) -> Option<LinkedThreadHitResult>
+pub fn pgx2_layout::SceneGraph::hit_test_target(&self, page_index: usize, x: FpPt, y: FpPt) -> Option<HitTarget>
+pub fn pgx2_layout::SceneGraph::hit_test_toc_entry(&self, page_index: usize, x: FpPt, y: FpPt) -> Option<TocNavigationHit>
+pub fn pgx2_layout::SceneGraph::hit_test_utf16(&self, page_index: usize, x: FpPt, y: FpPt) -> Option<u32>
+pub fn pgx2_layout::SceneGraph::locate_thread_caret(&self, thread_id: u32, utf16_offset: u32) -> Option<ThreadCaretLocation>
+pub fn pgx2_layout::SceneGraph::render_facing_spreads_svg(&self, dpi: Dpi) -> String
+pub fn pgx2_layout::SceneGraph::render_page_svg(&self, page_index: usize) -> Option<String>
+pub fn pgx2_layout::SceneGraph::render_page_svg_dpi(&self, page_index: usize, dpi: Dpi) -> Option<String>
+pub fn pgx2_layout::SceneGraph::render_workspace_svg(&self, dpi: Dpi) -> String
+pub struct pgx2_layout::LayoutConfig #[non_exhaustive]
+pub struct pgx2_layout::PageScene #[non_exhaustive]
+pub struct pgx2_layout::SceneGraph #[non_exhaustive]
+pub use pgx2_layout::Dpi = pixel_grid::Dpi
+pub use pgx2_layout::LayoutConfig = scene_types::LayoutConfig
+pub use pgx2_layout::PageScene = scene_types::PageScene
+pub use pgx2_layout::SceneGraph = scene_types::SceneGraph
+pub variant pgx2_layout::Dpi::Css96
+pub variant pgx2_layout::Dpi::Custom(u16)
+pub variant pgx2_layout::Dpi::Points72
+pub variant pgx2_layout::Dpi::Print300
+pub variant pgx2_layout::Dpi::Retina144
 
-## crate: pgx2-legacy09 (0 items)
+## crate: pgx2-legacy09 (12 items)
+pub const fn pgx2_legacy09::Legacy09Error::code(&self) -> &'static str
+pub enum pgx2_legacy09::Legacy09Error #[non_exhaustive]
+pub use pgx2_legacy09::Legacy09Error = facade_exports::Legacy09Error
+pub variant pgx2_legacy09::Legacy09Error::Budget(pgx2_contracts::BudgetViolation)
+pub variant pgx2_legacy09::Legacy09Error::Container(pgx2_container::ContainerError)
+pub variant pgx2_legacy09::Legacy09Error::Gzip(gzip::GzipError)
+pub variant pgx2_legacy09::Legacy09Error::InvalidUtf8Xml
+pub variant pgx2_legacy09::Legacy09Error::Io(String)
+pub variant pgx2_legacy09::Legacy09Error::MissingIndexXml
+pub variant pgx2_legacy09::Legacy09Error::Model(pgx2_model::ModelError)
+pub variant pgx2_legacy09::Legacy09Error::NotPages09Document
+pub variant pgx2_legacy09::Legacy09Error::Xml(xml_arena::XmlParseError)
 
-## crate: pgx2-model (0 items)
+## crate: pgx2-model (197 items)
+pub const fn pgx2_model::DocumentMode::from_has_body_flag(has_body: bool) -> Self
+pub const fn pgx2_model::DocumentMode::has_body_flow(self) -> bool
+pub const fn pgx2_model::DocumentMode::short_name(self) -> &'static str
+pub const fn pgx2_model::FootnotePlacementKind::from_u64(v: u64) -> Self
+pub const fn pgx2_model::FootnotePlacementKind::short_name(self) -> &'static str
+pub const fn pgx2_model::PageOrientation::from_u64(v: u64) -> Self
+pub const fn pgx2_model::PaperPreset::canonical_id(self) -> &'static str
+pub const fn pgx2_model::PaperPreset::dimensions_for_orientation(self, orientation: PageOrientation) -> (f32, f32)
+pub const fn pgx2_model::PaperPreset::portrait_dimensions_pt(self) -> (f32, f32)
+pub const pgx2_model::RgbaColor::ACCENT_BLUE: Self
+pub const pgx2_model::RgbaColor::BLACK: Self
+pub const pgx2_model::RgbaColor::CALLOUT_BG: Self
+pub const pgx2_model::RgbaColor::MUTED: Self
+pub enum pgx2_model::CellAlign
+pub enum pgx2_model::CellValue #[non_exhaustive]
+pub enum pgx2_model::DocumentMode #[non_exhaustive]
+pub enum pgx2_model::FootnotePlacementKind #[non_exhaustive]
+pub enum pgx2_model::PageOrientation
+pub enum pgx2_model::PaperPreset #[non_exhaustive]
+pub enum pgx2_model::TextAlignment
+pub field pgx2_model::IwaObjectCoverageReport::components_scanned: usize
+pub field pgx2_model::IwaObjectCoverageReport::known_objects: usize
+pub field pgx2_model::IwaObjectCoverageReport::known_type_counts: std::collections::BTreeMap<u32, usize>
+pub field pgx2_model::IwaObjectCoverageReport::total_objects: usize
+pub field pgx2_model::IwaObjectCoverageReport::unknown_objects: usize
+pub field pgx2_model::IwaObjectCoverageReport::unknown_types: Vec<UnknownIwaTypeStat>
+pub field pgx2_model::PageSetup::bottom_margin_pt: f32
+pub field pgx2_model::PageSetup::footer_margin_pt: f32
+pub field pgx2_model::PageSetup::footer_text: String
+pub field pgx2_model::PageSetup::header_margin_pt: f32
+pub field pgx2_model::PageSetup::header_text: String
+pub field pgx2_model::PageSetup::left_margin_pt: f32
+pub field pgx2_model::PageSetup::page_height_pt: f32
+pub field pgx2_model::PageSetup::page_width_pt: f32
+pub field pgx2_model::PageSetup::paper_id: String
+pub field pgx2_model::PageSetup::right_margin_pt: f32
+pub field pgx2_model::PageSetup::top_margin_pt: f32
+pub field pgx2_model::PagesDocument::.. (private fields)
+pub field pgx2_model::PagesDocument::body_storage_id: pgx2_wire::ObjectId
+pub field pgx2_model::PagesDocument::meta_generation: u64
+pub field pgx2_model::PagesDocument::package: pgx2_container::PagesPackage
+pub field pgx2_model::PagesDocument::stylesheet_id: pgx2_wire::ObjectId
+pub field pgx2_model::RgbaColor::a: u8
+pub field pgx2_model::RgbaColor::b: u8
+pub field pgx2_model::RgbaColor::g: u8
+pub field pgx2_model::RgbaColor::r: u8
+pub field pgx2_model::TableCell::align: CellAlign
+pub field pgx2_model::TableCell::bold: bool
+pub field pgx2_model::TableCell::col_span: u16
+pub field pgx2_model::TableCell::row_span: u16
+pub field pgx2_model::TableCell::shaded: bool
+pub field pgx2_model::TableCell::value: CellValue
+pub field pgx2_model::UnknownIwaTypeStat::count: usize
+pub field pgx2_model::UnknownIwaTypeStat::sample_component: String
+pub field pgx2_model::UnknownIwaTypeStat::sample_object_id: u64
+pub field pgx2_model::UnknownIwaTypeStat::type_id: u32
+pub fn pgx2_model::CellAlign::from_bits(bits: u8) -> Self
+pub fn pgx2_model::CellAlign::from_bnc_horiz(h: BncHorizAlign) -> Self
+pub fn pgx2_model::CellAlign::to_bnc_horiz(self) -> BncHorizAlign
+pub fn pgx2_model::CellValue::display_text(&self) -> String
+pub fn pgx2_model::CellValue::from_calc_value(cv: &CalcValue) -> Self
+pub fn pgx2_model::CellValue::to_calc_value(&self) -> CalcValue
+pub fn pgx2_model::IwaObjectCoverageReport::coverage_pct(&self) -> f64
+pub fn pgx2_model::PagesDocument::allocate_object_id(&mut self) -> Result<ObjectId, ModelError>
+pub fn pgx2_model::PagesDocument::annotation_authors(&mut self) -> Result<Vec<AnnotationAuthorInfo>, ModelError>
+pub fn pgx2_model::PagesDocument::audit_iwa_object_coverage(&self) -> Result<IwaObjectCoverageReport, ModelError>
+pub fn pgx2_model::PagesDocument::body_text_and_runs(&self) -> Result<(String, Vec<StyleRun>, Vec<StyleRun>), ModelError>
+pub fn pgx2_model::PagesDocument::character_styles(&mut self) -> Result<BTreeMap<ObjectId, CharacterStyleSummary>, ModelError>
+pub fn pgx2_model::PagesDocument::charts(&mut self) -> Result<Vec<PagesChart>, ModelError>
+pub fn pgx2_model::PagesDocument::clone_with_body_snapshot(&self, snapshot: &BodyStorageSnapshot) -> Result<PagesPackage, ModelError>
+pub fn pgx2_model::PagesDocument::column_styles(&mut self) -> Result<BTreeMap<ObjectId, ColumnStyleSummary>, ModelError>
+pub fn pgx2_model::PagesDocument::combined_drawable_scene(&mut self) -> Result<DrawableSceneLayer, ModelError>
+pub fn pgx2_model::PagesDocument::comments(&mut self) -> Result<Vec<CommentSpan>, ModelError>
+pub fn pgx2_model::PagesDocument::create_column_style(&mut self, name: &str, continuous: bool, columns: &ColumnLayoutSpec, show_column_rule: bool) -> Result<ObjectId, ModelError>
+pub fn pgx2_model::PagesDocument::create_section(&mut self, name: &str, start_kind: SectionStartKind) -> Result<ObjectId, ModelError>
+pub fn pgx2_model::PagesDocument::decode_media_raster(&self, key_or_name: &str, budget: &SecurityBudget) -> Result<RasterImage, ModelError>
+pub fn pgx2_model::PagesDocument::document_mode(&mut self) -> Result<DocumentMode, ModelError>
+pub fn pgx2_model::PagesDocument::drawable_scene(&mut self) -> Result<DrawableSceneLayer, ModelError>
+pub fn pgx2_model::PagesDocument::equations(&mut self) -> Result<Vec<PagesEquation>, ModelError>
+pub fn pgx2_model::PagesDocument::evaluate_all_charts(&mut self, budget: &pgx2_contracts::SecurityBudget) -> Result<(Vec<PagesChart>, pgx2_calc::RecalcStats), ModelError>
+pub fn pgx2_model::PagesDocument::evaluate_all_tables(&mut self, budget: &pgx2_contracts::SecurityBudget) -> Result<(Vec<PagesTable>, pgx2_calc::RecalcStats), ModelError>
+pub fn pgx2_model::PagesDocument::facing_pages_spec(&mut self) -> Result<FacingPagesSpec, ModelError>
+pub fn pgx2_model::PagesDocument::find_decoded_object(&self, id: ObjectId) -> Option<&ArchiveObject>
+pub fn pgx2_model::PagesDocument::floating_shapes(&mut self) -> Result<Vec<FloatingShape>, ModelError>
+pub fn pgx2_model::PagesDocument::footnote_layout_policy(&mut self) -> Result<FootnoteLayoutPolicy, ModelError>
+pub fn pgx2_model::PagesDocument::footnotes(&mut self) -> Result<Vec<FootnoteEntry>, ModelError>
+pub fn pgx2_model::PagesDocument::from_package(package: PagesPackage) -> Result<Self, ModelError>
+pub fn pgx2_model::PagesDocument::harvest_toc_headings(&mut self) -> Result<Vec<TocCandidateHeading>, ModelError>
+pub fn pgx2_model::PagesDocument::has_decoded_drawables_fast(&self) -> bool
+pub fn pgx2_model::PagesDocument::hyperlinks(&mut self) -> Result<Vec<HyperlinkSpan>, ModelError>
+pub fn pgx2_model::PagesDocument::inline_images(&mut self) -> Result<Vec<InlineImage>, ModelError>
+pub fn pgx2_model::PagesDocument::linked_thread_graph(&mut self) -> Result<LinkedTextThreadGraph, ModelError>
+pub fn pgx2_model::PagesDocument::list_styles(&mut self) -> Result<BTreeMap<ObjectId, ListKind>, ModelError>
+pub fn pgx2_model::PagesDocument::media_data_names(&mut self) -> Result<BTreeMap<u64, String>, ModelError>
+pub fn pgx2_model::PagesDocument::new_blank_korean_a4(initial_text: &str) -> Result<Self, ModelError>
+pub fn pgx2_model::PagesDocument::new_page_layout_a4(canvas_page_count: usize) -> Result<Self, ModelError>
+pub fn pgx2_model::PagesDocument::new_with_setup(initial_text: &str, setup: PageSetup) -> Result<Self, ModelError>
+pub fn pgx2_model::PagesDocument::open_path(path: &std::path::Path) -> Result<Self, ModelError>
+pub fn pgx2_model::PagesDocument::open_zip_bytes(bytes: &[u8]) -> Result<Self, ModelError>
+pub fn pgx2_model::PagesDocument::open_zip_bytes_with_budget(bytes: &[u8], budget: &pgx2_contracts::SecurityBudget) -> Result<Self, ModelError>
+pub fn pgx2_model::PagesDocument::page_setup(&mut self) -> Result<PageSetup, ModelError>
+pub fn pgx2_model::PagesDocument::paragraph_break_policies(&mut self) -> Result<BTreeMap<ObjectId, ParagraphBreakPolicy>, ModelError>
+pub fn pgx2_model::PagesDocument::paragraph_styles(&mut self) -> Result<Vec<ParagraphStyleSummary>, ModelError>
+pub fn pgx2_model::PagesDocument::probe_all_media_headers(&mut self, include_previews: bool, budget: &SecurityBudget) -> Result<Vec<EmbeddedMediaAsset>, ModelError>
+pub fn pgx2_model::PagesDocument::raw_media_bytes(&self, key_or_name: &str) -> Option<&[u8]>
+pub fn pgx2_model::PagesDocument::read_body_snapshot(&self) -> Result<BodyStorageSnapshot, ModelError>
+pub fn pgx2_model::PagesDocument::register_floating_image(&mut self, asset_name: &str, data_id: u64, page_index: u32, x_pt: f32, y_pt: f32, width_pt: f32, height_pt: f32, z_order: u32) -> Result<pgx2_wire::ObjectId, ModelError>
+pub fn pgx2_model::PagesDocument::register_floating_shape(&mut self, shape: &FloatingShape) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::register_floating_table(&mut self, table: &PagesTable, page_index: u32) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::register_media_asset(&mut self, file_name: &str, bytes: Vec<u8>) -> Result<u64, ModelError>
+pub fn pgx2_model::PagesDocument::resolved_section_masters(&mut self) -> Result<Vec<SectionMasterSet>, ModelError>
+pub fn pgx2_model::PagesDocument::section_masters(&mut self) -> Result<BTreeMap<ObjectId, SectionMasterSet>, ModelError>
+pub fn pgx2_model::PagesDocument::sections(&mut self) -> Result<Vec<PagesSection>, ModelError>
+pub fn pgx2_model::PagesDocument::serialize_with_body_snapshot_zip_bytes(&self, snap: &BodyStorageSnapshot) -> Result<Vec<u8>, ModelError>
+pub fn pgx2_model::PagesDocument::set_document_mode(&mut self, mode: DocumentMode) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::set_facing_pages_spec(&mut self, spec: &FacingPagesSpec) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::set_footnote_layout_policy(&mut self, policy: &FootnoteLayoutPolicy) -> Result<ObjectId, ModelError>
+pub fn pgx2_model::PagesDocument::set_header_footer(&mut self, header: &str, footer: &str) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::set_linked_thread_graph(&mut self, graph: &LinkedTextThreadGraph) -> Result<ObjectId, ModelError>
+pub fn pgx2_model::PagesDocument::set_paragraph_break_policy(&mut self, style_id: ObjectId, policy: ParagraphBreakPolicy) -> Result<bool, ModelError>
+pub fn pgx2_model::PagesDocument::set_section_background_color(&mut self, section_id: ObjectId, color: Option<RgbaColor>) -> Result<bool, ModelError>
+pub fn pgx2_model::PagesDocument::synthesize_alignment_variation(&mut self, parent_style_id: ObjectId, alignment: TextAlignment) -> Result<ObjectId, ModelError>
+pub fn pgx2_model::PagesDocument::table_sheet_models(&mut self, budget: &pgx2_contracts::SecurityBudget) -> Result<Vec<pgx2_table::TableSheetModel>, ModelError>
+pub fn pgx2_model::PagesDocument::tables(&mut self) -> Result<Vec<PagesTable>, ModelError>
+pub fn pgx2_model::PagesDocument::to_markdown(&mut self) -> Result<String, ModelError>
+pub fn pgx2_model::PagesDocument::toc_definitions(&mut self) -> Result<Vec<TocDefinition>, ModelError>
+pub fn pgx2_model::PagesDocument::tracked_changes(&mut self) -> Result<Vec<TrackedChangeSpan>, ModelError>
+pub fn pgx2_model::PagesDocument::update_floating_shape_text(&mut self, shape_id: ObjectId, new_text: &str) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::update_footnote_text(&mut self, footnote_number: u32, new_text: &str) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::upsert_chart(&mut self, chart: &PagesChart) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::upsert_document_objects(&mut self, new_objs: Vec<ArchiveObject>) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::upsert_drawable_node(&mut self, node: DrawableNode) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::upsert_drawable_scene(&mut self, scene: &DrawableSceneLayer) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::upsert_equation(&mut self, eq: &PagesEquation) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::upsert_section_master(&mut self, master: &SectionMasterSet) -> Result<ObjectId, ModelError>
+pub fn pgx2_model::PagesDocument::upsert_stylesheet_style(&mut self, style_obj: ArchiveObject) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::upsert_table(&mut self, table: &PagesTable) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::upsert_toc_definition(&mut self, toc: &TocDefinition) -> Result<ObjectId, ModelError>
+pub fn pgx2_model::PagesDocument::write_body_snapshot(&mut self, snap: &BodyStorageSnapshot) -> Result<(), ModelError>
+pub fn pgx2_model::PagesDocument::write_body_text_and_runs(&mut self, new_text: &str, para_runs: &[StyleRun], char_runs: &[StyleRun]) -> Result<(), ModelError>
+pub fn pgx2_model::PaperPreset::from_paper_id(id: &str) -> Self
+pub fn pgx2_model::RgbaColor::from_tsp_color_bytes(bytes: &[u8]) -> Result<Self, WireError>
+pub fn pgx2_model::RgbaColor::to_css_hex(self) -> String
+pub fn pgx2_model::RgbaColor::to_tsp_color_bytes(self) -> Vec<u8>
+pub fn pgx2_model::TableCell::from_value(value: CellValue, align: CellAlign, row_span: u16, col_span: u16, bold: bool, shaded: bool) -> Self
+pub fn pgx2_model::TableCell::header(s: &str, align: CellAlign) -> Self
+pub fn pgx2_model::TableCell::number(n: f64) -> Self
+pub fn pgx2_model::TableCell::text(s: &str) -> Self
+pub fn pgx2_model::TextAlignment::from_u64(v: u64) -> Self
+pub struct pgx2_model::IwaObjectCoverageReport #[non_exhaustive]
+pub struct pgx2_model::PageSetup #[non_exhaustive]
+pub struct pgx2_model::PagesDocument
+pub struct pgx2_model::RgbaColor
+pub struct pgx2_model::TableCell #[non_exhaustive]
+pub struct pgx2_model::UnknownIwaTypeStat #[non_exhaustive]
+pub use pgx2_model::CellAlign = table::CellAlign
+pub use pgx2_model::CellValue = table::CellValue
+pub use pgx2_model::DocumentMode = page_master::DocumentMode
+pub use pgx2_model::FootnotePlacementKind = toc_endnote::FootnotePlacementKind
+pub use pgx2_model::IwaObjectCoverageReport = doc_core::IwaObjectCoverageReport
+pub use pgx2_model::PageOrientation = page_master::PageOrientation
+pub use pgx2_model::PageSetup = doc_types::PageSetup
+pub use pgx2_model::PagesDocument = doc_types::PagesDocument
+pub use pgx2_model::PaperPreset = page_master::PaperPreset
+pub use pgx2_model::RgbaColor = rich::RgbaColor
+pub use pgx2_model::TableCell = table::TableCell
+pub use pgx2_model::TextAlignment = doc_types::TextAlignment
+pub use pgx2_model::UnknownIwaTypeStat = doc_core::UnknownIwaTypeStat
+pub variant pgx2_model::CellAlign::Auto
+pub variant pgx2_model::CellAlign::Center
+pub variant pgx2_model::CellAlign::Right
+pub variant pgx2_model::CellValue::Bool(bool)
+pub variant pgx2_model::CellValue::Empty
+pub variant pgx2_model::CellValue::Number(f64)
+pub variant pgx2_model::CellValue::Text(String)
+pub variant pgx2_model::DocumentMode::PageLayout
+pub variant pgx2_model::DocumentMode::WordProcessing
+pub variant pgx2_model::FootnotePlacementKind::DocumentEndnote
+pub variant pgx2_model::FootnotePlacementKind::PageBottomFootnote
+pub variant pgx2_model::FootnotePlacementKind::SectionEndnote
+pub variant pgx2_model::PageOrientation::Landscape
+pub variant pgx2_model::PageOrientation::Portrait
+pub variant pgx2_model::PaperPreset::Custom
+pub variant pgx2_model::PaperPreset::IsoA3
+pub variant pgx2_model::PaperPreset::IsoA4
+pub variant pgx2_model::PaperPreset::IsoA5
+pub variant pgx2_model::PaperPreset::IsoB5
+pub variant pgx2_model::PaperPreset::JisB5
+pub variant pgx2_model::PaperPreset::Korean4x6Crown
+pub variant pgx2_model::PaperPreset::UsLegal
+pub variant pgx2_model::PaperPreset::UsLetter
+pub variant pgx2_model::PaperPreset::UsTabloid
+pub variant pgx2_model::TextAlignment::Center
+pub variant pgx2_model::TextAlignment::Justified
+pub variant pgx2_model::TextAlignment::Left
+pub variant pgx2_model::TextAlignment::Natural
+pub variant pgx2_model::TextAlignment::Right
 
-## crate: pgx2-pdf (0 items)
+## crate: pgx2-pdf (47 items)
+pub enum pgx2_pdf::PdfError #[non_exhaustive]
+pub field pgx2_pdf::Pdf17InspectionReport::extracted_unicode_text: String
+pub field pgx2_pdf::Pdf17InspectionReport::has_binary_marker: bool
+pub field pgx2_pdf::Pdf17InspectionReport::has_tounicode_cmap: bool
+pub field pgx2_pdf::Pdf17InspectionReport::link_annotation_count: usize
+pub field pgx2_pdf::Pdf17InspectionReport::media_boxes: Vec<[f32; 4]>
+pub field pgx2_pdf::Pdf17InspectionReport::outline_item_count: usize
+pub field pgx2_pdf::Pdf17InspectionReport::page_count: usize
+pub field pgx2_pdf::Pdf17InspectionReport::startxref_offset: usize
+pub field pgx2_pdf::Pdf17InspectionReport::verified_object_offsets: usize
+pub field pgx2_pdf::Pdf17InspectionReport::version_header: String
+pub field pgx2_pdf::Pdf17InspectionReport::xref_entry_count: usize
+pub field pgx2_pdf::PdfExportConfig::author: String
+pub field pgx2_pdf::PdfExportConfig::compress_streams: bool
+pub field pgx2_pdf::PdfExportConfig::embedded_bold_truetype_font: Option<Vec<u8>>
+pub field pgx2_pdf::PdfExportConfig::embedded_truetype_font: Option<Vec<u8>>
+pub field pgx2_pdf::PdfExportConfig::include_hyperlinks: bool
+pub field pgx2_pdf::PdfExportConfig::include_outlines: bool
+pub field pgx2_pdf::PdfExportConfig::subject: String
+pub field pgx2_pdf::PdfExportConfig::title: String
+pub field pgx2_pdf::PdfExportStats::deduped_stream_hits: usize
+pub field pgx2_pdf::PdfExportStats::indirect_objects: usize
+pub field pgx2_pdf::PdfExportStats::link_annotations: usize
+pub field pgx2_pdf::PdfExportStats::outline_bookmarks: usize
+pub field pgx2_pdf::PdfExportStats::page_count: usize
+pub field pgx2_pdf::PdfExportStats::pdf_bytes: usize
+pub field pgx2_pdf::PdfExportStats::unique_unicode_cids: usize
+pub fn pgx2_pdf::PdfExportConfig::with_author(self, author: impl Into<String>) -> Self
+pub fn pgx2_pdf::PdfExportConfig::with_compress_streams(self, enabled: bool) -> Self
+pub fn pgx2_pdf::PdfExportConfig::with_embedded_bold_font(self, font_bytes: Vec<u8>) -> Self
+pub fn pgx2_pdf::PdfExportConfig::with_embedded_truetype_font(self, font_bytes: Vec<u8>) -> Self
+pub fn pgx2_pdf::PdfExportConfig::with_include_hyperlinks(self, enabled: bool) -> Self
+pub fn pgx2_pdf::PdfExportConfig::with_include_outlines(self, enabled: bool) -> Self
+pub fn pgx2_pdf::PdfExportConfig::with_subject(self, subject: impl Into<String>) -> Self
+pub fn pgx2_pdf::PdfExportConfig::with_title(self, title: impl Into<String>) -> Self
+pub struct pgx2_pdf::Pdf17InspectionReport #[non_exhaustive]
+pub struct pgx2_pdf::PdfExportConfig #[non_exhaustive]
+pub struct pgx2_pdf::PdfExportStats #[non_exhaustive]
+pub use pgx2_pdf::Pdf17InspectionReport = objects::Pdf17InspectionReport
+pub use pgx2_pdf::PdfError = objects::PdfError
+pub use pgx2_pdf::PdfExportConfig = writer::PdfExportConfig
+pub use pgx2_pdf::PdfExportStats = writer::PdfExportStats
+pub variant pgx2_pdf::PdfError::Budget(pgx2_contracts::BudgetViolation)
+pub variant pgx2_pdf::PdfError::Drawable(pgx2_drawable::DrawableError)
+pub variant pgx2_pdf::PdfError::EmptyScene
+pub variant pgx2_pdf::PdfError::Image(pgx2_image::ImageError)
+pub variant pgx2_pdf::PdfError::InvalidStructure(&'static str)
 
-## crate: pgx2-query (0 items)
+## crate: pgx2-query (38 items)
+pub field pgx2_query::ExplainAnalyzeReport::actual_blocks_touched: usize
+pub field pgx2_query::ExplainAnalyzeReport::exec_time_us: u128
+pub field pgx2_query::ExplainAnalyzeReport::fast_in_place_patch: bool
+pub field pgx2_query::ExplainAnalyzeReport::memo_hits_delta: usize
+pub field pgx2_query::ExplainAnalyzeReport::plan: PhysicalPlan
+pub field pgx2_query::ExplainAnalyzeReport::plan_time_us: u128
+pub field pgx2_query::ExplainAnalyzeReport::word_cache_hits_delta: usize
+pub field pgx2_query::PhysicalPlan::active_components: Vec<String>
+pub field pgx2_query::PhysicalPlan::active_iwa_bytes: usize
+pub field pgx2_query::PhysicalPlan::applied_rules: Vec<&'static str>
+pub field pgx2_query::PhysicalPlan::column_mask: pgx2_wire::ColumnMask
+pub field pgx2_query::PhysicalPlan::fused_intervals: Vec<pgx2_edit::FusedReplaceInterval>
+pub field pgx2_query::PhysicalPlan::pruned_components: Vec<String>
+pub field pgx2_query::PhysicalPlan::pruned_iwa_bytes: usize
+pub field pgx2_query::PhysicalPlan::scan_strategy: PhysicalScanStrategy
+pub field pgx2_query::PhysicalPlan::total_estimated_cost: f64
+pub field pgx2_query::PhysicalPlan::use_memoized_delta_y_shift: bool
+pub field pgx2_query::QueryOptimizer::.. (private fields)
+pub field pgx2_query::QueryOptimizer::floating_zones: Vec<FloatingShapeZoneMap>
+pub field pgx2_query::QueryOptimizer::memo_cache: pgx2_layout::LayoutMemoCache
+pub field pgx2_query::QueryOptimizer::stats: CatalogStats
+pub field pgx2_query::QueryOptimizer::zones: Vec<BlockZoneMap>
+pub fn pgx2_query::ExplainAnalyzeReport::format_tree(&self, stats: &CatalogStats) -> String
+pub fn pgx2_query::PhysicalPlan::explain(&self, stats: &CatalogStats) -> String
+pub fn pgx2_query::PhysicalPlan::new(scan_strategy: PhysicalScanStrategy, total_estimated_cost: f64) -> Self
+pub fn pgx2_query::QueryOptimizer::execute_corpus_wand_query(&mut self, anchor_doc: &PagesDocument, dirty_bits: &DirtyBitSet, index: &mut BlockMaxWandCorpusIndex, query: &str, top_k: usize) -> (Vec<CorpusSearchHit>, WandExecutionMetrics, PhysicalPlan)
+pub fn pgx2_query::QueryOptimizer::execute_incremental_layout(&mut self, session: &mut EditorSession, cfg: &LayoutConfig, dpi: Dpi) -> Result<(SceneGraph, PhysicalPlan), ModelError>
+pub fn pgx2_query::QueryOptimizer::execute_incremental_page_svgs(&mut self, doc: &PagesDocument, dirty_bits: &DirtyBitSet, prev_page_svgs: &[String], prev_digests: &[u64], curr_scene: &SceneGraph, dpi: Dpi) -> (Vec<String>, PageDirtyMask256, PhysicalPlan)
+pub fn pgx2_query::QueryOptimizer::explain_analyze_incremental_layout(&mut self, session: &mut EditorSession, cfg: &LayoutConfig, dpi: Dpi) -> Result<(SceneGraph, ExplainAnalyzeReport), ModelError>
+pub fn pgx2_query::QueryOptimizer::new() -> Self
+pub fn pgx2_query::QueryOptimizer::optimize(&mut self, doc: &PagesDocument, dirty_bits: &DirtyBitSet, logical: &LogicalPlan) -> PhysicalPlan
+pub fn pgx2_query::QueryOptimizer::refresh_catalog(&mut self, doc: &PagesDocument, dirty_bits: &DirtyBitSet)
+pub struct pgx2_query::ExplainAnalyzeReport #[non_exhaustive]
+pub struct pgx2_query::PhysicalPlan #[non_exhaustive]
+pub struct pgx2_query::QueryOptimizer
+pub use pgx2_query::ExplainAnalyzeReport = plan_types::ExplainAnalyzeReport
+pub use pgx2_query::PhysicalPlan = plan_types::PhysicalPlan
+pub use pgx2_query::QueryOptimizer = optimizer::QueryOptimizer
 
-## crate: pgx2-raster (0 items)
+## crate: pgx2-raster (17 items)
+pub enum pgx2_raster::RasterError #[non_exhaustive]
+pub field pgx2_raster::RasterConfig::dpi: u32
+pub field pgx2_raster::RasterConfig::force_procedural_glyphs: bool
+pub field pgx2_raster::RasterConfig::paper_background: pgx2_drawable::ColorRgba8
+pub field pgx2_raster::RasterConfig::parallel_workers: usize
+pub fn pgx2_raster::RasterConfig::with_dpi(dpi: u32) -> Self
+pub fn pgx2_raster::RasterConfig::with_force_procedural_glyphs(self, enabled: bool) -> Self
+pub fn pgx2_raster::RasterConfig::with_paper_background(self, color: ColorRgba8) -> Self
+pub fn pgx2_raster::RasterConfig::with_parallel_workers(self, workers: usize) -> Self
+pub struct pgx2_raster::RasterConfig #[non_exhaustive]
+pub use pgx2_raster::RasterConfig = glyph_scene::RasterConfig
+pub use pgx2_raster::RasterError = subpixel_edge::RasterError
+pub variant pgx2_raster::RasterError::Budget(pgx2_contracts::BudgetViolation)
+pub variant pgx2_raster::RasterError::Drawable(pgx2_drawable::DrawableError)
+pub variant pgx2_raster::RasterError::Image(pgx2_image::ImageError)
+pub variant pgx2_raster::RasterError::InvalidDpi(u32)
+pub variant pgx2_raster::RasterError::PageOutOfRange { requested: usize, total: usize }
 
-## crate: pgx2-shaping (0 items)
+## crate: pgx2-shaping (6 items)
+pub const fn pgx2_shaping::WritingMode::is_vertical(self) -> bool
+pub enum pgx2_shaping::WritingMode #[non_exhaustive]
+pub use pgx2_shaping::WritingMode = vertical::WritingMode
+pub variant pgx2_shaping::WritingMode::HorizontalTb
+pub variant pgx2_shaping::WritingMode::VerticalLr
+pub variant pgx2_shaping::WritingMode::VerticalRl
 
 ## crate: pgx2-snappy (0 items)
 

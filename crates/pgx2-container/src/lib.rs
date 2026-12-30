@@ -2254,7 +2254,6 @@ mod facade_exports {
     }
 }
 
-#[doc(hidden)]
 pub use facade_exports::{classify_container_bytes, classify_container_path};
 
 #[doc(hidden)]
