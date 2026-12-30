@@ -26,7 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - Bumped workspace crates (`27` members / `22` publishable), `package.json`, `web/package.json`, `docs/api/public-api.snapshot.txt`, and `web/dist/pgx2_wasm.wasm` + `web/PROVENANCE.json` to `2.0.0` with zero visual parity regression (`macOS SSIM8 0.9615`, `9/9` `0-LSB` browser tests).
-- Froze the `2.0.0` SemVer API baseline in `docs/api/semver-baseline.txt` and `scripts/run_semver_checks.sh` at consolidation commit `fb34e4e`.
+- Froze the `2.0.0` SemVer API baseline in `docs/api/semver-baseline.txt` and `scripts/run_semver_checks.sh` at consolidation commit `f8e5277`.
 
 ## [1.1.4] - 2026-12-30
 

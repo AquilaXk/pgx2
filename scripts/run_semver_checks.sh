@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BASELINE_FILE="${REPO_ROOT}/docs/api/semver-baseline.txt"
-FROZEN_V2_BASELINE_REV="fb34e4ecdd47a91cf48d9d2b46dc1018d74b3f66"
+FROZEN_V2_BASELINE_REV="f8e5277b9e456efbf296757073ba7f72f6ab968a"
 
 PRINT_PLAN=0
 while [[ $# -gt 0 ]]; do
