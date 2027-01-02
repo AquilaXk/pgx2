@@ -261,7 +261,7 @@ fn test_tsk_format_struct_and_601_custom_formats() {
     cf_entry.set_bytes(1, cf_uid.encode_tsp_uuid());
     cf_entry.set_varint(2, 42);
     cf_entry.set_str(3, "Custom USD");
-    cf_entry.set_varint(4, 272);
+    cf_entry.set_varint(4, 270);
     cf_entry.set_str(5, "$#,##0.00;($#,##0.00);\"-\"");
     cf_entry.replace_repeated_bytes(7, vec![cond_neg.encode()]);
 
@@ -269,7 +269,7 @@ fn test_tsk_format_struct_and_601_custom_formats() {
     let mut cf_dt = RawMessage::default();
     cf_dt.set_bytes(1, dt_uid.encode_tsp_uuid());
     cf_dt.set_str(3, "Custom Date");
-    cf_dt.set_varint(4, 273);
+    cf_dt.set_varint(4, 272);
     cf_dt.set_str(5, "dd MMM yyyy h:mm a");
 
     let mut cf_list_msg = RawMessage::default();
@@ -290,8 +290,8 @@ fn test_tsk_format_struct_and_601_custom_formats() {
     assert_eq!(disp_cur.override_fg_rgba, Some(COLOR_NEGATIVE_RED_RGBA));
 
     let mut cust_num_msg = RawMessage::default();
-    cust_num_msg.set_varint(1, 272);
-    cust_num_msg.set_bytes(14, cf_uid.encode_tsp_uuid());
+    cust_num_msg.set_varint(1, 270);
+    cust_num_msg.set_bytes(40, cf_uid.encode_tsp_uuid());
     let cust_spec =
         decode_tsk_format_struct(&cust_num_msg.encode(), Some(&cf_list), &budget).unwrap();
     assert_eq!(
@@ -304,8 +304,8 @@ fn test_tsk_format_struct_and_601_custom_formats() {
     assert_eq!(cust_spec.format_value(&CalcValue::Number(0.0)).text, "-");
 
     let mut cust_dt_msg = RawMessage::default();
-    cust_dt_msg.set_varint(1, 273);
-    cust_dt_msg.set_bytes(14, dt_uid.encode_tsp_uuid());
+    cust_dt_msg.set_varint(1, 272);
+    cust_dt_msg.set_bytes(40, dt_uid.encode_tsp_uuid());
     let dt_spec = decode_tsk_format_struct(&cust_dt_msg.encode(), Some(&cf_list), &budget).unwrap();
     let serial = ymd_to_serial_days(2026, 12, 27) + (15.5 / 24.0);
     assert_eq!(
@@ -619,8 +619,8 @@ fn custom_text_format_caps_pattern_length_and_output_amplification() {
     let long_pat = "@".repeat(512);
 
     let mut fmt_msg = RawMessage::default();
-    fmt_msg.set_varint(1, 274);
-    fmt_msg.set_str(15, &long_pat);
+    fmt_msg.set_varint(1, 271);
+    fmt_msg.set_str(19, &long_pat);
     assert!(matches!(
         decode_tsk_format_struct(&fmt_msg.encode(), None, &budget),
         Err(NativeTableWireError::MalformedPayload(
@@ -630,7 +630,7 @@ fn custom_text_format_caps_pattern_length_and_output_amplification() {
 
     let mut cf_entry = RawMessage::default();
     cf_entry.set_varint(2, 1);
-    cf_entry.set_varint(4, 274);
+    cf_entry.set_varint(4, 271);
     cf_entry.set_str(5, &long_pat);
     let mut cf_list = RawMessage::default();
     cf_list.replace_repeated_bytes(2, vec![cf_entry.encode()]);
@@ -642,8 +642,8 @@ fn custom_text_format_caps_pattern_length_and_output_amplification() {
     ));
 
     let mut small_fmt = RawMessage::default();
-    small_fmt.set_varint(1, 274);
-    small_fmt.set_str(15, &"@".repeat(256));
+    small_fmt.set_varint(1, 271);
+    small_fmt.set_str(19, &"@".repeat(256));
     let spec = decode_tsk_format_struct(&small_fmt.encode(), None, &budget).unwrap();
     let big_cell = CalcValue::Text("X".repeat(16_384));
     let disp = spec.format_value(&big_cell);
@@ -1153,11 +1153,11 @@ fn tsk_format_all_kinds_currencies_fractions_dates_durations_and_custom_conditio
     assert_eq!(base.format_value(&CalcValue::Number(255.0)).text, "00FF");
 
     for acc in [1u64, 2, 3, 4, 5, 6, 7, 8, 9, 32, 0] {
-        let frac = make_fmt(270, &|m| m.set_varint(7, acc));
+        let frac = make_fmt(262, &|m| m.set_varint(11, acc));
         assert!(!frac.format_value(&CalcValue::Number(0.5)).text.is_empty());
     }
 
-    let chk = make_fmt(262, &|_| {});
+    let chk = make_fmt(263, &|_| {});
     assert!(!chk.format_value(&CalcValue::Bool(true)).text.is_empty());
     let star = make_fmt(267, &|_| {});
     assert!(!star.format_value(&CalcValue::Number(4.0)).text.is_empty());
@@ -1173,7 +1173,7 @@ fn tsk_format_all_kinds_currencies_fractions_dates_durations_and_custom_conditio
         "yyyy-MM-dd",
         "'Date:' yy MMMM MMM MM M dd d HH H hh h mm m ss s a",
     ] {
-        let dt = make_fmt(261, &|m| m.set_str(10, pat));
+        let dt = make_fmt(261, &|m| m.set_str(14, pat));
         let _ = dt.to_cell_data_format();
         assert!(!dt
             .format_value(&CalcValue::DateSerial(serial))
@@ -1188,9 +1188,9 @@ fn tsk_format_all_kinds_currencies_fractions_dates_durations_and_custom_conditio
 
     for (style, largest, smallest) in [(1u64, 8, 1), (0, 4, 2), (0, 16, 1), (0, 8, 1)] {
         let dur = make_fmt(268, &|m| {
-            m.set_varint(11, style);
-            m.set_varint(12, largest);
-            m.set_varint(13, smallest);
+            m.set_varint(7, style);
+            m.set_varint(15, largest);
+            m.set_varint(16, smallest);
         });
         assert!(!dur
             .format_value(&CalcValue::DurationSec(3661.0))
@@ -1217,7 +1217,7 @@ fn tsk_format_all_kinds_currencies_fractions_dates_durations_and_custom_conditio
     let mut cf_entry = RawMessage::default();
     cf_entry.set_varint(2, 77);
     cf_entry.set_str(3, "MultiCond");
-    cf_entry.set_varint(4, 272);
+    cf_entry.set_varint(4, 270);
     cf_entry.set_str(5, "0.0");
     cf_entry.set_f64(6, 1.0);
     cf_entry.replace_repeated_bytes(7, conds);
@@ -1226,8 +1226,8 @@ fn tsk_format_all_kinds_currencies_fractions_dates_durations_and_custom_conditio
     let cf_list = decode_custom_format_list_601(&cf_list_msg.encode(), &budget).unwrap();
 
     let mut ref_by_key = RawMessage::default();
-    ref_by_key.set_varint(1, 272);
-    ref_by_key.set_varint(16, 77);
+    ref_by_key.set_varint(1, 270);
+    ref_by_key.set_varint(18, 77);
     let key_spec = decode_tsk_format_struct(&ref_by_key.encode(), Some(&cf_list), &budget).unwrap();
     assert_eq!(
         key_spec.format_value(&CalcValue::Number(-12.5)).text,
@@ -1249,21 +1249,21 @@ fn tsk_format_all_kinds_currencies_fractions_dates_durations_and_custom_conditio
     );
     assert_eq!(key_spec.format_value(&CalcValue::Number(42.0)).text, "42.0");
 
-    let custom_txt_prefix = make_fmt(274, &|m| m.set_str(15, "ID-"));
+    let custom_txt_prefix = make_fmt(271, &|m| m.set_str(19, "ID-"));
     assert_eq!(
         custom_txt_prefix
             .format_value(&CalcValue::Text("42".to_string()))
             .text,
         "ID-42"
     );
-    let custom_txt_at = make_fmt(274, &|m| m.set_str(15, "[@]"));
+    let custom_txt_at = make_fmt(271, &|m| m.set_str(19, "[@]"));
     assert_eq!(
         custom_txt_at
             .format_value(&CalcValue::Text("ok".to_string()))
             .text,
         "[ok]"
     );
-    let custom_txt_empty = make_fmt(274, &|_| {});
+    let custom_txt_empty = make_fmt(271, &|_| {});
     assert_eq!(
         custom_txt_empty
             .format_value(&CalcValue::Text("plain".to_string()))
@@ -1406,4 +1406,366 @@ fn bnc_currency_type_10_and_empty_cell_formatting_are_clean() {
     assert_eq!(pct.format_value(&CalcValue::Empty).text, "");
     assert_eq!(pct.format_value(&CalcValue::Number(0.085)).text, "8.5%");
     assert_eq!(pct.format_value(&CalcValue::Number(0.10)).text, "10%");
+}
+
+#[test]
+fn p0_4_native_bnc_v5_flags_and_wide_offsets_with_fail_closed_bounds() {
+    use pgx2_table::{
+        resolve_tile_row_byte_offset, BncEncodedRow, BncV5Cursor, BNC_EMPTY_SLOT_SENTINEL,
+        BNC_FLAG_DECIMAL128, BNC_FLAG_STYLE_KEY, BNC_NATIVE_FLAG_BOOL_FORMAT,
+        BNC_NATIVE_FLAG_COMMENT, BNC_NATIVE_FLAG_COND_RULE_STYLE, BNC_NATIVE_FLAG_COND_STYLE,
+        BNC_NATIVE_FLAG_CONTROL, BNC_NATIVE_FLAG_FORMULA, BNC_NATIVE_FLAG_FORMULA_ERROR,
+        BNC_NATIVE_FLAG_SUGGEST, BNC_NATIVE_FLAG_TEXT_STYLE, BNC_V5_MAGIC_VERSION,
+    };
+    use std::collections::BTreeMap;
+
+    let d128 = Decimal128Payload::from_f64_scaled(123.45).unwrap();
+    let native_flags = BNC_FLAG_DECIMAL128
+        | BNC_FLAG_STYLE_KEY
+        | BNC_NATIVE_FLAG_TEXT_STYLE
+        | BNC_NATIVE_FLAG_COND_STYLE
+        | BNC_NATIVE_FLAG_COND_RULE_STYLE
+        | BNC_NATIVE_FLAG_FORMULA
+        | BNC_NATIVE_FLAG_CONTROL
+        | BNC_NATIVE_FLAG_FORMULA_ERROR
+        | BNC_NATIVE_FLAG_SUGGEST
+        | BNC_NATIVE_FLAG_BOOL_FORMAT
+        | BNC_NATIVE_FLAG_COMMENT;
+
+    let mut cell_buf = Vec::new();
+    cell_buf.push(BNC_V5_MAGIC_VERSION);
+    cell_buf.push(6);
+    cell_buf.extend_from_slice(&0u16.to_le_bytes());
+    cell_buf.extend_from_slice(&0u16.to_le_bytes());
+    cell_buf.extend_from_slice(&0u16.to_le_bytes());
+    cell_buf.extend_from_slice(&native_flags.to_le_bytes());
+    cell_buf.extend_from_slice(&d128.0);
+    for key in [11u32, 22, 33, 44, 55, 66, 77, 88, 99, 111] {
+        cell_buf.extend_from_slice(&key.to_le_bytes());
+    }
+
+    let cur = BncV5Cursor::open(&cell_buf, 0).unwrap();
+    let rec = cur.decode_record(false, &BTreeMap::new(), &BTreeMap::new());
+    assert_eq!(rec.style_key, Some(11));
+    assert_eq!(rec.text_style_key, Some(22));
+    assert_eq!(rec.cond_rule_key, Some(33));
+    assert_eq!(rec.cond_rule_style_key, Some(44));
+    assert_eq!(rec.formula_key, Some(55));
+    assert_eq!(rec.control_key, Some(66));
+    assert_eq!(rec.formula_error_key, Some(77));
+    assert_eq!(rec.suggest_key, Some(88));
+    assert_eq!(rec.format_key, Some(99));
+    assert_eq!(rec.comment_key, Some(111));
+    assert_eq!(rec.border_key, None);
+
+    let mut wide_storage = vec![0u8; 256];
+    wide_storage.extend_from_slice(&cell_buf);
+    let mut wide_offsets = Vec::new();
+    wide_offsets.extend_from_slice(&BNC_EMPTY_SLOT_SENTINEL.to_le_bytes());
+    wide_offsets.extend_from_slice(&64u16.to_le_bytes());
+    let mut row_msg = RawMessage::default();
+    row_msg.set_varint(1, 3);
+    row_msg.set_varint(2, 1);
+    row_msg.set_bytes(6, wide_storage);
+    row_msg.set_bytes(7, wide_offsets);
+    row_msg.set_bool(8, true);
+
+    let decoded_row = BncEncodedRow::from_wire_row_bytes(&row_msg.encode()).unwrap();
+    assert!(decoded_row.has_wide_offsets);
+    assert!(decoded_row.cursor_at_col(0).is_none());
+    let c1 = decoded_row.cursor_at_col(1).unwrap();
+    let r1 = c1.decode_record(false, &BTreeMap::new(), &BTreeMap::new());
+    assert_eq!(r1.formula_key, Some(55));
+    assert_eq!(r1.text_style_key, Some(22));
+
+    assert!(resolve_tile_row_byte_offset(0xFFFE, true, 128).is_err());
+    let mut oob_row = RawMessage::default();
+    oob_row.set_varint(1, 0);
+    oob_row.set_bytes(6, vec![5u8; 32]);
+    oob_row.set_bytes(7, 100u16.to_le_bytes().to_vec());
+    oob_row.set_bool(8, true);
+    assert!(BncEncodedRow::from_wire_row_bytes(&oob_row.encode()).is_err());
+}
+
+#[test]
+fn p0_4_tsk_format_wire_codes_native_custom_format_and_hidden_states_owner() {
+    use pgx2_table::{decode_hidden_states_owner_archive, TableUidMap};
+
+    let budget = SecurityBudget::strict_default();
+
+    assert_eq!(
+        NativeFormatKind::from_wire_code(262),
+        NativeFormatKind::Fraction
+    );
+    assert_eq!(
+        NativeFormatKind::from_wire_code(263),
+        NativeFormatKind::Checkbox
+    );
+    assert_eq!(
+        NativeFormatKind::from_wire_code(266),
+        NativeFormatKind::PopUp
+    );
+    assert_eq!(
+        NativeFormatKind::from_wire_code(270),
+        NativeFormatKind::CustomNumber
+    );
+    assert_eq!(
+        NativeFormatKind::from_wire_code(271),
+        NativeFormatKind::CustomText
+    );
+    assert_eq!(
+        NativeFormatKind::from_wire_code(272),
+        NativeFormatKind::CustomDateTime
+    );
+    assert_eq!(
+        NativeFormatKind::from_wire_code(273),
+        NativeFormatKind::CustomDuration
+    );
+    assert_eq!(
+        NativeFormatKind::from_wire_code(274),
+        NativeFormatKind::CustomCurrency
+    );
+
+    let uid = Uuid128::new(0xABCD, 0x1234);
+    let mut default_data = RawMessage::default();
+    default_data.set_str(1, "#,##0.00");
+    default_data.set_f64(2, 1.0);
+    let mut cond_data = RawMessage::default();
+    cond_data.set_str(1, "[Red](#,##0.00)");
+    let mut cond_msg = RawMessage::default();
+    cond_msg.set_varint(1, 3);
+    cond_msg.set_f64(4, 0.0);
+    cond_msg.set_bytes(3, cond_data.encode());
+    let mut native_cf = RawMessage::default();
+    native_cf.set_str(1, "Native Accounting");
+    native_cf.set_varint(2, 270);
+    native_cf.set_bytes(3, default_data.encode());
+    native_cf.replace_repeated_bytes(4, vec![cond_msg.encode()]);
+    native_cf.set_varint(5, 270);
+    let mut list_msg = RawMessage::default();
+    list_msg.replace_repeated_bytes(1, vec![uid.encode_tsp_uuid()]);
+    list_msg.replace_repeated_bytes(2, vec![native_cf.encode()]);
+
+    let cf_list = decode_custom_format_list_601(&list_msg.encode(), &budget).unwrap();
+    let mut fstruct = RawMessage::default();
+    fstruct.set_varint(1, 270);
+    fstruct.set_bytes(40, uid.encode_tsp_uuid());
+    let spec = decode_tsk_format_struct(&fstruct.encode(), Some(&cf_list), &budget).unwrap();
+    assert_eq!(
+        spec.format_value(&CalcValue::Number(1234.5)).text,
+        "1,234.50"
+    );
+    let neg = spec.format_value(&CalcValue::Number(-42.5));
+    assert_eq!(neg.text, "(42.50)");
+    assert_eq!(neg.override_fg_rgba, Some(COLOR_NEGATIVE_RED_RGBA));
+
+    let mut frac_msg = RawMessage::default();
+    frac_msg.set_varint(1, 262);
+    frac_msg.set_varint(11, (-2i32) as u64);
+    let frac_spec = decode_tsk_format_struct(&frac_msg.encode(), None, &budget).unwrap();
+    assert_eq!(frac_spec.fraction_max_denom, 99);
+
+    let mut dt_msg = RawMessage::default();
+    dt_msg.set_varint(1, 261);
+    dt_msg.set_bool(10, true);
+    dt_msg.set_bool(12, true);
+    dt_msg.set_bool(13, false);
+    dt_msg.set_str(14, "HH:mm:ss");
+    let dt_spec = decode_tsk_format_struct(&dt_msg.encode(), None, &budget).unwrap();
+    assert!(dt_spec.base_use_minus_sign);
+    assert!(dt_spec.suppress_date_format);
+    assert!(!dt_spec.suppress_time_format);
+    assert_eq!(dt_spec.date_time_pattern, "HH:mm:ss");
+
+    let mut bad_cf_data = RawMessage::default();
+    bad_cf_data.set_str(1, &"#".repeat(512));
+    let mut bad_cf = RawMessage::default();
+    bad_cf.set_str(1, "Oversized");
+    bad_cf.set_varint(2, 270);
+    bad_cf.set_bytes(3, bad_cf_data.encode());
+    bad_cf.set_varint(5, 270);
+    let mut bad_list = RawMessage::default();
+    bad_list.replace_repeated_bytes(2, vec![bad_cf.encode()]);
+    assert!(matches!(
+        decode_custom_format_list_601(&bad_list.encode(), &budget),
+        Err(NativeTableWireError::MalformedPayload(
+            "TSK.CustomFormat.pattern_too_long"
+        ))
+    ));
+
+    let r1_uid = Uuid128::new(0xAA, 1);
+    let r3_uid = Uuid128::new(0xAA, 3);
+    let c2_uid = Uuid128::new(0xBB, 2);
+    let mut umap = TableUidMap::default();
+    umap.insert_row(r1_uid, 1);
+    umap.insert_row(r3_uid, 3);
+    umap.insert_col(c2_uid, 2);
+
+    let mut col_entry = RawMessage::default();
+    col_entry.set_bytes(1, c2_uid.encode_tsp_uuid());
+    col_entry.set_varint(2, 1);
+    let mut col_dim = RawMessage::default();
+    col_dim.replace_repeated_bytes(1, vec![col_entry.encode()]);
+
+    let mut row_u = RawMessage::default();
+    row_u.set_bytes(1, r1_uid.encode_tsp_uuid());
+    row_u.set_varint(2, 1);
+    let mut row_f = RawMessage::default();
+    row_f.set_bytes(1, r3_uid.encode_tsp_uuid());
+    row_f.set_varint(2, 2);
+    let mut row_dim = RawMessage::default();
+    row_dim.replace_repeated_bytes(1, vec![row_u.encode(), row_f.encode()]);
+
+    let mut state = RawMessage::default();
+    state.set_varint(1, 1);
+    state.set_bytes(2, col_dim.encode());
+    state.set_bytes(3, row_dim.encode());
+    let mut owner = RawMessage::default();
+    owner.set_bytes(1, Uuid128::new(0x1, 0x2).encode_tsp_uuid());
+    owner.replace_repeated_bytes(2, vec![state.encode()]);
+
+    let decoded =
+        decode_hidden_states_owner_archive(&owner.encode(), 5, 4, Some(&umap), &budget).unwrap();
+    assert!(decoded.row_visibility.is_visible(0));
+    assert!(!decoded.row_visibility.is_visible(1));
+    assert!(!decoded.row_visibility.is_visible(3));
+    assert!(decoded.col_visibility.is_visible(0));
+    assert!(!decoded.col_visibility.is_visible(2));
+    assert_eq!(decoded.user_hidden_rows, vec![1]);
+    assert_eq!(decoded.filter_hidden_rows, vec![3]);
+    assert_eq!(decoded.user_hidden_cols, vec![2]);
+
+    let mut native_empty_6204 = RawMessage::default();
+    native_empty_6204.set_bytes(1, vec![0x10, 0x01, 0x18, 0x02]);
+    native_empty_6204.set_varint(3, 0);
+    let empty_hs =
+        decode_hidden_state_6204(&native_empty_6204.encode(), 4, 3, None, &budget).unwrap();
+    assert!(empty_hs.row_visibility.is_visible(0));
+    assert!(empty_hs.user_hidden_rows.is_empty());
+    assert!(empty_hs.filter_hidden_rows.is_empty());
+
+    assert!(
+        decode_hidden_states_owner_archive(&owner.encode(), 100_000, 100_000, None, &budget)
+            .is_err()
+    );
+}
+
+#[test]
+fn p0_6_native_tsce_ast_colon_tract_bid128_and_function_ids() {
+    use pgx2_table::{
+        decompile_tsce_native_formula_archive, tsce_native_ast_op, tsce_native_function_name,
+    };
+
+    let budget = SecurityBudget::strict_default();
+    assert_eq!(tsce_native_function_name(15), Some("AVERAGE"));
+    assert_eq!(tsce_native_function_name(62), Some("IF"));
+    assert_eq!(tsce_native_function_name(84), Some("MAX"));
+    assert_eq!(tsce_native_function_name(88), Some("MIN"));
+    assert_eq!(tsce_native_function_name(168), Some("SUM"));
+    assert_eq!(tsce_native_function_name(192), Some("VLOOKUP"));
+
+    let make_native_cell = |col_delta: i64, row_delta: i64| -> Vec<u8> {
+        let mut cm = RawMessage::default();
+        cm.set_varint(1, encode_zigzag_i64(col_delta));
+        cm.set_bool(2, false);
+        let mut rm = RawMessage::default();
+        rm.set_varint(1, encode_zigzag_i64(row_delta));
+        rm.set_bool(2, false);
+        let mut nd = RawMessage::default();
+        nd.set_varint(1, u64::from(tsce_native_ast_op::CELL_REF));
+        nd.set_bytes(26, cm.encode());
+        nd.set_bytes(27, rm.encode());
+        nd.encode()
+    };
+
+    let make_bid128_node = |val: f64| -> Vec<u8> {
+        let payload = Decimal128Payload::from_f64_scaled(val).unwrap();
+        let bits = u128::from_le_bytes(payload.0);
+        let mut nd = RawMessage::default();
+        nd.set_varint(1, u64::from(tsce_native_ast_op::NUMBER));
+        nd.set_f64(4, val);
+        nd.set_varint(42, bits as u64);
+        nd.set_varint(43, (bits >> 64) as u64);
+        nd.encode()
+    };
+
+    let make_fn = |fid: u32, nargs: u32| -> Vec<u8> {
+        let mut nd = RawMessage::default();
+        nd.set_varint(1, u64::from(tsce_native_ast_op::FUNCTION));
+        nd.set_varint(2, u64::from(fid));
+        nd.set_varint(3, u64::from(nargs));
+        nd.encode()
+    };
+
+    let if_formula = wrap_formula(vec![
+        make_native_cell(-1, 0),
+        make_bid128_node(2000.0),
+        ast_node_op(tsce_native_ast_op::GREATER_THAN_OR_EQUAL),
+        ast_node_op(tsce_native_ast_op::BEGIN_THUNK),
+        make_bid128_node(0.1),
+        ast_node_op(tsce_native_ast_op::END_THUNK),
+        ast_node_op(tsce_native_ast_op::BEGIN_THUNK),
+        make_bid128_node(0.05),
+        ast_node_op(tsce_native_ast_op::END_THUNK),
+        make_fn(62, 3),
+    ]);
+    assert_eq!(
+        decompile_tsce_native_formula_archive(
+            &if_formula,
+            &FormulaDecompileContext::at(1, 4),
+            &budget
+        )
+        .unwrap(),
+        "=IF(D2>=2000, 0.1, 0.05)"
+    );
+
+    let mut paren = RawMessage::default();
+    paren.set_varint(1, u64::from(tsce_native_ast_op::LIST_OR_PAREN));
+    paren.set_varint(13, 1);
+    let mul_formula = wrap_formula(vec![
+        make_native_cell(-2, 0),
+        make_bid128_node(1.0),
+        make_native_cell(-1, 0),
+        ast_node_op(tsce_native_ast_op::SUBTRACTION),
+        paren.encode(),
+        ast_node_op(tsce_native_ast_op::MULTIPLICATION),
+    ]);
+    assert_eq!(
+        decompile_tsce_native_formula_archive(
+            &mul_formula,
+            &FormulaDecompileContext::at(1, 5),
+            &budget
+        )
+        .unwrap(),
+        "=D2*(1-E2)"
+    );
+
+    let mut rel_col = RawMessage::default();
+    rel_col.set_varint(1, 0);
+    let mut rel_row = RawMessage::default();
+    rel_row.set_varint(1, (-4i32) as u64);
+    rel_row.set_varint(2, (-1i32) as u64);
+    let mut tract = RawMessage::default();
+    tract.set_bytes(1, rel_col.encode());
+    tract.set_bytes(2, rel_row.encode());
+    let mut tract_node = RawMessage::default();
+    tract_node.set_varint(1, u64::from(tsce_native_ast_op::AST_COLON_TRACT_NODE));
+    tract_node.set_bytes(40, tract.encode());
+    let t_uid = Uuid128::new(0x7777, 0x8888);
+    let mut xtbl = RawMessage::default();
+    xtbl.set_bytes(1, t_uid.encode_tsp_uuid());
+    tract_node.set_bytes(28, xtbl.encode());
+
+    let sum_formula = wrap_formula(vec![tract_node.encode(), make_fn(168, 1)]);
+    let ctx = FormulaDecompileContext::at(5, 5).with_table_name(t_uid, "Invoice");
+    assert_eq!(
+        decompile_tsce_native_formula_archive(&sum_formula, &ctx, &budget).unwrap(),
+        "=SUM(Invoice::F2:F5)"
+    );
+
+    let bad_op = wrap_formula(vec![ast_node_op(999)]);
+    assert!(matches!(
+        decompile_tsce_native_formula_archive(&bad_op, &ctx, &budget),
+        Err(NativeTableWireError::UnsupportedAstToken(999))
+    ));
 }

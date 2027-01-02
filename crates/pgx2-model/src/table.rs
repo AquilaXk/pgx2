@@ -9,9 +9,10 @@ use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_table::bnc_v5::decode_bnc_v1_cell_record;
 use pgx2_table::{
     combine_row_visibility, decode_conditional_style_datalist_f12, decode_custom_format_list_601,
-    decode_format_datalist_f11, decode_formula_datalist_f6, decode_header_name_mgr_6366,
-    decode_hidden_state_6204, decode_merge_region_map_f13, decode_table_filter_set_6220,
-    decode_table_uid_map_6267, BncHorizAlign, BncV5Cursor, BncVertAlign, BorderLineStyle,
+    decode_format_datalist_f11, decode_formula_datalist_f6, decode_formula_datalist_f6_raw,
+    decode_header_name_mgr_6366, decode_hidden_state_6204, decode_merge_region_map_f13,
+    decode_table_filter_set_6220, decode_table_uid_map_6267, decompile_tsce_native_formula_archive,
+    resolve_tile_row_byte_offset, BncHorizAlign, BncV5Cursor, BncVertAlign, BorderLineStyle,
     BorderStroke, CellBorderBox, CellDataFormat, ConditionalFormatRuleSet, CustomFormatList,
     FormulaDecompileContext, HeaderNameLookup, MergeCellRole, MergeRegion, PackedTableBncArchive,
     RowVisibilityBitset, TableDataInterner, TableSheetModel, TableUidMap, BNC_EMPTY_SLOT_SENTINEL,
@@ -251,33 +252,98 @@ fn unpack_rgba_u32(rgba: u32) -> crate::RgbaColor {
     }
 }
 
-/// Decodes a `TSD.StrokeArchive` message into a [`BorderStroke`].
-pub fn decode_tsd_stroke_archive(bytes: &[u8]) -> Option<BorderStroke> {
-    let msg = RawMessage::decode(bytes).ok()?;
+/// Detailed `TSD.StrokeArchive` properties including cap, join, miter limit, dash array, and double-line marker.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedTsdStroke {
+    /// Core resolved `BorderStroke` (style, width, RGBA).
+    pub stroke: BorderStroke,
+    /// Line cap (`0` = Butt, `1` = Round, `2` = Square).
+    pub cap: u8,
+    /// Line join (`0` = Miter, `1` = Round, `2` = Bevel).
+    pub join: u8,
+    /// Miter join limit.
+    pub miter_limit: f32,
+    /// Decoded custom dash/gap lengths in points (bounded to 16 segments).
+    pub dash_pattern_pt: Vec<f32>,
+    /// Pattern phase offset in points.
+    pub dash_phase_pt: f32,
+    /// Whether this stroke represents a double-line border.
+    pub is_double: bool,
+}
+
+const MAX_STROKE_DASH_SEGMENTS: usize = 16;
+
+/// Decodes a `TSD.StrokeArchive` (or `SmartStrokeArchive` wrapper) into full stroke attributes.
+#[doc(hidden)]
+pub fn decode_tsd_stroke_archive_detailed(bytes: &[u8]) -> Option<DecodedTsdStroke> {
+    let outer = RawMessage::decode(bytes).ok()?;
+    let (msg, smart_name) = if outer.get_f32(2).is_none() && outer.get_bytes(6).is_none() {
+        let super_msg = outer
+            .get_bytes(1)
+            .and_then(|sb| RawMessage::decode(sb).ok());
+        let sname = outer.get_str(2).ok().flatten().map(str::to_string);
+        match super_msg {
+            Some(sm) => (sm, sname),
+            None => (outer, None),
+        }
+    } else {
+        let sname = outer.get_str(7).ok().flatten().map(str::to_string);
+        (outer, sname)
+    };
+
     let width_pt = msg.get_f32(2).unwrap_or(1.0);
+    let cap = (msg.get_varint(3).unwrap_or(0).min(2)) as u8;
+    let join = (msg.get_varint(4).unwrap_or(0).min(2)) as u8;
+    let miter_limit = msg
+        .get_f32(5)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(4.0);
     let color = msg
         .get_bytes(1)
         .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(cb).ok())
         .map(pack_rgba_u32)
         .unwrap_or(0x0000_00FF);
 
-    let mut style = BorderLineStyle::Solid;
+    let is_double = smart_name
+        .as_deref()
+        .is_some_and(|n| n.to_ascii_lowercase().contains("double"));
+
+    let mut dashes: Vec<f32> = Vec::new();
+    let mut dash_phase_pt = 0.0f32;
+    let mut style = if is_double {
+        BorderLineStyle::Double
+    } else {
+        BorderLineStyle::Solid
+    };
+
     if let Some(pat_bytes) = msg.get_bytes(6) {
         if let Ok(pat) = RawMessage::decode(pat_bytes) {
-            let mut dashes: Vec<f32> = Vec::new();
+            dash_phase_pt = pat
+                .get_f32(2)
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(0.0);
+            let declared_count = pat
+                .get_varint(3)
+                .map(|c| (c as usize).min(MAX_STROKE_DASH_SEGMENTS));
             for f in &pat.fields {
                 if f.field_number == 4 {
                     match &f.value {
                         pgx2_wire::FieldValue::Fixed32(b) => {
-                            let v = f32::from_le_bytes(*b);
-                            if v.is_finite() && v > 0.0 {
-                                dashes.push(v);
+                            if dashes.len() < MAX_STROKE_DASH_SEGMENTS {
+                                let v = f32::from_le_bytes(*b);
+                                if v.is_finite() && v >= 0.0 {
+                                    dashes.push(v);
+                                }
                             }
                         }
                         pgx2_wire::FieldValue::LengthDelimited(packed) => {
                             for ch in packed.as_chunks::<4>().0 {
+                                if dashes.len() >= MAX_STROKE_DASH_SEGMENTS {
+                                    break;
+                                }
                                 let v = f32::from_le_bytes(*ch);
-                                if v.is_finite() && v > 0.0 {
+                                if v.is_finite() && v >= 0.0 {
                                     dashes.push(v);
                                 }
                             }
@@ -286,35 +352,88 @@ pub fn decode_tsd_stroke_archive(bytes: &[u8]) -> Option<BorderStroke> {
                     }
                 }
             }
+            if let Some(cnt) = declared_count {
+                if cnt > 0 && cnt < dashes.len() {
+                    dashes.truncate(cnt);
+                }
+            }
             match pat.get_varint(1) {
-                Some(2) => return Some(BorderStroke::none()),
+                Some(2) => {
+                    return Some(DecodedTsdStroke {
+                        stroke: BorderStroke::none(),
+                        cap,
+                        join,
+                        miter_limit,
+                        dash_pattern_pt: Vec::new(),
+                        dash_phase_pt: 0.0,
+                        is_double: false,
+                    });
+                }
                 Some(0) => {
-                    if let Some(&first_dash) = dashes.first() {
-                        style = if first_dash <= (width_pt.max(0.5) * 1.5) {
+                    let has_positive_cycle = dashes.iter().any(|&v| v > 0.0);
+                    if !has_positive_cycle {
+                        return Some(DecodedTsdStroke {
+                            stroke: BorderStroke::none(),
+                            cap,
+                            join,
+                            miter_limit,
+                            dash_pattern_pt: Vec::new(),
+                            dash_phase_pt: 0.0,
+                            is_double: false,
+                        });
+                    }
+                    if !is_double {
+                        let first_dash = dashes.first().copied().unwrap_or(0.0);
+                        style = if first_dash <= (width_pt.max(0.5) * 1.5)
+                            || (cap == 1 && first_dash <= width_pt.max(0.5) * 2.0)
+                        {
                             BorderLineStyle::Dotted
                         } else {
                             BorderLineStyle::Dashed
                         };
-                    } else {
-                        return Some(BorderStroke::none());
                     }
                 }
-                _ => style = BorderLineStyle::Solid,
+                _ => {
+                    if !is_double {
+                        style = BorderLineStyle::Solid;
+                    }
+                }
             }
         }
     }
 
-    if width_pt <= 0.0 || (color & 0xFF) == 0 {
-        return Some(BorderStroke::none());
+    if !width_pt.is_finite() || width_pt <= 0.0 || (color & 0xFF) == 0 {
+        return Some(DecodedTsdStroke {
+            stroke: BorderStroke::none(),
+            cap,
+            join,
+            miter_limit,
+            dash_pattern_pt: Vec::new(),
+            dash_phase_pt: 0.0,
+            is_double: false,
+        });
     }
     if style == BorderLineStyle::Solid && width_pt <= 0.35 {
         style = BorderLineStyle::Hairline;
     }
-    Some(BorderStroke {
-        style,
-        width_pt,
-        rgba: color,
+    Some(DecodedTsdStroke {
+        stroke: BorderStroke {
+            style,
+            width_pt,
+            rgba: color,
+        },
+        cap,
+        join,
+        miter_limit,
+        dash_pattern_pt: dashes,
+        dash_phase_pt,
+        is_double,
     })
+}
+
+/// Decodes a `TSD.StrokeArchive` message into a [`BorderStroke`].
+pub fn decode_tsd_stroke_archive(bytes: &[u8]) -> Option<BorderStroke> {
+    decode_tsd_stroke_archive_detailed(bytes).map(|d| d.stroke)
 }
 
 /// Encodes a [`BorderStroke`] into a `TSD.StrokeArchive` message.
@@ -328,21 +447,28 @@ pub fn encode_tsd_stroke_archive(stroke: BorderStroke) -> Vec<u8> {
         BorderLineStyle::None => {
             pat.set_varint(1, 2);
         }
-        BorderLineStyle::Solid | BorderLineStyle::Hairline | BorderLineStyle::Double => {
+        BorderLineStyle::Solid | BorderLineStyle::Hairline => {
             pat.set_varint(1, 1);
+        }
+        BorderLineStyle::Double => {
+            pat.set_varint(1, 1);
+            msg.set_str(7, "double");
         }
         BorderLineStyle::Dashed => {
             pat.set_varint(1, 0);
+            pat.set_varint(3, 2);
             let mut dash = Vec::with_capacity(8);
             dash.extend_from_slice(&4.0f32.to_le_bytes());
             dash.extend_from_slice(&2.0f32.to_le_bytes());
             pat.set_bytes(4, dash);
         }
         BorderLineStyle::Dotted => {
+            msg.set_varint(3, 1);
             pat.set_varint(1, 0);
+            pat.set_varint(3, 2);
             let mut dash = Vec::with_capacity(8);
-            dash.extend_from_slice(&1.0f32.to_le_bytes());
-            dash.extend_from_slice(&1.0f32.to_le_bytes());
+            dash.extend_from_slice(&0.001f32.to_le_bytes());
+            dash.extend_from_slice(&2.0f32.to_le_bytes());
             pat.set_bytes(4, dash);
         }
     }
@@ -1086,13 +1212,145 @@ fn decode_text_style_table_f7(
     out
 }
 
+/// Shared horizontal/vertical gridline edge table resolving `TST.StrokeSidecarArchive`
+/// conflicts by highest signed `order` under `SecurityBudget` bounds.
+struct SharedBorderEdgeGrid {
+    rows: usize,
+    cols: usize,
+    h_edges: Vec<Option<(BorderStroke, i32, u8)>>,
+    v_edges: Vec<Option<(BorderStroke, i32, u8)>>,
+}
+
+impl SharedBorderEdgeGrid {
+    fn new_bounded(rows: u32, cols: u32, budget: &SecurityBudget) -> Option<Self> {
+        if rows == 0 || cols == 0 {
+            return None;
+        }
+        budget.check_table_cells(rows, cols).ok()?;
+        let r = rows as usize;
+        let c = cols as usize;
+        let h_len = r.checked_add(1)?.checked_mul(c)?;
+        let v_len = r.checked_mul(c.checked_add(1)?)?;
+        let edge_limit = budget.max_table_cells().saturating_mul(2).max(16);
+        if h_len > edge_limit || v_len > edge_limit {
+            return None;
+        }
+        Some(Self {
+            rows: r,
+            cols: c,
+            h_edges: vec![None; h_len],
+            v_edges: vec![None; v_len],
+        })
+    }
+
+    #[inline]
+    fn set_horizontal(
+        &mut self,
+        h_line: usize,
+        col: usize,
+        stroke: BorderStroke,
+        order: i32,
+        side_mask: u8,
+    ) {
+        if h_line <= self.rows && col < self.cols {
+            let slot = &mut self.h_edges[h_line * self.cols + col];
+            match *slot {
+                Some((prev_st, prev_ord, prev_mask)) => {
+                    let mask = prev_mask | side_mask;
+                    if order >= prev_ord {
+                        *slot = Some((stroke, order, mask));
+                    } else {
+                        *slot = Some((prev_st, prev_ord, mask));
+                    }
+                }
+                None => {
+                    *slot = Some((stroke, order, side_mask));
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn set_vertical(
+        &mut self,
+        row: usize,
+        v_line: usize,
+        stroke: BorderStroke,
+        order: i32,
+        side_mask: u8,
+    ) {
+        if row < self.rows && v_line <= self.cols {
+            let stride = self.cols + 1;
+            let slot = &mut self.v_edges[row * stride + v_line];
+            match *slot {
+                Some((prev_st, prev_ord, prev_mask)) => {
+                    let mask = prev_mask | side_mask;
+                    if order >= prev_ord {
+                        *slot = Some((stroke, order, mask));
+                    } else {
+                        *slot = Some((prev_st, prev_ord, mask));
+                    }
+                }
+                None => {
+                    *slot = Some((stroke, order, side_mask));
+                }
+            }
+        }
+    }
+
+    fn materialize_into_borders(&self, borders: &mut BTreeMap<(u32, u32), CellBorderBox>) {
+        for h_line in 0..=self.rows {
+            let base = h_line * self.cols;
+            for c in 0..self.cols {
+                if let Some((st, _, mask)) = self.h_edges[base + c] {
+                    let c_u32 = c as u32;
+                    let mirror_both = st.style == BorderLineStyle::None || mask == 0b11;
+                    if h_line < self.rows && (mirror_both || (mask & 0b01) != 0) {
+                        borders.entry((h_line as u32, c_u32)).or_default().top = Some(st);
+                    }
+                    if h_line > 0 && (mirror_both || (mask & 0b10) != 0) {
+                        borders
+                            .entry(((h_line - 1) as u32, c_u32))
+                            .or_default()
+                            .bottom = Some(st);
+                    }
+                }
+            }
+        }
+        let v_stride = self.cols + 1;
+        for r in 0..self.rows {
+            let r_u32 = r as u32;
+            let base = r * v_stride;
+            for v_line in 0..=self.cols {
+                if let Some((st, _, mask)) = self.v_edges[base + v_line] {
+                    let mirror_both = st.style == BorderLineStyle::None || mask == 0b11;
+                    if v_line < self.cols && (mirror_both || (mask & 0b01) != 0) {
+                        borders.entry((r_u32, v_line as u32)).or_default().left = Some(st);
+                    }
+                    if v_line > 0 && (mirror_both || (mask & 0b10) != 0) {
+                        borders
+                            .entry((r_u32, (v_line - 1) as u32))
+                            .or_default()
+                            .right = Some(st);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn decode_stroke_layers_into_borders(
     model_msg: &RawMessage,
     rows: u32,
     cols: u32,
     all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+    budget: &SecurityBudget,
     borders: &mut BTreeMap<(u32, u32), CellBorderBox>,
 ) {
+    let Some(mut grid) = SharedBorderEdgeGrid::new_bounded(rows, cols, budget) else {
+        return;
+    };
+
     if let Some(sc_ref) = model_msg.get_bytes(49) {
         if let Ok(sc_id) = decode_reference(sc_ref) {
             if let Some(sc_obj) = all_objs.get(&sc_id) {
@@ -1102,8 +1360,7 @@ fn decode_stroke_layers_into_borders(
                 ) {
                     if let Some(sc_msg) = sc_obj.primary_message() {
                         const MAX_SIDECAR_RUNS: usize = 65_536;
-                        const MAX_SIDECAR_CELLS: usize = 262_144;
-                        let mut edge_orders: BTreeMap<(u32, u32, u8), u32> = BTreeMap::new();
+                        let max_sidecar_cells = budget.max_table_cells().saturating_mul(2);
                         let mut visited_layers: BTreeSet<(u8, ObjectId)> = BTreeSet::new();
                         let mut total_runs = 0usize;
                         let mut total_cells = 0usize;
@@ -1168,70 +1425,20 @@ fn decode_stroke_layers_into_borders(
                                     else {
                                         continue;
                                     };
-                                    let Ok(order) = u32::try_from(run.get_varint(4).unwrap_or(0))
-                                    else {
-                                        continue;
-                                    };
-                                    let max_off = len.min(span_limit - origin).min(512);
+                                    let order = run.get_varint(4).unwrap_or(0) as i32;
+                                    let max_off = len.min(span_limit - origin).min(4_096);
                                     for off in 0..max_off {
                                         total_cells += 1;
-                                        if total_cells > MAX_SIDECAR_CELLS {
+                                        if total_cells > max_sidecar_cells {
                                             break 'sidecar;
                                         }
-                                        let idx = origin + off;
-                                        let (r, c) = if is_col_layer {
-                                            (idx, rc_idx)
-                                        } else {
-                                            (rc_idx, idx)
-                                        };
-                                        let key = (r, c, side_idx);
-                                        let prev_ord = edge_orders.get(&key).copied();
-                                        if prev_ord.is_none_or(|p| order >= p) {
-                                            edge_orders.insert(key, order);
-                                            let entry = borders.entry((r, c)).or_default();
-                                            match side_idx {
-                                                0 => entry.top = Some(st),
-                                                1 => entry.right = Some(st),
-                                                2 => entry.bottom = Some(st),
-                                                _ => entry.left = Some(st),
-                                            }
-                                        }
-                                        if st.style == BorderLineStyle::None {
-                                            let neighbor = match side_idx {
-                                                0 if r > 0 => Some((r - 1, c, 2u8)),
-                                                1 if c
-                                                    .checked_add(1)
-                                                    .is_some_and(|nc| nc < cols) =>
-                                                {
-                                                    Some((r, c + 1, 3u8))
-                                                }
-                                                2 if r
-                                                    .checked_add(1)
-                                                    .is_some_and(|nr| nr < rows) =>
-                                                {
-                                                    Some((r + 1, c, 0u8))
-                                                }
-                                                3 if c > 0 => Some((r, c - 1, 1u8)),
-                                                _ => None,
-                                            };
-                                            if let Some((nr, nc, nside)) = neighbor {
-                                                let nkey = (nr, nc, nside);
-                                                if edge_orders
-                                                    .get(&nkey)
-                                                    .copied()
-                                                    .is_none_or(|p| order >= p)
-                                                {
-                                                    edge_orders.insert(nkey, order);
-                                                    let nentry =
-                                                        borders.entry((nr, nc)).or_default();
-                                                    match nside {
-                                                        0 => nentry.top = Some(st),
-                                                        1 => nentry.right = Some(st),
-                                                        2 => nentry.bottom = Some(st),
-                                                        _ => nentry.left = Some(st),
-                                                    }
-                                                }
-                                            }
+                                        let idx = (origin + off) as usize;
+                                        let rc = rc_idx as usize;
+                                        match side_idx {
+                                            0 => grid.set_horizontal(rc, idx, st, order, 0b01),
+                                            2 => grid.set_horizontal(rc + 1, idx, st, order, 0b10),
+                                            3 => grid.set_vertical(idx, rc, st, order, 0b01),
+                                            _ => grid.set_vertical(idx, rc + 1, st, order, 0b10),
                                         }
                                     }
                                 }
@@ -1242,6 +1449,8 @@ fn decode_stroke_layers_into_borders(
             }
         }
     }
+
+    grid.materialize_into_borders(borders);
 
     let mut layer_ids: Vec<ObjectId> = Vec::new();
     for f in &model_msg.fields {
@@ -1292,6 +1501,12 @@ fn decode_stroke_layers_into_borders(
                         if entry.left.is_none() {
                             entry.left = Some(st);
                         }
+                        if c > 0 {
+                            let prev = borders.entry((r, c - 1)).or_default();
+                            if prev.right.is_none() {
+                                prev.right = Some(st);
+                            }
+                        }
                     }
                 } else {
                     let r = row_col_idx;
@@ -1300,6 +1515,12 @@ fn decode_stroke_layers_into_borders(
                         let entry = borders.entry((r, c)).or_default();
                         if entry.top.is_none() {
                             entry.top = Some(st);
+                        }
+                        if r > 0 {
+                            let prev = borders.entry((r - 1, c)).or_default();
+                            if prev.bottom.is_none() {
+                                prev.bottom = Some(st);
+                            }
                         }
                     }
                 }
@@ -1329,6 +1550,8 @@ pub struct TableRichMetadata {
     pub rich_styles: BTreeMap<(u32, u32), TableRichCellStyle>,
     pub typed_values: BTreeMap<(u32, u32), CalcValue>,
     pub hidden_rows: Vec<u32>,
+    #[doc(hidden)]
+    pub hidden_cols: Vec<u32>,
     pub extra_tile_ids: Vec<ObjectId>,
     pub floating_pos_pt: Option<(u32, f32, f32)>,
     pub legacy_style: bool,
@@ -2139,8 +2362,12 @@ pub fn encode_table_archive_objects(table: &PagesTable) -> Vec<ArchiveObject> {
         data_list_msg,
     );
 
-    let col_bucket_obj =
-        encode_header_bucket_6006(&col_bucket_id, &packed.col_widths_pt, &[], table.rows);
+    let col_bucket_obj = encode_header_bucket_6006(
+        &col_bucket_id,
+        &packed.col_widths_pt,
+        &table.ext.hidden_cols,
+        table.rows,
+    );
     let row_bucket_obj = encode_header_bucket_6006(
         &row_bucket_id,
         &packed.row_heights_pt,
@@ -2552,6 +2779,10 @@ fn apply_decoded_bnc_record(
     col_u32: u32,
     rec: &pgx2_table::BncV5CellRecord,
     formula_map: &BTreeMap<u32, String>,
+    raw_native_formulas: &BTreeMap<u32, Vec<u8>>,
+    uid_map: Option<&TableUidMap>,
+    header_names: Option<&HeaderNameLookup>,
+    native_budget: &SecurityBudget,
     format_map: &BTreeMap<u32, String>,
     native_format_map: &BTreeMap<u32, CellDataFormat>,
     cond_map: &BTreeMap<u32, String>,
@@ -2569,8 +2800,22 @@ fn apply_decoded_bnc_record(
             .insert((row_idx, col_u32), rec.value.clone());
     }
     if let Some(fk) = rec.formula_key {
-        if let Some(f_str) = formula_map.get(&fk) {
-            out_ext.formulas.insert((row_idx, col_u32), f_str.clone());
+        let mut resolved_formula = None;
+        if let Some(raw_blob) = raw_native_formulas.get(&fk) {
+            let mut fctx = FormulaDecompileContext::at(row_idx, col_u32);
+            fctx.uid_map = uid_map;
+            fctx.header_names = header_names;
+            if let Ok(decompiled) =
+                decompile_tsce_native_formula_archive(raw_blob, &fctx, native_budget)
+            {
+                resolved_formula = Some(decompiled);
+            }
+        }
+        if resolved_formula.is_none() {
+            resolved_formula = formula_map.get(&fk).cloned();
+        }
+        if let Some(f_str) = resolved_formula {
+            out_ext.formulas.insert((row_idx, col_u32), f_str);
         }
     }
     if let Some(fmk) = rec.format_key {
@@ -2598,7 +2843,7 @@ fn apply_decoded_bnc_record(
     }
     let style_props = rec.style_key.and_then(|sk| cell_style_map.get(&sk));
     let cell_text_spec = rec
-        .formula_key
+        .text_style_key
         .and_then(|tk| text_style_map_f7.get(&tk))
         .or_else(|| rec.style_key.and_then(|sk| text_style_map_f7.get(&sk)));
     if let Some(ts) = cell_text_spec {
@@ -2679,6 +2924,10 @@ fn decode_tile_row_into_table(
     rich_texts: &BTreeMap<u32, String>,
     rich_entries: &BTreeMap<u32, DecodedRichCellEntry>,
     formula_map: &BTreeMap<u32, String>,
+    raw_native_formulas: &BTreeMap<u32, Vec<u8>>,
+    uid_map: Option<&TableUidMap>,
+    header_names: Option<&HeaderNameLookup>,
+    native_budget: &SecurityBudget,
     format_map: &BTreeMap<u32, String>,
     native_format_map: &BTreeMap<u32, CellDataFormat>,
     cond_map: &BTreeMap<u32, String>,
@@ -2692,6 +2941,7 @@ fn decode_tile_row_into_table(
 ) -> Result<(), WireError> {
     let row_msg = RawMessage::decode(row_bytes)?;
     let row_idx = row_base_offset + (row_msg.get_varint(1).unwrap_or(0) as u32);
+    let has_wide_offsets = row_msg.get_bool(8).unwrap_or(false);
     let (buf, offsets, prefer_v1) = match (row_msg.get_bytes(6), row_msg.get_bytes(7)) {
         (Some(b6), Some(o7)) if !b6.is_empty() => (b6, o7, false),
         _ => match (row_msg.get_bytes(3), row_msg.get_bytes(4)) {
@@ -2704,8 +2954,8 @@ fn decode_tile_row_into_table(
     let mut active_offsets: Vec<(usize, usize)> = Vec::new();
     for col in 0..slot_count {
         let off = u16::from_le_bytes([offsets[col * 2], offsets[col * 2 + 1]]);
-        if off != TST_EMPTY_CELL_SENTINEL {
-            active_offsets.push((col, off as usize));
+        if let Some(byte_pos) = resolve_tile_row_byte_offset(off, has_wide_offsets, buf.len())? {
+            active_offsets.push((col, byte_pos));
         }
     }
     let mut sorted_bounds: Vec<usize> = active_offsets.iter().map(|&(_, o)| o).collect();
@@ -2714,11 +2964,11 @@ fn decode_tile_row_into_table(
     sorted_bounds.dedup();
 
     for &(col, pos) in &active_offsets {
-        if pos + 2 > buf.len() {
+        if pos.checked_add(2).is_none_or(|e| e > buf.len()) {
             return Err(WireError::UnexpectedEof);
         }
         let col_u32 = col as u32;
-        if !prefer_v1 && buf[pos] == 5 && pos + 12 <= buf.len() {
+        if !prefer_v1 && buf[pos] == 5 && pos.checked_add(12).is_some_and(|e| e <= buf.len()) {
             if let Some(cur) = BncV5Cursor::open(buf, pos) {
                 let rec = cur.decode_record(row_idx < header_rows, strings, rich_texts);
                 if let Some(rk) = cur.rich_text_key() {
@@ -2743,6 +2993,10 @@ fn decode_tile_row_into_table(
                     col_u32,
                     &rec,
                     formula_map,
+                    raw_native_formulas,
+                    uid_map,
+                    header_names,
+                    native_budget,
                     format_map,
                     native_format_map,
                     cond_map,
@@ -2763,7 +3017,7 @@ fn decode_tile_row_into_table(
             .copied()
             .find(|&b| b > pos)
             .unwrap_or(buf.len());
-        if (1..=4).contains(&buf[pos]) && pos + 12 <= cell_end {
+        if (1..=4).contains(&buf[pos]) && pos.checked_add(12).is_some_and(|e| e <= cell_end) {
             if let Some(rec) = decode_bnc_v1_cell_record(
                 buf,
                 pos,
@@ -2777,6 +3031,10 @@ fn decode_tile_row_into_table(
                     col_u32,
                     &rec,
                     formula_map,
+                    raw_native_formulas,
+                    uid_map,
+                    header_names,
+                    native_budget,
                     format_map,
                     native_format_map,
                     cond_map,
@@ -3602,7 +3860,7 @@ pub fn decode_table_from_info_object(
         .get_bytes(2)
         .map(resolve_header_bucket_ids)
         .unwrap_or_default();
-    let (real_col_widths, _) = decode_header_buckets_6006(&col_bucket_ids, all_objs)?;
+    let (real_col_widths, hidden_cols) = decode_header_buckets_6006(&col_bucket_ids, all_objs)?;
 
     let row_bucket_ids = ds_msg
         .get_bytes(1)
@@ -3665,9 +3923,13 @@ pub fn decode_table_from_info_object(
         decode_native_table_aux_context(model_msg, all_objs, &native_budget);
 
     let mut formula_map = decode_referenced_or_inline_datalist(&ds_msg, 6, 91, all_objs)?;
+    let mut raw_native_formulas: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
     if let Some(f6_bytes) =
         resolve_referenced_or_inline_payload(&ds_msg, 6, &[MSG_TABLE_DATA_LIST], all_objs)
     {
+        if let Ok(raw_map) = decode_formula_datalist_f6_raw(&f6_bytes, &native_budget) {
+            raw_native_formulas = raw_map;
+        }
         let mut fctx = FormulaDecompileContext::at(0, 0);
         fctx.uid_map = uid_map.as_ref();
         fctx.header_names = header_names.as_ref();
@@ -3894,13 +4156,21 @@ pub fn decode_table_from_info_object(
         rich_styles: BTreeMap::new(),
         typed_values: BTreeMap::new(),
         hidden_rows,
+        hidden_cols,
         extra_tile_ids,
         floating_pos_pt,
         legacy_style: model_msg.get_bool(95).unwrap_or(false),
         style_network: Some(Box::new(style_network)),
         cell_text_styles: BTreeMap::new(),
     };
-    decode_stroke_layers_into_borders(model_msg, rows, cols, all_objs, &mut ext.borders);
+    decode_stroke_layers_into_borders(
+        model_msg,
+        rows,
+        cols,
+        all_objs,
+        &native_budget,
+        &mut ext.borders,
+    );
     if !text_style_map_f7.is_empty() {
         if let Some(default_ts) = text_style_map_f7.values().next() {
             if let Some(ref mut net) = ext.style_network {
@@ -3924,6 +4194,10 @@ pub fn decode_table_from_info_object(
                         &rich_texts,
                         &rich_entries,
                         &formula_map,
+                        &raw_native_formulas,
+                        uid_map.as_ref(),
+                        header_names.as_ref(),
+                        &native_budget,
                         &format_map,
                         &native_format_map,
                         &cond_map,
@@ -4126,7 +4400,10 @@ pub fn decode_table_from_info_object(
     }
 
     let mut native_row_vis = RowVisibilityBitset::new_all_visible(rows);
-    let mut has_native_vis = false;
+    let mut native_col_vis = RowVisibilityBitset::new_all_visible(cols);
+    let mut has_native_row_vis = false;
+    let mut has_native_col_vis = false;
+
     if let Some(hs_obj) =
         find_table_referenced_object(model_msg, MSG_TST_HIDDEN_STATE_FORMULA_OWNER, all_objs)
     {
@@ -4139,7 +4416,9 @@ pub fn decode_table_from_info_object(
                 &native_budget,
             ) {
                 native_row_vis = combine_row_visibility(&native_row_vis, &hs.row_visibility);
-                has_native_vis = true;
+                native_col_vis = combine_row_visibility(&native_col_vis, &hs.col_visibility);
+                has_native_row_vis = true;
+                has_native_col_vis = true;
             }
         }
     }
@@ -4151,10 +4430,8 @@ pub fn decode_table_from_info_object(
                 decode_table_filter_set_6220(&fs_msg.encode(), uid_map.as_ref(), &native_budget)
             {
                 if fs.is_enabled && !fs.rules.is_empty() {
-                    let body_start = header_rows.min(rows);
-                    let body_end = rows.saturating_sub(ext.footer_rows).max(body_start);
                     let filter_vis =
-                        fs.evaluate_row_visibility(rows, body_start, body_end, |r, c| {
+                        fs.evaluate_row_visibility(rows, header_rows, ext.footer_rows, |r, c| {
                             ext.typed_values
                                 .get(&(r, c))
                                 .cloned()
@@ -4162,12 +4439,12 @@ pub fn decode_table_from_info_object(
                                 .unwrap_or(CalcValue::Empty)
                         });
                     native_row_vis = combine_row_visibility(&native_row_vis, &filter_vis);
-                    has_native_vis = true;
+                    has_native_row_vis = true;
                 }
             }
         }
     }
-    if has_native_vis {
+    if has_native_row_vis {
         for r in 0..rows {
             if !native_row_vis.is_visible(r) {
                 ext.hidden_rows.push(r);
@@ -4175,6 +4452,15 @@ pub fn decode_table_from_info_object(
         }
         ext.hidden_rows.sort_unstable();
         ext.hidden_rows.dedup();
+    }
+    if has_native_col_vis {
+        for c in 0..cols {
+            if !native_col_vis.is_visible(c) {
+                ext.hidden_cols.push(c);
+            }
+        }
+        ext.hidden_cols.sort_unstable();
+        ext.hidden_cols.dedup();
     }
 
     Ok(Some(PagesTable {
@@ -4288,8 +4574,9 @@ mod rich_cell_cap_tests {
         all_objs.insert(ObjectId(700), &sidecar_obj);
         all_objs.insert(ObjectId(701), &layer_obj);
 
+        let budget = SecurityBudget::strict_default();
         let mut borders = BTreeMap::new();
-        decode_stroke_layers_into_borders(&model_msg, 2, 2, &all_objs, &mut borders);
+        decode_stroke_layers_into_borders(&model_msg, 2, 2, &all_objs, &budget, &mut borders);
         assert_eq!(
             borders.get(&(0, 0)).and_then(|b| b.right).map(|e| e.style),
             Some(BorderLineStyle::None),
@@ -4302,10 +4589,161 @@ mod rich_cell_cap_tests {
         );
 
         let mut oob_borders = BTreeMap::new();
-        decode_stroke_layers_into_borders(&model_msg, 1, 1, &all_objs, &mut oob_borders);
+        decode_stroke_layers_into_borders(&model_msg, 1, 1, &all_objs, &budget, &mut oob_borders);
         assert!(
             !oob_borders.contains_key(&(0, 1)),
             "mirror must never emit out-of-bounds neighbor cells"
         );
+    }
+
+    #[test]
+    fn shared_border_grid_resolves_highest_signed_order_and_tsd_stroke_variants() {
+        let thick_low = BorderStroke::solid(3.0, 0xFF00_00FF);
+        let thin_high = BorderStroke::solid(0.5, 0x0000_FFFF);
+
+        let mut run_bottom = RawMessage::default();
+        run_bottom.set_varint(1, 0);
+        run_bottom.set_varint(2, 2);
+        run_bottom.set_bytes(3, encode_tsd_stroke_archive(thick_low));
+        run_bottom.set_varint(4, (-2i32) as u64);
+        let mut bot_layer_msg = RawMessage::default();
+        bot_layer_msg.set_varint(1, 0);
+        bot_layer_msg.replace_repeated_bytes(2, vec![run_bottom.encode()]);
+        let bot_layer_obj = ArchiveObject::new_single(
+            ObjectId(711),
+            MSG_TST_STROKE_LAYER_6201,
+            vec![1, 0, 5],
+            bot_layer_msg,
+        );
+
+        let mut run_top = RawMessage::default();
+        run_top.set_varint(1, 0);
+        run_top.set_varint(2, 2);
+        run_top.set_bytes(3, encode_tsd_stroke_archive(thin_high));
+        run_top.set_varint(4, 1);
+        let mut top_layer_msg = RawMessage::default();
+        top_layer_msg.set_varint(1, 1);
+        top_layer_msg.replace_repeated_bytes(2, vec![run_top.encode()]);
+        let top_layer_obj = ArchiveObject::new_single(
+            ObjectId(712),
+            MSG_TST_STROKE_LAYER_6201,
+            vec![1, 0, 5],
+            top_layer_msg,
+        );
+
+        let mut sidecar_msg = RawMessage::default();
+        sidecar_msg.set_varint(2, 2);
+        sidecar_msg.set_varint(3, 2);
+        sidecar_msg.replace_repeated_bytes(7, vec![encode_reference(ObjectId(711))]);
+        sidecar_msg.replace_repeated_bytes(6, vec![encode_reference(ObjectId(712))]);
+        let sidecar_obj = ArchiveObject::new_single(
+            ObjectId(710),
+            MSG_TST_STROKE_SIDECAR_6246,
+            vec![1, 0, 5],
+            sidecar_msg,
+        );
+        let mut model_msg = RawMessage::default();
+        model_msg.set_bytes(49, encode_reference(ObjectId(710)));
+
+        let mut all_objs: BTreeMap<ObjectId, &ArchiveObject> = BTreeMap::new();
+        all_objs.insert(ObjectId(710), &sidecar_obj);
+        all_objs.insert(ObjectId(711), &bot_layer_obj);
+        all_objs.insert(ObjectId(712), &top_layer_obj);
+
+        let budget = SecurityBudget::strict_default();
+        let mut borders = BTreeMap::new();
+        decode_stroke_layers_into_borders(&model_msg, 2, 2, &all_objs, &budget, &mut borders);
+        assert_eq!(borders.get(&(0, 0)).and_then(|b| b.bottom), Some(thin_high));
+        assert_eq!(borders.get(&(1, 0)).and_then(|b| b.top), Some(thin_high));
+
+        let mut huge_borders = BTreeMap::new();
+        decode_stroke_layers_into_borders(
+            &model_msg,
+            100_000,
+            100_000,
+            &all_objs,
+            &budget,
+            &mut huge_borders,
+        );
+        assert!(huge_borders.is_empty());
+
+        let dbl_bytes = encode_tsd_stroke_archive(BorderStroke::double(2.0, 0x1122_33FF));
+        let dbl_det = decode_tsd_stroke_archive_detailed(&dbl_bytes).unwrap();
+        assert_eq!(dbl_det.stroke.style, BorderLineStyle::Double);
+        assert!(dbl_det.is_double);
+
+        let dot_bytes = encode_tsd_stroke_archive(BorderStroke {
+            style: BorderLineStyle::Dotted,
+            width_pt: 1.0,
+            rgba: 0x3344_55FF,
+        });
+        let dot_det = decode_tsd_stroke_archive_detailed(&dot_bytes).unwrap();
+        assert_eq!(dot_det.stroke.style, BorderLineStyle::Dotted);
+        assert_eq!(dot_det.cap, 1);
+        assert_eq!(dot_det.dash_pattern_pt.len(), 2);
+
+        let mut tbl = PagesTable::new(
+            ObjectId(800),
+            ObjectId(801),
+            ObjectId(802),
+            ObjectId(803),
+            ObjectId(804),
+            0,
+            "HiddenCols",
+            2,
+            3,
+        );
+        tbl.ext.hidden_cols = vec![1];
+        let objs = encode_table_archive_objects(&tbl);
+        let obj_map: BTreeMap<ObjectId, &ArchiveObject> = objs.iter().map(|o| (o.id, o)).collect();
+        let reopened =
+            decode_table_from_info_object(ObjectId(800), ObjectId(801), 0, None, &obj_map)
+                .unwrap()
+                .unwrap();
+        assert_eq!(reopened.ext.hidden_cols, vec![1]);
+    }
+
+    #[test]
+    fn real_native_invoice_table_decodes_tsce_formulas_and_filter_footer_arg() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/samples/native_pages/native_invoice_live_formulas_table.pages");
+        if let Ok(bytes) = std::fs::read(&fixture) {
+            let mut doc = crate::PagesDocument::open_zip_bytes(&bytes).unwrap();
+            let tables = doc.tables().unwrap();
+            assert!(!tables.is_empty());
+            let inv = tables
+                .iter()
+                .find(|t| t.ext.formulas.values().any(|f| f.contains("SUM(")))
+                .expect("native invoice table must decode native TSCE SUM formula");
+            assert!(
+                inv.ext.formulas.values().any(|f| f.contains("IF(")),
+                "native invoice table must decode native TSCE IF formula, got: {:?}",
+                inv.ext.formulas
+            );
+            assert!(
+                inv.ext.formulas.values().any(|f| f.contains("AVERAGE(")),
+                "native invoice table must decode native TSCE AVERAGE formula, got: {:?}",
+                inv.ext.formulas
+            );
+        }
+
+        let mut rule = RawMessage::default();
+        rule.set_varint(1, 0);
+        rule.set_varint(2, 3);
+        rule.set_f64(3, 100.0);
+        let mut fset = RawMessage::default();
+        fset.set_varint(1, 0);
+        fset.set_bool(2, true);
+        fset.replace_repeated_bytes(4, vec![rule.encode()]);
+        let fs =
+            decode_table_filter_set_6220(&fset.encode(), None, &SecurityBudget::strict_default())
+                .unwrap();
+        let vals = [0.0, 50.0, 200.0, 10.0, 0.0];
+        let vis = fs.evaluate_row_visibility(5, 1, 1, |r, _| CalcValue::Number(vals[r as usize]));
+        assert!(vis.is_visible(0));
+        assert!(!vis.is_visible(1));
+        assert!(vis.is_visible(2));
+        assert!(!vis.is_visible(3));
+        assert!(vis.is_visible(4));
     }
 }

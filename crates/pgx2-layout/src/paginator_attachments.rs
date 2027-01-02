@@ -5,8 +5,8 @@
 use crate::fast_relayout::emit_column_rules_if_needed;
 use crate::paginator_objects::{
     flush_page_scene, layout_and_render_chart_svg, measure_footnotes_reserve_q26, PageMetricsSpec,
+    VisibleTableProjection,
 };
-use crate::shaping_wrap::build_rendered_table_row;
 use crate::*;
 use pgx2_container::fnv1a_64;
 use pgx2_contracts::SecurityBudget;
@@ -166,6 +166,27 @@ pub(crate) fn try_paginate_inline_attachment(
         if let Some(tbl) = table_by_u16.get(&att_offset) {
             let (col_rel_x, col_w) = cols_geom[*cur_col];
             let col_x = FpPt(left_m.0 + col_rel_x);
+            let proj = VisibleTableProjection::from_table(tbl);
+            if proj.is_empty() {
+                block_metrics.push(BlockLayoutMetric {
+                    block_index: b_idx,
+                    utf16_min: *u16_cursor,
+                    utf16_max: para_u16_end,
+                    page_index: pages.len(),
+                    section_index: active_sec_idx,
+                    column_index: *cur_col,
+                    line_start_idx: cur_lines.len(),
+                    line_count: 0,
+                    x_left: col_x,
+                    x_right: FpPt(col_x.0 + col_w),
+                    y_top: FpPt(*cur_y),
+                    y_bottom: FpPt(*cur_y),
+                    fingerprint: fnv1a_64(&tbl.table_model_id.0.to_le_bytes()),
+                });
+                st.prev_space_after = 0;
+                *u16_cursor = para_u16_end + 1;
+                return Ok(true);
+            }
             let row_height_for = |r: u32| -> FpPt {
                 let rh_pt = tbl
                     .ext
@@ -176,11 +197,7 @@ pub(crate) fn try_paginate_inline_attachment(
                     .max(8.0);
                 FpPt::from_f32(rh_pt)
             };
-            let col_widths: Vec<FpPt> = tbl
-                .col_widths_pt
-                .iter()
-                .map(|&w| FpPt::from_f32(w))
-                .collect();
+            let col_widths = proj.col_widths.clone();
             let raw_table_w: i32 = col_widths.iter().map(|w| w.0).sum();
             let stroke_inset_x = if raw_table_w > 0
                 && raw_table_w < col_w
@@ -192,7 +209,7 @@ pub(crate) fn try_paginate_inline_attachment(
             };
             let table_x = FpPt(col_x.0 + stroke_inset_x);
             let table_w_q26: i32 = raw_table_w.max(col_w);
-            let table_h_q26: i32 = (0..tbl.rows).map(|r| row_height_for(r).0).sum();
+            let table_h_q26: i32 = proj.visible_rows.iter().map(|&r| row_height_for(r).0).sum();
             let base_table_y =
                 if tbl.ext.legacy_style || (cur_lines.is_empty() && cur_prims.is_empty()) {
                     *cur_y
@@ -218,22 +235,11 @@ pub(crate) fn try_paginate_inline_attachment(
             *cur_y = slice_y;
             let block_top = *cur_y;
 
-            let max_span_h_for = |r: u32| -> i32 {
-                let mut max_rs = 1u32;
-                for c in 0..tbl.cols {
-                    let rs = tbl.resolved_cell_visual(r, c).row_span.max(1) as u32;
-                    if rs > max_rs {
-                        max_rs = rs;
-                    }
-                }
-                let end_r = (r + max_rs).min(tbl.rows);
-                (r..end_r).map(|rr| row_height_for(rr).0).sum()
-            };
             let full_body_h = (base_max_y - top_m.0).max(FpPt::SCALE * 40);
 
-            for r in 0..tbl.rows {
+            for (vis_pos, &r) in proj.visible_rows.iter().enumerate() {
                 let row_h = row_height_for(r);
-                let span_group_h = max_span_h_for(r);
+                let span_group_h = proj.max_visible_span_h(tbl, vis_pos, &row_height_for);
                 let check_h = if span_group_h <= full_body_h {
                     span_group_h
                 } else {
@@ -276,14 +282,17 @@ pub(crate) fn try_paginate_inline_attachment(
                     *col_max_y = top_m.0;
                     slice_y = *cur_y;
                     if tbl.repeat_header_rows && r >= tbl.header_rows {
-                        for hr in 0..tbl.header_rows {
+                        for &hr in &proj.visible_rows {
+                            if hr >= tbl.header_rows {
+                                break;
+                            }
                             let h_rh = row_height_for(hr);
-                            slice_rows.push(build_rendered_table_row(tbl, hr, h_rh));
+                            slice_rows.push(proj.build_projected_row(tbl, hr, h_rh));
                             *cur_y += h_rh.0;
                         }
                     }
                 }
-                slice_rows.push(build_rendered_table_row(tbl, r, row_h));
+                slice_rows.push(proj.build_projected_row(tbl, r, row_h));
                 *cur_y += row_h.0;
             }
             if !slice_rows.is_empty() {

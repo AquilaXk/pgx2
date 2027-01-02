@@ -12,12 +12,240 @@ use crate::*;
 use pgx2_contracts::SecurityBudget;
 use pgx2_drawable::WrapFitMode;
 use pgx2_model::{
-    BodyStorageSnapshot, FloatingShape, FootnoteEntry, PageSetup, ParagraphStyleSummary,
-    ShapeAnchor, TextAlignment, TextWrapMode, OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
+    BodyStorageSnapshot, FloatingShape, FootnoteEntry, PageSetup, PagesTable,
+    ParagraphStyleSummary, ShapeAnchor, TextAlignment, TextWrapMode, OBJECT_REPLACEMENT_CHAR,
+    SECTION_BREAK_CHAR,
 };
 use pgx2_shaping::ShapingWordCache;
 use pgx2_wire::ObjectId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Projected visible row/column mapping for a `PagesTable` with recalculated merge spans
+/// after skipping hidden rows and hidden columns.
+pub(crate) struct VisibleTableProjection {
+    pub(crate) visible_rows: Vec<u32>,
+    pub(crate) visible_cols: Vec<u32>,
+    pub(crate) col_widths: Vec<FpPt>,
+    has_hidden: bool,
+    recalculated_spans: BTreeMap<(u32, u32), (u32, u32, u16, u16)>,
+    covered_visible: BTreeSet<(u32, u32)>,
+}
+
+impl VisibleTableProjection {
+    pub(crate) fn from_table(tbl: &PagesTable) -> Self {
+        let has_hidden = !tbl.ext.hidden_rows.is_empty() || !tbl.ext.hidden_cols.is_empty();
+        if !has_hidden {
+            let visible_rows: Vec<u32> = (0..tbl.rows).collect();
+            let visible_cols: Vec<u32> = (0..tbl.cols).collect();
+            let col_widths: Vec<FpPt> = tbl
+                .col_widths_pt
+                .iter()
+                .map(|&w| FpPt::from_f32(w))
+                .collect();
+            return Self {
+                visible_rows,
+                visible_cols,
+                col_widths,
+                has_hidden: false,
+                recalculated_spans: BTreeMap::new(),
+                covered_visible: BTreeSet::new(),
+            };
+        }
+
+        let hidden_row_set: BTreeSet<u32> = tbl.ext.hidden_rows.iter().copied().collect();
+        let hidden_col_set: BTreeSet<u32> = tbl.ext.hidden_cols.iter().copied().collect();
+        let visible_rows: Vec<u32> = (0..tbl.rows)
+            .filter(|r| !hidden_row_set.contains(r))
+            .collect();
+        let visible_cols: Vec<u32> = (0..tbl.cols)
+            .filter(|c| !hidden_col_set.contains(c))
+            .collect();
+        let col_widths: Vec<FpPt> = visible_cols
+            .iter()
+            .map(|&c| {
+                let w = tbl.col_widths_pt.get(c as usize).copied().unwrap_or(140.0);
+                FpPt::from_f32(w)
+            })
+            .collect();
+
+        let mut recalculated_spans = BTreeMap::new();
+        let mut covered_visible = BTreeSet::new();
+        for (&(orig_r, orig_c), cell) in &tbl.cells {
+            if cell.row_span <= 1 && cell.col_span <= 1 {
+                continue;
+            }
+            let end_r = orig_r.saturating_add(cell.row_span as u32).min(tbl.rows);
+            let end_c = orig_c.saturating_add(cell.col_span as u32).min(tbl.cols);
+            let mut first_r = None;
+            let mut vis_rs = 0u16;
+            for r in orig_r..end_r {
+                if !hidden_row_set.contains(&r) {
+                    if first_r.is_none() {
+                        first_r = Some(r);
+                    }
+                    vis_rs = vis_rs.saturating_add(1);
+                }
+            }
+            let mut first_c = None;
+            let mut vis_cs = 0u16;
+            for c in orig_c..end_c {
+                if !hidden_col_set.contains(&c) {
+                    if first_c.is_none() {
+                        first_c = Some(c);
+                    }
+                    vis_cs = vis_cs.saturating_add(1);
+                }
+            }
+            if let (Some(vr), Some(vc)) = (first_r, first_c) {
+                recalculated_spans.insert((vr, vc), (orig_r, orig_c, vis_rs.max(1), vis_cs.max(1)));
+                for r in orig_r..end_r {
+                    if hidden_row_set.contains(&r) {
+                        continue;
+                    }
+                    for c in orig_c..end_c {
+                        if hidden_col_set.contains(&c) || (r == vr && c == vc) {
+                            continue;
+                        }
+                        covered_visible.insert((r, c));
+                    }
+                }
+            }
+        }
+
+        Self {
+            visible_rows,
+            visible_cols,
+            col_widths,
+            has_hidden: true,
+            recalculated_spans,
+            covered_visible,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.visible_rows.is_empty() || self.visible_cols.is_empty()
+    }
+
+    pub(crate) fn max_visible_span_h<F>(
+        &self,
+        tbl: &PagesTable,
+        vis_row_pos: usize,
+        row_height_for: &F,
+    ) -> i32
+    where
+        F: Fn(u32) -> FpPt,
+    {
+        let Some(&r) = self.visible_rows.get(vis_row_pos) else {
+            return 0;
+        };
+        let mut max_rs = 1usize;
+        for &c in &self.visible_cols {
+            let rs = if self.has_hidden {
+                if let Some(&(_, _, new_rs, _)) = self.recalculated_spans.get(&(r, c)) {
+                    new_rs.max(1) as usize
+                } else {
+                    1
+                }
+            } else {
+                tbl.resolved_cell_visual(r, c).row_span.max(1) as usize
+            };
+            if rs > max_rs {
+                max_rs = rs;
+            }
+        }
+        let end_pos = vis_row_pos
+            .saturating_add(max_rs)
+            .min(self.visible_rows.len());
+        self.visible_rows[vis_row_pos..end_pos]
+            .iter()
+            .map(|&rr| row_height_for(rr).0)
+            .sum()
+    }
+
+    pub(crate) fn build_projected_row(
+        &self,
+        tbl: &PagesTable,
+        r: u32,
+        row_h: FpPt,
+    ) -> RenderedTableRow {
+        if !self.has_hidden {
+            return build_rendered_table_row(tbl, r, row_h);
+        }
+        let full_row = build_rendered_table_row(tbl, r, row_h);
+        let mut promoted_cache: BTreeMap<u32, RenderedTableRow> = BTreeMap::new();
+        let mut cells = Vec::with_capacity(self.visible_cols.len());
+        let mut cell_visuals = Vec::with_capacity(self.visible_cols.len());
+
+        for &c in &self.visible_cols {
+            let c_idx = c as usize;
+            let base_cell =
+                full_row
+                    .cells
+                    .get(c_idx)
+                    .cloned()
+                    .unwrap_or_else(|| RenderedTableCell {
+                        display: String::new(),
+                        align: pgx2_model::CellAlign::Auto,
+                        bold: false,
+                        shaded: false,
+                        is_header: false,
+                        legacy_style: tbl.ext.legacy_style,
+                    });
+            let mut base_vis = full_row
+                .cell_visuals
+                .get(c_idx)
+                .cloned()
+                .unwrap_or_else(|| {
+                    TableCellVisualStyle::from_resolved(tbl.resolved_cell_visual(r, c))
+                });
+
+            if let Some(&(orig_r, orig_c, new_rs, new_cs)) = self.recalculated_spans.get(&(r, c)) {
+                if orig_r == r && orig_c == c {
+                    base_vis.row_span = new_rs;
+                    base_vis.col_span = new_cs;
+                    cells.push(base_cell);
+                    cell_visuals.push(base_vis);
+                } else {
+                    let src_row = if orig_r == r {
+                        &full_row
+                    } else {
+                        promoted_cache
+                            .entry(orig_r)
+                            .or_insert_with(|| build_rendered_table_row(tbl, orig_r, row_h))
+                    };
+                    let oc_idx = orig_c as usize;
+                    let src_cell = src_row.cells.get(oc_idx).cloned().unwrap_or(base_cell);
+                    let mut src_vis = src_row
+                        .cell_visuals
+                        .get(oc_idx)
+                        .cloned()
+                        .unwrap_or_else(|| base_vis.clone());
+                    for side in 0..4 {
+                        if base_vis.borders[side].is_some() {
+                            src_vis.borders[side] = base_vis.borders[side];
+                        }
+                    }
+                    src_vis.row_span = new_rs;
+                    src_vis.col_span = new_cs;
+                    cells.push(src_cell);
+                    cell_visuals.push(src_vis);
+                }
+            } else {
+                let _ = self.covered_visible.contains(&(r, c));
+                base_vis.row_span = 1;
+                base_vis.col_span = 1;
+                cells.push(base_cell);
+                cell_visuals.push(base_vis);
+            }
+        }
+
+        RenderedTableRow {
+            height: row_h,
+            cells,
+            cell_visuals,
+        }
+    }
+}
 
 /// Lays out and renders a `PagesChart` into an SVG `<g>` fragment, applying any native
 /// `ChartStyleOverrides` decoded from `TSCH` archives.
@@ -622,13 +850,12 @@ pub(crate) fn attach_floating_page_objects(
     for tbl in &meta.tables {
         if let Some((page_index, x_pt, y_pt)) = tbl.ext.floating_pos_pt {
             let tp = (page_index as usize).min(pages.len().saturating_sub(1));
-            let col_widths: Vec<FpPt> = tbl
-                .col_widths_pt
-                .iter()
-                .map(|&w| FpPt::from_f32(w))
-                .collect();
-            let mut rows_out = Vec::with_capacity(tbl.rows as usize);
-            for r in 0..tbl.rows {
+            let proj = VisibleTableProjection::from_table(tbl);
+            if proj.is_empty() {
+                continue;
+            }
+            let mut rows_out = Vec::with_capacity(proj.visible_rows.len());
+            for &r in &proj.visible_rows {
                 let rh_pt = tbl
                     .ext
                     .row_heights_pt
@@ -636,7 +863,7 @@ pub(crate) fn attach_floating_page_objects(
                     .copied()
                     .unwrap_or(tbl.default_row_height_pt)
                     .max(8.0);
-                rows_out.push(build_rendered_table_row(tbl, r, FpPt::from_f32(rh_pt)));
+                rows_out.push(proj.build_projected_row(tbl, r, FpPt::from_f32(rh_pt)));
             }
             if !rows_out.is_empty() {
                 let eff_y = if tbl.ext.legacy_style {
@@ -647,7 +874,7 @@ pub(crate) fn attach_floating_page_objects(
                 pages[tp].primitives.push(PagePrimitive::TableSlice {
                     x: FpPt::from_f32(x_pt),
                     y: FpPt::from_f32(eff_y),
-                    col_widths,
+                    col_widths: proj.col_widths,
                     rows: rows_out,
                 });
             }
@@ -695,4 +922,48 @@ pub(crate) fn attach_floating_page_objects(
         }
     }
     floating_metrics
+}
+
+#[cfg(test)]
+mod hidden_table_projection_tests {
+    use super::*;
+    use pgx2_model::TableCell;
+
+    #[test]
+    fn visible_table_projection_skips_hidden_rows_cols_and_recalculates_merges() {
+        let mut tbl = PagesTable::new(
+            ObjectId(1),
+            ObjectId(2),
+            ObjectId(3),
+            ObjectId(4),
+            ObjectId(5),
+            0,
+            "HiddenMerge",
+            4,
+            4,
+        );
+        tbl.col_widths_pt = vec![50.0, 60.0, 70.0, 80.0];
+        tbl.set_cell(0, 0, TableCell::text("OriginA"));
+        tbl.set_merge_span(0, 0, 2, 3);
+        tbl.set_cell(2, 0, TableCell::text("OriginB"));
+        tbl.set_merge_span(2, 0, 2, 2);
+        tbl.ext.hidden_rows = vec![2];
+        tbl.ext.hidden_cols = vec![1];
+
+        let proj = VisibleTableProjection::from_table(&tbl);
+        assert_eq!(proj.visible_rows, vec![0, 1, 3]);
+        assert_eq!(proj.visible_cols, vec![0, 2, 3]);
+        assert_eq!(proj.col_widths.len(), 3);
+
+        let r0 = proj.build_projected_row(&tbl, 0, FpPt::from_f32(20.0));
+        assert_eq!(r0.cells.len(), 3);
+        assert_eq!(r0.cells[0].display, "OriginA");
+        assert_eq!(r0.cell_visuals[0].row_span, 2);
+        assert_eq!(r0.cell_visuals[0].col_span, 2);
+
+        let r3 = proj.build_projected_row(&tbl, 3, FpPt::from_f32(20.0));
+        assert_eq!(r3.cells[0].display, "OriginB");
+        assert_eq!(r3.cell_visuals[0].row_span, 1);
+        assert_eq!(r3.cell_visuals[0].col_span, 1);
+    }
 }

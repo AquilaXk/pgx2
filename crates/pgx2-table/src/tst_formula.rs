@@ -91,6 +91,88 @@ pub mod tsce_ast_op {
     pub const ERROR: u32 = 33;
 }
 
+/// Native wire `TSCE.ASTNodeArchive.AST_node_type` opcodes.
+pub mod tsce_native_ast_op {
+    /// Binary `+` addition.
+    pub const ADDITION: u32 = 1;
+    /// Binary `-` subtraction.
+    pub const SUBTRACTION: u32 = 2;
+    /// Binary `*` multiplication.
+    pub const MULTIPLICATION: u32 = 3;
+    /// Binary `/` division.
+    pub const DIVISION: u32 = 4;
+    /// Binary `^` exponentiation.
+    pub const POWER: u32 = 5;
+    /// Binary `&` string concatenation.
+    pub const CONCATENATION: u32 = 6;
+    /// Binary `>` comparison.
+    pub const GREATER_THAN: u32 = 7;
+    /// Binary `>=` comparison.
+    pub const GREATER_THAN_OR_EQUAL: u32 = 8;
+    /// Binary `<` comparison.
+    pub const LESS_THAN: u32 = 9;
+    /// Binary `<=` comparison.
+    pub const LESS_THAN_OR_EQUAL: u32 = 10;
+    /// Binary `=` equality comparison.
+    pub const EQUAL_TO: u32 = 11;
+    /// Binary `<>` inequality comparison.
+    pub const NOT_EQUAL_TO: u32 = 12;
+    /// Unary `-` negation.
+    pub const NEGATION: u32 = 13;
+    /// Unary `+` plus sign.
+    pub const UNARY_PLUS: u32 = 14;
+    /// Postfix `%` percentage operator.
+    pub const PERCENT: u32 = 15;
+    /// Built-in function call (`f2 = func_id`, `f3 = num_args`).
+    pub const FUNCTION: u32 = 16;
+    /// Numeric literal (`f4 = f64`, `f42 = decimal_low`, `f43 = decimal_high`).
+    pub const NUMBER: u32 = 17;
+    /// Boolean literal (`f5 = bool`).
+    pub const BOOLEAN: u32 = 18;
+    /// String literal (`f6 = utf8`).
+    pub const STRING: u32 = 19;
+    /// Date literal (`f7 = epoch seconds f64`).
+    pub const DATE: u32 = 20;
+    /// Duration literal (`f20 = unit_num f64`, `f21 = unit`).
+    pub const DURATION: u32 = 21;
+    /// Empty / omitted function argument.
+    pub const EMPTY_ARG: u32 = 22;
+    /// Token attachment placeholder.
+    pub const TOKEN_ATTACHMENT: u32 = 23;
+    /// Legacy cell reference node.
+    pub const CELL_REF_LEGACY: u32 = 24;
+    /// List or explicit parenthesized expression (`f13 = num_args`).
+    pub const LIST_OR_PAREN: u32 = 25;
+    /// Array literal (`f17 = num_col`, `f18 = num_row`).
+    pub const ARRAY: u32 = 26;
+    /// Binary range colon operator `:`.
+    pub const COLON: u32 = 27;
+    /// Reference error (`#REF!`).
+    pub const REFERENCE_ERROR: u32 = 28;
+    /// Unknown / custom function call (`f16 = name`, `f17 = num_args`).
+    pub const UNKNOWN_FUNCTION: u32 = 29;
+    /// Trailing whitespace token (no-op).
+    pub const APPEND_WHITESPACE: u32 = 30;
+    /// Leading whitespace token (no-op).
+    pub const PREPEND_WHITESPACE: u32 = 31;
+    /// Begin lazy thunk marker (no-op).
+    pub const BEGIN_THUNK: u32 = 34;
+    /// End lazy thunk marker (no-op).
+    pub const END_THUNK: u32 = 35;
+    /// Indexed cell reference (`f26 = IndexColumn`, `f27 = IndexRow`, `f28 = CrossTableRef`).
+    pub const CELL_REF: u32 = 36;
+    /// Cross-table or UID cell reference.
+    pub const CELL_REF_CROSS_TABLE: u32 = 37;
+    /// Range colon operator `:`.
+    pub const COLON_RANGE: u32 = 38;
+    /// Range intersection operator (space).
+    pub const INTERSECT: u32 = 39;
+    /// Range union operator `,`.
+    pub const UNION: u32 = 40;
+    /// Compact colon-tract range reference (`f40 = ColonTract`, `f28 = CrossTableRef`, `f33 = StickyBits`).
+    pub const AST_COLON_TRACT_NODE: u32 = 67;
+}
+
 /// Bidirectional map between 128-bit row/column UUIDs and zero-based indices (`6267`).
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -499,6 +581,226 @@ pub const fn tsce_function_name(func_id: u32) -> Option<&'static str> {
         98 => Some("ISTEXT"),
         99 => Some("TRANSPOSE"),
         100 => Some("PRODUCT"),
+        _ => None,
+    }
+}
+
+/// Maps native `TSCE` built-in function IDs (`ASTNodeArchive.f2`) to canonical uppercase names.
+pub const fn tsce_native_function_name(func_id: u32) -> Option<&'static str> {
+    match func_id {
+        1 => Some("ABS"),
+        2 => Some("ACCRINT"),
+        3 => Some("ACCRINTM"),
+        4 => Some("ACOS"),
+        5 => Some("ACOSH"),
+        6 => Some("ADDRESS"),
+        7 => Some("AND"),
+        8 => Some("AREAS"),
+        9 => Some("ASIN"),
+        10 => Some("ASINH"),
+        11 => Some("ATAN"),
+        12 => Some("ATAN2"),
+        13 => Some("ATANH"),
+        14 => Some("AVEDEV"),
+        15 => Some("AVERAGE"),
+        16 => Some("AVERAGEA"),
+        17 => Some("BESSELJ"),
+        18 => Some("BETADIST"),
+        19 => Some("BETAINV"),
+        20 => Some("BIN2DEC"),
+        21 => Some("BIN2HEX"),
+        22 => Some("BIN2OCT"),
+        23 => Some("BINOMDIST"),
+        24 => Some("CEILING"),
+        25 => Some("CHAR"),
+        26 => Some("CHOOSE"),
+        27 => Some("CLEAN"),
+        28 => Some("CODE"),
+        29 => Some("COLUMN"),
+        30 => Some("COLUMNS"),
+        31 => Some("COMBIN"),
+        32 => Some("CONCATENATE"),
+        33 => Some("CONFIDENCE"),
+        34 => Some("CORREL"),
+        35 => Some("COS"),
+        36 => Some("COSH"),
+        37 => Some("COUNT"),
+        38 => Some("COUNTA"),
+        39 => Some("COUNTBLANK"),
+        40 => Some("COUNTIF"),
+        41 => Some("COVAR"),
+        42 => Some("DATE"),
+        43 => Some("DATEDIF"),
+        44 => Some("DATEVALUE"),
+        45 => Some("DAY"),
+        46 => Some("DAYS360"),
+        47 => Some("DB"),
+        48 => Some("DDB"),
+        49 => Some("DEGREES"),
+        50 => Some("DEVSQ"),
+        51 => Some("DOLLAR"),
+        52 => Some("EVEN"),
+        53 => Some("EXACT"),
+        54 => Some("EXP"),
+        55 => Some("FACT"),
+        56 => Some("FALSE"),
+        57 => Some("FIND"),
+        58 => Some("FIXED"),
+        59 => Some("FLOOR"),
+        60 => Some("FV"),
+        61 => Some("HLOOKUP"),
+        62 => Some("IF"),
+        63 => Some("INDEX"),
+        64 => Some("INDIRECT"),
+        65 => Some("INT"),
+        66 => Some("INTERCEPT"),
+        67 => Some("IPMT"),
+        68 => Some("IRR"),
+        69 => Some("ISBLANK"),
+        70 => Some("ISERROR"),
+        71 => Some("ISEVEN"),
+        72 => Some("ISODD"),
+        73 => Some("LARGE"),
+        74 => Some("LCM"),
+        75 => Some("LEFT"),
+        76 => Some("LEN"),
+        77 => Some("LN"),
+        78 => Some("LOG"),
+        79 => Some("LOG10"),
+        80 => Some("LOOKUP"),
+        81 => Some("LOWER"),
+        82 => Some("MATCH"),
+        83 => Some("MDETERM"),
+        84 => Some("MAX"),
+        85 => Some("MAXA"),
+        86 => Some("MEDIAN"),
+        87 => Some("MID"),
+        88 => Some("MIN"),
+        89 => Some("MINA"),
+        90 => Some("MINUTE"),
+        91 => Some("MIRR"),
+        92 => Some("MOD"),
+        93 => Some("MODE"),
+        94 => Some("MONTH"),
+        95 => Some("MROUND"),
+        96 => Some("N"),
+        97 => Some("NA"),
+        98 => Some("NETWORKDAYS"),
+        99 => Some("NOMINAL"),
+        100 => Some("NORMDIST"),
+        101 => Some("NORMINV"),
+        102 => Some("NORMSDIST"),
+        103 => Some("NORMSINV"),
+        104 => Some("NOT"),
+        105 => Some("NOW"),
+        106 => Some("NPER"),
+        107 => Some("NPV"),
+        108 => Some("ODD"),
+        109 => Some("OFFSET"),
+        110 => Some("OR"),
+        111 => Some("PEARSON"),
+        112 => Some("PERCENTILE"),
+        113 => Some("PERCENTRANK"),
+        114 => Some("PERMUT"),
+        115 => Some("PI"),
+        116 => Some("PMT"),
+        117 => Some("POISSON"),
+        118 => Some("POWER"),
+        119 => Some("PPMT"),
+        120 => Some("PRICE"),
+        121 => Some("PROB"),
+        122 => Some("PRODUCT"),
+        123 => Some("PROPER"),
+        124 => Some("PV"),
+        125 => Some("QUARTILE"),
+        126 => Some("QUOTIENT"),
+        127 => Some("RADIANS"),
+        128 => Some("RAND"),
+        129 => Some("RANDBETWEEN"),
+        130 => Some("RANK"),
+        131 => Some("RATE"),
+        132 => Some("REPLACE"),
+        133 => Some("REPT"),
+        134 => Some("RIGHT"),
+        135 => Some("ROMAN"),
+        136 => Some("ROUND"),
+        137 => Some("ROUNDDOWN"),
+        138 => Some("ROUNDUP"),
+        139 => Some("ROW"),
+        140 => Some("ROWS"),
+        141 => Some("RSQ"),
+        142 => Some("SEARCH"),
+        143 => Some("SECOND"),
+        144 => Some("SIGN"),
+        145 => Some("SIN"),
+        146 => Some("SINH"),
+        147 => Some("SKEW"),
+        148 => Some("SLN"),
+        149 => Some("SLOPE"),
+        150 => Some("SMALL"),
+        151 => Some("SQRT"),
+        152 => Some("SQRTPI"),
+        153 => Some("STANDARDIZE"),
+        154 => Some("STDEV"),
+        155 => Some("STDEVA"),
+        156 => Some("STDEVP"),
+        157 => Some("STDEVPA"),
+        158 => Some("STEYX"),
+        159 => Some("SUBSTITUTE"),
+        160 => Some("SUBTOTAL"),
+        168 => Some("SUM"),
+        169 => Some("SUMIF"),
+        170 => Some("SUMPRODUCT"),
+        171 => Some("SUMSQ"),
+        172 => Some("SUMX2MY2"),
+        173 => Some("SUMX2PY2"),
+        174 => Some("SUMXMY2"),
+        175 => Some("SYD"),
+        176 => Some("T"),
+        177 => Some("TAN"),
+        178 => Some("TANH"),
+        179 => Some("TIME"),
+        180 => Some("TIMEVALUE"),
+        181 => Some("TODAY"),
+        182 => Some("TRANSPOSE"),
+        183 => Some("TRIM"),
+        184 => Some("TRUE"),
+        185 => Some("TRUNC"),
+        186 => Some("UPPER"),
+        187 => Some("VALUE"),
+        188 => Some("VAR"),
+        189 => Some("VARA"),
+        190 => Some("VARP"),
+        191 => Some("VARPA"),
+        192 => Some("VLOOKUP"),
+        193 => Some("WEEKDAY"),
+        194 => Some("YEAR"),
+        195 => Some("YEARFRAC"),
+        196 => Some("EDATE"),
+        197 => Some("EOMONTH"),
+        198 => Some("IFERROR"),
+        199 => Some("AVERAGEIF"),
+        200 => Some("AVERAGEIFS"),
+        201 => Some("COUNTIFS"),
+        202 => Some("SUMIFS"),
+        203 => Some("DURATION"),
+        204 => Some("DUR2DAYS"),
+        205 => Some("DUR2HOURS"),
+        206 => Some("DUR2MILLISECONDS"),
+        207 => Some("DUR2MINUTES"),
+        208 => Some("DUR2SECONDS"),
+        209 => Some("DUR2WEEKS"),
+        210 => Some("STRIPDURATION"),
+        211 => Some("ISNUMBER"),
+        212 => Some("ISTEXT"),
+        213 => Some("IFNA"),
+        214 => Some("IFS"),
+        215 => Some("SWITCH"),
+        216 => Some("CONCAT"),
+        217 => Some("TEXTJOIN"),
+        218 => Some("XLOOKUP"),
+        219 => Some("XMATCH"),
+        220 => Some("TEXT"),
         _ => None,
     }
 }
@@ -1059,6 +1361,769 @@ fn format_cell_ref_node(
     ))
 }
 
+/// Decompiles a native `TSCE.FormulaArchive` binary RPN AST message into a canonical `=...`
+/// formula string using the native `TSCE` opcode and built-in function ID tables.
+pub fn decompile_tsce_native_formula_archive(
+    bytes: &[u8],
+    ctx: &FormulaDecompileContext<'_>,
+    budget: &SecurityBudget,
+) -> Result<String, NativeTableWireError> {
+    let formula_msg = decode_wire_msg_bounded(bytes, budget)?;
+    let node_array_bytes =
+        formula_msg
+            .get_bytes(1)
+            .ok_or(NativeTableWireError::MalformedPayload(
+                "TSCE.FormulaArchive.AST_node_array",
+            ))?;
+    let node_array = decode_wire_msg_bounded(node_array_bytes, budget)?;
+    let raw_nodes = node_array.get_all_bytes(1);
+    if raw_nodes.is_empty() {
+        return Err(NativeTableWireError::MalformedPayload(
+            "TSCE.ASTNodeArrayArchive.empty",
+        ));
+    }
+    let max_steps = budget.max_formula_eval_steps();
+    if raw_nodes.len() > max_steps {
+        return Err(NativeTableWireError::Budget(
+            BudgetViolation::FormulaEvalStepsExceeded {
+                actual: raw_nodes.len(),
+                limit: max_steps,
+            },
+        ));
+    }
+    let max_depth = budget.max_formula_ast_depth();
+    let mut stack: Vec<StackExpr> = Vec::with_capacity(raw_nodes.len().min(64));
+
+    for node_bytes in raw_nodes {
+        let node = RawMessage::decode(node_bytes)?;
+        let op = node
+            .get_varint(1)
+            .ok_or(NativeTableWireError::MalformedPayload(
+                "TSCE.ASTNodeArchive.node_type",
+            ))? as u32;
+
+        match op {
+            tsce_native_ast_op::BEGIN_THUNK
+            | tsce_native_ast_op::END_THUNK
+            | tsce_native_ast_op::APPEND_WHITESPACE
+            | tsce_native_ast_op::PREPEND_WHITESPACE
+            | tsce_native_ast_op::TOKEN_ATTACHMENT => {}
+            tsce_native_ast_op::ADDITION
+            | tsce_native_ast_op::SUBTRACTION
+            | tsce_native_ast_op::MULTIPLICATION
+            | tsce_native_ast_op::DIVISION
+            | tsce_native_ast_op::POWER
+            | tsce_native_ast_op::CONCATENATION
+            | tsce_native_ast_op::GREATER_THAN
+            | tsce_native_ast_op::GREATER_THAN_OR_EQUAL
+            | tsce_native_ast_op::LESS_THAN
+            | tsce_native_ast_op::LESS_THAN_OR_EQUAL
+            | tsce_native_ast_op::EQUAL_TO
+            | tsce_native_ast_op::NOT_EQUAL_TO => {
+                let rhs = stack
+                    .pop()
+                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+                let lhs = stack
+                    .pop()
+                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+                let (sym, prec, right_strict) = match op {
+                    tsce_native_ast_op::EQUAL_TO => ("=", 10u8, false),
+                    tsce_native_ast_op::NOT_EQUAL_TO => ("<>", 10, false),
+                    tsce_native_ast_op::LESS_THAN => ("<", 10, false),
+                    tsce_native_ast_op::LESS_THAN_OR_EQUAL => ("<=", 10, false),
+                    tsce_native_ast_op::GREATER_THAN => (">", 10, false),
+                    tsce_native_ast_op::GREATER_THAN_OR_EQUAL => (">=", 10, false),
+                    tsce_native_ast_op::CONCATENATION => ("&", 20, false),
+                    tsce_native_ast_op::ADDITION => ("+", 30, false),
+                    tsce_native_ast_op::SUBTRACTION => ("-", 30, true),
+                    tsce_native_ast_op::MULTIPLICATION => ("*", 40, false),
+                    tsce_native_ast_op::DIVISION => ("/", 40, true),
+                    tsce_native_ast_op::POWER => ("^", 50, false),
+                    _ => ("+", 30, false),
+                };
+                let left_min = if op == tsce_native_ast_op::POWER {
+                    prec + 1
+                } else {
+                    prec
+                };
+                let right_min = if right_strict { prec + 1 } else { prec };
+                let depth = lhs.depth.max(rhs.depth) + 1;
+                if depth > max_depth {
+                    return Err(NativeTableWireError::FormulaDepthExceeded {
+                        depth,
+                        limit: max_depth,
+                    });
+                }
+                stack.push(StackExpr {
+                    text: format!(
+                        "{}{}{}",
+                        lhs.wrap_if_lower(left_min),
+                        sym,
+                        rhs.wrap_if_lower(right_min)
+                    ),
+                    prec,
+                    depth,
+                });
+            }
+            tsce_native_ast_op::NEGATION | tsce_native_ast_op::UNARY_PLUS => {
+                let operand = stack
+                    .pop()
+                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+                let depth = operand.depth + 1;
+                if depth > max_depth {
+                    return Err(NativeTableWireError::FormulaDepthExceeded {
+                        depth,
+                        limit: max_depth,
+                    });
+                }
+                let sym = if op == tsce_native_ast_op::NEGATION {
+                    "-"
+                } else {
+                    "+"
+                };
+                stack.push(StackExpr {
+                    text: format!("{}{}", sym, operand.wrap_if_lower(60)),
+                    prec: 60,
+                    depth,
+                });
+            }
+            tsce_native_ast_op::PERCENT => {
+                let operand = stack
+                    .pop()
+                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+                let depth = operand.depth + 1;
+                if depth > max_depth {
+                    return Err(NativeTableWireError::FormulaDepthExceeded {
+                        depth,
+                        limit: max_depth,
+                    });
+                }
+                stack.push(StackExpr {
+                    text: format!("{}%", operand.wrap_if_lower(70)),
+                    prec: 70,
+                    depth,
+                });
+            }
+            tsce_native_ast_op::LIST_OR_PAREN => {
+                let count = usize::try_from(node.get_varint(13).unwrap_or(1))
+                    .map_err(|_| NativeTableWireError::FormulaStackUnderflow)?;
+                if count == 0 || count > stack.len() {
+                    return Err(NativeTableWireError::FormulaStackUnderflow);
+                }
+                let start = stack.len() - count;
+                let items: Vec<StackExpr> = stack.drain(start..).collect();
+                let max_child = items.iter().map(|e| e.depth).max().unwrap_or(0);
+                let depth = max_child + 1;
+                if depth > max_depth {
+                    return Err(NativeTableWireError::FormulaDepthExceeded {
+                        depth,
+                        limit: max_depth,
+                    });
+                }
+                let joined: Vec<String> = items.into_iter().map(|e| e.text).collect();
+                stack.push(StackExpr {
+                    text: format!("({})", joined.join(", ")),
+                    prec: 100,
+                    depth,
+                });
+            }
+            tsce_native_ast_op::FUNCTION => {
+                let func_id = node.get_varint(2).unwrap_or(0) as u32;
+                let num_args = usize::try_from(node.get_varint(3).unwrap_or(0))
+                    .map_err(|_| NativeTableWireError::FormulaStackUnderflow)?;
+                if num_args > stack.len() {
+                    return Err(NativeTableWireError::FormulaStackUnderflow);
+                }
+                let custom_name = node.get_str(16)?.or(node.get_str(10)?);
+                let fn_name = if let Some(cn) = custom_name.filter(|s| !s.trim().is_empty()) {
+                    cn.to_ascii_uppercase()
+                } else if let Some(known) = tsce_native_function_name(func_id) {
+                    known.to_string()
+                } else {
+                    format!("FN_{}", func_id)
+                };
+                let start = stack.len() - num_args;
+                let args: Vec<StackExpr> = stack.drain(start..).collect();
+                let max_child = args.iter().map(|e| e.depth).max().unwrap_or(0);
+                let depth = max_child + 1;
+                if depth > max_depth {
+                    return Err(NativeTableWireError::FormulaDepthExceeded {
+                        depth,
+                        limit: max_depth,
+                    });
+                }
+                let arg_texts: Vec<String> = args.into_iter().map(|a| a.text).collect();
+                stack.push(StackExpr {
+                    text: format!("{}({})", fn_name, arg_texts.join(", ")),
+                    prec: 100,
+                    depth,
+                });
+            }
+            tsce_native_ast_op::UNKNOWN_FUNCTION => {
+                let fn_name = node
+                    .get_str(16)?
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| s.to_ascii_uppercase())
+                    .unwrap_or_else(|| "UNKNOWN".to_string());
+                let num_args = usize::try_from(node.get_varint(17).unwrap_or(0))
+                    .map_err(|_| NativeTableWireError::FormulaStackUnderflow)?;
+                if num_args > stack.len() {
+                    return Err(NativeTableWireError::FormulaStackUnderflow);
+                }
+                let start = stack.len() - num_args;
+                let args: Vec<StackExpr> = stack.drain(start..).collect();
+                let max_child = args.iter().map(|e| e.depth).max().unwrap_or(0);
+                let depth = max_child + 1;
+                if depth > max_depth {
+                    return Err(NativeTableWireError::FormulaDepthExceeded {
+                        depth,
+                        limit: max_depth,
+                    });
+                }
+                let arg_texts: Vec<String> = args.into_iter().map(|a| a.text).collect();
+                stack.push(StackExpr {
+                    text: format!("{}({})", fn_name, arg_texts.join(", ")),
+                    prec: 100,
+                    depth,
+                });
+            }
+            tsce_native_ast_op::NUMBER => {
+                let num = if let (Some(lo), Some(hi)) = (node.get_varint(42), node.get_varint(43)) {
+                    let bits = (u128::from(hi) << 64) | u128::from(lo);
+                    Decimal128Payload(bits.to_le_bytes())
+                        .to_f64()
+                        .ok_or(NativeTableWireError::MalformedPayload("TSCE.Decimal128"))?
+                } else if let Some(v) = node.get_f64(4) {
+                    if !v.is_finite() {
+                        return Err(NativeTableWireError::MalformedPayload("TSCE.Number.NaN"));
+                    }
+                    v
+                } else if let Some(v32) = node.get_f32(4) {
+                    if !v32.is_finite() {
+                        return Err(NativeTableWireError::MalformedPayload("TSCE.Number.NaN"));
+                    }
+                    f64::from(v32)
+                } else {
+                    0.0
+                };
+                stack.push(StackExpr::atom(format_clean_f64(num)));
+            }
+            tsce_native_ast_op::BOOLEAN => {
+                let b = node.get_bool(5).unwrap_or(false);
+                stack.push(StackExpr::atom(
+                    if b { "TRUE" } else { "FALSE" }.to_string(),
+                ));
+            }
+            tsce_native_ast_op::STRING => {
+                let s = node.get_str(6)?.unwrap_or("");
+                let escaped = s.replace('"', "\"\"");
+                stack.push(StackExpr::atom(format!("\"{}\"", escaped)));
+            }
+            tsce_native_ast_op::DATE => {
+                let epoch_sec = node.get_f64(7).unwrap_or(0.0);
+                if !epoch_sec.is_finite() {
+                    return Err(NativeTableWireError::MalformedPayload("TSCE.Date.NaN"));
+                }
+                let serial = apple_2001_seconds_to_serial_days(epoch_sec);
+                let (y, m, d, _, _, _) = serial_days_to_ymdhms(serial);
+                stack.push(StackExpr::atom(format!("DATE({}, {}, {})", y, m, d)));
+            }
+            tsce_native_ast_op::DURATION => {
+                let unit_num = node.get_f64(20).or_else(|| node.get_f64(8)).unwrap_or(0.0);
+                if !unit_num.is_finite() {
+                    return Err(NativeTableWireError::MalformedPayload("TSCE.Duration.NaN"));
+                }
+                let unit = node.get_varint(21).unwrap_or(4);
+                let scale = match unit {
+                    0 => 604_800.0,
+                    1 => 86_400.0,
+                    2 => 3_600.0,
+                    3 => 60.0,
+                    5 => 0.001,
+                    _ => 1.0,
+                };
+                let sec = unit_num * scale;
+                if !sec.is_finite() {
+                    return Err(NativeTableWireError::MalformedPayload("TSCE.Duration.NaN"));
+                }
+                stack.push(StackExpr::atom(format!(
+                    "DURATION(0, 0, 0, 0, {})",
+                    format_clean_f64(sec)
+                )));
+            }
+            tsce_native_ast_op::EMPTY_ARG => {
+                stack.push(StackExpr::atom(String::new()));
+            }
+            tsce_native_ast_op::ARRAY => {
+                let cols = usize::try_from(node.get_varint(17).unwrap_or(1))
+                    .map_err(|_| NativeTableWireError::MalformedPayload("TSCE.Array.dims"))?;
+                let rows = usize::try_from(node.get_varint(18).unwrap_or(1))
+                    .map_err(|_| NativeTableWireError::MalformedPayload("TSCE.Array.dims"))?;
+                let total = rows
+                    .checked_mul(cols)
+                    .ok_or(NativeTableWireError::MalformedPayload("TSCE.Array.dims"))?;
+                if total == 0 || total > stack.len() {
+                    return Err(NativeTableWireError::FormulaStackUnderflow);
+                }
+                let start = stack.len() - total;
+                let elems: Vec<StackExpr> = stack.drain(start..).collect();
+                let max_child = elems.iter().map(|e| e.depth).max().unwrap_or(0);
+                let depth = max_child + 1;
+                if depth > max_depth {
+                    return Err(NativeTableWireError::FormulaDepthExceeded {
+                        depth,
+                        limit: max_depth,
+                    });
+                }
+                let mut row_strs = Vec::with_capacity(rows);
+                for r in 0..rows {
+                    let mut col_strs = Vec::with_capacity(cols);
+                    for c in 0..cols {
+                        col_strs.push(elems[r * cols + c].text.clone());
+                    }
+                    row_strs.push(col_strs.join(","));
+                }
+                stack.push(StackExpr {
+                    text: format!("{{{}}}", row_strs.join(";")),
+                    prec: 100,
+                    depth,
+                });
+            }
+            tsce_native_ast_op::CELL_REF
+            | tsce_native_ast_op::CELL_REF_CROSS_TABLE
+            | tsce_native_ast_op::CELL_REF_LEGACY => {
+                let formatted = format_native_cell_ref_node(&node, ctx)?;
+                stack.push(StackExpr::atom(formatted));
+            }
+            tsce_native_ast_op::AST_COLON_TRACT_NODE => {
+                let formatted = format_native_colon_tract_node(&node, ctx)?;
+                stack.push(StackExpr::atom(formatted));
+            }
+            tsce_native_ast_op::COLON | tsce_native_ast_op::COLON_RANGE => {
+                let rhs = stack
+                    .pop()
+                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+                let lhs = stack
+                    .pop()
+                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+                let depth = lhs.depth.max(rhs.depth) + 1;
+                if depth > max_depth {
+                    return Err(NativeTableWireError::FormulaDepthExceeded {
+                        depth,
+                        limit: max_depth,
+                    });
+                }
+                stack.push(StackExpr {
+                    text: format!("{}:{}", lhs.text, rhs.text),
+                    prec: 90,
+                    depth,
+                });
+            }
+            tsce_native_ast_op::INTERSECT => {
+                let rhs = stack
+                    .pop()
+                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+                let lhs = stack
+                    .pop()
+                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+                let depth = lhs.depth.max(rhs.depth) + 1;
+                if depth > max_depth {
+                    return Err(NativeTableWireError::FormulaDepthExceeded {
+                        depth,
+                        limit: max_depth,
+                    });
+                }
+                stack.push(StackExpr {
+                    text: format!("{} {}", lhs.text, rhs.text),
+                    prec: 85,
+                    depth,
+                });
+            }
+            tsce_native_ast_op::UNION => {
+                let rhs = stack
+                    .pop()
+                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+                let lhs = stack
+                    .pop()
+                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+                let depth = lhs.depth.max(rhs.depth) + 1;
+                if depth > max_depth {
+                    return Err(NativeTableWireError::FormulaDepthExceeded {
+                        depth,
+                        limit: max_depth,
+                    });
+                }
+                stack.push(StackExpr {
+                    text: format!("({},{})", lhs.text, rhs.text),
+                    prec: 80,
+                    depth,
+                });
+            }
+            tsce_native_ast_op::REFERENCE_ERROR => {
+                stack.push(StackExpr::atom("#REF!".to_string()));
+            }
+            other => return Err(NativeTableWireError::UnsupportedAstToken(other)),
+        }
+
+        if stack.len() > max_depth {
+            return Err(NativeTableWireError::FormulaDepthExceeded {
+                depth: stack.len(),
+                limit: max_depth,
+            });
+        }
+    }
+
+    if stack.len() != 1 {
+        return Err(NativeTableWireError::MalformedPayload(
+            "TSCE.FormulaArchive.stack_residual",
+        ));
+    }
+    let root = stack
+        .pop()
+        .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+    Ok(format!("={}", root.text))
+}
+
+fn decode_cross_table_prefix(
+    node: &RawMessage,
+    ctx: &FormulaDecompileContext<'_>,
+) -> Result<String, NativeTableWireError> {
+    let Some(extra_b) = node.get_bytes(28) else {
+        return Ok(String::new());
+    };
+    let extra = RawMessage::decode(extra_b)?;
+    if let Some(uid_b) = extra.get_bytes(1) {
+        if let Ok(tuid) = Uuid128::decode_tsp_uuid(uid_b) {
+            if let Some(tname) = ctx.table_names.get(&tuid) {
+                return Ok(format!("{}::", quote_header_if_needed(tname)));
+            }
+        }
+    }
+    if let Some(tname) = extra.get_str(2)? {
+        if !tname.is_empty() {
+            return Ok(format!("{}::", quote_header_if_needed(tname)));
+        }
+    }
+    Ok(String::new())
+}
+
+fn format_native_cell_ref_node(
+    node: &RawMessage,
+    ctx: &FormulaDecompileContext<'_>,
+) -> Result<String, NativeTableWireError> {
+    if node.get_bytes(11).is_some() && node.get_bytes(26).is_none() && node.get_bytes(27).is_none()
+    {
+        return format_cell_ref_node(node, ctx);
+    }
+
+    let table_prefix = decode_cross_table_prefix(node, ctx)?;
+    let (col_raw, col_abs) = if let Some(cb) = node.get_bytes(26) {
+        let cm = RawMessage::decode(cb)?;
+        let v = cm.get_varint(1).unwrap_or(0);
+        let abs = cm.get_bool(2).unwrap_or(false);
+        (v, abs)
+    } else {
+        (0, false)
+    };
+    let (row_raw, row_abs) = if let Some(rb) = node.get_bytes(27) {
+        let rm = RawMessage::decode(rb)?;
+        let v = rm.get_varint(1).unwrap_or(0);
+        let abs = rm.get_bool(2).unwrap_or(false);
+        (v, abs)
+    } else {
+        (0, false)
+    };
+
+    let col = if col_abs {
+        let signed = decode_zigzag_i64(col_raw);
+        if signed < 0 || signed > i64::from(u32::MAX) {
+            return Err(NativeTableWireError::MalformedPayload(
+                "TSCE.NativeCellRef.col_out_of_range",
+            ));
+        }
+        signed as u32
+    } else {
+        let delta = decode_zigzag_i64(col_raw);
+        let sum = i64::from(ctx.origin_col).saturating_add(delta);
+        if sum < 0 || sum > i64::from(u32::MAX) {
+            return Err(NativeTableWireError::MalformedPayload(
+                "TSCE.NativeCellRef.col_out_of_range",
+            ));
+        }
+        sum as u32
+    };
+
+    let row = if row_abs {
+        let signed = decode_zigzag_i64(row_raw);
+        if signed < 0 || signed > i64::from(u32::MAX) {
+            return Err(NativeTableWireError::MalformedPayload(
+                "TSCE.NativeCellRef.row_out_of_range",
+            ));
+        }
+        signed as u32
+    } else {
+        let delta = decode_zigzag_i64(row_raw);
+        let sum = i64::from(ctx.origin_row).saturating_add(delta);
+        if sum < 0 || sum > i64::from(u32::MAX) {
+            return Err(NativeTableWireError::MalformedPayload(
+                "TSCE.NativeCellRef.row_out_of_range",
+            ));
+        }
+        sum as u32
+    };
+
+    let row_1based = row
+        .checked_add(1)
+        .ok_or(NativeTableWireError::MalformedPayload(
+            "TSCE.CellRef.row_overflow",
+        ))?;
+
+    if ctx.prefer_header_names && table_prefix.is_empty() {
+        if let Some(hn) = ctx.header_names.and_then(|h| h.format_header_ref(row, col)) {
+            return Ok(hn);
+        }
+    }
+
+    let col_dollar = if col_abs { "$" } else { "" };
+    let row_dollar = if row_abs { "$" } else { "" };
+    Ok(format!(
+        "{}{}{}{}{}",
+        table_prefix,
+        col_dollar,
+        col_index_to_letters(col),
+        row_dollar,
+        row_1based
+    ))
+}
+
+fn decode_tract_axis_pair(
+    tract: &RawMessage,
+    field_no: u32,
+    signed_rel: bool,
+) -> Result<Option<(i64, i64)>, NativeTableWireError> {
+    if let Some(sub_b) = tract.get_bytes(field_no) {
+        if let Ok(sub) = RawMessage::decode(sub_b) {
+            if let Some(v0) = sub.get_varint(1) {
+                let v1 = sub.get_varint(2).unwrap_or(v0);
+                let a = if signed_rel {
+                    (v0 as i32) as i64
+                } else {
+                    i64::from(v0 as u32)
+                };
+                let b = if signed_rel {
+                    (v1 as i32) as i64
+                } else {
+                    i64::from(v1 as u32)
+                };
+                return Ok(Some((a, b)));
+            }
+        }
+    }
+    let vals = tract.decode_packed_varints(field_no)?;
+    if let Some(&v0) = vals.first() {
+        let v1 = vals.get(1).copied().unwrap_or(v0);
+        let a = if signed_rel {
+            (v0 as i32) as i64
+        } else {
+            i64::from(v0 as u32)
+        };
+        let b = if signed_rel {
+            (v1 as i32) as i64
+        } else {
+            i64::from(v1 as u32)
+        };
+        return Ok(Some((a, b)));
+    }
+    Ok(None)
+}
+
+fn resolve_tract_coord_bound(
+    base: u32,
+    delta_or_abs: i64,
+    is_relative: bool,
+    err_tag: &'static str,
+) -> Result<u32, NativeTableWireError> {
+    let val = if is_relative {
+        i64::from(base).saturating_add(delta_or_abs)
+    } else {
+        delta_or_abs
+    };
+    if val < 0 || val > i64::from(u32::MAX) {
+        return Err(NativeTableWireError::MalformedPayload(err_tag));
+    }
+    Ok(val as u32)
+}
+
+fn format_native_colon_tract_node(
+    node: &RawMessage,
+    ctx: &FormulaDecompileContext<'_>,
+) -> Result<String, NativeTableWireError> {
+    let tract_b = node
+        .get_bytes(40)
+        .ok_or(NativeTableWireError::MalformedPayload(
+            "TSCE.ColonTract.missing_f40",
+        ))?;
+    let tract = RawMessage::decode(tract_b)?;
+    let table_prefix = decode_cross_table_prefix(node, ctx)?;
+
+    let (begin_row_abs, begin_col_abs, end_row_abs, end_col_abs) =
+        if let Some(sb) = node.get_bytes(33) {
+            if let Ok(sm) = RawMessage::decode(sb) {
+                (
+                    sm.get_bool(1).unwrap_or(false),
+                    sm.get_bool(2).unwrap_or(false),
+                    sm.get_bool(3).unwrap_or(false),
+                    sm.get_bool(4).unwrap_or(false),
+                )
+            } else {
+                (false, false, false, false)
+            }
+        } else {
+            (false, false, false, false)
+        };
+
+    let col_pair = if let Some((a, b)) = decode_tract_axis_pair(&tract, 3, false)? {
+        Some((
+            resolve_tract_coord_bound(ctx.origin_col, a, false, "TSCE.ColonTract.col_oob")?,
+            resolve_tract_coord_bound(ctx.origin_col, b, false, "TSCE.ColonTract.col_oob")?,
+            true,
+        ))
+    } else if let Some((a, b)) = decode_tract_axis_pair(&tract, 1, true)? {
+        Some((
+            resolve_tract_coord_bound(ctx.origin_col, a, true, "TSCE.ColonTract.col_oob")?,
+            resolve_tract_coord_bound(ctx.origin_col, b, true, "TSCE.ColonTract.col_oob")?,
+            false,
+        ))
+    } else {
+        None
+    };
+
+    let row_pair = if let Some((a, b)) = decode_tract_axis_pair(&tract, 4, false)? {
+        Some((
+            resolve_tract_coord_bound(ctx.origin_row, a, false, "TSCE.ColonTract.row_oob")?,
+            resolve_tract_coord_bound(ctx.origin_row, b, false, "TSCE.ColonTract.row_oob")?,
+            true,
+        ))
+    } else if let Some((a, b)) = decode_tract_axis_pair(&tract, 2, true)? {
+        Some((
+            resolve_tract_coord_bound(ctx.origin_row, a, true, "TSCE.ColonTract.row_oob")?,
+            resolve_tract_coord_bound(ctx.origin_row, b, true, "TSCE.ColonTract.row_oob")?,
+            false,
+        ))
+    } else {
+        None
+    };
+
+    match (col_pair, row_pair) {
+        (Some((c0, c1, col_abs_flag)), Some((r0, r1, row_abs_flag))) => {
+            let r0_1 = r0
+                .checked_add(1)
+                .ok_or(NativeTableWireError::MalformedPayload(
+                    "TSCE.ColonTract.row_overflow",
+                ))?;
+            let r1_1 = r1
+                .checked_add(1)
+                .ok_or(NativeTableWireError::MalformedPayload(
+                    "TSCE.ColonTract.row_overflow",
+                ))?;
+            let bc = if begin_col_abs || col_abs_flag {
+                "$"
+            } else {
+                ""
+            };
+            let br = if begin_row_abs || row_abs_flag {
+                "$"
+            } else {
+                ""
+            };
+            let ec = if end_col_abs || col_abs_flag { "$" } else { "" };
+            let er = if end_row_abs || row_abs_flag { "$" } else { "" };
+            Ok(format!(
+                "{}{}{}{}{}:{}{}{}{}",
+                table_prefix,
+                bc,
+                col_index_to_letters(c0),
+                br,
+                r0_1,
+                ec,
+                col_index_to_letters(c1),
+                er,
+                r1_1
+            ))
+        }
+        (Some((c0, c1, col_abs_flag)), None) => {
+            let bc = if begin_col_abs || col_abs_flag {
+                "$"
+            } else {
+                ""
+            };
+            let ec = if end_col_abs || col_abs_flag { "$" } else { "" };
+            Ok(format!(
+                "{}{}{}:{}{}",
+                table_prefix,
+                bc,
+                col_index_to_letters(c0),
+                ec,
+                col_index_to_letters(c1)
+            ))
+        }
+        (None, Some((r0, r1, row_abs_flag))) => {
+            let r0_1 = r0
+                .checked_add(1)
+                .ok_or(NativeTableWireError::MalformedPayload(
+                    "TSCE.ColonTract.row_overflow",
+                ))?;
+            let r1_1 = r1
+                .checked_add(1)
+                .ok_or(NativeTableWireError::MalformedPayload(
+                    "TSCE.ColonTract.row_overflow",
+                ))?;
+            let br = if begin_row_abs || row_abs_flag {
+                "$"
+            } else {
+                ""
+            };
+            let er = if end_row_abs || row_abs_flag { "$" } else { "" };
+            Ok(format!("{}{}{}:{}{}", table_prefix, br, r0_1, er, r1_1))
+        }
+        (None, None) => Err(NativeTableWireError::MalformedPayload(
+            "TSCE.ColonTract.empty_axes",
+        )),
+    }
+}
+
+/// Extracts raw `TSCE.FormulaArchive` blobs from `DataStore.f6` keyed by DataList entry ID,
+/// allowing callers to decompile shared relative formulas at each owning cell's `(row, col)`.
+pub fn decode_formula_datalist_f6_raw(
+    bytes: &[u8],
+    budget: &SecurityBudget,
+) -> Result<BTreeMap<u32, Vec<u8>>, NativeTableWireError> {
+    let dl = decode_wire_msg_bounded(bytes, budget)?;
+    let entries = dl.get_all_bytes(3);
+    let max_entries = budget.max_table_cells();
+    if entries.len() > max_entries {
+        return Err(NativeTableWireError::Budget(
+            BudgetViolation::TableCellBudgetExceeded {
+                rows: entries.len() as u32,
+                cols: 1,
+                limit: max_entries,
+            },
+        ));
+    }
+    let mut out = BTreeMap::new();
+    for eb in entries {
+        let em = RawMessage::decode(eb)?;
+        let key = em
+            .get_varint(1)
+            .ok_or(NativeTableWireError::MalformedPayload("DataList.f6.key"))?
+            as u32;
+        if let Some(formula_bytes) = em.get_bytes(5) {
+            out.insert(key, formula_bytes.to_vec());
+        }
+    }
+    Ok(out)
+}
+
 /// Decodes a `DataStore.f6` formula `TST.TableDataListArchive` into `key -> canonical formula string`.
 pub fn decode_formula_datalist_f6(
     bytes: &[u8],
@@ -1084,7 +2149,10 @@ pub fn decode_formula_datalist_f6(
             .get_varint(1)
             .ok_or(NativeTableWireError::MalformedPayload("DataList.f6.key"))?
             as u32;
-        if let Some(formula_bytes) = em.get_bytes(4).or_else(|| em.get_bytes(5)) {
+        if let Some(formula_bytes) = em.get_bytes(5) {
+            let decompiled = decompile_tsce_native_formula_archive(formula_bytes, ctx, budget)?;
+            out.insert(key, decompiled);
+        } else if let Some(formula_bytes) = em.get_bytes(4) {
             let decompiled = decompile_tsce_formula_archive(formula_bytes, ctx, budget)?;
             out.insert(key, decompiled);
         } else if let Some(raw_text) = em.get_str(3)? {

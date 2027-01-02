@@ -23,13 +23,18 @@ pub mod tst_wire_common;
 
 #[doc(hidden)]
 pub use bnc_v5::{
-    encode_bnc_v5_cell, BncCellKind, BncControlWidget, BncEncodedRow, BncTile256, BncV5CellRecord,
-    BncV5Cursor, Decimal128Payload, TableDataInterner, TileRowOccupancy256,
-    BNC_EMPTY_SLOT_SENTINEL, BNC_FLAG_BG_RGBA, BNC_FLAG_BORDER_KEY, BNC_FLAG_COMMENT_KEY,
-    BNC_FLAG_COND_RULE_KEY, BNC_FLAG_DATE_OR_DUR_F64, BNC_FLAG_DECIMAL128, BNC_FLAG_FG_RGBA,
-    BNC_FLAG_FORMAT_KEY, BNC_FLAG_FORMULA_KEY, BNC_FLAG_NUMBER_F64, BNC_FLAG_RICH_TEXT_KEY,
-    BNC_FLAG_STRING_KEY, BNC_FLAG_STYLE_KEY, BNC_TILE_MAX_ROWS, BNC_TILE_OFFSET_BYTES,
-    BNC_TILE_OFFSET_SLOTS, BNC_V5_HEADER_BYTES, BNC_V5_MAGIC_VERSION,
+    encode_bnc_v5_cell, resolve_tile_row_byte_offset, BncCellKind, BncControlWidget, BncEncodedRow,
+    BncTile256, BncV5CellRecord, BncV5Cursor, Decimal128Payload, TableDataInterner,
+    TileRowOccupancy256, BNC_EMPTY_SLOT_SENTINEL, BNC_FLAG_BG_RGBA, BNC_FLAG_BORDER_KEY,
+    BNC_FLAG_COMMENT_KEY, BNC_FLAG_COND_RULE_KEY, BNC_FLAG_DATE_OR_DUR_F64, BNC_FLAG_DECIMAL128,
+    BNC_FLAG_FG_RGBA, BNC_FLAG_FORMAT_KEY, BNC_FLAG_FORMULA_KEY, BNC_FLAG_NUMBER_F64,
+    BNC_FLAG_RICH_TEXT_KEY, BNC_FLAG_STRING_KEY, BNC_FLAG_STYLE_KEY, BNC_NATIVE_FLAG_BOOL_FORMAT,
+    BNC_NATIVE_FLAG_COMMENT, BNC_NATIVE_FLAG_COND_RULE_STYLE, BNC_NATIVE_FLAG_COND_STYLE,
+    BNC_NATIVE_FLAG_CONTROL, BNC_NATIVE_FLAG_CURRENCY_FORMAT, BNC_NATIVE_FLAG_DATE_FORMAT,
+    BNC_NATIVE_FLAG_DURATION_FORMAT, BNC_NATIVE_FLAG_FORMULA, BNC_NATIVE_FLAG_FORMULA_ERROR,
+    BNC_NATIVE_FLAG_NUM_FORMAT, BNC_NATIVE_FLAG_SUGGEST, BNC_NATIVE_FLAG_TEXT_FORMAT,
+    BNC_NATIVE_FLAG_TEXT_STYLE, BNC_TILE_MAX_ROWS, BNC_TILE_OFFSET_BYTES, BNC_TILE_OFFSET_SLOTS,
+    BNC_V5_HEADER_BYTES, BNC_V5_MAGIC_VERSION,
 };
 #[doc(hidden)]
 pub use bnc_v5::{BncHorizAlign, BncVertAlign};
@@ -74,18 +79,20 @@ pub use tst_format::{
 };
 #[doc(hidden)]
 pub use tst_formula::{
-    decode_formula_datalist_f6, decode_header_name_mgr_6366, decode_table_uid_map_6267,
-    decompile_tsce_formula_archive, tsce_ast_op, tsce_function_name, FormulaDecompileContext,
-    HeaderNameLookup, TableUidMap, MSG_TST_HEADER_NAME_MGR, MSG_TST_HEADER_NAME_MGR_TILE,
-    MSG_TST_TABLE_UID_MAP,
+    decode_formula_datalist_f6, decode_formula_datalist_f6_raw, decode_header_name_mgr_6366,
+    decode_table_uid_map_6267, decompile_tsce_formula_archive,
+    decompile_tsce_native_formula_archive, tsce_ast_op, tsce_function_name, tsce_native_ast_op,
+    tsce_native_function_name, FormulaDecompileContext, HeaderNameLookup, TableUidMap,
+    MSG_TST_HEADER_NAME_MGR, MSG_TST_HEADER_NAME_MGR_TILE, MSG_TST_TABLE_UID_MAP,
 };
 #[doc(hidden)]
 pub use tst_merge::{decode_merge_region_map_f13, DecodedMergeRegionMap};
 #[doc(hidden)]
 pub use tst_visibility::{
-    combine_row_visibility, decode_hidden_state_6204, decode_table_filter_set_6220,
-    DecodedHiddenStates, DecodedTableFilterSet, NativeFilterPredicate, NativeFilterRule,
-    MSG_TST_HIDDEN_STATE_FORMULA_OWNER, MSG_TST_TABLE_FILTER_SET,
+    combine_row_visibility, decode_hidden_state_6204, decode_hidden_states_owner_archive,
+    decode_table_filter_set_6220, DecodedHiddenStates, DecodedTableFilterSet,
+    NativeFilterPredicate, NativeFilterRule, MSG_TST_HIDDEN_STATE_FORMULA_OWNER,
+    MSG_TST_TABLE_FILTER_SET,
 };
 #[doc(hidden)]
 pub use tst_wire_common::{

@@ -47,13 +47,19 @@ pub enum NativeFormatKind {
     Fraction,
     /// Boolean checkbox control.
     Checkbox,
+    /// Pop-up menu control (`266`).
+    PopUp,
     /// Star rating control (`0..=5`).
     StarRating,
-    /// Custom numeric format (`601`).
+    /// Custom numeric format (`601`, `270`).
     CustomNumber,
-    /// Custom date/time format (`601`).
+    /// Custom date/time format (`601`, `272`).
     CustomDateTime,
-    /// Custom text format (`601`).
+    /// Custom duration format (`601`, `273`).
+    CustomDuration,
+    /// Custom currency format (`601`, `274`).
+    CustomCurrency,
+    /// Custom text format (`601`, `271`).
     CustomText,
 }
 
@@ -61,21 +67,24 @@ impl NativeFormatKind {
     /// Decodes a native `TSKFormatType` enum code (both `256+` IWA codes and compact `0..=15` codes).
     pub const fn from_wire_code(code: u32) -> Self {
         match code {
-            0 => Self::Automatic,
-            1 | 256 => Self::Number,
+            0 | 276 => Self::Automatic,
+            1 | 256 | 264 | 265 => Self::Number,
             2 | 257 => Self::Currency,
             3 | 258 => Self::Percentage,
             4 | 259 => Self::Scientific,
             7 | 260 => Self::Text,
             5 | 261 => Self::DateTime,
-            10 | 262 => Self::Checkbox,
+            9 | 262 => Self::Fraction,
+            10 | 263 | 275 => Self::Checkbox,
+            266 => Self::PopUp,
+            11 | 267 => Self::StarRating,
             6 | 268 => Self::Duration,
             8 | 269 => Self::Base,
-            9 | 270 => Self::Fraction,
-            11 | 267 => Self::StarRating,
-            12 | 272 => Self::CustomNumber,
-            13 | 273 => Self::CustomDateTime,
-            14 | 274 => Self::CustomText,
+            12 | 270 => Self::CustomNumber,
+            14 | 271 => Self::CustomText,
+            13 | 272 => Self::CustomDateTime,
+            273 => Self::CustomDuration,
+            274 => Self::CustomCurrency,
             _ => Self::Automatic,
         }
     }
@@ -147,6 +156,169 @@ impl CustomFormatList {
     }
 }
 
+fn extract_custom_format_data_pattern(
+    dm: &RawMessage,
+    err_tag: &'static str,
+) -> Result<(String, f64), NativeTableWireError> {
+    let raw = dm
+        .get_str(1)?
+        .or(dm.get_str(19)?)
+        .or(dm.get_str(14)?)
+        .unwrap_or("");
+    if raw.len() > MAX_CUSTOM_FORMAT_PATTERN_BYTES {
+        return Err(NativeTableWireError::MalformedPayload(err_tag));
+    }
+    let scale = dm
+        .get_f64(2)
+        .or_else(|| dm.get_f64(20))
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(1.0);
+    Ok((raw.to_string(), scale))
+}
+
+fn map_native_custom_cond_op(native_code: u64) -> u32 {
+    match native_code {
+        0 => 4,
+        1 => 2,
+        2 => 3,
+        3 => 0,
+        4 => 1,
+        5 => 5,
+        _ => 0,
+    }
+}
+
+fn decode_custom_format_archive_entry(
+    em: &RawMessage,
+    outer_uid: Option<&[u8]>,
+    idx: usize,
+) -> Result<CustomFormatDefinition, NativeTableWireError> {
+    let is_native = em.get_varint(5).is_some()
+        || !em.get_all_bytes(4).is_empty()
+        || (em.get_varint(4).is_none()
+            && em.get_bytes(3).is_some_and(|b| {
+                RawMessage::decode(b).ok().is_some_and(|dm| {
+                    dm.get_str(1).ok().flatten().is_some()
+                        || dm.get_str(19).ok().flatten().is_some()
+                        || dm.get_str(14).ok().flatten().is_some()
+                })
+            }));
+
+    if is_native {
+        let uid = if let Some(ub) = outer_uid {
+            Uuid128::decode_tsp_uuid(ub)?
+        } else {
+            Uuid128::new(0, (idx as u64) + 1)
+        };
+        let name = em.get_str(1)?.unwrap_or("").to_string();
+        let raw_type = em.get_varint(5).or_else(|| em.get_varint(2)).unwrap_or(270) as u32;
+        let kind = NativeFormatKind::from_wire_code(raw_type);
+        let (pattern, scale_factor) = if let Some(df_b) = em.get_bytes(3) {
+            let dm = RawMessage::decode(df_b)?;
+            extract_custom_format_data_pattern(&dm, "TSK.CustomFormat.pattern_too_long")?
+        } else {
+            (String::new(), 1.0)
+        };
+
+        let mut conditions = Vec::new();
+        for cb in em.get_all_bytes(4) {
+            if conditions.len() >= 16 {
+                break;
+            }
+            let cm = RawMessage::decode(cb)?;
+            let op_code = map_native_custom_cond_op(cm.get_varint(1).unwrap_or(0));
+            let threshold = cm
+                .get_f64(4)
+                .or_else(|| cm.get_f64(2))
+                .or_else(|| cm.get_f32(2).map(f64::from))
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0);
+            let cpat = if let Some(cd_b) = cm.get_bytes(3) {
+                let cdm = RawMessage::decode(cd_b)?;
+                extract_custom_format_data_pattern(
+                    &cdm,
+                    "TSK.CustomFormatCondition.pattern_too_long",
+                )?
+                .0
+            } else {
+                String::new()
+            };
+            conditions.push(CustomFormatCondition {
+                threshold,
+                op_code,
+                pattern: cpat,
+                fg_rgba: None,
+            });
+        }
+
+        return Ok(CustomFormatDefinition {
+            uid,
+            numeric_key: None,
+            name,
+            kind,
+            pattern,
+            scale_factor,
+            conditions,
+        });
+    }
+
+    let uid = if let Some(ub) = em.get_bytes(1) {
+        Uuid128::decode_tsp_uuid(ub)?
+    } else if let Some(ub) = outer_uid {
+        Uuid128::decode_tsp_uuid(ub)?
+    } else {
+        Uuid128::new(0, (idx as u64) + 1)
+    };
+    let numeric_key = em.get_varint(2).map(|v| v as u32);
+    let name = em.get_str(3)?.unwrap_or("").to_string();
+    let kind = NativeFormatKind::from_wire_code(em.get_varint(4).unwrap_or(270) as u32);
+    let pattern_raw = em.get_str(5)?.unwrap_or("");
+    if pattern_raw.len() > MAX_CUSTOM_FORMAT_PATTERN_BYTES {
+        return Err(NativeTableWireError::MalformedPayload(
+            "TSK.CustomFormat.pattern_too_long",
+        ));
+    }
+    let pattern = pattern_raw.to_string();
+    let scale_factor = em
+        .get_f64(6)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(1.0);
+
+    let mut conditions = Vec::new();
+    for cb in em.get_all_bytes(7) {
+        if conditions.len() >= 16 {
+            break;
+        }
+        let cm = RawMessage::decode(cb)?;
+        let threshold = cm.get_f64(1).filter(|v| v.is_finite()).unwrap_or(0.0);
+        let op_code = cm.get_varint(2).unwrap_or(0) as u32;
+        let cpat_raw = cm.get_str(3)?.unwrap_or("");
+        if cpat_raw.len() > MAX_CUSTOM_FORMAT_PATTERN_BYTES {
+            return Err(NativeTableWireError::MalformedPayload(
+                "TSK.CustomFormatCondition.pattern_too_long",
+            ));
+        }
+        let cpat = cpat_raw.to_string();
+        let fg_rgba = cm.get_varint(4).map(|v| v as u32);
+        conditions.push(CustomFormatCondition {
+            threshold,
+            op_code,
+            pattern: cpat,
+            fg_rgba,
+        });
+    }
+
+    Ok(CustomFormatDefinition {
+        uid,
+        numeric_key,
+        name,
+        kind,
+        pattern,
+        scale_factor,
+        conditions,
+    })
+}
+
 /// Decodes a native `TSK.CustomFormatListArchive` (`601`) wire message.
 pub fn decode_custom_format_list_601(
     bytes: &[u8],
@@ -169,61 +341,8 @@ pub fn decode_custom_format_list_601(
     let mut out = CustomFormatList::default();
     for (idx, eb) in raw_entries.into_iter().enumerate() {
         let em = RawMessage::decode(eb)?;
-        let uid = if let Some(ub) = em.get_bytes(1) {
-            Uuid128::decode_tsp_uuid(ub)?
-        } else if let Some(ub) = uid_list.get(idx) {
-            Uuid128::decode_tsp_uuid(ub)?
-        } else {
-            Uuid128::new(0, (idx as u64) + 1)
-        };
-        let numeric_key = em.get_varint(2).map(|v| v as u32);
-        let name = em.get_str(3)?.unwrap_or("").to_string();
-        let kind = NativeFormatKind::from_wire_code(em.get_varint(4).unwrap_or(272) as u32);
-        let pattern_raw = em.get_str(5)?.unwrap_or("");
-        if pattern_raw.len() > MAX_CUSTOM_FORMAT_PATTERN_BYTES {
-            return Err(NativeTableWireError::MalformedPayload(
-                "TSK.CustomFormat.pattern_too_long",
-            ));
-        }
-        let pattern = pattern_raw.to_string();
-        let scale_factor = em
-            .get_f64(6)
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .unwrap_or(1.0);
-
-        let mut conditions = Vec::new();
-        for cb in em.get_all_bytes(7) {
-            if conditions.len() >= 16 {
-                break;
-            }
-            let cm = RawMessage::decode(cb)?;
-            let threshold = cm.get_f64(1).filter(|v| v.is_finite()).unwrap_or(0.0);
-            let op_code = cm.get_varint(2).unwrap_or(0) as u32;
-            let cpat_raw = cm.get_str(3)?.unwrap_or("");
-            if cpat_raw.len() > MAX_CUSTOM_FORMAT_PATTERN_BYTES {
-                return Err(NativeTableWireError::MalformedPayload(
-                    "TSK.CustomFormatCondition.pattern_too_long",
-                ));
-            }
-            let cpat = cpat_raw.to_string();
-            let fg_rgba = cm.get_varint(4).map(|v| v as u32);
-            conditions.push(CustomFormatCondition {
-                threshold,
-                op_code,
-                pattern: cpat,
-                fg_rgba,
-            });
-        }
-
-        out.insert(CustomFormatDefinition {
-            uid,
-            numeric_key,
-            name,
-            kind,
-            pattern,
-            scale_factor,
-            conditions,
-        });
+        let def = decode_custom_format_archive_entry(&em, uid_list.get(idx).copied(), idx)?;
+        out.insert(def);
     }
     Ok(out)
 }
@@ -252,13 +371,25 @@ pub struct NativeFormatSpec {
     pub base_radix: u8,
     /// Minimum digits for base formatting.
     pub base_min_digits: u8,
-    /// Raw date/time pattern string from `f10`.
+    /// Whether negative base numbers display a leading minus sign (`f10`).
+    #[doc(hidden)]
+    pub base_use_minus_sign: bool,
+    /// Whether the date component is suppressed in date/time formatting (`f12`).
+    #[doc(hidden)]
+    pub suppress_date_format: bool,
+    /// Whether the time component is suppressed in date/time formatting (`f13`).
+    #[doc(hidden)]
+    pub suppress_time_format: bool,
+    /// Whether automatic duration units are enabled (`f17`).
+    #[doc(hidden)]
+    pub duration_use_automatic_units: bool,
+    /// Raw date/time pattern string from `f14`.
     pub date_time_pattern: String,
     /// Resolved built-in date display pattern.
     pub date_preset: DateDisplayPattern,
     /// Resolved duration display unit.
     pub duration_unit: DurationDisplayUnit,
-    /// Optional custom format definition resolved from `601` or inline `f15`.
+    /// Optional custom format definition resolved from `601`, `f40`/`f41`, or inline `f19`.
     pub custom_format: Option<CustomFormatDefinition>,
 }
 
@@ -275,6 +406,10 @@ impl Default for NativeFormatSpec {
             fraction_max_denom: 16,
             base_radix: 10,
             base_min_digits: 1,
+            base_use_minus_sign: false,
+            suppress_date_format: false,
+            suppress_time_format: false,
+            duration_use_automatic_units: true,
             date_time_pattern: String::new(),
             date_preset: DateDisplayPattern::IsoYmd,
             duration_unit: DurationDisplayUnit::AutoCompact,
@@ -287,7 +422,9 @@ impl NativeFormatSpec {
     /// Converts this native `TSK.FormatStructArchive` spec into a [`CellDataFormat`].
     pub fn to_cell_data_format(&self) -> CellDataFormat {
         match self.kind {
-            NativeFormatKind::Automatic | NativeFormatKind::Text => CellDataFormat::Automatic,
+            NativeFormatKind::Automatic | NativeFormatKind::Text | NativeFormatKind::PopUp => {
+                CellDataFormat::Automatic
+            }
             NativeFormatKind::Number => CellDataFormat::Number {
                 decimals: self.decimals,
                 thousands_sep: self.thousands_sep,
@@ -335,6 +472,7 @@ impl NativeFormatSpec {
             NativeFormatKind::Checkbox => CellDataFormat::Checkbox,
             NativeFormatKind::StarRating => CellDataFormat::StarRating { max_stars: 5 },
             NativeFormatKind::CustomNumber
+            | NativeFormatKind::CustomCurrency
             | NativeFormatKind::CustomDateTime
             | NativeFormatKind::CustomText => {
                 if let Some(ref cf) = self.custom_format {
@@ -343,6 +481,7 @@ impl NativeFormatSpec {
                     CellDataFormat::Automatic
                 }
             }
+            NativeFormatKind::CustomDuration => CellDataFormat::Duration(self.duration_unit),
         }
     }
 
@@ -357,7 +496,7 @@ impl NativeFormatSpec {
             };
         }
         match self.kind {
-            NativeFormatKind::Text => FormattedCellDisplay {
+            NativeFormatKind::Text | NativeFormatKind::PopUp => FormattedCellDisplay {
                 text: scalar.display_text(),
                 ..FormattedCellDisplay::default()
             },
@@ -373,7 +512,7 @@ impl NativeFormatSpec {
                     },
                 }
             }
-            NativeFormatKind::CustomNumber => {
+            NativeFormatKind::CustomNumber | NativeFormatKind::CustomCurrency => {
                 if let Some(ref cf) = self.custom_format {
                     if let Ok(n) = scalar.coerce_f64() {
                         return format_custom_number_def(n, cf);
@@ -381,6 +520,7 @@ impl NativeFormatSpec {
                 }
                 self.to_cell_data_format().format_value(val)
             }
+            NativeFormatKind::CustomDuration => self.to_cell_data_format().format_value(val),
             NativeFormatKind::CustomDateTime => {
                 if let Some(ref cf) = self.custom_format {
                     if let Ok(serial) = scalar.coerce_f64() {
@@ -437,16 +577,23 @@ fn decode_negative_style(code: u64) -> NegativeNumberStyle {
 }
 
 fn decode_fraction_max_denom(accuracy: u64) -> u32 {
-    match accuracy {
+    let signed = accuracy as i32;
+    match signed {
+        -1 => 9,
+        -2 => 99,
+        -3 => 999,
         1 => 9,
-        2 => 99,
+        2 => 2,
         3 => 999,
-        4 => 2,
+        4 => 4,
         5 => 4,
         6 => 8,
         7 => 10,
-        8 => 16,
+        8 => 8,
         9 => 100,
+        10 => 10,
+        16 => 16,
+        100 => 100,
         other if (2..=10_000).contains(&other) => other as u32,
         _ => 16,
     }
@@ -515,28 +662,84 @@ pub fn decode_tsk_format_struct(
     let negative_style = decode_negative_style(msg.get_varint(4).unwrap_or(0));
     let thousands_sep = msg.get_bool(5).unwrap_or(false);
     let accounting_style = msg.get_bool(6).unwrap_or(false);
-    let fraction_max_denom = decode_fraction_max_denom(msg.get_varint(7).unwrap_or(8));
+    let dur_style = msg.get_varint(7).unwrap_or(0);
     let base_radix = msg.get_varint(8).unwrap_or(10).clamp(2, 36) as u8;
     let base_min_digits = msg.get_varint(9).unwrap_or(1).clamp(1, 64) as u8;
-    let date_time_pattern_raw = msg.get_str(10)?.unwrap_or("");
-    if date_time_pattern_raw.len() > MAX_CUSTOM_FORMAT_PATTERN_BYTES {
-        return Err(NativeTableWireError::MalformedPayload(
-            "TSK.FormatStruct.date_pattern_too_long",
-        ));
-    }
-    let date_time_pattern = date_time_pattern_raw.to_string();
-    let date_preset = infer_date_preset(&date_time_pattern);
-    let dur_style = msg.get_varint(11).unwrap_or(0);
-    let dur_largest = msg.get_varint(12).unwrap_or(8);
-    let dur_smallest = msg.get_varint(13).unwrap_or(1);
+    let base_use_minus_sign = msg.get_bool(10).unwrap_or(false);
+    let fraction_max_denom = decode_fraction_max_denom(msg.get_varint(11).unwrap_or(16));
+    let suppress_date_format = msg.get_bool(12).unwrap_or(false);
+    let suppress_time_format = msg.get_bool(13).unwrap_or(false);
+
+    let is_custom_kind = matches!(
+        kind,
+        NativeFormatKind::CustomNumber
+            | NativeFormatKind::CustomDateTime
+            | NativeFormatKind::CustomDuration
+            | NativeFormatKind::CustomCurrency
+            | NativeFormatKind::CustomText
+    );
+    let mut legacy_f14_uid = None;
+    let date_time_pattern = if is_custom_kind && msg.get_bytes(40).is_none() {
+        if let Some(b14) = msg.get_bytes(14) {
+            if let Ok(uid) = Uuid128::decode_tsp_uuid(b14) {
+                legacy_f14_uid = Some(uid);
+                String::new()
+            } else {
+                let raw = msg.get_str(14)?.unwrap_or("");
+                if raw.len() > MAX_CUSTOM_FORMAT_PATTERN_BYTES {
+                    return Err(NativeTableWireError::MalformedPayload(
+                        "TSK.FormatStruct.date_pattern_too_long",
+                    ));
+                }
+                raw.to_string()
+            }
+        } else {
+            String::new()
+        }
+    } else {
+        let raw = msg.get_str(14)?.or(msg.get_str(10)?).unwrap_or("");
+        if raw.len() > MAX_CUSTOM_FORMAT_PATTERN_BYTES {
+            return Err(NativeTableWireError::MalformedPayload(
+                "TSK.FormatStruct.date_pattern_too_long",
+            ));
+        }
+        raw.to_string()
+    };
+    let date_preset = if !date_time_pattern.is_empty() {
+        infer_date_preset(&date_time_pattern)
+    } else if suppress_date_format && !suppress_time_format {
+        DateDisplayPattern::TimeHms
+    } else {
+        DateDisplayPattern::IsoYmd
+    };
+
+    let dur_largest = msg.get_varint(15).unwrap_or(8);
+    let dur_smallest = msg.get_varint(16).unwrap_or(1);
+    let duration_use_automatic_units = msg.get_bool(17).unwrap_or(true);
     let duration_unit = decode_duration_unit(dur_style, dur_largest, dur_smallest);
 
-    let custom_uid = match msg.get_bytes(14) {
-        Some(ub) => Some(Uuid128::decode_tsp_uuid(ub)?),
+    let custom_uid = if let Some(ub) = msg.get_bytes(40) {
+        Some(Uuid128::decode_tsp_uuid(ub)?)
+    } else if let Some(ub) = msg.get_bytes(18) {
+        Some(Uuid128::decode_tsp_uuid(ub)?)
+    } else if let Some(ub) = msg.get_bytes(42) {
+        Uuid128::decode_tsp_uuid(ub).ok()
+    } else {
+        legacy_f14_uid
+    };
+    let custom_key = msg
+        .get_varint(18)
+        .or_else(|| msg.get_varint(42))
+        .or_else(|| msg.get_varint(16).filter(|_| is_custom_kind))
+        .map(|v| v as u32);
+    let inline_custom_archive = match msg.get_bytes(41) {
+        Some(cf_b) => {
+            let em = RawMessage::decode(cf_b)?;
+            Some(decode_custom_format_archive_entry(&em, None, 0)?)
+        }
         None => None,
     };
-    let custom_key = msg.get_varint(16).map(|v| v as u32);
-    let inline_custom_pattern = match msg.get_str(15)? {
+    let inline_custom_pattern = match msg.get_str(19)?.or(msg.get_str(15)?) {
         Some(s) if s.len() > MAX_CUSTOM_FORMAT_PATTERN_BYTES => {
             return Err(NativeTableWireError::MalformedPayload(
                 "TSK.FormatStruct.custom_pattern_too_long",
@@ -545,9 +748,14 @@ pub fn decode_tsk_format_struct(
         Some(s) => Some(s.to_string()),
         None => None,
     };
+    let inline_scale = msg
+        .get_f64(20)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(1.0);
 
     let custom_format = custom_formats
         .and_then(|cf| cf.lookup(custom_uid, custom_key).cloned())
+        .or(inline_custom_archive)
         .or_else(|| {
             inline_custom_pattern.map(|pat| CustomFormatDefinition {
                 uid: custom_uid.unwrap_or_default(),
@@ -555,7 +763,7 @@ pub fn decode_tsk_format_struct(
                 name: String::new(),
                 kind,
                 pattern: pat,
-                scale_factor: 1.0,
+                scale_factor: inline_scale,
                 conditions: Vec::new(),
             })
         });
@@ -571,6 +779,10 @@ pub fn decode_tsk_format_struct(
         fraction_max_denom,
         base_radix,
         base_min_digits,
+        base_use_minus_sign,
+        suppress_date_format,
+        suppress_time_format,
+        duration_use_automatic_units,
         date_time_pattern,
         date_preset,
         duration_unit,

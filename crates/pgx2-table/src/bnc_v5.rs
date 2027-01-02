@@ -18,19 +18,61 @@ pub const BID128_EXP_BIAS: i32 = 6176;
 pub const BID128_MAX_BIASED_EXP: i32 = 12_287;
 pub const BID128_MAX_SIGNIFICAND: u128 = 9_999_999_999_999_999_999_999_999_999_999_999u128;
 
+/// Synthetic `pgx2` and native shared flag: 128-bit IEEE decimal payload.
 pub const BNC_FLAG_DECIMAL128: u32 = 0x0001;
+/// Synthetic `pgx2` and native shared flag: 64-bit IEEE float payload.
 pub const BNC_FLAG_NUMBER_F64: u32 = 0x0002;
+/// Synthetic `pgx2` and native shared flag: 64-bit date or duration float payload.
 pub const BNC_FLAG_DATE_OR_DUR_F64: u32 = 0x0004;
+/// Synthetic `pgx2` and native shared flag: string table key (`u32`).
 pub const BNC_FLAG_STRING_KEY: u32 = 0x0008;
+/// Synthetic `pgx2` and native shared flag: rich-text table key (`u32`).
 pub const BNC_FLAG_RICH_TEXT_KEY: u32 = 0x0010;
+/// Synthetic `pgx2` and native shared flag: cell style table key (`u32`).
 pub const BNC_FLAG_STYLE_KEY: u32 = 0x0020;
+/// Synthetic `pgx2` flag: formula table key (`u32`).
 pub const BNC_FLAG_FORMULA_KEY: u32 = 0x0040;
+/// Synthetic `pgx2` flag: format table key (`u32`).
 pub const BNC_FLAG_FORMAT_KEY: u32 = 0x0080;
+/// Synthetic `pgx2` flag: conditional rule table key (`u32`).
 pub const BNC_FLAG_COND_RULE_KEY: u32 = 0x0100;
+/// Synthetic `pgx2` flag: comment table key (`u32`).
 pub const BNC_FLAG_COMMENT_KEY: u32 = 0x0200;
+/// Synthetic `pgx2` flag: border spec table key (`u32`).
 pub const BNC_FLAG_BORDER_KEY: u32 = 0x0400;
+/// Synthetic `pgx2` flag: inline background RGBA (`u32`).
 pub const BNC_FLAG_BG_RGBA: u32 = 0x0800;
+/// Synthetic `pgx2` flag: inline foreground RGBA (`u32`).
 pub const BNC_FLAG_FG_RGBA: u32 = 0x1000;
+
+/// Native BNC v5 cell flag: text style table (`DataStore.f7`) key.
+pub const BNC_NATIVE_FLAG_TEXT_STYLE: u32 = 0x0040;
+/// Native BNC v5 cell flag: conditional style set (`DataStore.f12`) key.
+pub const BNC_NATIVE_FLAG_COND_STYLE: u32 = 0x0080;
+/// Native BNC v5 cell flag: applied conditional rule style key.
+pub const BNC_NATIVE_FLAG_COND_RULE_STYLE: u32 = 0x0100;
+/// Native BNC v5 cell flag: formula table (`DataStore.f6`) key.
+pub const BNC_NATIVE_FLAG_FORMULA: u32 = 0x0200;
+/// Native BNC v5 cell flag: control cell spec (`DataStore.f21`) key.
+pub const BNC_NATIVE_FLAG_CONTROL: u32 = 0x0400;
+/// Native BNC v5 cell flag: formula error table key.
+pub const BNC_NATIVE_FLAG_FORMULA_ERROR: u32 = 0x0800;
+/// Native BNC v5 cell flag: suggest / autocomplete key.
+pub const BNC_NATIVE_FLAG_SUGGEST: u32 = 0x1000;
+/// Native BNC v5 cell flag: number format key.
+pub const BNC_NATIVE_FLAG_NUM_FORMAT: u32 = 0x2000;
+/// Native BNC v5 cell flag: currency format key.
+pub const BNC_NATIVE_FLAG_CURRENCY_FORMAT: u32 = 0x4000;
+/// Native BNC v5 cell flag: date/time format key.
+pub const BNC_NATIVE_FLAG_DATE_FORMAT: u32 = 0x8000;
+/// Native BNC v5 cell flag: duration format key.
+pub const BNC_NATIVE_FLAG_DURATION_FORMAT: u32 = 0x1_0000;
+/// Native BNC v5 cell flag: text format key.
+pub const BNC_NATIVE_FLAG_TEXT_FORMAT: u32 = 0x2_0000;
+/// Native BNC v5 cell flag: boolean format key.
+pub const BNC_NATIVE_FLAG_BOOL_FORMAT: u32 = 0x4_0000;
+/// Native BNC v5 cell flag: comment storage key.
+pub const BNC_NATIVE_FLAG_COMMENT: u32 = 0x8_0000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BncCellKind {
@@ -329,7 +371,12 @@ pub struct BncV5CellRecord {
     pub formula_key: Option<u32>,
     pub format_key: Option<u32>,
     pub cond_rule_key: Option<u32>,
+    pub cond_rule_style_key: Option<u32>,
     pub style_key: Option<u32>,
+    pub text_style_key: Option<u32>,
+    pub control_key: Option<u32>,
+    pub formula_error_key: Option<u32>,
+    pub suggest_key: Option<u32>,
     pub comment_key: Option<u32>,
     pub border_key: Option<u32>,
     pub bg_rgba: Option<u32>,
@@ -353,7 +400,12 @@ impl Default for BncV5CellRecord {
             formula_key: None,
             format_key: None,
             cond_rule_key: None,
+            cond_rule_style_key: None,
             style_key: None,
+            text_style_key: None,
+            control_key: None,
+            formula_error_key: None,
+            suggest_key: None,
             comment_key: None,
             border_key: None,
             bg_rgba: None,
@@ -378,7 +430,11 @@ impl BncV5CellRecord {
             && self.formula_key.is_none()
             && self.format_key.is_none()
             && self.cond_rule_key.is_none()
+            && self.cond_rule_style_key.is_none()
             && self.style_key.is_none()
+            && self.text_style_key.is_none()
+            && self.control_key.is_none()
+            && self.formula_error_key.is_none()
             && self.border_key.is_none()
             && self.bg_rgba.is_none()
             && self.fg_rgba.is_none()
@@ -454,98 +510,99 @@ pub fn decode_bnc_v1_cell_record(
         Some(f64::from_le_bytes(a))
     };
 
-    let (style_key, format_key, formula_key, mut str_key, rich_key, num_f64) = if is_v34_layout {
-        let sk = if (flags32 & 0x0001) != 0 {
-            read_u32(&mut off)
-        } else {
-            None
-        };
-        let _ts = if (flags32 & 0x0002) != 0 {
-            read_u32(&mut off)
-        } else {
-            None
-        };
-        let fmk = if (flags32 & 0x0004) != 0 {
-            read_u32(&mut off)
-        } else {
-            None
-        };
-        let fk = if (flags32 & 0x0008) != 0 {
-            read_u32(&mut off)
-        } else {
-            None
-        };
-        let mut s_key = None;
-        let mut r_key = None;
-        let mut n_val = None;
-        if (flags32 & 0x0010) != 0 {
-            match cell_type {
-                2 | 5 | 6 | 7 => n_val = read_f64(&mut off),
-                9 => r_key = read_u32(&mut off),
-                _ => s_key = read_u32(&mut off),
-            }
-        }
-        if (flags32 & 0x0020) != 0 && n_val.is_none() && matches!(cell_type, 2 | 5 | 6 | 7) {
-            n_val = read_f64(&mut off);
-        }
-        if s_key.is_none() && r_key.is_none() && matches!(cell_type, 1 | 3 | 9) {
-            let mut scan = slice.len();
-            while scan >= 16 {
-                let k = u32::from_le_bytes([
-                    slice[scan - 4],
-                    slice[scan - 3],
-                    slice[scan - 2],
-                    slice[scan - 1],
-                ]);
-                if cell_type == 9 && rich_texts.contains_key(&k) {
-                    r_key = Some(k);
-                    break;
+    let (style_key, text_style_key, format_key, formula_key, mut str_key, rich_key, num_f64) =
+        if is_v34_layout {
+            let sk = if (flags32 & 0x0001) != 0 {
+                read_u32(&mut off)
+            } else {
+                None
+            };
+            let ts = if (flags32 & 0x0002) != 0 {
+                read_u32(&mut off)
+            } else {
+                None
+            };
+            let fmk = if (flags32 & 0x0004) != 0 {
+                read_u32(&mut off)
+            } else {
+                None
+            };
+            let fk = if (flags32 & 0x0008) != 0 {
+                read_u32(&mut off)
+            } else {
+                None
+            };
+            let mut s_key = None;
+            let mut r_key = None;
+            let mut n_val = None;
+            if (flags32 & 0x0010) != 0 {
+                match cell_type {
+                    2 | 5 | 6 | 7 => n_val = read_f64(&mut off),
+                    9 => r_key = read_u32(&mut off),
+                    _ => s_key = read_u32(&mut off),
                 }
-                if strings.contains_key(&k) {
-                    s_key = Some(k);
-                    break;
-                }
-                scan -= 4;
             }
-        }
-        (sk, fmk, fk, s_key, r_key, n_val)
-    } else {
-        let sk = if (flags16 & 0x0001) != 0 {
-            read_u32(&mut off)
+            if (flags32 & 0x0020) != 0 && n_val.is_none() && matches!(cell_type, 2 | 5 | 6 | 7) {
+                n_val = read_f64(&mut off);
+            }
+            if s_key.is_none() && r_key.is_none() && matches!(cell_type, 1 | 3 | 9) {
+                let mut scan = slice.len();
+                while scan >= 16 {
+                    let k = u32::from_le_bytes([
+                        slice[scan - 4],
+                        slice[scan - 3],
+                        slice[scan - 2],
+                        slice[scan - 1],
+                    ]);
+                    if cell_type == 9 && rich_texts.contains_key(&k) {
+                        r_key = Some(k);
+                        break;
+                    }
+                    if strings.contains_key(&k) {
+                        s_key = Some(k);
+                        break;
+                    }
+                    scan -= 4;
+                }
+            }
+            (sk, ts, fmk, fk, s_key, r_key, n_val)
         } else {
-            None
+            let sk = if (flags16 & 0x0001) != 0 {
+                read_u32(&mut off)
+            } else {
+                None
+            };
+            let fmk = if (flags16 & 0x0002) != 0 {
+                read_u32(&mut off)
+            } else {
+                None
+            };
+            let fk = if (flags16 & 0x0004) != 0 {
+                read_u32(&mut off)
+            } else {
+                None
+            };
+            let s_key = if (flags16 & 0x0008) != 0 {
+                read_u32(&mut off)
+            } else {
+                None
+            };
+            let r_key = if (flags16 & 0x0080) != 0 {
+                read_u32(&mut off)
+            } else {
+                None
+            };
+            let n_val = if (flags16 & 0x0010) != 0
+                || (flags16 & 0x0020) != 0
+                || (flags16 & 0x0040) != 0
+                || (off + 8 <= slice.len() && matches!(cell_type, 2 | 5 | 6 | 7))
+            {
+                read_f64(&mut off)
+            } else {
+                None
+            };
+            (sk, None, fmk, fk, s_key, r_key, n_val)
         };
-        let fmk = if (flags16 & 0x0002) != 0 {
-            read_u32(&mut off)
-        } else {
-            None
-        };
-        let fk = if (flags16 & 0x0004) != 0 {
-            read_u32(&mut off)
-        } else {
-            None
-        };
-        let s_key = if (flags16 & 0x0008) != 0 {
-            read_u32(&mut off)
-        } else {
-            None
-        };
-        let r_key = if (flags16 & 0x0080) != 0 {
-            read_u32(&mut off)
-        } else {
-            None
-        };
-        let n_val = if (flags16 & 0x0010) != 0
-            || (flags16 & 0x0020) != 0
-            || (flags16 & 0x0040) != 0
-            || (off + 8 <= slice.len() && matches!(cell_type, 2 | 5 | 6 | 7))
-        {
-            read_f64(&mut off)
-        } else {
-            None
-        };
-        (sk, fmk, fk, s_key, r_key, n_val)
-    };
     if is_v34_layout && cell_type == 3 {
         if let Some(k) = str_key {
             if !strings.contains_key(&k) && slice.len() >= 16 {
@@ -610,6 +667,7 @@ pub fn decode_bnc_v1_cell_record(
         formula_key,
         format_key,
         style_key,
+        text_style_key,
         horiz_align,
         bold: is_header_row,
         shaded: is_header_row,
@@ -727,15 +785,20 @@ impl<'a> BncV5Cursor<'a> {
 
     #[inline]
     pub fn read_u32_slot_popcnt(&self, slot_flag: u32) -> Option<u32> {
-        if slot_flag < BNC_FLAG_STRING_KEY || (self.flags & slot_flag) == 0 {
+        if slot_flag < BNC_FLAG_STRING_KEY
+            || !slot_flag.is_power_of_two()
+            || (self.flags & slot_flag) == 0
+        {
             return None;
         }
         let slot_domain = self.flags >> 3;
         let target_bit = slot_flag >> 3;
         let preceding_mask = target_bit - 1;
         let preceding_slots = (slot_domain & preceding_mask).count_ones() as usize;
-        let off = self.numeric_prefix_end() + preceding_slots * 4;
-        if off + 4 > self.buf.len() {
+        let off = self
+            .numeric_prefix_end()
+            .checked_add(preceding_slots.checked_mul(4)?)?;
+        if off.checked_add(4).is_none_or(|e| e > self.buf.len()) {
             return None;
         }
         Some(u32::from_le_bytes([
@@ -808,37 +871,85 @@ impl<'a> BncV5Cursor<'a> {
         let str_key = self.read_u32_slot_popcnt(BNC_FLAG_STRING_KEY);
         let rich_key = self.read_u32_slot_popcnt(BNC_FLAG_RICH_TEXT_KEY);
         let style_key = self.read_u32_slot_popcnt(BNC_FLAG_STYLE_KEY);
-        let formula_key = self.read_u32_slot_popcnt(BNC_FLAG_FORMULA_KEY);
-        let format_key = if pgx2_ext_marker {
-            self.read_u32_slot_popcnt(BNC_FLAG_FORMAT_KEY)
+        let (
+            text_style_key,
+            formula_key,
+            format_key,
+            cond_rule_key,
+            cond_rule_style_key,
+            control_key,
+            formula_error_key,
+            suggest_key,
+            comment_key,
+            border_key,
+            bg_rgba,
+            fg_rgba,
+        ) = if pgx2_ext_marker {
+            (
+                None,
+                self.read_u32_slot_popcnt(BNC_FLAG_FORMULA_KEY),
+                self.read_u32_slot_popcnt(BNC_FLAG_FORMAT_KEY),
+                self.read_u32_slot_popcnt(BNC_FLAG_COND_RULE_KEY),
+                None,
+                None,
+                None,
+                None,
+                self.read_u32_slot_popcnt(BNC_FLAG_COMMENT_KEY),
+                self.read_u32_slot_popcnt(BNC_FLAG_BORDER_KEY),
+                self.read_u32_slot_popcnt(BNC_FLAG_BG_RGBA),
+                self.read_u32_slot_popcnt(BNC_FLAG_FG_RGBA),
+            )
         } else {
             let raw_type = self.buf[self.base + 1];
-            if raw_type == 10 {
-                self.read_u32_slot_popcnt(0x4000)
-                    .or_else(|| self.read_u32_slot_popcnt(0x2000))
-                    .or_else(|| self.read_u32_slot_popcnt(0x2_0000))
-                    .or_else(|| self.read_u32_slot_popcnt(BNC_FLAG_FORMAT_KEY))
-            } else {
-                self.read_u32_slot_popcnt(0x2000)
-                    .or_else(|| self.read_u32_slot_popcnt(0x4000))
-                    .or_else(|| self.read_u32_slot_popcnt(0x1_0000))
-                    .or_else(|| self.read_u32_slot_popcnt(0x8000))
-                    .or_else(|| self.read_u32_slot_popcnt(0x2_0000))
-                    .or_else(|| self.read_u32_slot_popcnt(BNC_FLAG_FORMAT_KEY))
-            }
-        };
-        let cond_rule_key = self.read_u32_slot_popcnt(BNC_FLAG_COND_RULE_KEY);
-        let comment_key = self.read_u32_slot_popcnt(BNC_FLAG_COMMENT_KEY);
-        let border_key = self.read_u32_slot_popcnt(BNC_FLAG_BORDER_KEY);
-        let bg_rgba = if pgx2_ext_marker {
-            self.read_u32_slot_popcnt(BNC_FLAG_BG_RGBA)
-        } else {
-            None
-        };
-        let fg_rgba = if pgx2_ext_marker {
-            self.read_u32_slot_popcnt(BNC_FLAG_FG_RGBA)
-        } else {
-            None
+            let native_fmt = match raw_type {
+                10 => self
+                    .read_u32_slot_popcnt(BNC_NATIVE_FLAG_CURRENCY_FORMAT)
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_NUM_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_TEXT_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_DATE_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_DURATION_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_BOOL_FORMAT)),
+                4 | 5 => self
+                    .read_u32_slot_popcnt(BNC_NATIVE_FLAG_DATE_FORMAT)
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_NUM_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_TEXT_FORMAT)),
+                6 => self
+                    .read_u32_slot_popcnt(BNC_NATIVE_FLAG_BOOL_FORMAT)
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_NUM_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_TEXT_FORMAT)),
+                7 => self
+                    .read_u32_slot_popcnt(BNC_NATIVE_FLAG_DURATION_FORMAT)
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_NUM_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_TEXT_FORMAT)),
+                1 | 3 | 9 => self
+                    .read_u32_slot_popcnt(BNC_NATIVE_FLAG_TEXT_FORMAT)
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_NUM_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_CURRENCY_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_DATE_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_DURATION_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_BOOL_FORMAT)),
+                _ => self
+                    .read_u32_slot_popcnt(BNC_NATIVE_FLAG_NUM_FORMAT)
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_CURRENCY_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_DATE_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_DURATION_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_TEXT_FORMAT))
+                    .or_else(|| self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_BOOL_FORMAT)),
+            };
+            (
+                self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_TEXT_STYLE),
+                self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_FORMULA),
+                native_fmt,
+                self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_COND_STYLE),
+                self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_COND_RULE_STYLE),
+                self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_CONTROL),
+                self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_FORMULA_ERROR),
+                self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_SUGGEST),
+                self.read_u32_slot_popcnt(BNC_NATIVE_FLAG_COMMENT),
+                None,
+                None,
+                None,
+            )
         };
 
         let mut rich_text_out = None;
@@ -898,7 +1009,12 @@ impl<'a> BncV5Cursor<'a> {
             formula_key,
             format_key,
             cond_rule_key,
+            cond_rule_style_key,
             style_key,
+            text_style_key,
+            control_key,
+            formula_error_key,
+            suggest_key,
             comment_key,
             border_key,
             bg_rgba,
@@ -1093,12 +1209,37 @@ pub fn encode_bnc_v5_cell(
     }
 }
 
+/// Scales a raw `u16` `TST.TileRowInfo` offset into a byte offset inside `storage_buf`,
+/// multiplying by 4 with checked arithmetic when `has_wide_offsets` (`f8`) is enabled and
+/// rejecting out-of-bounds offsets fail-closed.
+pub fn resolve_tile_row_byte_offset(
+    raw_off: u16,
+    has_wide_offsets: bool,
+    buf_len: usize,
+) -> Result<Option<usize>, WireError> {
+    if raw_off == BNC_EMPTY_SLOT_SENTINEL {
+        return Ok(None);
+    }
+    let byte_off = if has_wide_offsets {
+        (raw_off as usize)
+            .checked_mul(4)
+            .ok_or(WireError::UnexpectedEof)?
+    } else {
+        raw_off as usize
+    };
+    if byte_off >= buf_len {
+        return Err(WireError::UnexpectedEof);
+    }
+    Ok(Some(byte_off))
+}
+
 #[derive(Debug, Clone)]
 pub struct BncEncodedRow {
     pub local_row: u8,
     pub populated_cells: u16,
     pub storage_buf: Vec<u8>,
     pub col_offsets: [u16; BNC_TILE_OFFSET_SLOTS],
+    pub has_wide_offsets: bool,
 }
 
 impl BncEncodedRow {
@@ -1126,6 +1267,9 @@ impl BncEncodedRow {
         msg.set_varint(5, BNC_V5_MAGIC_VERSION as u64);
         msg.set_bytes(6, self.storage_buf.clone());
         msg.set_bytes(7, offset_bytes);
+        if self.has_wide_offsets {
+            msg.set_bool(8, true);
+        }
         msg.encode()
     }
 
@@ -1133,6 +1277,7 @@ impl BncEncodedRow {
         let msg = RawMessage::decode(raw)?;
         let local_row = (msg.get_varint(1).unwrap_or(0) & 0xFF) as u8;
         let populated_cells = msg.get_varint(2).unwrap_or(0) as u16;
+        let has_wide_offsets = msg.get_bool(8).unwrap_or(false);
         let (storage_buf, off_opt) = match (msg.get_bytes(6), msg.get_bytes(7)) {
             (Some(b6), Some(o7)) if !b6.is_empty() => (b6.to_vec(), Some(o7)),
             _ => (msg.get_bytes(3).unwrap_or(&[]).to_vec(), msg.get_bytes(4)),
@@ -1141,7 +1286,9 @@ impl BncEncodedRow {
         if let Some(off_b) = off_opt {
             let slots = (off_b.len() / 2).min(BNC_TILE_OFFSET_SLOTS);
             for (c, slot) in col_offsets.iter_mut().enumerate().take(slots) {
-                *slot = u16::from_le_bytes([off_b[c * 2], off_b[c * 2 + 1]]);
+                let raw_off = u16::from_le_bytes([off_b[c * 2], off_b[c * 2 + 1]]);
+                let _ = resolve_tile_row_byte_offset(raw_off, has_wide_offsets, storage_buf.len())?;
+                *slot = raw_off;
             }
         }
         Ok(Self {
@@ -1149,6 +1296,7 @@ impl BncEncodedRow {
             populated_cells,
             storage_buf,
             col_offsets,
+            has_wide_offsets,
         })
     }
 
@@ -1158,10 +1306,10 @@ impl BncEncodedRow {
             return None;
         }
         let off = self.col_offsets[col];
-        if off == BNC_EMPTY_SLOT_SENTINEL {
-            return None;
-        }
-        BncV5Cursor::open(&self.storage_buf, off as usize)
+        let byte_off =
+            resolve_tile_row_byte_offset(off, self.has_wide_offsets, self.storage_buf.len())
+                .ok()??;
+        BncV5Cursor::open(&self.storage_buf, byte_off)
     }
 }
 
@@ -1224,6 +1372,7 @@ impl BncTile256 {
             populated_cells: populated,
             storage_buf,
             col_offsets,
+            has_wide_offsets: false,
         });
     }
 

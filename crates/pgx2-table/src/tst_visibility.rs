@@ -33,6 +33,199 @@ pub struct DecodedHiddenStates {
     pub user_hidden_cols: Vec<u32>,
 }
 
+/// Decodes a native `TST.HiddenStatesOwnerArchive` (or nested `TST.HiddenStatesArchive`) wire
+/// payload into row and column visibility bitsets bounded by `SecurityBudget`.
+pub fn decode_hidden_states_owner_archive(
+    bytes: &[u8],
+    total_rows: u32,
+    total_cols: u32,
+    uid_map: Option<&TableUidMap>,
+    budget: &SecurityBudget,
+) -> Result<DecodedHiddenStates, NativeTableWireError> {
+    budget.validate()?;
+    budget.check_table_cells(total_rows.max(1), total_cols.max(1))?;
+    let msg = decode_wire_msg_bounded(bytes, budget)?;
+    let max_entries = budget.max_table_cells();
+
+    let mut row_visibility = RowVisibilityBitset::new_all_visible(total_rows);
+    let mut col_visibility = RowVisibilityBitset::new_all_visible(total_cols);
+    let mut user_hidden_rows = Vec::new();
+    let mut filter_hidden_rows = Vec::new();
+    let mut user_hidden_cols = Vec::new();
+    let mut processed = 0usize;
+
+    let mut apply_dimension = |dim_bytes: &[u8],
+                               is_col: bool|
+     -> Result<(), NativeTableWireError> {
+        let dim = decode_wire_msg_bounded(dim_bytes, budget)?;
+        let mut mark = |idx: u32, flags: u64| -> Result<(), NativeTableWireError> {
+            processed = processed.saturating_add(1);
+            if processed > max_entries {
+                return Err(NativeTableWireError::Budget(
+                    BudgetViolation::TableCellBudgetExceeded {
+                        rows: total_rows,
+                        cols: total_cols,
+                        limit: max_entries,
+                    },
+                ));
+            }
+            if flags == 0 {
+                return Ok(());
+            }
+            if is_col {
+                if idx < total_cols {
+                    col_visibility.set_visible(idx, false);
+                    user_hidden_cols.push(idx);
+                }
+            } else if idx < total_rows {
+                row_visibility.set_visible(idx, false);
+                if (flags & 0x02) != 0 {
+                    filter_hidden_rows.push(idx);
+                } else {
+                    user_hidden_rows.push(idx);
+                }
+            }
+            Ok(())
+        };
+
+        let extent_entries = dim.get_all_bytes(1);
+        let parallel_flags = dim.decode_packed_varints(2).unwrap_or_default();
+        if !extent_entries.is_empty() {
+            if extent_entries.len() > max_entries {
+                return Err(NativeTableWireError::Budget(
+                    BudgetViolation::TableCellBudgetExceeded {
+                        rows: total_rows,
+                        cols: total_cols,
+                        limit: max_entries,
+                    },
+                ));
+            }
+            for (ei, eb) in extent_entries.into_iter().enumerate() {
+                let em = RawMessage::decode(eb)?;
+                if let Some(uid_b) = em.get_bytes(1) {
+                    if let Ok(uid) = Uuid128::decode_tsp_uuid(uid_b) {
+                        let flags = em
+                            .get_varint(2)
+                            .or_else(|| em.get_varint(3))
+                            .or_else(|| parallel_flags.get(ei).copied())
+                            .unwrap_or(1);
+                        if let Some(map) = uid_map {
+                            let resolved = if is_col {
+                                map.resolve_col(uid)
+                            } else {
+                                map.resolve_row(uid)
+                            };
+                            if let Some(idx) = resolved {
+                                mark(idx, flags)?;
+                            }
+                        }
+                        continue;
+                    }
+                }
+                if let (Some(u_hi), Some(u_lo)) = (em.get_varint(1), em.get_varint(2)) {
+                    if em.get_varint(3).is_none() && uid_map.is_some() {
+                        let uid = Uuid128::new(u_hi, u_lo);
+                        let flags = parallel_flags.get(ei).copied().unwrap_or(1);
+                        if let Some(map) = uid_map {
+                            let resolved = if is_col {
+                                map.resolve_col(uid)
+                            } else {
+                                map.resolve_row(uid)
+                            };
+                            if let Some(idx) = resolved {
+                                mark(idx, flags)?;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                if let Some(raw_idx) = em.get_varint(1) {
+                    let idx = u32::try_from(raw_idx).map_err(|_| {
+                        NativeTableWireError::MalformedPayload("HiddenStateExtent.index_overflow")
+                    })?;
+                    let flags = em.get_varint(2).or_else(|| em.get_varint(3)).unwrap_or(1);
+                    mark(idx, flags)?;
+                }
+            }
+        } else {
+            for r in dim.decode_packed_varints(2)? {
+                let idx = u32::try_from(r).map_err(|_| {
+                    NativeTableWireError::MalformedPayload("HiddenStateExtent.index_overflow")
+                })?;
+                mark(idx, 1)?;
+            }
+            for r in dim.decode_packed_varints(3)? {
+                let idx = u32::try_from(r).map_err(|_| {
+                    NativeTableWireError::MalformedPayload("HiddenStateExtent.index_overflow")
+                })?;
+                mark(idx, 2)?;
+            }
+        }
+        Ok(())
+    };
+
+    let state_blobs = msg.get_all_bytes(2);
+    if !state_blobs.is_empty() {
+        if state_blobs.len() > max_entries {
+            return Err(NativeTableWireError::Budget(
+                BudgetViolation::TableCellBudgetExceeded {
+                    rows: total_rows,
+                    cols: total_cols,
+                    limit: max_entries,
+                },
+            ));
+        }
+        let mut decoded_any_state = false;
+        for sb in &state_blobs {
+            if let Ok(sm) = RawMessage::decode(sb) {
+                let col_dim = sm.get_bytes(2);
+                let row_dim = sm.get_bytes(3);
+                if col_dim.is_some() || row_dim.is_some() {
+                    decoded_any_state = true;
+                    if let Some(cd) = col_dim {
+                        apply_dimension(cd, true)?;
+                    }
+                    if let Some(rd) = row_dim {
+                        apply_dimension(rd, false)?;
+                    }
+                }
+            }
+        }
+        if !decoded_any_state {
+            if let Some(cd) = msg.get_bytes(2) {
+                apply_dimension(cd, true)?;
+            }
+            if let Some(rd) = msg.get_bytes(3) {
+                apply_dimension(rd, false)?;
+            }
+        }
+    } else if let Some(rd) = msg.get_bytes(3) {
+        apply_dimension(rd, false)?;
+    }
+
+    user_hidden_rows.sort_unstable();
+    user_hidden_rows.dedup();
+    filter_hidden_rows.sort_unstable();
+    filter_hidden_rows.dedup();
+    user_hidden_cols.sort_unstable();
+    user_hidden_cols.dedup();
+
+    Ok(DecodedHiddenStates {
+        row_visibility,
+        col_visibility,
+        user_hidden_rows,
+        filter_hidden_rows,
+        user_hidden_cols,
+    })
+}
+
+fn looks_like_hidden_states_owner_archive(msg: &RawMessage) -> bool {
+    msg.get_bytes(1).is_some()
+        && msg.get_bytes(5).is_none()
+        && msg.get_bytes(6).is_none()
+        && msg.get_all_bytes(7).is_empty()
+}
+
 /// Decodes `6204` (`TST.HiddenStateFormulaOwnerArchive` / hidden-state wire payload) into row
 /// and column visibility bitsets bounded by `SecurityBudget`.
 pub fn decode_hidden_state_6204(
@@ -45,6 +238,9 @@ pub fn decode_hidden_state_6204(
     budget.validate()?;
     budget.check_table_cells(total_rows, total_cols)?;
     let msg = decode_wire_msg_bounded(bytes, budget)?;
+    if looks_like_hidden_states_owner_archive(&msg) {
+        return decode_hidden_states_owner_archive(bytes, total_rows, total_cols, uid_map, budget);
+    }
     let max_entries = budget.max_table_cells();
 
     let mut row_visibility = RowVisibilityBitset::new_all_visible(total_rows);

@@ -8,7 +8,7 @@ use pgx2_contracts::{Affine2DQ26, PointQ26, Q26Pt, SecurityBudget};
 use pgx2_drawable::{
     solve_connector_route, ArrowheadKind, BezierPath, ColorRgba8, DrawableContent, DrawableFill,
     DrawableNode, DrawableStroke, DropShadowSpec, FillRule, GradientStop, ImageFillTechnique,
-    LineCap, RectF32,
+    LineCap, LineJoin, RectF32,
 };
 use pgx2_image::{decode_base64, RasterImage};
 use pgx2_layout::{
@@ -1393,20 +1393,11 @@ impl ResolvedBorderEdge {
     }
 }
 
+/// Resolves a shared gridline edge from two adjacent cells; when `TST.StrokeSidecarArchive`
+/// already mirrored the highest-order stroke to both sides they agree directly, and any
+/// remaining synthetic/region mismatch falls back to deterministic width/style ordering.
 #[inline]
-fn border_style_rank(style: BorderLineStyle) -> u8 {
-    match style {
-        BorderLineStyle::None => 0,
-        BorderLineStyle::Hairline => 1,
-        BorderLineStyle::Dotted => 2,
-        BorderLineStyle::Dashed => 3,
-        BorderLineStyle::Solid => 4,
-        BorderLineStyle::Double => 5,
-    }
-}
-
-#[inline]
-fn pick_stronger_border_edge(
+fn resolve_shared_grid_border_edge(
     a: Option<ResolvedBorderEdge>,
     b: Option<ResolvedBorderEdge>,
 ) -> Option<ResolvedBorderEdge> {
@@ -1416,25 +1407,12 @@ fn pick_stronger_border_edge(
         (None, None) => None,
         (Some(x), None) => Some(x),
         (None, Some(y)) => Some(y),
+        (Some(x), Some(y)) if x == y => Some(x),
         (Some(x), Some(y)) => {
-            if y.width_q26 > x.width_q26 {
+            if (y.width_q26, y.style) > (x.width_q26, x.style) {
                 Some(y)
-            } else if x.width_q26 > y.width_q26 {
-                Some(x)
-            } else if border_style_rank(y.style) > border_style_rank(x.style) {
-                Some(y)
-            } else if border_style_rank(x.style) > border_style_rank(y.style) {
-                Some(x)
             } else {
-                let lum_x =
-                    ((x.rgba >> 24) & 0xFF) + ((x.rgba >> 16) & 0xFF) + ((x.rgba >> 8) & 0xFF);
-                let lum_y =
-                    ((y.rgba >> 24) & 0xFF) + ((y.rgba >> 16) & 0xFF) + ((y.rgba >> 8) & 0xFF);
-                if lum_y < lum_x {
-                    Some(y)
-                } else {
-                    Some(x)
-                }
+                Some(x)
             }
         }
     }
@@ -1576,8 +1554,11 @@ fn draw_table_border_edge(
             let mut st = StrokeStylePx::solid(w_px);
             if edge.style == BorderLineStyle::Dotted {
                 st.cap = LineCap::Round;
-                st.dash_segments_px = vec![(w_px * 1.1).max(1.0), (w_px * 2.4).max(2.0)];
+                st.join = LineJoin::Round;
+                st.dash_segments_px = vec![(w_px * 0.5).max(0.5), (w_px * 2.0).max(1.5)];
             } else {
+                st.cap = LineCap::Butt;
+                st.join = LineJoin::Miter;
                 st.dash_segments_px = vec![(w_px * 4.0).max(3.0), (w_px * 2.5).max(2.0)];
             }
             canvas.stroke_path(
@@ -1589,9 +1570,63 @@ fn draw_table_border_edge(
             )
         }
         BorderLineStyle::Double => {
-            let sub_w = (w_px * 0.35).max(0.5);
-            let off = (w_px * 0.35).max(1.0);
-            if (y1 - y0).abs() <= (x1 - x0).abs() {
+            let sub_w = (w_px / 3.0).max(0.5);
+            let off = sub_w.max(1.0);
+            if (y1 - y0).abs() <= 1.0e-4 {
+                let lx = x0.min(x1);
+                let rw = (x0.max(x1) - lx).max(0.5);
+                let (thick, y_top, y_bot) = if sub_w >= 0.95 {
+                    let t = sub_w.round().max(1.0);
+                    let yt = (y0 - off - 0.5 * t).round();
+                    let yb = (y0 + off - 0.5 * t).round().max(yt + t + 1.0);
+                    (t, yt, yb)
+                } else {
+                    (sub_w, y0 - off - 0.5 * sub_w, y0 + off - 0.5 * sub_w)
+                };
+                let r_top = RasterPath2D::rect_px(lx, y_top, rw, thick);
+                canvas.fill_path(
+                    &r_top,
+                    FillRule::NonZero,
+                    &PaintShader::Solid(col),
+                    BlendMode::SrcOver,
+                    budget,
+                )?;
+                let r_bot = RasterPath2D::rect_px(lx, y_bot, rw, thick);
+                canvas.fill_path(
+                    &r_bot,
+                    FillRule::NonZero,
+                    &PaintShader::Solid(col),
+                    BlendMode::SrcOver,
+                    budget,
+                )
+            } else if (x1 - x0).abs() <= 1.0e-4 {
+                let ty = y0.min(y1);
+                let rh = (y0.max(y1) - ty).max(0.5);
+                let (thick, x_left, x_right) = if sub_w >= 0.95 {
+                    let t = sub_w.round().max(1.0);
+                    let xl = (x0 - off - 0.5 * t).round();
+                    let xr = (x0 + off - 0.5 * t).round().max(xl + t + 1.0);
+                    (t, xl, xr)
+                } else {
+                    (sub_w, x0 - off - 0.5 * sub_w, x0 + off - 0.5 * sub_w)
+                };
+                let r_left = RasterPath2D::rect_px(x_left, ty, thick, rh);
+                canvas.fill_path(
+                    &r_left,
+                    FillRule::NonZero,
+                    &PaintShader::Solid(col),
+                    BlendMode::SrcOver,
+                    budget,
+                )?;
+                let r_right = RasterPath2D::rect_px(x_right, ty, thick, rh);
+                canvas.fill_path(
+                    &r_right,
+                    FillRule::NonZero,
+                    &PaintShader::Solid(col),
+                    BlendMode::SrcOver,
+                    budget,
+                )
+            } else if (y1 - y0).abs() <= (x1 - x0).abs() {
                 draw_line_px(canvas, x0, y0 - off, x1, y1 - off, sub_w, col, budget)?;
                 draw_line_px(canvas, x0, y0 + off, x1, y1 + off, sub_w, col, budget)
             } else {
@@ -2132,9 +2167,27 @@ fn render_table_slice(
         }
     }
 
-    let edge_for_owner = |span_opt: Option<usize>, side_idx: usize| -> Option<ResolvedBorderEdge> {
+    let edge_for_owner = |cell_r: usize,
+                          cell_c: usize,
+                          span_opt: Option<usize>,
+                          side_idx: usize|
+     -> Option<ResolvedBorderEdge> {
         let idx = span_opt?;
         let (ori_r, ori_c, _, _) = cell_spans[idx];
+        if let Some(vis) = rows
+            .get(cell_r)
+            .and_then(|row| row.cell_visuals.get(cell_c))
+        {
+            if vis.borders.iter().any(Option::is_some) {
+                if let Some(edge) = vis.borders[side_idx] {
+                    let res = ResolvedBorderEdge::from_table_edge(edge);
+                    return res.is_visible().then_some(res);
+                }
+                if (cell_r, cell_c) == (ori_r, ori_c) {
+                    return None;
+                }
+            }
+        }
         let cell = rows.get(ori_r)?.cells.get(ori_c)?;
         let vis = rows[ori_r].cell_visuals.get(ori_c);
         resolved_cell_border_edge(cell, vis, side_idx)
@@ -2158,7 +2211,17 @@ fn render_table_slice(
             let winner = if above.is_some() && above == below {
                 None
             } else {
-                pick_stronger_border_edge(edge_for_owner(below, 0), edge_for_owner(above, 2))
+                let top_e = if r_line < rows.len() {
+                    edge_for_owner(r_line, c, below, 0)
+                } else {
+                    None
+                };
+                let bot_e = if r_line > 0 {
+                    edge_for_owner(r_line - 1, c, above, 2)
+                } else {
+                    None
+                };
+                resolve_shared_grid_border_edge(top_e, bot_e)
             };
             if winner != run_edge {
                 if let (Some(c0), Some(edge)) = (run_start, run_edge) {
@@ -2209,7 +2272,17 @@ fn render_table_slice(
             let winner = if left.is_some() && left == right {
                 None
             } else {
-                pick_stronger_border_edge(edge_for_owner(right, 3), edge_for_owner(left, 1))
+                let left_side = if c_line < col_count {
+                    edge_for_owner(r, c_line, right, 3)
+                } else {
+                    None
+                };
+                let right_side = if c_line > 0 {
+                    edge_for_owner(r, c_line - 1, left, 1)
+                } else {
+                    None
+                };
+                resolve_shared_grid_border_edge(left_side, right_side)
             };
             if winner != run_edge {
                 if let (Some(r0), Some(edge)) = (run_start, run_edge) {
@@ -2674,4 +2747,114 @@ pub(crate) fn parse_pages_bezier_to_raster_path(
         path.close();
     }
     Some((path, is_open, first_seg))
+}
+
+#[cfg(test)]
+mod table_border_render_tests {
+    use super::*;
+    use pgx2_layout::FpPt;
+    use pgx2_model::{BorderStroke, CellBorderBox, PagesTable};
+
+    #[test]
+    fn merged_outer_edges_from_non_origin_cells_and_dashed_double_strokes_render() {
+        let mut tbl = PagesTable::new(
+            pgx2_wire::ObjectId(1),
+            pgx2_wire::ObjectId(2),
+            pgx2_wire::ObjectId(3),
+            pgx2_wire::ObjectId(4),
+            pgx2_wire::ObjectId(5),
+            0,
+            "MergedBorders",
+            2,
+            2,
+        );
+        tbl.set_merge_span(0, 0, 2, 2);
+        let none = BorderStroke::none();
+        let red_double = BorderStroke::double(3.0, 0xFF00_00FF);
+        let blue_dashed = BorderStroke::dashed(2.0, 0x0000_FFFF);
+        tbl.set_cell_borders(0, 0, CellBorderBox::all(none));
+        tbl.set_cell_borders(
+            0,
+            1,
+            CellBorderBox::from_edges(Some(none), Some(red_double), Some(none), Some(none)),
+        );
+        tbl.set_cell_borders(
+            1,
+            0,
+            CellBorderBox::from_edges(Some(none), Some(none), Some(blue_dashed), Some(none)),
+        );
+        tbl.set_cell_borders(
+            1,
+            1,
+            CellBorderBox::from_edges(Some(none), Some(red_double), Some(blue_dashed), Some(none)),
+        );
+
+        let cell = RenderedTableCell {
+            display: String::new(),
+            align: CellAlign::Auto,
+            bold: false,
+            shaded: false,
+            is_header: false,
+            legacy_style: false,
+        };
+        let rows = vec![
+            RenderedTableRow {
+                height: FpPt::from_f32(30.0),
+                cells: vec![cell.clone(), cell.clone()],
+                cell_visuals: vec![
+                    TableCellVisualStyle::from_resolved(tbl.resolved_cell_visual(0, 0)),
+                    TableCellVisualStyle::from_resolved(tbl.resolved_cell_visual(0, 1)),
+                ],
+            },
+            RenderedTableRow {
+                height: FpPt::from_f32(30.0),
+                cells: vec![cell.clone(), cell],
+                cell_visuals: vec![
+                    TableCellVisualStyle::from_resolved(tbl.resolved_cell_visual(1, 0)),
+                    TableCellVisualStyle::from_resolved(tbl.resolved_cell_visual(1, 1)),
+                ],
+            },
+        ];
+
+        let budget = SecurityBudget::strict_default();
+        let mut canvas = RasterCanvas::new_rgba(160, 120, 72, ColorRgba8::WHITE, &budget).unwrap();
+        let mut doc = pgx2_model::PagesDocument::new_blank_korean_a4(" ").unwrap();
+        let scene = pgx2_layout::paginate_document(&mut doc, &pgx2_layout::LayoutConfig::default())
+            .unwrap();
+        let page = &scene.pages[0];
+        let col_widths = vec![FpPt::from_f32(50.0), FpPt::from_f32(50.0)];
+        let cfg = RasterConfig::default();
+        let mut media_cache = BTreeMap::new();
+        render_table_slice(
+            &mut canvas,
+            page,
+            FpPt::from_f32(10.0),
+            FpPt::from_f32(10.0),
+            &col_widths,
+            &rows,
+            &cfg,
+            &mut media_cache,
+            &budget,
+        )
+        .unwrap();
+
+        let mut red_pixels = 0usize;
+        let mut blue_pixels = 0usize;
+        for chunk in canvas.rgba.as_chunks::<4>().0 {
+            if chunk[0] > 200 && chunk[1] < 50 && chunk[2] < 50 {
+                red_pixels += 1;
+            }
+            if chunk[2] > 200 && chunk[0] < 50 && chunk[1] < 50 {
+                blue_pixels += 1;
+            }
+        }
+        assert!(
+            red_pixels > 20,
+            "merged right outer edge from non-origin cells must render red double stroke"
+        );
+        assert!(
+            blue_pixels > 10,
+            "merged bottom outer edge from non-origin cells must render blue dashed stroke"
+        );
+    }
 }
