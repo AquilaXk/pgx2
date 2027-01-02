@@ -95,7 +95,7 @@ impl BreakClass {
             0x002F => Self::SY,
             0x002C | 0x002E | 0x003A | 0x003B => Self::IS,
             0x002D => Self::HY,
-            0x0009 | 0x2010 | 0x2012..=0x2013 => Self::BA,
+            0x0009 | 0x00AD | 0x2010 | 0x2012..=0x2013 => Self::BA,
             0x2014 => Self::B2,
             0x2024..=0x2026 => Self::IN,
 
@@ -533,4 +533,164 @@ pub fn solve_knuth_plass_breaks(
     }
     chain.reverse();
     chain
+}
+
+/// Line-break segment produced with `U+00AD` soft-hyphen awareness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SoftHyphenBreakSegment {
+    /// Inclusive start character index in the input character slice.
+    pub start_idx: usize,
+    /// Exclusive end character index in the input character slice.
+    pub end_idx: usize,
+    /// Measured line width in Q26.6 points, including the visible hyphen when `emits_hyphen` is true.
+    pub width_q26: i32,
+    /// Whether this segment ends on a `U+00AD` soft hyphen and must emit a visible `'-'`.
+    pub emits_hyphen: bool,
+}
+
+/// Solves Knuth-Plass line breaks while treating interior `U+00AD` soft hyphens as zero-width
+/// and accounting for `hyphen_width_q26` whenever a line actually breaks at a `U+00AD` opportunity.
+pub fn solve_knuth_plass_breaks_with_soft_hyphens(
+    chars: &[char],
+    char_advances_q26: &[i32],
+    is_trailing_space: &[bool],
+    opportunities: &[BreakKind],
+    target_width_q26: i32,
+    hyphen_width_q26: i32,
+) -> Vec<SoftHyphenBreakSegment> {
+    let n = chars.len().min(char_advances_q26.len());
+    if n == 0 {
+        return Vec::new();
+    }
+    let hyphen_w = hyphen_width_q26.max(0) as i64;
+    let mut prefix_w = Vec::with_capacity(n + 1);
+    prefix_w.push(0i64);
+    for i in 0..n {
+        let last = prefix_w.last().copied().unwrap_or(0);
+        let eff_adv = if chars[i] == '\u{00AD}' {
+            0i64
+        } else {
+            char_advances_q26[i] as i64
+        };
+        prefix_w.push(last + eff_adv);
+    }
+
+    let mut cand_ends: Vec<(usize, bool)> = Vec::new();
+    for i in 0..n {
+        match opportunities.get(i).copied().unwrap_or(BreakKind::Allowed) {
+            BreakKind::Allowed => cand_ends.push((i + 1, false)),
+            BreakKind::Mandatory => cand_ends.push((i + 1, true)),
+            BreakKind::Prohibited => {}
+        }
+    }
+    if cand_ends.last().map(|c| c.0) != Some(n) {
+        cand_ends.push((n, false));
+    }
+
+    let m = cand_ends.len();
+    let mut nodes = Vec::with_capacity(m + 1);
+    nodes.push((0usize, false));
+    nodes.extend_from_slice(&cand_ends);
+
+    let total_nodes = nodes.len();
+    let mut best_cost = vec![i64::MAX / 4; total_nodes];
+    let mut parent = vec![0usize; total_nodes];
+    best_cost[0] = 0;
+    let target = (target_width_q26.max(64)) as i64;
+
+    let is_soft_hyphen_break =
+        |s: usize, e: usize| -> bool { e > s && e < n && chars[e - 1] == '\u{00AD}' };
+
+    let trimmed_width = |s: usize, mut e: usize| -> (i64, bool) {
+        let emits_hyphen = is_soft_hyphen_break(s, e);
+        if emits_hyphen {
+            return (prefix_w[e] - prefix_w[s] + hyphen_w, true);
+        }
+        while e > s && is_trailing_space.get(e - 1).copied().unwrap_or(false) {
+            e -= 1;
+        }
+        (prefix_w[e] - prefix_w[s], false)
+    };
+
+    for j in 1..total_nodes {
+        let (end_idx, is_mand) = nodes[j];
+        let is_final = j + 1 == total_nodes || is_mand;
+        for i in (0..j).rev() {
+            if i > 0 && nodes[i].1 && i + 1 < j {
+                break;
+            }
+            let start_idx = nodes[i].0;
+            let mut s_clean = start_idx;
+            while s_clean < end_idx && is_trailing_space.get(s_clean).copied().unwrap_or(false) {
+                s_clean += 1;
+            }
+            let (w, emits_hyphen) = trimmed_width(s_clean, end_idx);
+            if w > target && s_clean < end_idx {
+                if i + 1 == j {
+                    let over = (w - target).min(1_000_000);
+                    let penalty = 100_000_000 + over * over;
+                    let cand = best_cost[i].saturating_add(penalty);
+                    if cand < best_cost[j] {
+                        best_cost[j] = cand;
+                        parent[j] = i;
+                    }
+                }
+                break;
+            }
+            let slack = (target - w).max(0);
+            let hyphen_demerit = if emits_hyphen { 1024 } else { 0 };
+            let line_cost = if is_final {
+                (slack / 16) + 256 + hyphen_demerit
+            } else {
+                let norm = (slack * 128) / target.max(1);
+                norm * norm * norm + 512 + hyphen_demerit
+            };
+            let cand = best_cost[i].saturating_add(line_cost);
+            if cand < best_cost[j] {
+                best_cost[j] = cand;
+                parent[j] = i;
+            }
+            if nodes[i].1 {
+                break;
+            }
+        }
+    }
+
+    let mut chain = Vec::new();
+    let mut cur = total_nodes - 1;
+    while cur > 0 {
+        let prev = parent[cur];
+        let mut s = nodes[prev].0;
+        let e = nodes[cur].0;
+        while s < e && is_trailing_space.get(s).copied().unwrap_or(false) {
+            s += 1;
+        }
+        let (w, emits_hyphen) = trimmed_width(s, e);
+        chain.push(SoftHyphenBreakSegment {
+            start_idx: s,
+            end_idx: e,
+            width_q26: w as i32,
+            emits_hyphen,
+        });
+        cur = prev;
+    }
+    chain.reverse();
+    chain
+}
+
+/// Materializes the visible text for a `SoftHyphenBreakSegment`, stripping unbroken interior
+/// `U+00AD` soft hyphens and appending a visible ASCII hyphen (`'-'`) when `seg.emits_hyphen` is true.
+pub fn materialize_line_with_soft_hyphens(chars: &[char], seg: SoftHyphenBreakSegment) -> String {
+    let start = seg.start_idx.min(chars.len());
+    let end = seg.end_idx.min(chars.len());
+    let mut out = String::with_capacity(end.saturating_sub(start) + usize::from(seg.emits_hyphen));
+    for &ch in &chars[start..end] {
+        if ch != '\u{00AD}' {
+            out.push(ch);
+        }
+    }
+    if seg.emits_hyphen {
+        out.push('-');
+    }
+    out
 }

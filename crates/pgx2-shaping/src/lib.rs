@@ -24,18 +24,19 @@ pub use complex_scripts::{
     NormalizedTextMapping, YakumonoClass,
 };
 #[doc(hidden)]
-pub use gpos::{apply_gpos_table, GlyphPosAdjust};
+pub use gpos::{apply_gpos_table, apply_gpos_table_with_budget, GlyphPosAdjust};
 #[doc(hidden)]
 pub use gsub::{apply_gsub_table, ShapingSlot};
 #[doc(hidden)]
 pub use hyphen_justify::{
-    find_word_hyphenation_points, justify_shaped_line_multi_priority, HyphenBreakCandidate,
-    JustificationPriority, JustifiedGlyphPosition,
+    find_word_hyphenation_points, justify_shaped_line_in_place, justify_shaped_line_multi_priority,
+    HyphenBreakCandidate, JustificationPriority, JustifiedGlyphPosition,
 };
 #[doc(hidden)]
 pub use linebreak::{
-    analyze_line_break_opportunities, query_pair_break, solve_knuth_plass_breaks, BreakClass,
-    BreakKind, CjkLineWrapPolicy, OptimalBreakSegment, PairBreakRule,
+    analyze_line_break_opportunities, materialize_line_with_soft_hyphens, query_pair_break,
+    solve_knuth_plass_breaks, solve_knuth_plass_breaks_with_soft_hyphens, BreakClass, BreakKind,
+    CjkLineWrapPolicy, OptimalBreakSegment, PairBreakRule, SoftHyphenBreakSegment,
 };
 #[doc(hidden)]
 pub use otl_common::{

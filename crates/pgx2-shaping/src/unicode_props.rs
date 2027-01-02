@@ -562,14 +562,18 @@ impl ArabicJoiningType {
         match u {
             0x200D | 0x0640 => Self::JoinCausing,
             0x200C => Self::NonJoining,
-            0x0300..=0x036F
+            0x00AD
+            | 0x0300..=0x036F
             | 0x0610..=0x061A
+            | 0x061C
             | 0x064B..=0x065F
             | 0x0670
             | 0x06D6..=0x06DC
             | 0x06DF..=0x06E4
             | 0x06E7..=0x06E8
             | 0x06EA..=0x06ED
+            | 0x08D3..=0x08E1
+            | 0x08E3..=0x08FF
             | 0xFE00..=0xFE0F => Self::Transparent,
 
             0x0622..=0x0625
@@ -577,13 +581,23 @@ impl ArabicJoiningType {
             | 0x0629
             | 0x062F..=0x0632
             | 0x0648
-            | 0x0671..=0x0677
+            | 0x0671..=0x0673
+            | 0x0675..=0x0677
             | 0x0688..=0x0699
-            | 0x06C0..=0x06CB
+            | 0x06C0
+            | 0x06C2..=0x06CB
             | 0x06CD
-            | 0x06D2..=0x06D3 => Self::RightJoining,
+            | 0x06CF
+            | 0x06D2..=0x06D3
+            | 0x06D5
+            | 0x0759..=0x075B
+            | 0x076B..=0x076C
+            | 0x0771
+            | 0x0773..=0x0774
+            | 0x0778..=0x0779 => Self::RightJoining,
 
-            0x0626
+            0x0620
+            | 0x0626
             | 0x0628
             | 0x062A..=0x062E
             | 0x0633..=0x063F
@@ -591,8 +605,16 @@ impl ArabicJoiningType {
             | 0x0649..=0x064A
             | 0x0678..=0x0687
             | 0x069A..=0x06BF
+            | 0x06C1
             | 0x06CC
-            | 0x06CE..=0x06D1 => Self::DualJoining,
+            | 0x06CE
+            | 0x06D0..=0x06D1
+            | 0x0750..=0x0758
+            | 0x075C..=0x076A
+            | 0x076D..=0x0770
+            | 0x0772
+            | 0x0775..=0x0777
+            | 0x077A..=0x077F => Self::DualJoining,
 
             _ => Self::NonJoining,
         }
@@ -649,4 +671,108 @@ pub fn compute_arabic_joining_forms(chars: &[char]) -> Vec<ArabicPositionalForm>
         };
     }
     forms
+}
+
+/// Returns whether `ch` is a Unicode non-spacing combining mark (diacritic) whose advance
+/// must remain zero even when the font omits a `GDEF` table.
+#[inline]
+pub(crate) const fn is_unicode_combining_mark(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x0300..=0x036F
+            | 0x0483..=0x0489
+            | 0x0591..=0x05BD
+            | 0x05BF
+            | 0x05C1..=0x05C2
+            | 0x05C4..=0x05C5
+            | 0x05C7
+            | 0x0610..=0x061A
+            | 0x064B..=0x065F
+            | 0x0670
+            | 0x06D6..=0x06DC
+            | 0x06DF..=0x06E4
+            | 0x06E7..=0x06E8
+            | 0x06EA..=0x06ED
+            | 0x08D3..=0x08E1
+            | 0x08E3..=0x08FF
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x20D0..=0x20FF
+            | 0xFE20..=0xFE2F
+    )
+}
+
+/// Maps an Arabic `lam` (`U+0644`) + `alef` variant pair to its Unicode Presentation Forms-B
+/// ligature codepoint (`U+FEF5..=U+FEFC`) when shaping with a font that lacks `GSUB` `arab`.
+pub(crate) const fn arabic_lam_alef_ligature(
+    alef: char,
+    lam_form: ArabicPositionalForm,
+) -> Option<char> {
+    let is_final = matches!(
+        lam_form,
+        ArabicPositionalForm::Medial | ArabicPositionalForm::Final
+    );
+    match alef {
+        '\u{0622}' => Some(if is_final { '\u{FEF6}' } else { '\u{FEF5}' }),
+        '\u{0623}' => Some(if is_final { '\u{FEF8}' } else { '\u{FEF7}' }),
+        '\u{0625}' => Some(if is_final { '\u{FEFA}' } else { '\u{FEF9}' }),
+        '\u{0627}' => Some(if is_final { '\u{FEFC}' } else { '\u{FEFB}' }),
+        _ => None,
+    }
+}
+
+/// Maps a standard Arabic letter (`U+0622..=U+064A`) and its resolved positional form to its
+/// Unicode Presentation Forms-B codepoint (`U+FE81..=U+FEF4`) for fallback fonts without `GSUB`.
+pub(crate) const fn arabic_presentation_form(ch: char, form: ArabicPositionalForm) -> Option<char> {
+    let forms: [u16; 4] = match ch as u32 {
+        0x0622 => [0xFE81, 0xFE82, 0, 0],
+        0x0623 => [0xFE83, 0xFE84, 0, 0],
+        0x0624 => [0xFE85, 0xFE86, 0, 0],
+        0x0625 => [0xFE87, 0xFE88, 0, 0],
+        0x0626 => [0xFE89, 0xFE8A, 0xFE8B, 0xFE8C],
+        0x0627 => [0xFE8D, 0xFE8E, 0, 0],
+        0x0628 => [0xFE8F, 0xFE90, 0xFE91, 0xFE92],
+        0x0629 => [0xFE93, 0xFE94, 0, 0],
+        0x062A => [0xFE95, 0xFE96, 0xFE97, 0xFE98],
+        0x062B => [0xFE99, 0xFE9A, 0xFE9B, 0xFE9C],
+        0x062C => [0xFE9D, 0xFE9E, 0xFE9F, 0xFEA0],
+        0x062D => [0xFEA1, 0xFEA2, 0xFEA3, 0xFEA4],
+        0x062E => [0xFEA5, 0xFEA6, 0xFEA7, 0xFEA8],
+        0x062F => [0xFEA9, 0xFEAA, 0, 0],
+        0x0630 => [0xFEAB, 0xFEAC, 0, 0],
+        0x0631 => [0xFEAD, 0xFEAE, 0, 0],
+        0x0632 => [0xFEAF, 0xFEB0, 0, 0],
+        0x0633 => [0xFEB1, 0xFEB2, 0xFEB3, 0xFEB4],
+        0x0634 => [0xFEB5, 0xFEB6, 0xFEB7, 0xFEB8],
+        0x0635 => [0xFEB9, 0xFEBA, 0xFEBB, 0xFEBC],
+        0x0636 => [0xFEBD, 0xFEBE, 0xFEBF, 0xFEC0],
+        0x0637 => [0xFEC1, 0xFEC2, 0xFEC3, 0xFEC4],
+        0x0638 => [0xFEC5, 0xFEC6, 0xFEC7, 0xFEC8],
+        0x0639 => [0xFEC9, 0xFECA, 0xFECB, 0xFECC],
+        0x063A => [0xFECD, 0xFECE, 0xFECF, 0xFED0],
+        0x0641 => [0xFED1, 0xFED2, 0xFED3, 0xFED4],
+        0x0642 => [0xFED5, 0xFED6, 0xFED7, 0xFED8],
+        0x0643 => [0xFED9, 0xFEDA, 0xFEDB, 0xFEDC],
+        0x0644 => [0xFEDD, 0xFEDE, 0xFEDF, 0xFEE0],
+        0x0645 => [0xFEE1, 0xFEE2, 0xFEE3, 0xFEE4],
+        0x0646 => [0xFEE5, 0xFEE6, 0xFEE7, 0xFEE8],
+        0x0647 => [0xFEE9, 0xFEEA, 0xFEEB, 0xFEEC],
+        0x0648 => [0xFEED, 0xFEEE, 0, 0],
+        0x0649 => [0xFEEF, 0xFEF0, 0, 0],
+        0x064A => [0xFEF1, 0xFEF2, 0xFEF3, 0xFEF4],
+        _ => return None,
+    };
+    let idx = match form {
+        ArabicPositionalForm::Isolated => 0,
+        ArabicPositionalForm::Final => 1,
+        ArabicPositionalForm::Initial => 2,
+        ArabicPositionalForm::Medial => 3,
+        ArabicPositionalForm::None => return None,
+    };
+    let cp = forms[idx];
+    if cp == 0 {
+        None
+    } else {
+        char::from_u32(cp as u32)
+    }
 }

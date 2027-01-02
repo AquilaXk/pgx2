@@ -46,14 +46,35 @@ pub fn apply_gsub_table(
     active_features: &[SfntTag],
     slots: &mut Vec<ShapingSlot>,
 ) {
+    let _ = apply_gsub_table_returning_active_count(
+        gsub_raw,
+        gdef,
+        script_tag,
+        lang_tag,
+        active_features,
+        slots,
+    );
+}
+
+/// Applies active `GSUB` lookups and returns the number of active lookups matched for the
+/// requested script/feature set so callers can detect scripts unsupported by the font's `GSUB`.
+pub(crate) fn apply_gsub_table_returning_active_count(
+    gsub_raw: &[u8],
+    gdef: Option<&GdefTable>,
+    script_tag: SfntTag,
+    lang_tag: Option<SfntTag>,
+    active_features: &[SfntTag],
+    slots: &mut Vec<ShapingSlot>,
+) -> usize {
     if slots.is_empty() || active_features.is_empty() {
-        return;
+        return 0;
     }
     let Some(header) = OtlHeader::parse(gsub_raw) else {
-        return;
+        return 0;
     };
     let active_lookups =
         header.collect_active_lookups(gsub_raw, script_tag, lang_tag, active_features);
+    let active_count = active_lookups.len();
     let mut next_lig_id: u8 = 1;
 
     for (lookup_idx, feat_tag) in active_lookups {
@@ -67,6 +88,7 @@ pub fn apply_gsub_table(
             &mut next_lig_id,
         );
     }
+    active_count
 }
 
 fn slot_accepts_feature(slot: &ShapingSlot, feat_tag: Option<SfntTag>) -> bool {

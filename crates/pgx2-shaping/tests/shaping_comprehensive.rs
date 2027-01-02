@@ -670,3 +670,1054 @@ fn non_kern_gpos_mark_lookup_does_not_suppress_legacy_kern_fallback() {
         shaped_without_kern.total_advance.0
     );
 }
+
+fn push_u16(buf: &mut Vec<u8>, v: u16) {
+    buf.extend_from_slice(&v.to_be_bytes());
+}
+
+fn push_i16(buf: &mut Vec<u8>, v: i16) {
+    buf.extend_from_slice(&v.to_be_bytes());
+}
+
+fn push_u32(buf: &mut Vec<u8>, v: u32) {
+    buf.extend_from_slice(&v.to_be_bytes());
+}
+
+fn build_single_lookup_otl(
+    script: [u8; 4],
+    feature: [u8; 4],
+    lookups: &[(u16, u16, Vec<u8>)],
+    feature_lookup_indices: &[u16],
+) -> Vec<u8> {
+    let mut script_list = Vec::new();
+    push_u16(&mut script_list, 1);
+    script_list.extend_from_slice(&script);
+    push_u16(&mut script_list, 8);
+    push_u16(&mut script_list, 4);
+    push_u16(&mut script_list, 0);
+    push_u16(&mut script_list, 0);
+    push_u16(&mut script_list, 0xFFFF);
+    push_u16(&mut script_list, 1);
+    push_u16(&mut script_list, 0);
+
+    let mut feature_list = Vec::new();
+    push_u16(&mut feature_list, 1);
+    feature_list.extend_from_slice(&feature);
+    push_u16(&mut feature_list, 8);
+    push_u16(&mut feature_list, 0);
+    push_u16(&mut feature_list, feature_lookup_indices.len() as u16);
+    for &li in feature_lookup_indices {
+        push_u16(&mut feature_list, li);
+    }
+
+    let mut lookup_blobs: Vec<Vec<u8>> = Vec::with_capacity(lookups.len());
+    for (ltype, lflags, subtable) in lookups {
+        let mut lb = Vec::new();
+        push_u16(&mut lb, *ltype);
+        push_u16(&mut lb, *lflags);
+        push_u16(&mut lb, 1);
+        push_u16(&mut lb, 8);
+        lb.extend_from_slice(subtable);
+        lookup_blobs.push(lb);
+    }
+
+    let mut lookup_list = Vec::new();
+    push_u16(&mut lookup_list, lookup_blobs.len() as u16);
+    let mut cur_off = 2 + lookup_blobs.len() * 2;
+    for lb in &lookup_blobs {
+        push_u16(&mut lookup_list, cur_off as u16);
+        cur_off += lb.len();
+    }
+    for lb in &lookup_blobs {
+        lookup_list.extend_from_slice(lb);
+    }
+
+    let script_off = 10u16;
+    let feat_off = script_off + script_list.len() as u16;
+    let lookup_off = feat_off + feature_list.len() as u16;
+
+    let mut otl = Vec::new();
+    push_u16(&mut otl, 1);
+    push_u16(&mut otl, 0);
+    push_u16(&mut otl, script_off);
+    push_u16(&mut otl, feat_off);
+    push_u16(&mut otl, lookup_off);
+    otl.extend_from_slice(&script_list);
+    otl.extend_from_slice(&feature_list);
+    otl.extend_from_slice(&lookup_list);
+    otl
+}
+
+fn build_cov_fmt1(gids: &[u16]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4 + gids.len() * 2);
+    push_u16(&mut out, 1);
+    push_u16(&mut out, gids.len() as u16);
+    for &g in gids {
+        push_u16(&mut out, g);
+    }
+    out
+}
+
+fn build_classdef_fmt1(start_gid: u16, classes: &[u16]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(6 + classes.len() * 2);
+    push_u16(&mut out, 1);
+    push_u16(&mut out, start_gid);
+    push_u16(&mut out, classes.len() as u16);
+    for &c in classes {
+        push_u16(&mut out, c);
+    }
+    out
+}
+
+fn build_single_pos_x_advance(gid: u16, x_adv_delta: i16) -> Vec<u8> {
+    let mut sub = Vec::new();
+    push_u16(&mut sub, 1);
+    push_u16(&mut sub, 8);
+    push_u16(&mut sub, 0x0004);
+    push_i16(&mut sub, x_adv_delta);
+    sub.extend_from_slice(&build_cov_fmt1(&[gid]));
+    sub
+}
+
+fn build_custom_cmap_font(
+    cmap_entries: &[(u32, u32)],
+    advances: &[u16],
+    extra_tables: Vec<(SfntTag, Vec<u8>)>,
+) -> pgx2_font::FontFace {
+    let num_glyphs = advances.len() as u16;
+    let mut head = vec![0u8; 54];
+    head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+    head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+    head[50..52].copy_from_slice(&1i16.to_be_bytes());
+
+    let mut hhea = vec![0u8; 36];
+    hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
+    hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
+    hhea[10..12].copy_from_slice(&1000u16.to_be_bytes());
+    hhea[34..36].copy_from_slice(&num_glyphs.to_be_bytes());
+
+    let mut maxp = vec![0u8; 32];
+    maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    maxp[4..6].copy_from_slice(&num_glyphs.to_be_bytes());
+
+    let mut hmtx = Vec::with_capacity(advances.len() * 4);
+    for &adv in advances {
+        push_u16(&mut hmtx, adv);
+        push_i16(&mut hmtx, 0);
+    }
+
+    let mut sorted_cmap = cmap_entries.to_vec();
+    sorted_cmap.sort_by_key(|&(cp, _)| cp);
+    let sub_len = (16 + sorted_cmap.len() * 12) as u32;
+    let mut cmap = Vec::new();
+    push_u16(&mut cmap, 0);
+    push_u16(&mut cmap, 1);
+    push_u16(&mut cmap, 3);
+    push_u16(&mut cmap, 10);
+    push_u32(&mut cmap, 12);
+    push_u16(&mut cmap, 12);
+    push_u16(&mut cmap, 0);
+    push_u32(&mut cmap, sub_len);
+    push_u32(&mut cmap, 0);
+    push_u32(&mut cmap, sorted_cmap.len() as u32);
+    for (cp, gid) in sorted_cmap {
+        push_u32(&mut cmap, cp);
+        push_u32(&mut cmap, cp);
+        push_u32(&mut cmap, gid);
+    }
+
+    let mut tables = vec![
+        (SfntTag::CMAP, cmap),
+        (SfntTag::HEAD, head),
+        (SfntTag::HHEA, hhea),
+        (SfntTag::HMTX, hmtx),
+        (SfntTag::MAXP, maxp),
+    ];
+    tables.extend(extra_tables);
+
+    let budget = SecurityBudget::strict_default();
+    pgx2_font::FontFace::from_vec(pgx2_font::assemble_sfnt_binary(tables, false), 0, &budget)
+        .expect("build custom test font")
+}
+
+#[test]
+fn gpos_type7_format1_and_format2_apply_contextual_positioning() {
+    let single_l1 = build_single_pos_x_advance(1, -120);
+    let mut ctx_fmt1 = Vec::new();
+    let cov_off = 8u16;
+    let cov = build_cov_fmt1(&[1]);
+    let set_off = cov_off + cov.len() as u16;
+    push_u16(&mut ctx_fmt1, 1);
+    push_u16(&mut ctx_fmt1, cov_off);
+    push_u16(&mut ctx_fmt1, 1);
+    push_u16(&mut ctx_fmt1, set_off);
+    ctx_fmt1.extend_from_slice(&cov);
+    push_u16(&mut ctx_fmt1, 1);
+    push_u16(&mut ctx_fmt1, 4);
+    push_u16(&mut ctx_fmt1, 2);
+    push_u16(&mut ctx_fmt1, 1);
+    push_u16(&mut ctx_fmt1, 2);
+    push_u16(&mut ctx_fmt1, 0);
+    push_u16(&mut ctx_fmt1, 1);
+
+    let gpos_f1 = build_single_lookup_otl(
+        *b"DFLT",
+        *b"kern",
+        &[(7, 0, ctx_fmt1), (1, 0, single_l1.clone())],
+        &[0],
+    );
+
+    let slots_match = vec![
+        ShapingSlot::new(1, 0, 1, ArabicPositionalForm::None),
+        ShapingSlot::new(2, 1, 1, ArabicPositionalForm::None),
+    ];
+    let mut adj_match = vec![GlyphPosAdjust::default(); 2];
+    apply_gpos_table(
+        &gpos_f1,
+        None,
+        SfntTag::from_bytes(*b"latn"),
+        None,
+        &[SfntTag::KERN],
+        &slots_match,
+        &[600, 600],
+        &mut adj_match,
+    );
+    assert_eq!(adj_match[0].x_advance, -120);
+    assert_eq!(adj_match[1].x_advance, 0);
+
+    let slots_miss = vec![
+        ShapingSlot::new(1, 0, 1, ArabicPositionalForm::None),
+        ShapingSlot::new(3, 1, 1, ArabicPositionalForm::None),
+    ];
+    let mut adj_miss = vec![GlyphPosAdjust::default(); 2];
+    apply_gpos_table(
+        &gpos_f1,
+        None,
+        SfntTag::from_bytes(*b"latn"),
+        None,
+        &[SfntTag::KERN],
+        &slots_miss,
+        &[600, 600],
+        &mut adj_miss,
+    );
+    assert_eq!(adj_miss[0].x_advance, 0);
+
+    let mut ctx_fmt2 = Vec::new();
+    let cov2 = build_cov_fmt1(&[1]);
+    let cls2 = build_classdef_fmt1(1, &[1, 2]);
+    let cov2_off = 12u16;
+    let cls2_off = cov2_off + cov2.len() as u16;
+    let set2_off = cls2_off + cls2.len() as u16;
+    push_u16(&mut ctx_fmt2, 2);
+    push_u16(&mut ctx_fmt2, cov2_off);
+    push_u16(&mut ctx_fmt2, cls2_off);
+    push_u16(&mut ctx_fmt2, 2);
+    push_u16(&mut ctx_fmt2, 0);
+    push_u16(&mut ctx_fmt2, set2_off);
+    ctx_fmt2.extend_from_slice(&cov2);
+    ctx_fmt2.extend_from_slice(&cls2);
+    push_u16(&mut ctx_fmt2, 1);
+    push_u16(&mut ctx_fmt2, 4);
+    push_u16(&mut ctx_fmt2, 2);
+    push_u16(&mut ctx_fmt2, 1);
+    push_u16(&mut ctx_fmt2, 2);
+    push_u16(&mut ctx_fmt2, 0);
+    push_u16(&mut ctx_fmt2, 1);
+
+    let gpos_f2 = build_single_lookup_otl(
+        *b"DFLT",
+        *b"kern",
+        &[(7, 0, ctx_fmt2), (1, 0, single_l1)],
+        &[0],
+    );
+    let mut adj_f2_match = vec![GlyphPosAdjust::default(); 2];
+    apply_gpos_table(
+        &gpos_f2,
+        None,
+        SfntTag::from_bytes(*b"latn"),
+        None,
+        &[SfntTag::KERN],
+        &slots_match,
+        &[600, 600],
+        &mut adj_f2_match,
+    );
+    assert_eq!(adj_f2_match[0].x_advance, -120);
+
+    let mut adj_f2_miss = vec![GlyphPosAdjust::default(); 2];
+    apply_gpos_table(
+        &gpos_f2,
+        None,
+        SfntTag::from_bytes(*b"latn"),
+        None,
+        &[SfntTag::KERN],
+        &slots_miss,
+        &[600, 600],
+        &mut adj_f2_miss,
+    );
+    assert_eq!(adj_f2_miss[0].x_advance, 0);
+}
+
+#[test]
+fn gpos_type8_format1_and_format2_apply_chaining_context_positioning() {
+    let single_l1 = build_single_pos_x_advance(2, -85);
+
+    let mut chain_f1 = Vec::new();
+    let cov1 = build_cov_fmt1(&[2]);
+    let cov1_off = 8u16;
+    let set1_off = cov1_off + cov1.len() as u16;
+    push_u16(&mut chain_f1, 1);
+    push_u16(&mut chain_f1, cov1_off);
+    push_u16(&mut chain_f1, 1);
+    push_u16(&mut chain_f1, set1_off);
+    chain_f1.extend_from_slice(&cov1);
+    push_u16(&mut chain_f1, 1);
+    push_u16(&mut chain_f1, 4);
+    push_u16(&mut chain_f1, 1);
+    push_u16(&mut chain_f1, 1);
+    push_u16(&mut chain_f1, 1);
+    push_u16(&mut chain_f1, 1);
+    push_u16(&mut chain_f1, 3);
+    push_u16(&mut chain_f1, 1);
+    push_u16(&mut chain_f1, 0);
+    push_u16(&mut chain_f1, 1);
+
+    let gpos_c1 = build_single_lookup_otl(
+        *b"DFLT",
+        *b"kern",
+        &[(8, 0, chain_f1), (1, 0, single_l1.clone())],
+        &[0],
+    );
+
+    let slots_ok = vec![
+        ShapingSlot::new(1, 0, 1, ArabicPositionalForm::None),
+        ShapingSlot::new(2, 1, 1, ArabicPositionalForm::None),
+        ShapingSlot::new(3, 2, 1, ArabicPositionalForm::None),
+    ];
+    let mut adj_ok = vec![GlyphPosAdjust::default(); 3];
+    apply_gpos_table(
+        &gpos_c1,
+        None,
+        SfntTag::from_bytes(*b"latn"),
+        None,
+        &[SfntTag::KERN],
+        &slots_ok,
+        &[500, 500, 500],
+        &mut adj_ok,
+    );
+    assert_eq!(adj_ok[1].x_advance, -85);
+
+    let slots_bad = vec![
+        ShapingSlot::new(3, 0, 1, ArabicPositionalForm::None),
+        ShapingSlot::new(2, 1, 1, ArabicPositionalForm::None),
+        ShapingSlot::new(3, 2, 1, ArabicPositionalForm::None),
+    ];
+    let mut adj_bad = vec![GlyphPosAdjust::default(); 3];
+    apply_gpos_table(
+        &gpos_c1,
+        None,
+        SfntTag::from_bytes(*b"latn"),
+        None,
+        &[SfntTag::KERN],
+        &slots_bad,
+        &[500, 500, 500],
+        &mut adj_bad,
+    );
+    assert_eq!(adj_bad[1].x_advance, 0);
+
+    let mut chain_f2 = Vec::new();
+    let cov2 = build_cov_fmt1(&[2]);
+    let bt_cls = build_classdef_fmt1(1, &[1]);
+    let in_cls = build_classdef_fmt1(2, &[1]);
+    let la_cls = build_classdef_fmt1(3, &[2]);
+    let cov2_off = 16u16;
+    let bt_off = cov2_off + cov2.len() as u16;
+    let in_off = bt_off + bt_cls.len() as u16;
+    let la_off = in_off + in_cls.len() as u16;
+    let set2_off = la_off + la_cls.len() as u16;
+    push_u16(&mut chain_f2, 2);
+    push_u16(&mut chain_f2, cov2_off);
+    push_u16(&mut chain_f2, bt_off);
+    push_u16(&mut chain_f2, in_off);
+    push_u16(&mut chain_f2, la_off);
+    push_u16(&mut chain_f2, 2);
+    push_u16(&mut chain_f2, 0);
+    push_u16(&mut chain_f2, set2_off);
+    chain_f2.extend_from_slice(&cov2);
+    chain_f2.extend_from_slice(&bt_cls);
+    chain_f2.extend_from_slice(&in_cls);
+    chain_f2.extend_from_slice(&la_cls);
+    push_u16(&mut chain_f2, 1);
+    push_u16(&mut chain_f2, 4);
+    push_u16(&mut chain_f2, 1);
+    push_u16(&mut chain_f2, 1);
+    push_u16(&mut chain_f2, 1);
+    push_u16(&mut chain_f2, 1);
+    push_u16(&mut chain_f2, 2);
+    push_u16(&mut chain_f2, 1);
+    push_u16(&mut chain_f2, 0);
+    push_u16(&mut chain_f2, 1);
+
+    let gpos_c2 = build_single_lookup_otl(
+        *b"DFLT",
+        *b"kern",
+        &[(8, 0, chain_f2), (1, 0, single_l1)],
+        &[0],
+    );
+    let mut adj_c2_ok = vec![GlyphPosAdjust::default(); 3];
+    apply_gpos_table(
+        &gpos_c2,
+        None,
+        SfntTag::from_bytes(*b"latn"),
+        None,
+        &[SfntTag::KERN],
+        &slots_ok,
+        &[500, 500, 500],
+        &mut adj_c2_ok,
+    );
+    assert_eq!(adj_c2_ok[1].x_advance, -85);
+
+    let mut adj_c2_bad = vec![GlyphPosAdjust::default(); 3];
+    apply_gpos_table(
+        &gpos_c2,
+        None,
+        SfntTag::from_bytes(*b"latn"),
+        None,
+        &[SfntTag::KERN],
+        &slots_bad,
+        &[500, 500, 500],
+        &mut adj_c2_bad,
+    );
+    assert_eq!(adj_c2_bad[1].x_advance, 0);
+}
+
+#[test]
+fn gpos_cyclic_chaining_and_huge_glyph_streams_fail_closed_under_security_budget() {
+    let mut cyclic = Vec::new();
+    let cov = build_cov_fmt1(&[1]);
+    let cov_off = 8u16;
+    let set_off = cov_off + cov.len() as u16;
+    push_u16(&mut cyclic, 1);
+    push_u16(&mut cyclic, cov_off);
+    push_u16(&mut cyclic, 1);
+    push_u16(&mut cyclic, set_off);
+    cyclic.extend_from_slice(&cov);
+    push_u16(&mut cyclic, 1);
+    push_u16(&mut cyclic, 4);
+    push_u16(&mut cyclic, 0);
+    push_u16(&mut cyclic, 1);
+    push_u16(&mut cyclic, 0);
+    push_u16(&mut cyclic, 4);
+    for _ in 0..4 {
+        push_u16(&mut cyclic, 0);
+        push_u16(&mut cyclic, 0);
+    }
+    let gpos_cycle = build_single_lookup_otl(*b"DFLT", *b"kern", &[(8, 0, cyclic)], &[0]);
+
+    let slots = vec![ShapingSlot::new(1, 0, 1, ArabicPositionalForm::None); 16];
+    let mut adj = vec![GlyphPosAdjust::default(); 16];
+    let tight = SecurityBudget::strict_default()
+        .with_max_formula_eval_steps(32)
+        .with_max_idref_hops(3);
+    apply_gpos_table_with_budget(
+        &gpos_cycle,
+        None,
+        SfntTag::from_bytes(*b"latn"),
+        None,
+        &[SfntTag::KERN],
+        &slots,
+        &[500; 16],
+        &mut adj,
+        &tight,
+    );
+    assert!(adj.iter().all(|a| *a == GlyphPosAdjust::default()));
+
+    let huge_slots = vec![ShapingSlot::new(1, 0, 1, ArabicPositionalForm::None); 20_000];
+    let huge_adv = vec![500; 20_000];
+    let mut huge_adj = vec![GlyphPosAdjust::default(); 20_000];
+    apply_gpos_table_with_budget(
+        &gpos_cycle,
+        None,
+        SfntTag::from_bytes(*b"latn"),
+        None,
+        &[SfntTag::KERN],
+        &huge_slots,
+        &huge_adv,
+        &mut huge_adj,
+        &SecurityBudget::strict_default(),
+    );
+    assert!(huge_adj.iter().all(|a| *a == GlyphPosAdjust::default()));
+
+    let truncated_f1 = build_single_lookup_otl(
+        *b"DFLT",
+        *b"kern",
+        &[(
+            7,
+            0,
+            vec![0, 1, 0, 8, 0, 1, 0, 14, 0, 1, 0, 1, 0, 1, 0xFF, 0xFF],
+        )],
+        &[0],
+    );
+    let mut adj_trunc = vec![GlyphPosAdjust::default(); 16];
+    apply_gpos_table(
+        &truncated_f1,
+        None,
+        SfntTag::from_bytes(*b"latn"),
+        None,
+        &[SfntTag::KERN],
+        &slots,
+        &[500; 16],
+        &mut adj_trunc,
+    );
+    assert!(adj_trunc.iter().all(|a| *a == GlyphPosAdjust::default()));
+}
+
+#[test]
+fn shaper_preserves_zwj_zwnj_through_gsub_and_suppresses_unconsumed_joiners_after_gpos() {
+    let mut lig_sub = Vec::new();
+    let cov = build_cov_fmt1(&[1]);
+    let cov_off = 8u16;
+    let set_off = cov_off + cov.len() as u16;
+    push_u16(&mut lig_sub, 1);
+    push_u16(&mut lig_sub, cov_off);
+    push_u16(&mut lig_sub, 1);
+    push_u16(&mut lig_sub, set_off);
+    lig_sub.extend_from_slice(&cov);
+    push_u16(&mut lig_sub, 2);
+    push_u16(&mut lig_sub, 6);
+    push_u16(&mut lig_sub, 14);
+    push_u16(&mut lig_sub, 5);
+    push_u16(&mut lig_sub, 3);
+    push_u16(&mut lig_sub, 3);
+    push_u16(&mut lig_sub, 2);
+    push_u16(&mut lig_sub, 6);
+    push_u16(&mut lig_sub, 2);
+    push_u16(&mut lig_sub, 2);
+
+    let gsub = build_single_lookup_otl(*b"DFLT", *b"liga", &[(4, 0, lig_sub)], &[0]);
+    let face = build_custom_cmap_font(
+        &[(0x0041, 1), (0x0042, 2), (0x200D, 3), (0x200C, 4)],
+        &[500, 600, 600, 0, 0, 900, 850],
+        vec![(SfntTag::GSUB, gsub)],
+    );
+
+    let mut cache = ShapingWordCache::new();
+    let feats = OpenTypeFeatureSet::standard_horizontal();
+    let fsz = Q26Pt::from_int_pt(16);
+
+    let zwj_lig = TextShaper::shape_line_single_face(
+        "A\u{200D}B",
+        0,
+        &face,
+        fsz,
+        &feats,
+        ParagraphDirection::LeftToRight,
+        &mut cache,
+    );
+    assert_eq!(
+        zwj_lig.glyphs.len(),
+        1,
+        "ZWJ ligature A+ZWJ+B must fuse via GSUB"
+    );
+    assert_eq!(zwj_lig.glyphs[0].glyph_id, 5);
+    assert!(zwj_lig.glyphs[0].is_ligature);
+    assert_eq!(zwj_lig.glyphs[0].cluster_utf16_len, 3);
+
+    let direct_lig = TextShaper::shape_line_single_face(
+        "AB",
+        0,
+        &face,
+        fsz,
+        &feats,
+        ParagraphDirection::LeftToRight,
+        &mut cache,
+    );
+    assert_eq!(direct_lig.glyphs.len(), 1);
+    assert_eq!(direct_lig.glyphs[0].glyph_id, 6);
+
+    let zwnj_blocked = TextShaper::shape_line_single_face(
+        "A\u{200C}B",
+        0,
+        &face,
+        fsz,
+        &feats,
+        ParagraphDirection::LeftToRight,
+        &mut cache,
+    );
+    assert_eq!(
+        zwnj_blocked.glyphs.len(),
+        2,
+        "ZWNJ must block AB ligature during GSUB and be suppressed after GPOS"
+    );
+    assert_eq!(zwnj_blocked.glyphs[0].glyph_id, 1);
+    assert_eq!(zwnj_blocked.glyphs[1].glyph_id, 2);
+
+    let face_no_zwj_cmap =
+        build_custom_cmap_font(&[(0x0041, 1), (0x0042, 2)], &[500, 600, 600], Vec::new());
+    let unmapped_zwj = TextShaper::shape_line_single_face(
+        "A\u{200D}B",
+        0,
+        &face_no_zwj_cmap,
+        fsz,
+        &feats,
+        ParagraphDirection::LeftToRight,
+        &mut cache,
+    );
+    assert_eq!(unmapped_zwj.glyphs.len(), 2);
+    assert!(
+        unmapped_zwj.glyphs.iter().all(|g| g.glyph_id != 0),
+        "unconsumed ZWJ must never emit .notdef glyph"
+    );
+    assert_eq!(
+        unmapped_zwj.total_advance,
+        TextShaper::shape_line_single_face(
+            "AB",
+            0,
+            &face_no_zwj_cmap,
+            fsz,
+            &feats,
+            ParagraphDirection::LeftToRight,
+            &mut cache,
+        )
+        .total_advance
+    );
+}
+
+#[test]
+fn morx_gate_runs_when_gsub_absent_and_contextual_features_enabled_without_liga() {
+    let mut morx = Vec::new();
+    push_u16(&mut morx, 2);
+    push_u16(&mut morx, 0);
+    push_u32(&mut morx, 1);
+    push_u32(&mut morx, 1);
+    push_u32(&mut morx, 60);
+    push_u32(&mut morx, 1);
+    push_u32(&mut morx, 1);
+    push_u16(&mut morx, 0);
+    push_u16(&mut morx, 0);
+    push_u32(&mut morx, 1);
+    push_u32(&mut morx, 0xFFFF_FFFF);
+    push_u32(&mut morx, 32);
+    push_u32(&mut morx, 0x0000_0004);
+    push_u32(&mut morx, 1);
+    push_u16(&mut morx, 6);
+    push_u16(&mut morx, 4);
+    push_u16(&mut morx, 1);
+    push_u16(&mut morx, 4);
+    push_u16(&mut morx, 0);
+    push_u16(&mut morx, 0);
+    push_u16(&mut morx, 1);
+    push_u16(&mut morx, 2);
+    push_u16(&mut morx, 0xFFFF);
+    push_u16(&mut morx, 0);
+
+    let face = build_custom_cmap_font(
+        &[(0x0041, 1)],
+        &[500, 600, 700],
+        vec![(SfntTag::MORX, morx)],
+    );
+    let mut cache = ShapingWordCache::new();
+    let fsz = Q26Pt::from_int_pt(16);
+
+    let mut feats_no_liga = OpenTypeFeatureSet::standard_horizontal();
+    feats_no_liga.set_bit(OpenTypeFeatureSet::BIT_LIGA, false);
+    feats_no_liga.set_bit(OpenTypeFeatureSet::BIT_CLIG, false);
+    let shaped_calt = TextShaper::shape_line_single_face(
+        "A",
+        0,
+        &face,
+        fsz,
+        &feats_no_liga,
+        ParagraphDirection::LeftToRight,
+        &mut cache,
+    );
+    assert_eq!(
+        shaped_calt.glyphs[0].glyph_id, 2,
+        "morx must still run when GSUB is absent and calt/ccmp/rlig remain enabled"
+    );
+
+    let mut feats_none = OpenTypeFeatureSet::standard_horizontal();
+    feats_none.mask_u64 = 0;
+    let shaped_off = TextShaper::shape_line_single_face(
+        "A",
+        0,
+        &face,
+        fsz,
+        &feats_none,
+        ParagraphDirection::LeftToRight,
+        &mut cache,
+    );
+    assert_eq!(shaped_off.glyphs[0].glyph_id, 1);
+}
+
+#[test]
+fn soft_hyphen_u00ad_is_zero_width_unbroken_and_emits_hyphen_when_broken() {
+    assert_eq!(
+        BreakClass::classify('\u{00AD}', CjkLineWrapPolicy::KoreanKeepAllWord),
+        BreakClass::BA
+    );
+
+    let word = "inter\u{00AD}national";
+    let chars: Vec<char> = word.chars().collect();
+    let brks = analyze_line_break_opportunities(word, CjkLineWrapPolicy::KoreanKeepAllWord);
+    assert_eq!(brks[4], BreakKind::Prohibited);
+    assert_eq!(brks[5], BreakKind::Allowed);
+
+    let advs: Vec<i32> = chars
+        .iter()
+        .map(|&c| if c == '\u{00AD}' { 320 } else { 400 })
+        .collect();
+    let is_sp = vec![false; chars.len()];
+    let hyphen_w = 240;
+
+    let unbroken =
+        solve_knuth_plass_breaks_with_soft_hyphens(&chars, &advs, &is_sp, &brks, 6_000, hyphen_w);
+    assert_eq!(unbroken.len(), 1);
+    assert!(!unbroken[0].emits_hyphen);
+    assert_eq!(unbroken[0].width_q26, 13 * 400);
+    assert_eq!(
+        materialize_line_with_soft_hyphens(&chars, unbroken[0]),
+        "international"
+    );
+
+    let broken =
+        solve_knuth_plass_breaks_with_soft_hyphens(&chars, &advs, &is_sp, &brks, 3_500, hyphen_w);
+    assert_eq!(broken.len(), 2);
+    assert!(broken[0].emits_hyphen);
+    assert_eq!(broken[0].width_q26, 5 * 400 + hyphen_w);
+    assert_eq!(
+        materialize_line_with_soft_hyphens(&chars, broken[0]),
+        "inter-"
+    );
+    assert!(!broken[1].emits_hyphen);
+    assert_eq!(broken[1].width_q26, 8 * 400);
+    assert_eq!(
+        materialize_line_with_soft_hyphens(&chars, broken[1]),
+        "national"
+    );
+
+    let dejavu_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("assets")
+        .join("fonts")
+        .join("DejaVuSans.ttf");
+    if dejavu_path.exists() {
+        let budget = SecurityBudget::strict_default();
+        let face = pgx2_font::FontFace::load_path(&dejavu_path, 0, &budget)
+            .expect("load bundled DejaVuSans");
+        let mut cache = ShapingWordCache::new();
+        let feats = OpenTypeFeatureSet::standard_horizontal();
+        let fsz = Q26Pt::from_int_pt(14);
+        let shaped_shy = TextShaper::shape_line_single_face(
+            word,
+            0,
+            &face,
+            fsz,
+            &feats,
+            ParagraphDirection::LeftToRight,
+            &mut cache,
+        );
+        let shaped_plain = TextShaper::shape_line_single_face(
+            "international",
+            0,
+            &face,
+            fsz,
+            &feats,
+            ParagraphDirection::LeftToRight,
+            &mut cache,
+        );
+        assert_eq!(shaped_shy.total_advance, shaped_plain.total_advance);
+        assert_eq!(shaped_shy.glyphs.len(), shaped_plain.glyphs.len());
+    }
+}
+
+#[test]
+fn multi_priority_justification_handles_cjk_trailing_spaces_u2028_and_letter_fallback() {
+    let make_glyphs = |chars: &[char]| -> Vec<ShapedGlyph> {
+        let mut u16_off = 0u32;
+        chars
+            .iter()
+            .map(|&ch| {
+                let g = ShapedGlyph::new(
+                    0,
+                    (ch as u16).max(1),
+                    u16_off,
+                    Q26Pt(if ch == ' ' { 256 } else { 512 }),
+                );
+                u16_off += ch.len_utf16() as u32;
+                g
+            })
+            .collect()
+    };
+
+    let cjk_chars: Vec<char> = "日本語組版テスト".chars().collect();
+    let cjk_glyphs = make_glyphs(&cjk_chars);
+    let cjk_nat: i32 = cjk_glyphs.iter().map(|g| g.x_advance.0).sum();
+    let cjk_target = Q26Pt(cjk_nat + 700);
+    let cjk_pos = justify_shaped_line_multi_priority(&cjk_chars, 0, &cjk_glyphs, cjk_target);
+    let cjk_right =
+        cjk_pos.last().unwrap().x_q26.0 + cjk_pos.last().unwrap().effective_advance_q26.0;
+    assert_eq!(cjk_right, cjk_target.0);
+    assert!(cjk_pos[0].effective_advance_q26.0 > 512);
+
+    let mixed_chars: Vec<char> = "한글ABC테스트".chars().collect();
+    let mixed_glyphs = make_glyphs(&mixed_chars);
+    let mixed_nat: i32 = mixed_glyphs.iter().map(|g| g.x_advance.0).sum();
+    let mixed_target = Q26Pt(mixed_nat + 600);
+    let mixed_pos =
+        justify_shaped_line_multi_priority(&mixed_chars, 0, &mixed_glyphs, mixed_target);
+    let mixed_right =
+        mixed_pos.last().unwrap().x_q26.0 + mixed_pos.last().unwrap().effective_advance_q26.0;
+    assert_eq!(mixed_right, mixed_target.0);
+    assert!(mixed_pos[1].effective_advance_q26.0 > 512);
+    assert!(mixed_pos[4].effective_advance_q26.0 > 512);
+
+    let trail_chars: Vec<char> = "Pure Rust  ".chars().collect();
+    let trail_glyphs = make_glyphs(&trail_chars);
+    let visible_nat: i32 = trail_glyphs[..9].iter().map(|g| g.x_advance.0).sum();
+    let trail_target = Q26Pt(visible_nat + 640);
+    let trail_pos =
+        justify_shaped_line_multi_priority(&trail_chars, 0, &trail_glyphs, trail_target);
+    let last_vis_right = trail_pos[8].x_q26.0 + trail_pos[8].effective_advance_q26.0;
+    assert_eq!(
+        last_vis_right, trail_target.0,
+        "last visible glyph must align flush to target width despite trailing spaces"
+    );
+    assert_eq!(trail_pos[9].effective_advance_q26.0, 256);
+    assert_eq!(trail_pos[10].effective_advance_q26.0, 256);
+
+    let hard_chars: Vec<char> = "Pure Rust\u{2028}".chars().collect();
+    let hard_glyphs = make_glyphs(&hard_chars[..9]);
+    let hard_pos =
+        justify_shaped_line_multi_priority(&hard_chars, 0, &hard_glyphs, Q26Pt(visible_nat + 1000));
+    assert_eq!(hard_pos[4].effective_advance_q26.0, 256);
+
+    let word_chars: Vec<char> = "Supercalifragilistic".chars().collect();
+    let word_glyphs = make_glyphs(&word_chars);
+    let word_nat: i32 = word_glyphs.iter().map(|g| g.x_advance.0).sum();
+    let word_target = Q26Pt(word_nat + 380);
+    let word_pos = justify_shaped_line_multi_priority(&word_chars, 0, &word_glyphs, word_target);
+    let word_right =
+        word_pos.last().unwrap().x_q26.0 + word_pos.last().unwrap().effective_advance_q26.0;
+    assert_eq!(word_right, word_target.0);
+
+    let mut line = ShapedLine::default();
+    line.glyphs = cjk_glyphs;
+    line.total_advance = Q26Pt(cjk_nat);
+    let suppressed =
+        justify_shaped_line_in_place("日本語組版テスト", 0, &mut line, cjk_target, true);
+    assert_eq!(line.total_advance.0, cjk_nat);
+    assert_eq!(suppressed[0].effective_advance_q26.0, 512);
+
+    let applied = justify_shaped_line_in_place("日本語組版テスト", 0, &mut line, cjk_target, false);
+    assert_eq!(line.total_advance, cjk_target);
+    assert_eq!(
+        applied.last().unwrap().x_q26.0 + applied.last().unwrap().effective_advance_q26.0,
+        cjk_target.0
+    );
+}
+
+#[test]
+fn arabic_contextual_shaping_on_dejavusans_and_fallback_preserves_ligatures_and_marks() {
+    assert_eq!(
+        ArabicJoiningType::classify('\u{06C1}'),
+        ArabicJoiningType::DualJoining
+    );
+    assert_eq!(
+        ArabicJoiningType::classify('\u{06CF}'),
+        ArabicJoiningType::RightJoining
+    );
+    assert_eq!(
+        ArabicJoiningType::classify('\u{06D5}'),
+        ArabicJoiningType::RightJoining
+    );
+    assert_eq!(
+        ArabicJoiningType::classify('\u{0674}'),
+        ArabicJoiningType::NonJoining
+    );
+    assert_eq!(
+        ArabicJoiningType::classify('\u{00AD}'),
+        ArabicJoiningType::Transparent
+    );
+
+    let dejavu_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("assets")
+        .join("fonts")
+        .join("DejaVuSans.ttf");
+    if dejavu_path.exists() {
+        let budget = SecurityBudget::strict_default();
+        let face = pgx2_font::FontFace::load_path(&dejavu_path, 0, &budget)
+            .expect("load bundled DejaVuSans");
+        let mut cache = ShapingWordCache::new();
+        let feats = OpenTypeFeatureSet::standard_horizontal();
+        let fsz = Q26Pt::from_int_pt(16);
+
+        let lam_alef_isol = TextShaper::shape_line_single_face(
+            "لا",
+            0,
+            &face,
+            fsz,
+            &feats,
+            ParagraphDirection::Auto,
+            &mut cache,
+        );
+        assert_eq!(lam_alef_isol.glyphs.len(), 1);
+        assert_eq!(lam_alef_isol.glyphs[0].glyph_id, face.glyph_id('\u{FEFB}'));
+        assert!(lam_alef_isol.glyphs[0].is_ligature);
+
+        let beh_lam_alef = TextShaper::shape_line_single_face(
+            "بلا",
+            0,
+            &face,
+            fsz,
+            &feats,
+            ParagraphDirection::Auto,
+            &mut cache,
+        );
+        assert_eq!(beh_lam_alef.glyphs.len(), 2);
+        assert_eq!(beh_lam_alef.glyphs[0].glyph_id, face.glyph_id('\u{FEFC}'));
+        assert_ne!(beh_lam_alef.glyphs[1].glyph_id, face.glyph_id('ب'));
+
+        let lam_fatha_alef = TextShaper::shape_line_single_face(
+            "ل\u{064E}ا",
+            0,
+            &face,
+            fsz,
+            &feats,
+            ParagraphDirection::Auto,
+            &mut cache,
+        );
+        assert_eq!(lam_fatha_alef.glyphs.len(), 2);
+        assert_eq!(lam_fatha_alef.glyphs[0].glyph_id, face.glyph_id('\u{FEFB}'));
+        assert!(lam_fatha_alef.glyphs[1].is_mark);
+        assert_eq!(lam_fatha_alef.glyphs[1].x_advance, Q26Pt::ZERO);
+
+        let diacritic_word = TextShaper::shape_line_single_face(
+            "ب\u{064E}ت\u{0650}ر",
+            0,
+            &face,
+            fsz,
+            &feats,
+            ParagraphDirection::Auto,
+            &mut cache,
+        );
+        assert_eq!(diacritic_word.glyphs.len(), 5);
+        for g in &diacritic_word.glyphs {
+            if g.is_mark {
+                assert_eq!(g.x_advance, Q26Pt::ZERO);
+            }
+        }
+        let plain_word = TextShaper::shape_line_single_face(
+            "بتر",
+            0,
+            &face,
+            fsz,
+            &feats,
+            ParagraphDirection::Auto,
+            &mut cache,
+        );
+        assert_eq!(
+            diacritic_word.total_advance, plain_word.total_advance,
+            "zero-width Arabic diacritics must preserve total base advance"
+        );
+
+        let zwj_init = TextShaper::shape_line_single_face(
+            "ب\u{200D}",
+            0,
+            &face,
+            fsz,
+            &feats,
+            ParagraphDirection::Auto,
+            &mut cache,
+        );
+        assert_eq!(zwj_init.glyphs.len(), 1);
+        assert_ne!(
+            zwj_init.glyphs[0].glyph_id,
+            face.glyph_id('ب'),
+            "trailing ZWJ must force Arabic initial form"
+        );
+
+        let zwnj_break = TextShaper::shape_line_single_face(
+            "ل\u{200C}ا",
+            0,
+            &face,
+            fsz,
+            &feats,
+            ParagraphDirection::Auto,
+            &mut cache,
+        );
+        assert_eq!(
+            zwnj_break.glyphs.len(),
+            2,
+            "ZWNJ between lam and alef must prevent lam-alef ligature and be suppressed"
+        );
+        assert_eq!(zwnj_break.glyphs[0].glyph_id, face.glyph_id('ا'));
+        assert_eq!(zwnj_break.glyphs[1].glyph_id, face.glyph_id('ل'));
+    }
+
+    let fallback_face = build_custom_cmap_font(
+        &[
+            (0x0627, 1),
+            (0x0628, 2),
+            (0x0644, 3),
+            (0x064E, 4),
+            (0xFE91, 10),
+            (0xFEFC, 11),
+            (0xFE96, 12),
+            (0x062A, 5),
+        ],
+        &[
+            500, 300, 600, 500, 250, 600, 500, 500, 500, 500, 550, 750, 580,
+        ],
+        Vec::new(),
+    );
+    let mut cache = ShapingWordCache::new();
+    let feats = OpenTypeFeatureSet::standard_horizontal();
+    let fsz = Q26Pt::from_int_pt(16);
+
+    let fb_lig = TextShaper::shape_line_single_face(
+        "بلا",
+        0,
+        &fallback_face,
+        fsz,
+        &feats,
+        ParagraphDirection::Auto,
+        &mut cache,
+    );
+    assert_eq!(fb_lig.glyphs.len(), 2);
+    assert_eq!(fb_lig.glyphs[0].glyph_id, 11);
+    assert!(fb_lig.glyphs[0].is_ligature);
+    assert_eq!(fb_lig.glyphs[1].glyph_id, 10);
+
+    let fb_mark = TextShaper::shape_line_single_face(
+        "ب\u{064E}ت",
+        0,
+        &fallback_face,
+        fsz,
+        &feats,
+        ParagraphDirection::Auto,
+        &mut cache,
+    );
+    assert_eq!(fb_mark.glyphs.len(), 3);
+    assert!(fb_mark
+        .glyphs
+        .iter()
+        .any(|g| g.is_mark && g.x_advance == Q26Pt::ZERO));
+    assert_eq!(
+        fb_mark.total_advance,
+        TextShaper::shape_line_single_face(
+            "بت",
+            0,
+            &fallback_face,
+            fsz,
+            &feats,
+            ParagraphDirection::Auto,
+            &mut cache,
+        )
+        .total_advance
+    );
+}

@@ -6,12 +6,13 @@ use crate::complex_scripts::{
     CjkOpticalSpacingConfig,
 };
 use crate::gpos::{apply_gpos_table_detailed, GlyphPosAdjust, GposApplyOutcome};
-use crate::gsub::{apply_gsub_table, ShapingSlot};
+use crate::gsub::{apply_gsub_table_returning_active_count, ShapingSlot};
 use crate::otl_common::{GdefTable, GlyphClass};
 use crate::unicode_props::{
-    compute_arabic_joining_forms, resolve_script_runs, ArabicPositionalForm, Script,
+    arabic_lam_alef_ligature, arabic_presentation_form, compute_arabic_joining_forms,
+    is_unicode_combining_mark, resolve_script_runs, ArabicPositionalForm, Script,
 };
-use pgx2_contracts::{fnv1a64_fingerprint, PointQ26, Q26Pt};
+use pgx2_contracts::{fnv1a64_fingerprint, PointQ26, Q26Pt, SecurityBudget};
 use pgx2_font::{FontFace, FontRegistry, FontTableBitmask64, SfntTag};
 use std::collections::BTreeMap;
 
@@ -525,10 +526,33 @@ impl TextShaper {
             let mut sub_runs: Vec<(usize, usize, Script, usize)> = Vec::new();
             for idx in vrun.logical_start..vrun.logical_end {
                 let sc = scripts[idx];
+                let ch = chars[idx];
                 let resolved_face_id = if let Some(reg) = registry_opt {
-                    reg.resolve_char_fallback(primary_face_id, chars[idx])
-                        .map(|(fid, _)| fid)
-                        .unwrap_or(primary_face_id)
+                    if let Some(last) = sub_runs.last() {
+                        if last.2 == sc
+                            && (is_shaping_joiner_control(ch)
+                                || is_variation_selector(ch)
+                                || (is_unicode_combining_mark(ch)
+                                    && reg.face(last.3).is_some_and(|f| f.glyph_id(ch) != 0)))
+                        {
+                            last.3
+                        } else {
+                            reg.resolve_char_fallback(primary_face_id, ch)
+                                .map(|(fid, _)| fid)
+                                .unwrap_or(primary_face_id)
+                        }
+                    } else if (is_shaping_joiner_control(ch) || is_variation_selector(ch))
+                        && idx + 1 < vrun.logical_end
+                        && scripts[idx + 1] == sc
+                    {
+                        reg.resolve_char_fallback(primary_face_id, chars[idx + 1])
+                            .map(|(fid, _)| fid)
+                            .unwrap_or(primary_face_id)
+                    } else {
+                        reg.resolve_char_fallback(primary_face_id, ch)
+                            .map(|(fid, _)| fid)
+                            .unwrap_or(primary_face_id)
+                    }
                 } else {
                     primary_face_id
                 };
@@ -695,6 +719,8 @@ impl TextShaper {
 
         let mut slots: Vec<ShapingSlot> = Vec::with_capacity(seg_chars.len());
         let mut slot_chars: Vec<char> = Vec::with_capacity(seg_chars.len());
+        let mut joiner_clusters: Vec<(u32, u16)> = Vec::new();
+        let mut mark_clusters: Vec<u32> = Vec::new();
         let mut idx = 0usize;
         while idx < seg_chars.len() {
             let mut ch = seg_chars[idx];
@@ -716,6 +742,11 @@ impl TextShaper {
                     .get(idx)
                     .copied()
                     .unwrap_or(ArabicPositionalForm::None);
+                if is_shaping_joiner_control(ch) {
+                    joiner_clusters.push((u16_pos, u16_len));
+                } else if is_unicode_combining_mark(ch) {
+                    mark_clusters.push(u16_pos);
+                }
                 slots.push(ShapingSlot::new(gid, u16_pos, u16_len, form));
                 slot_chars.push(ch);
             }
@@ -731,11 +762,24 @@ impl TextShaper {
             None
         };
 
+        let morx_enabled = features.has_bit(OpenTypeFeatureSet::BIT_LIGA)
+            || features.has_bit(OpenTypeFeatureSet::BIT_CLIG)
+            || features.has_bit(OpenTypeFeatureSet::BIT_RLIG)
+            || features.has_bit(OpenTypeFeatureSet::BIT_CALT)
+            || features.has_bit(OpenTypeFeatureSet::BIT_CCMP)
+            || (script.is_complex_joining()
+                && (features.has_bit(OpenTypeFeatureSet::BIT_ISOL)
+                    || features.has_bit(OpenTypeFeatureSet::BIT_INIT)
+                    || features.has_bit(OpenTypeFeatureSet::BIT_MEDI)
+                    || features.has_bit(OpenTypeFeatureSet::BIT_FINA)));
+
         let pre_gsub_len = slots.len();
+        let mut gsub_active_lookups = 0usize;
+        let mut morx_ran = false;
         if mask.has(SfntTag::GSUB) {
             if let Some(gsub_raw) = face.raw_table(SfntTag::GSUB) {
                 let gsub_feats = features.gsub_tags_for_script(script);
-                apply_gsub_table(
+                gsub_active_lookups = apply_gsub_table_returning_active_count(
                     gsub_raw,
                     gdef_clone.as_ref(),
                     script_tag,
@@ -744,7 +788,7 @@ impl TextShaper {
                     &mut slots,
                 );
             }
-        } else if mask.has(SfntTag::MORX) && features.has_bit(OpenTypeFeatureSet::BIT_LIGA) {
+        } else if mask.has(SfntTag::MORX) && morx_enabled {
             *pruned_checks += 1;
             if let Some(morx) = &face.morx {
                 let mut aat_buf: Vec<(u16, u32, u16)> = slots
@@ -756,20 +800,32 @@ impl TextShaper {
                     .into_iter()
                     .map(|(g, c, l)| ShapingSlot::new(g, c, l, ArabicPositionalForm::None))
                     .collect();
+                morx_ran = true;
             }
         } else {
             *pruned_checks += 1;
         }
 
+        if script == Script::Arabic && gsub_active_lookups == 0 && !morx_ran {
+            apply_arabic_presentation_forms_fallback(face, &mut slots, &slot_chars, features);
+        }
+
         let mut base_adv_units: Vec<i32> = Vec::with_capacity(slots.len());
         let mut is_mark_flags: Vec<bool> = Vec::with_capacity(slots.len());
+        let mut is_joiner_flags: Vec<bool> = Vec::with_capacity(slots.len());
         for s in &slots {
-            let is_mark = gdef_clone
-                .as_ref()
-                .map(|gd| gd.glyph_class(s.gid) == GlyphClass::Mark)
-                .unwrap_or(false);
+            let gdef_cls = gdef_clone.as_ref().map(|gd| gd.glyph_class(s.gid));
+            let is_mark = match gdef_cls {
+                Some(GlyphClass::Mark) => true,
+                Some(GlyphClass::Base | GlyphClass::Ligature | GlyphClass::Component) => false,
+                None | Some(GlyphClass::Unclassified) => {
+                    mark_clusters.binary_search(&s.cluster_utf16).is_ok()
+                }
+            };
+            let is_joiner = is_unconsumed_joiner_slot(s, &joiner_clusters);
             is_mark_flags.push(is_mark);
-            base_adv_units.push(if is_mark {
+            is_joiner_flags.push(is_joiner);
+            base_adv_units.push(if is_mark || is_joiner {
                 0
             } else {
                 face.glyph_advance_units(s.gid)
@@ -781,6 +837,7 @@ impl TextShaper {
         if mask.has(SfntTag::GPOS) {
             if let Some(gpos_raw) = face.raw_table(SfntTag::GPOS) {
                 let gpos_feats = features.gpos_tags();
+                let budget = SecurityBudget::strict_default();
                 gpos_outcome = apply_gpos_table_detailed(
                     gpos_raw,
                     gdef_clone.as_ref(),
@@ -790,6 +847,7 @@ impl TextShaper {
                     &slots,
                     &base_adv_units,
                     &mut pos_adjusts,
+                    &budget,
                 );
             }
         } else {
@@ -801,10 +859,12 @@ impl TextShaper {
             && features.has_bit(OpenTypeFeatureSet::BIT_KERN)
         {
             for i in 0..slots.len().saturating_sub(1) {
-                if is_mark_flags[i] {
+                if is_mark_flags[i] || is_joiner_flags[i] {
                     continue;
                 }
-                if let Some(nxt) = ((i + 1)..slots.len()).find(|&k| !is_mark_flags[k]) {
+                if let Some(nxt) =
+                    ((i + 1)..slots.len()).find(|&k| !is_mark_flags[k] && !is_joiner_flags[k])
+                {
                     let k_units =
                         face.legacy_pair_kerning_units(slots[i].gid, slots[nxt].gid) as i32;
                     pos_adjusts[i].x_advance += k_units;
@@ -812,7 +872,7 @@ impl TextShaper {
             }
         }
 
-        let yakumono_q26 = if !gpos_outcome.halt_applied
+        let mut yakumono_q26 = if !gpos_outcome.halt_applied
             && features.has_bit(OpenTypeFeatureSet::BIT_HALT)
             && slots.len() == pre_gsub_len
             && slots.len() > 1
@@ -825,6 +885,35 @@ impl TextShaper {
         } else {
             Vec::new()
         };
+
+        if is_joiner_flags.iter().any(|&flag| flag) {
+            let mut kept_slots = Vec::with_capacity(slots.len());
+            let mut kept_adv = Vec::with_capacity(slots.len());
+            let mut kept_pos = Vec::with_capacity(slots.len());
+            let mut kept_marks = Vec::with_capacity(slots.len());
+            let mut kept_yk = if yakumono_q26.is_empty() {
+                Vec::new()
+            } else {
+                Vec::with_capacity(yakumono_q26.len())
+            };
+            for i in 0..slots.len() {
+                if is_joiner_flags[i] {
+                    continue;
+                }
+                kept_slots.push(slots[i]);
+                kept_adv.push(base_adv_units[i]);
+                kept_pos.push(pos_adjusts[i]);
+                kept_marks.push(is_mark_flags[i]);
+                if let Some(&yk) = yakumono_q26.get(i) {
+                    kept_yk.push(yk);
+                }
+            }
+            slots = kept_slots;
+            base_adv_units = kept_adv;
+            pos_adjusts = kept_pos;
+            is_mark_flags = kept_marks;
+            yakumono_q26 = kept_yk;
+        }
 
         if is_rtl && slots.len() > 1 {
             let mut order: Vec<usize> = Vec::with_capacity(slots.len());
@@ -854,11 +943,12 @@ impl TextShaper {
         for i in 0..slots.len() {
             let s = slots[i];
             let adj = pos_adjusts[i];
-            let is_lig = s.lig_id != 0
-                || gdef_clone
-                    .as_ref()
-                    .map(|gd| gd.glyph_class(s.gid) == GlyphClass::Ligature)
-                    .unwrap_or(false);
+            let is_lig = !is_mark_flags[i]
+                && (s.lig_id != 0
+                    || gdef_clone
+                        .as_ref()
+                        .map(|gd| gd.glyph_class(s.gid) == GlyphClass::Ligature)
+                        .unwrap_or(false));
             let adv_u = (base_adv_units[i] + adj.x_advance).max(0);
             let (yk_dx, yk_dadv) = yakumono_q26.get(i).copied().unwrap_or((0, 0));
             let base_adv_q26 = if is_mark_flags[i] && adj.x_advance == 0 {
@@ -895,11 +985,108 @@ const fn is_variation_selector(ch: char) -> bool {
 }
 
 #[inline]
+const fn is_shaping_joiner_control(ch: char) -> bool {
+    matches!(ch, '\u{200C}' | '\u{200D}')
+}
+
+#[inline]
 const fn is_default_ignorable_control(ch: char) -> bool {
     matches!(
         ch as u32,
-        0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2069 | 0xFEFF
+        0x00AD | 0x200B | 0x200E..=0x200F | 0x202A..=0x202E | 0x2060..=0x2069 | 0xFEFF
     )
+}
+
+#[inline]
+fn is_unconsumed_joiner_slot(slot: &ShapingSlot, joiner_clusters: &[(u32, u16)]) -> bool {
+    if joiner_clusters.is_empty() || slot.lig_id != 0 {
+        return false;
+    }
+    joiner_clusters.iter().any(|&(u16_pos, u16_len)| {
+        slot.cluster_utf16 == u16_pos && slot.cluster_utf16_len == u16_len
+    })
+}
+
+/// Applies Unicode Arabic Presentation Forms-B (`U+FE81..=U+FEFC`) contextual forms and
+/// `lam`+`alef` ligatures only when a font provides no active `GSUB` `arab` or `morx` lookups.
+fn apply_arabic_presentation_forms_fallback(
+    face: &FontFace,
+    slots: &mut Vec<ShapingSlot>,
+    slot_chars: &[char],
+    features: &OpenTypeFeatureSet,
+) {
+    if slots.len() != slot_chars.len() || slots.is_empty() {
+        return;
+    }
+    let allow_lig = features.has_bit(OpenTypeFeatureSet::BIT_RLIG)
+        || features.has_bit(OpenTypeFeatureSet::BIT_LIGA);
+    let mut out_slots = Vec::with_capacity(slots.len());
+    let mut next_lig_id: u8 = 1;
+    let mut i = 0usize;
+
+    while i < slots.len() {
+        let ch = slot_chars[i];
+        if allow_lig && ch == '\u{0644}' {
+            let mut j = i + 1;
+            while j < slots.len() && is_unicode_combining_mark(slot_chars[j]) {
+                j += 1;
+            }
+            if j < slots.len() {
+                if let Some(lig_ch) = arabic_lam_alef_ligature(slot_chars[j], slots[i].arabic_form)
+                {
+                    let lig_gid = face.glyph_id(lig_ch);
+                    if lig_gid != 0 {
+                        let lig_id = next_lig_id;
+                        next_lig_id = next_lig_id.wrapping_add(1).max(1);
+                        let min_u16 = slots[i].cluster_utf16;
+                        let end_u16 = slots[j]
+                            .cluster_utf16
+                            .saturating_add(slots[j].cluster_utf16_len as u32);
+                        let span_u16 = end_u16.saturating_sub(min_u16).min(u16::MAX as u32) as u16;
+                        out_slots.push(ShapingSlot {
+                            gid: lig_gid,
+                            cluster_utf16: min_u16,
+                            cluster_utf16_len: span_u16,
+                            arabic_form: slots[i].arabic_form,
+                            lig_id,
+                            lig_comp: 0,
+                        });
+                        for mark in &slots[(i + 1)..j] {
+                            let mut m = *mark;
+                            m.cluster_utf16 = min_u16;
+                            m.cluster_utf16_len = span_u16;
+                            m.lig_id = lig_id;
+                            m.lig_comp = 0;
+                            out_slots.push(m);
+                        }
+                        i = j + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        let mut slot = slots[i];
+        let form_enabled = match slot.arabic_form {
+            ArabicPositionalForm::Isolated => features.has_bit(OpenTypeFeatureSet::BIT_ISOL),
+            ArabicPositionalForm::Initial => features.has_bit(OpenTypeFeatureSet::BIT_INIT),
+            ArabicPositionalForm::Medial => features.has_bit(OpenTypeFeatureSet::BIT_MEDI),
+            ArabicPositionalForm::Final => features.has_bit(OpenTypeFeatureSet::BIT_FINA),
+            ArabicPositionalForm::None => false,
+        };
+        if form_enabled {
+            if let Some(pf_ch) = arabic_presentation_form(ch, slot.arabic_form) {
+                let pf_gid = face.glyph_id(pf_ch);
+                if pf_gid != 0 {
+                    slot.gid = pf_gid;
+                }
+            }
+        }
+        out_slots.push(slot);
+        i += 1;
+    }
+
+    *slots = out_slots;
 }
 
 #[allow(clippy::too_many_arguments)]

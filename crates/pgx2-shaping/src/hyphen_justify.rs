@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use crate::shaper::ShapedGlyph;
+use crate::shaper::{ShapedGlyph, ShapedLine};
 use pgx2_contracts::Q26Pt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,7 +12,7 @@ pub struct HyphenBreakCandidate {
 
 pub fn find_word_hyphenation_points(word: &str, base_utf16: u32) -> Vec<HyphenBreakCandidate> {
     let chars: Vec<char> = word.chars().collect();
-    if chars.len() < 5 {
+    if chars.len() < 3 {
         return Vec::new();
     }
     let mut u16_offs = Vec::with_capacity(chars.len() + 1);
@@ -25,7 +25,7 @@ pub fn find_word_hyphenation_points(word: &str, base_utf16: u32) -> Vec<HyphenBr
 
     let mut out = Vec::new();
     for (idx, &ch) in chars.iter().enumerate() {
-        if ch == '\u{00AD}' && idx >= 2 && idx + 2 < chars.len() {
+        if ch == '\u{00AD}' && idx >= 1 && idx + 1 < chars.len() {
             out.push(HyphenBreakCandidate {
                 char_index: idx + 1,
                 utf16_offset: u16_offs[idx + 1],
@@ -35,6 +35,9 @@ pub fn find_word_hyphenation_points(word: &str, base_utf16: u32) -> Vec<HyphenBr
     }
     if !out.is_empty() {
         return out;
+    }
+    if chars.len() < 5 {
+        return Vec::new();
     }
 
     if !chars.iter().all(|c| c.is_ascii_alphabetic()) {
@@ -121,6 +124,33 @@ pub struct JustifiedGlyphPosition {
     pub effective_advance_q26: Q26Pt,
 }
 
+#[inline]
+const fn is_hard_line_break_char(ch: char) -> bool {
+    matches!(ch, '\u{2028}' | '\u{2029}' | '\n' | '\r')
+}
+
+#[inline]
+const fn is_trimmable_space(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\u{3000}')
+}
+
+fn natural_positions(glyphs: &[ShapedGlyph]) -> Vec<JustifiedGlyphPosition> {
+    let mut pen = 0i32;
+    glyphs
+        .iter()
+        .enumerate()
+        .map(|(i, g)| {
+            let pos = JustifiedGlyphPosition {
+                glyph_index: i,
+                x_q26: Q26Pt(pen + g.x_offset.0),
+                effective_advance_q26: g.x_advance,
+            };
+            pen += g.x_advance.0;
+            pos
+        })
+        .collect()
+}
+
 pub fn justify_shaped_line_multi_priority(
     text_chars: &[char],
     base_utf16: u32,
@@ -130,24 +160,8 @@ pub fn justify_shaped_line_multi_priority(
     if glyphs.is_empty() {
         return Vec::new();
     }
-    let natural_w: i32 = glyphs.iter().map(|g| g.x_advance.0).sum();
-    let slack = target_width.0 - natural_w;
-
-    if slack <= 0 {
-        let mut pen = 0i32;
-        return glyphs
-            .iter()
-            .enumerate()
-            .map(|(i, g)| {
-                let pos = JustifiedGlyphPosition {
-                    glyph_index: i,
-                    x_q26: Q26Pt(pen + g.x_offset.0),
-                    effective_advance_q26: g.x_advance,
-                };
-                pen += g.x_advance.0;
-                pos
-            })
-            .collect();
+    if text_chars.iter().any(|&c| is_hard_line_break_char(c)) {
+        return natural_positions(glyphs);
     }
 
     let mut char_by_u16 = Vec::with_capacity(text_chars.len());
@@ -164,26 +178,54 @@ pub fn justify_shaped_line_multi_priority(
             .unwrap_or('a')
     };
 
-    let mut space_slots = Vec::new();
-    let mut cjk_slots = Vec::new();
-    let mut letter_slots = Vec::new();
-
-    let last_base = glyphs
+    let first_visible_base = glyphs
+        .iter()
+        .enumerate()
+        .find(|(_, g)| !g.is_mark && !is_trimmable_space(lookup_char(g.cluster_utf16)))
+        .map(|(i, _)| i);
+    let last_visible_base = glyphs
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, g)| !g.is_mark)
-        .map(|(i, _)| i)
-        .unwrap_or(0);
+        .find(|(_, g)| !g.is_mark && !is_trimmable_space(lookup_char(g.cluster_utf16)))
+        .map(|(i, _)| i);
 
-    for (i, g) in glyphs.iter().enumerate() {
-        if g.is_mark || i >= last_base {
+    let (Some(first_visible), Some(last_visible)) = (first_visible_base, last_visible_base) else {
+        return natural_positions(glyphs);
+    };
+
+    let mut visible_end = last_visible + 1;
+    while visible_end < glyphs.len() && glyphs[visible_end].is_mark {
+        visible_end += 1;
+    }
+    let visible_natural_w: i32 = glyphs[..visible_end].iter().map(|g| g.x_advance.0).sum();
+    let slack = target_width.0 - visible_natural_w;
+
+    if slack <= 0 || first_visible >= last_visible {
+        return natural_positions(glyphs);
+    }
+
+    let mut space_slots = Vec::new();
+    let mut cjk_boundary_slots = Vec::new();
+    let mut cjk_slots = Vec::new();
+    let mut letter_slots = Vec::new();
+
+    for i in first_visible..last_visible {
+        let g = &glyphs[i];
+        if g.is_mark {
             continue;
         }
         let ch = lookup_char(g.cluster_utf16);
+        let next_base_ch = glyphs[(i + 1)..=last_visible]
+            .iter()
+            .find(|ng| !ng.is_mark)
+            .map(|ng| lookup_char(ng.cluster_utf16));
+
         if ch == ' ' || ch == '\u{3000}' {
             space_slots.push(i);
-        } else if is_cjk_justifiable(ch) {
+        } else if is_cjk_script_boundary(ch, next_base_ch) {
+            cjk_boundary_slots.push(i);
+        } else if is_cjk_justifiable(ch) || is_cjk_closing_punct(ch) {
             cjk_slots.push(i);
         } else {
             letter_slots.push(i);
@@ -192,12 +234,23 @@ pub fn justify_shaped_line_multi_priority(
 
     let mut extra_per_glyph = vec![0i32; glyphs.len()];
     let max_space_stretch = (target_width.0 / 12).max(256);
+    let max_boundary_stretch = (target_width.0 / 24).max(128);
 
     let mut rem_slack = slack;
     if !space_slots.is_empty() {
         let cap = (space_slots.len() as i32).saturating_mul(max_space_stretch);
         let alloc = rem_slack.min(cap);
         distribute_bresenham(alloc, &space_slots, &mut extra_per_glyph);
+        rem_slack -= alloc;
+    }
+    if rem_slack > 0 && !cjk_boundary_slots.is_empty() {
+        let alloc = if cjk_slots.is_empty() && space_slots.is_empty() {
+            rem_slack
+        } else {
+            let cap = (cjk_boundary_slots.len() as i32).saturating_mul(max_boundary_stretch);
+            rem_slack.min(cap)
+        };
+        distribute_bresenham(alloc, &cjk_boundary_slots, &mut extra_per_glyph);
         rem_slack -= alloc;
     }
     if rem_slack > 0 && !cjk_slots.is_empty() {
@@ -229,6 +282,34 @@ pub fn justify_shaped_line_multi_priority(
         .collect()
 }
 
+/// Applies multi-priority justification to a `ShapedLine` in place, suppressing justification
+/// on the final line of a paragraph or any line containing a `U+2028`/newline hard break.
+#[doc(hidden)]
+pub fn justify_shaped_line_in_place(
+    line_text: &str,
+    base_utf16: u32,
+    line: &mut ShapedLine,
+    target_width: Q26Pt,
+    is_last_line: bool,
+) -> Vec<JustifiedGlyphPosition> {
+    if line.glyphs.is_empty() {
+        return Vec::new();
+    }
+    if is_last_line || line_text.chars().any(is_hard_line_break_char) {
+        return natural_positions(&line.glyphs);
+    }
+    let chars: Vec<char> = line_text.chars().collect();
+    let positions =
+        justify_shaped_line_multi_priority(&chars, base_utf16, &line.glyphs, target_width);
+    let mut total_adv = 0i32;
+    for (glyph, pos) in line.glyphs.iter_mut().zip(positions.iter()) {
+        glyph.x_advance = pos.effective_advance_q26;
+        total_adv = total_adv.saturating_add(pos.effective_advance_q26.0);
+    }
+    line.total_advance = Q26Pt(total_adv);
+    positions
+}
+
 fn distribute_bresenham(total: i32, slots: &[usize], extra: &mut [i32]) {
     if slots.is_empty() || total <= 0 {
         return;
@@ -250,10 +331,42 @@ fn distribute_bresenham(total: i32, slots: &[usize], extra: &mut [i32]) {
 }
 
 #[inline]
+const fn is_cjk_script_boundary(ch: char, next_ch: Option<char>) -> bool {
+    let Some(nxt) = next_ch else {
+        return false;
+    };
+    if is_trimmable_space(ch) || is_trimmable_space(nxt) {
+        return false;
+    }
+    let c0 = is_cjk_justifiable(ch);
+    let c1 = is_cjk_justifiable(nxt);
+    (c0 && nxt.is_ascii_alphanumeric()) || (ch.is_ascii_alphanumeric() && c1)
+}
+
+#[inline]
+const fn is_cjk_closing_punct(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3001
+            | 0x3002
+            | 0x3009
+            | 0x300B
+            | 0x300D
+            | 0x300F
+            | 0x3011
+            | 0x3015
+            | 0xFF09
+            | 0xFF0C
+            | 0xFF0E
+    )
+}
+
+#[inline]
 const fn is_cjk_justifiable(ch: char) -> bool {
     let u = ch as u32;
     (u >= 0xAC00 && u <= 0xD7A3)
         || (u >= 0x3040 && u <= 0x30FF)
         || (u >= 0x3400 && u <= 0x9FFF)
         || (u >= 0xF900 && u <= 0xFAFF)
+        || (u >= 0x20000 && u <= 0x2FA1F)
 }
