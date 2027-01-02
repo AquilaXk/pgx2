@@ -1430,13 +1430,37 @@ impl RasterCanvas {
         }
     }
 
-    /// Blits a vertically mirrored, linearly faded reflection of an offscreen rendered object
+    /// Blits a vertically mirrored, gamma-faded reflection of an offscreen rendered object
     /// directly beneath `bottom_y_px + gap_px`.
     pub(crate) fn composite_canvas_reflection(
         &mut self,
         src: &RasterCanvas,
         dst_x: i32,
         bottom_y_px: f32,
+        refl: ReflectionSpec,
+        eff_opacity: f32,
+    ) {
+        self.composite_canvas_reflection_region(
+            src,
+            dst_x,
+            bottom_y_px,
+            0.0,
+            src.height as f32,
+            refl,
+            eff_opacity,
+        );
+    }
+
+    /// Blits a vertically mirrored, gamma-faded reflection of the `[src_top_px, src_bot_px]`
+    /// visual sub-band inside `src` directly beneath `bottom_y_px + gap_px`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn composite_canvas_reflection_region(
+        &mut self,
+        src: &RasterCanvas,
+        dst_x: i32,
+        bottom_y_px: f32,
+        src_top_px: f32,
+        src_bot_px: f32,
         refl: ReflectionSpec,
         eff_opacity: f32,
     ) {
@@ -1448,14 +1472,19 @@ impl RasterCanvas {
         {
             return;
         }
+        let src_h_f = src.height as f32;
+        let clamped_top = src_top_px.clamp(0.0, src_h_f);
+        let clamped_bot = src_bot_px.clamp(clamped_top, src_h_f);
+        let obj_h_px = (clamped_bot - clamped_top).max(1.0);
         let gap_px = refl.gap_pt * self.pt_to_px();
-        let refl_h = ((src.height as f32) * refl.fade_height_ratio.clamp(0.05, 1.0)).max(2.0);
+        let refl_h = (obj_h_px * refl.fade_height_ratio.clamp(0.05, 1.0)).max(1.0);
         let refl_y0 = bottom_y_px + gap_px;
+        let refl_y1 = refl_y0 + refl_h;
         let rbox = IntRectPx::new(
             dst_x,
             refl_y0.floor() as i32,
             dst_x.saturating_add(src.width as i32),
-            (refl_y0 + refl_h).ceil() as i32,
+            refl_y1.ceil() as i32,
         )
         .intersect(self.scissor);
         if rbox.is_empty() {
@@ -1464,20 +1493,26 @@ impl RasterCanvas {
         self.draw_calls += 1;
         let dst_w = self.width as usize;
         let src_w = src.width as usize;
-        let src_h_f = src.height as f32;
         let active_clip = self.clip_stack.last();
         for cy_i in rbox.y0..rbox.y1 {
             let cy = cy_i as u32;
-            let t_fade = (((cy as f32) + 0.5 - refl_y0) / refl_h).clamp(0.0, 1.0);
-            let fade_a = ((1.0 - t_fade) * refl.opacity * eff_opacity * 255.0)
+            let row_top = (cy as f32).max(refl_y0);
+            let row_bot = ((cy as f32) + 1.0).min(refl_y1);
+            let row_cov = (row_bot - row_top).clamp(0.0, 1.0);
+            if row_cov <= 0.0 {
+                continue;
+            }
+            let sample_y = 0.5 * (row_top + row_bot);
+            let t_fade = ((sample_y - refl_y0) / refl_h).clamp(0.0, 1.0);
+            let fade_curve = (1.0 - t_fade).powf(1.75);
+            let fade_a = (fade_curve * row_cov * refl.opacity * eff_opacity * 255.0)
                 .round()
                 .clamp(0.0, 255.0) as u8;
             if fade_a == 0 {
                 continue;
             }
-            let mirror_y = ((1.0 - t_fade * refl.fade_height_ratio) * (src_h_f - 1.0))
-                .round()
-                .clamp(0.0, src_h_f - 1.0) as usize;
+            let mirror_y_f = (clamped_bot - (sample_y - refl_y0) - 0.5).clamp(0.0, src_h_f - 1.0);
+            let mirror_y = mirror_y_f.round() as usize;
             let src_row = mirror_y * src_w * 4;
             let dst_row = (cy as usize) * dst_w * 4;
             for cx_i in rbox.x0..rbox.x1 {
@@ -2422,8 +2457,16 @@ impl RasterCanvas {
                 .intersect(self.scissor);
                 for cy_i in rbox.y0..rbox.y1 {
                     let cy = cy_i as u32;
-                    let t_fade = (((cy as f32) + 0.5 - refl_rect.min_y) / refl_h).clamp(0.0, 1.0);
-                    let fade_a = ((1.0 - t_fade) * refl.opacity * opacity * 255.0)
+                    let row_top = (cy as f32).max(refl_rect.min_y);
+                    let row_bot = ((cy as f32) + 1.0).min(refl_rect.max_y);
+                    let row_cov = (row_bot - row_top).clamp(0.0, 1.0);
+                    if row_cov <= 0.0 {
+                        continue;
+                    }
+                    let sample_y = 0.5 * (row_top + row_bot);
+                    let t_fade = ((sample_y - refl_rect.min_y) / refl_h).clamp(0.0, 1.0);
+                    let fade_curve = (1.0 - t_fade).powf(1.75);
+                    let fade_a = (fade_curve * row_cov * refl.opacity * opacity * 255.0)
                         .round()
                         .clamp(0.0, 255.0) as u8;
                     if fade_a == 0 {

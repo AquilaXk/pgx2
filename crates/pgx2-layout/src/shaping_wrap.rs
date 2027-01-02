@@ -7,8 +7,10 @@ use crate::shaping_bridge::{
     shape_and_wrap_paragraph_opentype_calibrated_ext,
 };
 use crate::*;
-use pgx2_contracts::{Q26Pt, SecurityBudget};
-use pgx2_drawable::{DrawableContent, DrawableNode, WrapFitMode};
+use pgx2_contracts::{Affine2DQ26, Q26Pt, SecurityBudget};
+use pgx2_drawable::{
+    ContourBandPlacement, ContourWrapBitGrid, DrawableContent, DrawableNode, RectF32, WrapFitMode,
+};
 use pgx2_font::{fallback_glyph_metrics, substitute_font_metrics};
 use pgx2_image::{decode_image, raw_bytes_to_svg_data_uri_fast, RasterImage};
 use pgx2_model::{
@@ -16,7 +18,7 @@ use pgx2_model::{
     ColumnLayoutSpec, ColumnStyleSummary, CommentScope, CommentSpan, ExtendedCharacterStyle,
     ExtendedParagraphStyle, FloatingShape, HyperlinkSpan, LineSpacingMode, ModelError,
     PagesDocument, PagesSection, PagesTable, ParagraphStyleSummary, RgbaColor, SectionStartKind,
-    StyleRun, TextAlignment, TrackedChangeKind, TrackedChangeSpan, VerticalTextAlign,
+    ShapeAnchor, StyleRun, TextAlignment, TrackedChangeKind, TrackedChangeSpan, VerticalTextAlign,
     SECTION_BREAK_CHAR,
 };
 use pgx2_shaping::ShapingWordCache;
@@ -2690,8 +2692,22 @@ pub(crate) fn build_rendered_table_row(tbl: &PagesTable, r: u32, row_h: FpPt) ->
             let fsz = vis.font_size_pt.clamp(6.0, 72.0);
             let n_lines = estimate_wrapped_cell_lines(&display, avail_w, fsz);
             if n_lines >= 2 {
-                let needed_h =
-                    vis.padding_pt[1] + vis.padding_pt[3] + (n_lines as f32) * (fsz * 1.24);
+                let top_bw = vis
+                    .borders
+                    .top
+                    .filter(|b| b.style != BorderLineStyle::None)
+                    .map(|b| b.width_pt)
+                    .unwrap_or(0.0);
+                let bot_bw = vis
+                    .borders
+                    .bottom
+                    .filter(|b| b.style != BorderLineStyle::None)
+                    .map(|b| b.width_pt)
+                    .unwrap_or(0.0);
+                let needed_h = vis.padding_pt[1]
+                    + vis.padding_pt[3]
+                    + (n_lines as f32) * (fsz * 1.20)
+                    + 0.5 * (top_bw + bot_bw);
                 if needed_h > eff_row_h_pt {
                     eff_row_h_pt = needed_h;
                 }
@@ -3866,6 +3882,90 @@ pub(crate) fn layout_floating_shape_box(
         }
     }
 
+    if !is_circular_shape && !lines.is_empty() && n_cols == 1 {
+        if let ShapeAnchor::PageFloating { page_index } = shape.anchor {
+            let shape_rect =
+                RectF32::from_xywh(shape.x_pt, shape.y_pt, shape.width_pt, shape.height_pt);
+            let mut occluders = Vec::new();
+            let frames = meta.drawable_scene.page_frame_lookup(page_index);
+            let alpha_lookup = |name: &str, thresh: u8| {
+                meta.alpha_images
+                    .get(name)
+                    .or_else(|| meta.alpha_images.get(&format!("Data/{}", name)))
+                    .map(|im| im.alpha_bitgrid(thresh))
+            };
+            for node in meta.drawable_scene.page_nodes_sorted(page_index) {
+                if node.id == shape.shape_id
+                    || node.z_order <= shape.z_order
+                    || node.wrap.fit_mode == WrapFitMode::NoneOverlay
+                {
+                    continue;
+                }
+                let node_aabb = RectF32::from_q26(
+                    node.transform
+                        .to_world_affine_q26()
+                        .transformed_aabb(node.transform.frame.to_q26()),
+                );
+                let pad = node.wrap.margin_pt.max(0.0);
+                let expanded = RectF32::from_xywh(
+                    node_aabb.min_x - pad,
+                    node_aabb.min_y - pad,
+                    node_aabb.width() + 2.0 * pad,
+                    node_aabb.height() + 2.0 * pad,
+                );
+                let overlaps = expanded.min_x < shape_rect.max_x
+                    && expanded.max_x > shape_rect.min_x
+                    && expanded.min_y < shape_rect.max_y
+                    && expanded.max_y > shape_rect.min_y;
+                if overlaps {
+                    node.append_wrap_obstacles(
+                        Affine2DQ26::IDENTITY,
+                        &alpha_lookup,
+                        &frames,
+                        &mut occluders,
+                    );
+                }
+            }
+            if !occluders.is_empty() {
+                let cgrid = ContourWrapBitGrid::build_from_obstacles(&occluders);
+                if !cgrid.is_empty() {
+                    let (col_off_x, col_w) = cols[0];
+                    let base_x = inner_x0 + col_off_x;
+                    let min_w = FpPt::SCALE * 12;
+                    for (li, ln) in lines.iter_mut().enumerate() {
+                        if let ContourBandPlacement::Available {
+                            x_q26,
+                            width_q26,
+                            all_spans,
+                            span_count,
+                        } = cgrid.resolve_band(base_x, col_w, ln.y.0, ln.height.0, min_w)
+                        {
+                            let best_span = all_spans[..span_count]
+                                .iter()
+                                .copied()
+                                .filter(|s| s.width_q26() >= ln.width.0)
+                                .max_by_key(|s| s.width_q26());
+                            let (sx, sw) = match best_span {
+                                Some(s) => (s.x_left_q26, s.width_q26()),
+                                None => (x_q26, width_q26),
+                            };
+                            let nx = match ln.alignment {
+                                TextAlignment::Right => FpPt(sx + (sw - ln.width.0).max(0)),
+                                TextAlignment::Center => FpPt(sx + ((sw - ln.width.0).max(0) / 2)),
+                                _ => FpPt(sx),
+                            };
+                            ln.x = nx;
+                            ln.target_width = FpPt(sw);
+                            if let Some(hr) = line_hits.get_mut(li) {
+                                hr.x = nx;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let prim = PagePrimitive::FloatingShapeBox {
         shape_id: shape.shape_id,
         x: bx,
@@ -4057,6 +4157,136 @@ mod r15_security_tests {
             row.height.to_f32() > 30.0,
             "wrapped cell row should expand above 22pt, got {}",
             row.height.to_f32()
+        );
+    }
+
+    #[test]
+    fn wrapped_table_row_height_includes_border_half_widths_at_120_line_mult() {
+        let mut tbl = PagesTable::new(
+            pgx2_wire::ObjectId(9011),
+            pgx2_wire::ObjectId(9012),
+            pgx2_wire::ObjectId(9013),
+            pgx2_wire::ObjectId(9014),
+            pgx2_wire::ObjectId(9015),
+            0,
+            "CalibratedWrapTable",
+            2,
+            2,
+        );
+        tbl.col_widths_pt = vec![95.0, 170.0];
+        tbl.default_row_height_pt = 22.0;
+        tbl.set_cell(
+            1,
+            1,
+            pgx2_model::TableCell::text("Approved budget line item with wrapping text"),
+        );
+        let mut bdr = pgx2_table::CellBorderBox::default();
+        bdr.top = Some(pgx2_table::BorderStroke::solid(0.75, 0x0000_00FF));
+        bdr.bottom = Some(pgx2_table::BorderStroke::solid(0.35, 0x0000_00FF));
+        tbl.ext.borders.insert((1, 1), bdr);
+        let row = build_rendered_table_row(&tbl, 1, FpPt::from_f32(22.0));
+        let h_pt = row.height.to_f32();
+        assert!(
+            (h_pt - 32.55).abs() < 0.05,
+            "expected calibrated 2-line row height ~32.55pt, got {}",
+            h_pt
+        );
+    }
+
+    #[test]
+    fn floating_shape_text_wraps_around_higher_z_overlapping_drawable() {
+        let mut doc = PagesDocument::new_blank_korean_a4("Shape wrap test").expect("blank doc");
+        let mut cache = LayoutMemoCache::default();
+        let mut meta = ensure_doc_metadata(&mut doc, &mut cache)
+            .expect("empty doc meta")
+            .clone();
+        let mut centered = fallback_para_style();
+        centered.id = ObjectId(7701);
+        centered.font_size_pt = 12.0;
+        centered.alignment = TextAlignment::Center;
+        meta.style_map.insert(centered.id, centered.clone());
+
+        let shape = FloatingShape {
+            shape_id: ObjectId(7710),
+            style_id: None,
+            storage_id: ObjectId(7711),
+            anchor: ShapeAnchor::PageFloating { page_index: 0 },
+            x_pt: 70.0,
+            y_pt: 120.0,
+            width_pt: 170.0,
+            height_pt: 95.0,
+            corner_radius_pt: 0.0,
+            padding_pt: [4.0, 4.0, 4.0, 4.0],
+            fill_color: Some(RgbaColor {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 255,
+            }),
+            stroke_color: None,
+            stroke_width_pt: 0.0,
+            has_shadow: false,
+            wrap_mode: pgx2_model::TextWrapMode::NoneOverlay,
+            vertical_align: VerticalTextAlign::Middle,
+            internal_columns: ColumnLayoutSpec::single(),
+            z_order: 0,
+            text: "Opaque Shape\rRich Text Body".to_string(),
+            para_runs: vec![StyleRun {
+                utf16_index: 0,
+                style_id: Some(centered.id),
+            }],
+            char_runs: Vec::new(),
+            bezier_path: None,
+            tail_arrow: false,
+        };
+
+        let cfg = LayoutConfig::default();
+        let mut wc = ShapingWordCache::default();
+        let (unobstructed_prim, _) = layout_floating_shape_box(&shape, &meta, &cfg, &mut wc);
+        let unobstructed_mid_pt = match unobstructed_prim {
+            PagePrimitive::FloatingShapeBox { lines, .. } => {
+                lines[0].x.to_f32() + 0.5 * lines[0].width.to_f32()
+            }
+            _ => panic!("expected FloatingShapeBox"),
+        };
+        assert!(
+            (unobstructed_mid_pt - 155.0).abs() < 1.5,
+            "unobstructed center should be ~155pt, got {}",
+            unobstructed_mid_pt
+        );
+
+        let occluder = DrawableNode::new(
+            ObjectId(7720),
+            pgx2_drawable::DrawableTransformSpec::from_xywh(188.72, 142.78, 170.0, 95.0)
+                .with_rotation(12.0),
+            DrawableContent::VectorShape {
+                path_source: pgx2_drawable::VectorPathSource::Preset(
+                    pgx2_drawable::ParametricPresetSpec::for_kind(
+                        pgx2_drawable::PresetShapeKind::Rectangle,
+                    ),
+                ),
+                text_caption: String::new(),
+            },
+        )
+        .with_page_and_z(0, 1)
+        .with_wrap(pgx2_drawable::DrawableWrapSpec {
+            fit_mode: WrapFitMode::AroundContour,
+            side_policy: pgx2_drawable::WrapSidePolicy::BothSides,
+            margin_pt: 12.0,
+        });
+        meta.drawable_scene.push_node(occluder);
+
+        let (wrapped_prim, _) = layout_floating_shape_box(&shape, &meta, &cfg, &mut wc);
+        let wrapped_mid_pt = match wrapped_prim {
+            PagePrimitive::FloatingShapeBox { lines, .. } => {
+                lines[0].x.to_f32() + 0.5 * lines[0].width.to_f32()
+            }
+            _ => panic!("expected FloatingShapeBox"),
+        };
+        assert!(
+            wrapped_mid_pt < 130.0 && wrapped_mid_pt > 112.0,
+            "higher-z wrapping drawable should shift centered text midpoint left (~121pt), got {}",
+            wrapped_mid_pt
         );
     }
 }

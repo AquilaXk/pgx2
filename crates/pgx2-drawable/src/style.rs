@@ -1503,8 +1503,8 @@ impl Default for ReflectionSpec {
     fn default() -> Self {
         Self {
             opacity: 0.28,
-            fade_height_ratio: 0.42,
-            gap_pt: 2.0,
+            fade_height_ratio: 0.40,
+            gap_pt: 1.0,
         }
     }
 }

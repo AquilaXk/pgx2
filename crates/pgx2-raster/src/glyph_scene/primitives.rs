@@ -1440,10 +1440,20 @@ fn render_drawable_node(
                     )?;
                     canvas.composite_canvas_alpha(&tmp, bbox.x0, bbox.y0, eff_opacity, blend_mode);
                     if let Some(refl) = node.style.reflection {
-                        canvas.composite_canvas_reflection(
+                        let half_stroke_px = node
+                            .style
+                            .stroke
+                            .as_ref()
+                            .map(|s| 0.5 * s.width_pt * pt_px)
+                            .unwrap_or(0.0);
+                        let obj_top_px = base_pt.min_y * pt_px - half_stroke_px;
+                        let obj_bot_px = base_pt.max_y * pt_px + half_stroke_px;
+                        canvas.composite_canvas_reflection_region(
                             &tmp,
                             bbox.x0,
-                            bbox.y1 as f32,
+                            obj_bot_px,
+                            obj_top_px - (bbox.y0 as f32),
+                            obj_bot_px - (bbox.y0 as f32),
                             refl,
                             eff_opacity,
                         );

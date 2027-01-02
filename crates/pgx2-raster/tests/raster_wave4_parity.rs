@@ -1280,3 +1280,86 @@ fn drawable_ext_auto_enhance_rich_text_wrap_captions_arrowheads_and_transform_gr
     let (rendered, _) = render_page_scene_rgba(&page, &cfg, &budget).unwrap();
     assert!(count_non_background_pixels(&rendered, ColorRgba8::WHITE, 8) > 1_000);
 }
+
+#[test]
+fn reflection_calibrates_gap_curve_and_supports_zero_height_horizontal_line() {
+    let def_refl = ReflectionSpec::default();
+    assert!((def_refl.gap_pt - 1.0).abs() < 1e-5);
+    assert!((def_refl.fade_height_ratio - 0.40).abs() < 1e-5);
+
+    let budget = SecurityBudget::strict_default();
+    let mut cfg = RasterConfig::default();
+    cfg.dpi = 96;
+    cfg.force_procedural_glyphs = true;
+
+    let mut page = make_blank_page(260.0, 220.0);
+    let solid_rect = DrawableNode::new(
+        ObjectId(8101),
+        DrawableTransformSpec::from_xywh(30.0, 20.0, 120.0, 90.0),
+        DrawableContent::VectorShape {
+            path_source: VectorPathSource::Preset(ParametricPresetSpec::for_kind(
+                PresetShapeKind::Rectangle,
+            )),
+            text_caption: String::new(),
+        },
+    )
+    .with_style(DrawableGraphicStyle {
+        fill: DrawableFill::Solid(ColorRgba8::BLACK),
+        stroke: None,
+        reflection: Some(ReflectionSpec {
+            opacity: 0.50,
+            ..ReflectionSpec::default()
+        }),
+        ..DrawableGraphicStyle::default()
+    });
+    page.drawable_scene.push_node(solid_rect);
+
+    let mut hline = BezierPath::new();
+    hline.move_to(0.0, 0.0).line_to(180.0, 0.0);
+    let line_node = DrawableNode::new(
+        ObjectId(8102),
+        DrawableTransformSpec::from_xywh(30.0, 180.0, 180.0, 0.0),
+        DrawableContent::VectorShape {
+            path_source: VectorPathSource::CustomBezier {
+                path: hline,
+                fill_rule: FillRule::NonZero,
+            },
+            text_caption: String::new(),
+        },
+    )
+    .with_style(DrawableGraphicStyle {
+        fill: DrawableFill::None,
+        stroke: Some(DrawableStroke::solid(ColorRgba8::BLACK, 2.0)),
+        reflection: Some(ReflectionSpec {
+            opacity: 0.40,
+            ..ReflectionSpec::default()
+        }),
+        ..DrawableGraphicStyle::default()
+    });
+    page.drawable_scene.push_node(line_node);
+
+    let (img, _) = render_page_scene_rgba(&page, &cfg, &budget).unwrap();
+
+    let top_refl_px = img.pixel_rgba(100, 149);
+    assert!(
+        top_refl_px[0] < 160,
+        "solid shape reflection must start immediately after 1pt gap (no stroke_pad double gap), got {:?}",
+        top_refl_px
+    );
+    let mid_refl_px = img.pixel_rgba(100, 172);
+    assert!(
+        mid_refl_px[0] > 200 && mid_refl_px[0] < 245,
+        "reflection midpoint must follow gamma decay (~216 vs linear 191), got {:?}",
+        mid_refl_px
+    );
+
+    let line_refl_darkest = (242..=245)
+        .map(|y| img.pixel_rgba(120, y)[0])
+        .min()
+        .unwrap_or(255);
+    assert!(
+        line_refl_darkest < 245,
+        "zero-height stroked horizontal line must emit visible reflection pixels below 1pt gap, got min luma {}",
+        line_refl_darkest
+    );
+}

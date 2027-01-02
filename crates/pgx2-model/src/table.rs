@@ -2142,10 +2142,14 @@ impl PagesTable {
             }
         }
 
-        let mut bg_rgba = rich
-            .and_then(|r| r.bg_rgba)
-            .or_else(|| region_cell.and_then(|c| c.fill_rgba));
-        if bg_rgba.is_none() && !is_header_row && !is_footer_row && !is_header_col {
+        let cell_explicit_bg = rich.and_then(|r| r.bg_rgba);
+        let mut bg_rgba = cell_explicit_bg.or_else(|| region_cell.and_then(|c| c.fill_rgba));
+        if cell_explicit_bg.is_none()
+            && bg_rgba.is_none_or(|c| (c & 0xFF) == 0)
+            && !is_header_row
+            && !is_footer_row
+            && !is_header_col
+        {
             if let Some(ts) = net.and_then(|n| n.table_style.as_ref()) {
                 let alt_on = ts.alternating_rows_enabled.unwrap_or(false);
                 if alt_on && (row.saturating_sub(self.header_rows) % 2 == 1) {
@@ -5017,7 +5021,7 @@ pub fn decode_table_from_info_object(
                               sp: &CellStyleProperties,
                               cells: &mut BTreeMap<(u32, u32), TableCell>,
                               ext: &mut TableRichMetadata| {
-        if let Some(bg) = sp.fill_rgba {
+        if let Some(bg) = sp.fill_rgba.filter(|&c| (c & 0xFF) > 0) {
             let entry = ext.rich_styles.entry((r, c)).or_default();
             if entry.bg_rgba.is_none() {
                 entry.bg_rgba = Some(bg);
@@ -5962,5 +5966,63 @@ mod rich_cell_cap_tests {
                 assert_eq!(b.ext.typed_values, a.ext.typed_values);
             }
         }
+    }
+
+    #[test]
+    fn alternating_rows_apply_over_empty_body_cell_fill_with_headers_and_footer() {
+        let mut tbl = PagesTable::new(
+            ObjectId(9501),
+            ObjectId(9502),
+            ObjectId(9503),
+            ObjectId(9504),
+            ObjectId(9505),
+            0,
+            "BandedTable",
+            5,
+            3,
+        );
+        tbl.header_rows = 1;
+        tbl.ext.header_cols = 1;
+        tbl.ext.footer_rows = 1;
+        let mut empty_body_props = RawMessage::default();
+        empty_body_props.set_bytes(1, Vec::new());
+        let decoded_body = decode_cell_style_properties_message(&empty_body_props);
+        assert_eq!(decoded_body.fill_rgba, Some(0));
+
+        tbl.ext.style_network = Some(Box::new(TableStyleNetwork {
+            body_cell: Some(decoded_body),
+            header_col_cell: Some(CellStyleProperties {
+                fill_rgba: Some(0xDCDC_DCFF),
+                ..CellStyleProperties::default()
+            }),
+            table_style: Some(TableStyleProperties {
+                alternating_rows_enabled: Some(true),
+                alternating_row_fill_rgba: Some(0xF5F5_F5FF),
+                ..TableStyleProperties::default()
+            }),
+            ..TableStyleNetwork::default()
+        }));
+        tbl.ext.rich_styles.insert(
+            (2, 2),
+            TableRichCellStyle {
+                bg_rgba: Some(0xEEF4_FFFF),
+                ..TableRichCellStyle::default()
+            },
+        );
+
+        let even_body = tbl.resolved_cell_visual(1, 1);
+        assert_ne!(even_body.bg_rgba, Some(0xF5F5_F5FF));
+
+        let odd_body = tbl.resolved_cell_visual(2, 1);
+        assert_eq!(odd_body.bg_rgba, Some(0xF5F5_F5FF));
+
+        let odd_override = tbl.resolved_cell_visual(2, 2);
+        assert_eq!(odd_override.bg_rgba, Some(0xEEF4_FFFF));
+
+        let odd_hdr_col = tbl.resolved_cell_visual(2, 0);
+        assert_eq!(odd_hdr_col.bg_rgba, Some(0xDCDC_DCFF));
+
+        let footer_cell = tbl.resolved_cell_visual(4, 1);
+        assert_ne!(footer_cell.bg_rgba, Some(0xF5F5_F5FF));
     }
 }
