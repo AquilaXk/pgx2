@@ -14,6 +14,7 @@
 //! ```
 
 mod latex_parser;
+mod math_table;
 mod mathml;
 mod svg_renderer;
 mod symbols;
@@ -23,7 +24,12 @@ pub use latex_parser::EquationError;
 #[doc(hidden)]
 pub use latex_parser::MathNode;
 #[doc(hidden)]
-pub use latex_parser::{parse_latex_equation, strip_outer_math_delimiters, MatrixEnvKind};
+pub use latex_parser::{
+    parse_latex_equation, strip_outer_math_delimiters, ColumnAlign, DelimiterSize, MathLength,
+    MatrixEnvKind, MultiScriptPair, RowAlign, StyleOverrideAttrs, TableLayoutAttrs,
+};
+#[doc(hidden)]
+pub use math_table::{FallbackMathFontMetrics, MathFontMetrics, MathTableConstants};
 #[doc(hidden)]
 pub use mathml::{escape_mathml_text, math_node_to_mathml, parse_mathml_equation};
 #[doc(hidden)]
@@ -40,8 +46,9 @@ pub use symbols::{
 pub use tex_box_layout::TypesetEquation;
 #[doc(hidden)]
 pub use tex_box_layout::{
-    lookup_atom_spacing_mu_bitlut, naive_atom_spacing_mu, typeset_math_node, EquationPrimitive,
-    LocalMathCmd, MathStyle, MathStyleLevel, TEX_ATOM_SPACING_BITLUT,
+    lookup_atom_spacing_mu_bitlut, naive_atom_spacing_mu, typeset_math_node,
+    typeset_math_node_with_metrics, EquationPrimitive, LocalMathCmd, MathStyle, MathStyleLevel,
+    TEX_ATOM_SPACING_BITLUT,
 };
 
 use pgx2_contracts::{fnv1a64_fingerprint, SecurityBudget};
@@ -86,12 +93,33 @@ pub fn compile_latex_equation(
     color_rgba: u32,
     budget: &SecurityBudget,
 ) -> Result<CompiledEquationBundle, EquationError> {
+    let fallback = FallbackMathFontMetrics::default();
+    compile_latex_equation_with_metrics(
+        latex,
+        base_font_size_pt,
+        display_mode_default,
+        color_rgba,
+        &fallback,
+        budget,
+    )
+}
+
+#[doc(hidden)]
+pub fn compile_latex_equation_with_metrics(
+    latex: &str,
+    base_font_size_pt: f32,
+    display_mode_default: bool,
+    color_rgba: u32,
+    metrics: &dyn MathFontMetrics,
+    budget: &SecurityBudget,
+) -> Result<CompiledEquationBundle, EquationError> {
     budget.validate()?;
     let (clean_body, delim_disp) = strip_outer_math_delimiters(latex);
     let disp = delim_disp.unwrap_or(display_mode_default);
     let ast = parse_latex_equation(clean_body, budget)?;
     let mathml = math_node_to_mathml(&ast, Some(clean_body), disp);
-    let typeset = typeset_math_node(&ast, base_font_size_pt, disp, color_rgba);
+    let typeset =
+        typeset_math_node_with_metrics(&ast, base_font_size_pt, disp, color_rgba, metrics);
     let digest = EquationDigest64::compute(clean_body, base_font_size_pt, disp, color_rgba);
     Ok(CompiledEquationBundle {
         digest,
@@ -107,6 +135,24 @@ pub fn compile_mathml_equation(
     mathml_xml: &str,
     base_font_size_pt: f32,
     color_rgba: u32,
+    budget: &SecurityBudget,
+) -> Result<CompiledEquationBundle, EquationError> {
+    let fallback = FallbackMathFontMetrics::default();
+    compile_mathml_equation_with_metrics(
+        mathml_xml,
+        base_font_size_pt,
+        color_rgba,
+        &fallback,
+        budget,
+    )
+}
+
+#[doc(hidden)]
+pub fn compile_mathml_equation_with_metrics(
+    mathml_xml: &str,
+    base_font_size_pt: f32,
+    color_rgba: u32,
+    metrics: &dyn MathFontMetrics,
     budget: &SecurityBudget,
 ) -> Result<CompiledEquationBundle, EquationError> {
     budget.validate()?;
@@ -126,7 +172,8 @@ pub fn compile_mathml_equation(
         },
         disp,
     );
-    let typeset = typeset_math_node(&ast, base_font_size_pt, disp, color_rgba);
+    let typeset =
+        typeset_math_node_with_metrics(&ast, base_font_size_pt, disp, color_rgba, metrics);
     let key_src = if latex_src.is_empty() {
         canonical_mml.as_str()
     } else {

@@ -1,6 +1,12 @@
 #![forbid(unsafe_code)]
 
-use crate::latex_parser::{MathNode, MatrixEnvKind};
+use crate::latex_parser::{
+    ColumnAlign, DelimiterSize, MathLength, MathNode, MatrixEnvKind, MultiScriptPair, RowAlign,
+    StyleOverrideAttrs, TableLayoutAttrs,
+};
+use crate::math_table::{
+    fallback_char_advance_em, FallbackMathFontMetrics, MathFontMetrics, MathTableConstants,
+};
 use crate::symbols::{
     build_radical_sign_svg_path, build_stretchy_delimiter_svg_path, map_styled_unicode_string,
     AccentKind, AtomClass, DelimiterKind, MathFontVariant,
@@ -210,6 +216,8 @@ struct MathBox {
     descent: f32,
     class: AtomClass,
     italic_corr: f32,
+    lspace_override: Option<f32>,
+    rspace_override: Option<f32>,
     cmds: Vec<LocalMathCmd>,
 }
 
@@ -221,6 +229,8 @@ impl MathBox {
             descent: 0.0,
             class: AtomClass::Ord,
             italic_corr: 0.0,
+            lspace_override: None,
+            rspace_override: None,
             cmds: Vec::new(),
         }
     }
@@ -274,29 +284,66 @@ pub struct TypesetEquation {
     pub primitives: Vec<EquationPrimitive>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct TypesetCtx {
+#[derive(Clone, Copy)]
+struct TypesetCtx<'a> {
     base_size_pt: f32,
     style: MathStyle,
     variant: Option<MathFontVariant>,
     color_rgba: u32,
+    constants: MathTableConstants,
+    metrics: &'a dyn MathFontMetrics,
 }
 
-impl TypesetCtx {
+impl<'a> TypesetCtx<'a> {
+    fn style_scale(self) -> f32 {
+        match self.style.level {
+            MathStyleLevel::Display | MathStyleLevel::Text => 1.0,
+            MathStyleLevel::Script => self.constants.script_percent_scale_down,
+            MathStyleLevel::ScriptScript => self.constants.script_script_percent_scale_down,
+        }
+    }
+
     fn font_size(self) -> f32 {
-        (self.base_size_pt * self.style.scale_factor()).max(5.5)
+        (self.base_size_pt * self.style_scale()).max(5.5)
     }
 
     fn math_axis(self) -> f32 {
-        self.font_size() * 0.25
+        self.font_size() * self.constants.axis_height_em
     }
 
     fn rule_thickness(self) -> f32 {
-        (self.base_size_pt * 0.060).max(0.70)
+        (self.base_size_pt * self.constants.fraction_rule_thickness_em).max(0.50)
+    }
+
+    fn radical_rule_thickness(self) -> f32 {
+        (self.base_size_pt * self.constants.radical_rule_thickness_em).max(0.50)
     }
 
     fn mu_to_pt(self, mu: i16) -> f32 {
         (self.font_size() / 18.0) * (mu as f32)
+    }
+
+    fn measure_text(
+        self,
+        text: &str,
+        font_size_pt: f32,
+        italic: bool,
+        bold: bool,
+        monospace: bool,
+    ) -> f32 {
+        let mut ems = 0.0f32;
+        for ch in text.chars() {
+            let adv = if !monospace {
+                self.metrics
+                    .glyph_advance_em(ch, italic, bold)
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+            } else {
+                None
+            }
+            .unwrap_or_else(|| fallback_char_advance_em(ch, italic, bold, monospace));
+            ems += adv;
+        }
+        ems * font_size_pt
     }
 }
 
@@ -306,7 +353,25 @@ pub fn typeset_math_node(
     display_mode: bool,
     default_color_rgba: u32,
 ) -> TypesetEquation {
+    let fallback = FallbackMathFontMetrics::default();
+    typeset_math_node_with_metrics(
+        root,
+        base_font_size_pt,
+        display_mode,
+        default_color_rgba,
+        &fallback,
+    )
+}
+
+pub fn typeset_math_node_with_metrics(
+    root: &MathNode,
+    base_font_size_pt: f32,
+    display_mode: bool,
+    default_color_rgba: u32,
+    metrics: &dyn MathFontMetrics,
+) -> TypesetEquation {
     let base_pt = base_font_size_pt.clamp(6.0, 96.0);
+    let constants = metrics.math_constants();
     let ctx = TypesetCtx {
         base_size_pt: base_pt,
         style: if display_mode {
@@ -316,6 +381,8 @@ pub fn typeset_math_node(
         },
         variant: None,
         color_rgba: default_color_rgba,
+        constants,
+        metrics,
     };
 
     let mbox = layout_node(root, ctx);
@@ -325,7 +392,7 @@ pub fn typeset_math_node(
     let descent = mbox.descent.max(base_pt * 0.20) + pad_y;
     let width = (mbox.width + pad_x * 2.0).max(4.0);
     let baseline_y = ascent;
-    let math_axis_y = baseline_y - base_pt * 0.25;
+    let math_axis_y = baseline_y - base_pt * constants.axis_height_em;
 
     let mut primitives = Vec::with_capacity(mbox.cmds.len());
     flatten_cmds(&mbox.cmds, pad_x, baseline_y, &mut primitives);
@@ -463,54 +530,102 @@ fn shift_cmds(cmds: &[LocalMathCmd], dx: f32, dy: f32, dst: &mut Vec<LocalMathCm
     }
 }
 
-fn measure_text_advance(text: &str, font_size_pt: f32, bold: bool, monospace: bool) -> f32 {
-    let mut ems = 0.0f32;
-    for ch in text.chars() {
-        let adv = if monospace {
-            0.60
-        } else if ch.is_ascii_digit() {
-            0.52
-        } else if matches!(
-            ch,
-            'i' | 'j' | 'l' | 't' | 'f' | 'I' | '.' | ',' | ':' | ';' | '\'' | '′'
-        ) {
-            0.30
-        } else if matches!(ch, '(' | ')' | '[' | ']' | '|' | '!') {
-            0.33
-        } else if matches!(ch, 'm' | 'w' | 'M' | 'W') {
-            0.78
-        } else if ch.is_ascii_uppercase() {
-            0.65
-        } else if ch.is_ascii_lowercase() {
-            0.50
-        } else if matches!(ch, '−' | '-') {
-            0.60
-        } else if matches!(
-            ch,
-            '+' | '=' | '±' | '∓' | '×' | '÷' | '≤' | '≥' | '≠' | '≈' | '≡' | '<' | '>'
-        ) {
-            0.66
-        } else if ch == '∞' {
-            0.72
-        } else if ('\u{03B1}'..='\u{03C9}').contains(&ch) {
-            0.50
-        } else if matches!(ch, '∑' | '∏' | '∐' | '⋃' | '⋂' | '⨁' | '⨂') {
-            0.88
-        } else if matches!(ch, '∫' | '∬' | '∭' | '∮') {
-            0.35
-        } else if ('\u{AC00}'..='\u{D7AF}').contains(&ch) || ('\u{4E00}'..='\u{9FFF}').contains(&ch)
-        {
-            1.00
+fn layout_symbol_box(
+    text: &str,
+    class: AtomClass,
+    upright: bool,
+    large_op_override: Option<bool>,
+    lspace_override: Option<f32>,
+    rspace_override: Option<f32>,
+    ctx: TypesetCtx<'_>,
+) -> MathBox {
+    let is_integral = class == AtomClass::Op && matches!(text, "∫" | "∬" | "∭" | "∮");
+    let default_big_op = is_integral
+        || (class == AtomClass::Op
+            && matches!(
+                text,
+                "∑" | "∏" | "∐" | "⋃" | "⋂" | "⨁" | "⨂" | "⨆" | "⋁" | "⋀"
+            ));
+    let is_big_op = large_op_override.unwrap_or(default_big_op);
+    let big_mul = if is_integral && is_big_op {
+        if ctx.style.level == MathStyleLevel::Display {
+            (ctx.constants.display_operator_min_height_em * 1.42).clamp(1.85, 2.50)
         } else {
-            0.54
-        };
-        ems += adv;
+            1.32
+        }
+    } else if is_big_op {
+        if ctx.style.level == MathStyleLevel::Display {
+            ctx.constants
+                .display_operator_min_height_em
+                .clamp(1.25, 2.20)
+        } else {
+            1.18
+        }
+    } else {
+        1.0
+    };
+    let fs = ctx.font_size() * big_mul;
+    let mapped = match ctx.variant {
+        Some(v) => map_styled_unicode_string(text, v),
+        None if text == "-" && (upright || class == AtomClass::Bin) => "−".to_string(),
+        None => text.to_string(),
+    };
+    let (italic, bold, monospace, sans_serif) = match ctx.variant {
+        Some(MathFontVariant::Italic) => (true, false, false, false),
+        Some(
+            MathFontVariant::Roman | MathFontVariant::BlackboardBold | MathFontVariant::Fraktur,
+        ) => (false, false, false, false),
+        Some(MathFontVariant::Bold) => (false, true, false, false),
+        Some(MathFontVariant::BoldItalic) => (true, true, false, false),
+        Some(MathFontVariant::Calligraphic) => (true, false, false, false),
+        Some(MathFontVariant::SansSerif) => (false, false, false, true),
+        Some(MathFontVariant::Monospace) => (false, false, true, false),
+        None => (!upright, false, false, false),
+    };
+    let w = ctx.measure_text(&mapped, fs, italic, bold, monospace);
+    let italic_corr = if italic { fs * 0.04 } else { 0.0 };
+    let (asc, desc, y_shift) = if is_integral && is_big_op {
+        let half = fs * 0.50;
+        let axis = ctx.math_axis();
+        (
+            axis + half,
+            (half - axis).max(fs * 0.30),
+            half - axis - fs * 0.14,
+        )
+    } else if is_big_op {
+        let half = fs * 0.46;
+        let axis = ctx.math_axis();
+        (
+            axis + half,
+            (half - axis).max(fs * 0.22),
+            half - axis - fs * 0.12,
+        )
+    } else {
+        (fs * 0.74, fs * 0.21, 0.0)
+    };
+    MathBox {
+        width: w + italic_corr,
+        ascent: asc,
+        descent: desc,
+        class,
+        italic_corr,
+        lspace_override,
+        rspace_override,
+        cmds: vec![LocalMathCmd::Glyph {
+            x: 0.0,
+            y_baseline_rel: y_shift,
+            text: mapped,
+            font_size_pt: fs,
+            italic,
+            bold,
+            monospace,
+            sans_serif,
+            color_rgba: ctx.color_rgba,
+        }],
     }
-    let weight_mul = if bold { 1.06 } else { 1.0 };
-    ems * font_size_pt * weight_mul
 }
 
-fn layout_node(node: &MathNode, ctx: TypesetCtx) -> MathBox {
+fn layout_node(node: &MathNode, ctx: TypesetCtx<'_>) -> MathBox {
     match node {
         MathNode::Row(items) => layout_row(items, ctx),
         MathNode::Symbol {
@@ -518,84 +633,25 @@ fn layout_node(node: &MathNode, ctx: TypesetCtx) -> MathBox {
             class,
             upright,
             ..
+        } => layout_symbol_box(text, *class, *upright, None, None, None, ctx),
+        MathNode::Operator {
+            text,
+            class,
+            large_op,
+            lspace,
+            rspace,
+            ..
         } => {
-            let is_integral =
-                *class == AtomClass::Op && matches!(text.as_str(), "∫" | "∬" | "∭" | "∮");
-            let is_big_op = is_integral
-                || (*class == AtomClass::Op
-                    && matches!(text.as_str(), "∑" | "∏" | "∐" | "⋃" | "⋂" | "⨁" | "⨂"));
-            let big_mul = if is_integral {
-                if ctx.style.level == MathStyleLevel::Display {
-                    2.20
-                } else {
-                    1.32
-                }
-            } else if is_big_op {
-                if ctx.style.level == MathStyleLevel::Display {
-                    1.55
-                } else {
-                    1.18
-                }
-            } else {
-                1.0
-            };
-            let fs = ctx.font_size() * big_mul;
-            let mapped = match ctx.variant {
-                Some(v) => map_styled_unicode_string(text, v),
-                None if text == "-" && (*upright || *class == AtomClass::Bin) => "−".to_string(),
-                None => text.clone(),
-            };
-            let (italic, bold, monospace, sans_serif) = match ctx.variant {
-                Some(MathFontVariant::Italic) => (true, false, false, false),
-                Some(MathFontVariant::Roman) | Some(MathFontVariant::BlackboardBold) => {
-                    (false, false, false, false)
-                }
-                Some(MathFontVariant::Bold) => (false, true, false, false),
-                Some(MathFontVariant::BoldItalic) => (true, true, false, false),
-                Some(MathFontVariant::Calligraphic) => (true, false, false, false),
-                Some(MathFontVariant::SansSerif) => (false, false, false, true),
-                Some(MathFontVariant::Monospace) => (false, false, true, false),
-                None => (!*upright, false, false, false),
-            };
-            let w = measure_text_advance(&mapped, fs, bold, monospace);
-            let italic_corr = if italic { fs * 0.04 } else { 0.0 };
-            let (asc, desc, y_shift) = if is_integral {
-                let half = fs * 0.50;
-                let axis = ctx.math_axis();
-                (
-                    axis + half,
-                    (half - axis).max(fs * 0.30),
-                    half - axis - fs * 0.14,
-                )
-            } else if is_big_op {
-                let half = fs * 0.46;
-                let axis = ctx.math_axis();
-                (
-                    axis + half,
-                    (half - axis).max(fs * 0.22),
-                    half - axis - fs * 0.12,
-                )
-            } else {
-                (fs * 0.74, fs * 0.21, 0.0)
-            };
-            MathBox {
-                width: w + italic_corr,
-                ascent: asc,
-                descent: desc,
-                class: *class,
-                italic_corr,
-                cmds: vec![LocalMathCmd::Glyph {
-                    x: 0.0,
-                    y_baseline_rel: y_shift,
-                    text: mapped,
-                    font_size_pt: fs,
-                    italic,
-                    bold,
-                    monospace,
-                    sans_serif,
-                    color_rgba: ctx.color_rgba,
-                }],
-            }
+            let fs = ctx.font_size();
+            layout_symbol_box(
+                text,
+                *class,
+                true,
+                *large_op,
+                lspace.map(|l| l.to_pt(fs)),
+                rspace.map(|r| r.to_pt(fs)),
+                ctx,
+            )
         }
         MathNode::Number(num) => {
             let fs = ctx.font_size();
@@ -605,17 +661,23 @@ fn layout_node(node: &MathNode, ctx: TypesetCtx) -> MathBox {
             );
             let mono = ctx.variant == Some(MathFontVariant::Monospace);
             let sans = ctx.variant == Some(MathFontVariant::SansSerif);
-            let w = measure_text_advance(num, fs, bold, mono);
+            let mapped = match ctx.variant {
+                Some(v) => map_styled_unicode_string(num, v),
+                None => num.clone(),
+            };
+            let w = ctx.measure_text(&mapped, fs, false, bold, mono);
             MathBox {
                 width: w,
                 ascent: fs * 0.73,
                 descent: fs * 0.16,
                 class: AtomClass::Ord,
                 italic_corr: 0.0,
+                lspace_override: None,
+                rspace_override: None,
                 cmds: vec![LocalMathCmd::Glyph {
                     x: 0.0,
                     y_baseline_rel: 0.0,
-                    text: num.clone(),
+                    text: mapped,
                     font_size_pt: fs,
                     italic: false,
                     bold,
@@ -627,22 +689,33 @@ fn layout_node(node: &MathNode, ctx: TypesetCtx) -> MathBox {
         }
         MathNode::TextRun(txt) => {
             let fs = ctx.font_size();
-            let w = measure_text_advance(txt, fs, false, false);
+            let (italic, bold, monospace, sans_serif) = match ctx.variant {
+                Some(MathFontVariant::Bold) => (false, true, false, true),
+                Some(MathFontVariant::Italic) => (true, false, false, true),
+                Some(MathFontVariant::BoldItalic) => (true, true, false, true),
+                Some(MathFontVariant::Roman) => (false, false, false, false),
+                Some(MathFontVariant::Monospace) => (false, false, true, false),
+                Some(MathFontVariant::SansSerif) | None => (false, false, false, true),
+                Some(_) => (false, false, false, false),
+            };
+            let w = ctx.measure_text(txt, fs, italic, bold, monospace);
             MathBox {
                 width: w,
                 ascent: fs * 0.76,
                 descent: fs * 0.22,
                 class: AtomClass::Ord,
                 italic_corr: 0.0,
+                lspace_override: None,
+                rspace_override: None,
                 cmds: vec![LocalMathCmd::Glyph {
                     x: 0.0,
                     y_baseline_rel: 0.0,
                     text: txt.clone(),
                     font_size_pt: fs,
-                    italic: false,
-                    bold: false,
-                    monospace: false,
-                    sans_serif: true,
+                    italic,
+                    bold,
+                    monospace,
+                    sans_serif,
                     color_rgba: ctx.color_rgba,
                 }],
             }
@@ -657,40 +730,165 @@ fn layout_node(node: &MathNode, ctx: TypesetCtx) -> MathBox {
             sub_ctx.color_rgba = *rgba;
             layout_node(inner, sub_ctx)
         }
+        MathNode::StyleGroup { attrs, inner } => layout_style_group(*attrs, inner, ctx),
         MathNode::SpaceMu(mu) => MathBox {
             width: ctx.mu_to_pt(*mu),
             ascent: 0.0,
             descent: 0.0,
             class: AtomClass::Ord,
             italic_corr: 0.0,
+            lspace_override: None,
+            rspace_override: None,
             cmds: Vec::new(),
         },
+        MathNode::SpaceLength {
+            width,
+            height,
+            depth,
+        } => {
+            let fs = ctx.font_size();
+            MathBox {
+                width: width.to_pt(fs),
+                ascent: height.map_or(0.0, |h| h.to_pt(fs).max(0.0)),
+                descent: depth.map_or(0.0, |d| d.to_pt(fs).max(0.0)),
+                class: AtomClass::Ord,
+                italic_corr: 0.0,
+                lspace_override: None,
+                rspace_override: None,
+                cmds: Vec::new(),
+            }
+        }
         MathNode::SubSup {
             base,
             sub,
             sup,
             limits_override,
         } => layout_subsup(base, sub.as_deref(), sup.as_deref(), *limits_override, ctx),
+        MathNode::MultiScripts {
+            base,
+            post_scripts,
+            pre_scripts,
+        } => layout_multiscripts(base, post_scripts, pre_scripts, ctx),
         MathNode::Fraction {
             numer,
             denom,
             has_bar,
             display_override,
         } => layout_fraction(numer, denom, *has_bar, *display_override, ctx),
+        MathNode::ExtendedFraction {
+            numer,
+            denom,
+            bevelled,
+            line_thickness,
+            line_thickness_scale,
+            display_override,
+        } => {
+            if *bevelled {
+                layout_bevelled_fraction(numer, denom, *display_override, ctx)
+            } else {
+                layout_fraction_custom(
+                    numer,
+                    denom,
+                    *line_thickness,
+                    *line_thickness_scale,
+                    *display_override,
+                    ctx,
+                )
+            }
+        }
         MathNode::Radical { degree, radicand } => layout_radical(degree.as_deref(), radicand, ctx),
         MathNode::Accent { kind, base } => layout_accent(*kind, base, ctx),
         MathNode::LeftRight { left, right, body } => layout_leftright(*left, *right, body, ctx),
-        MathNode::Matrix { env, rows } => layout_matrix(*env, rows, ctx),
+        MathNode::SizedDelimiter { kind, size, class } => {
+            layout_sized_delimiter(*kind, *size, *class, ctx)
+        }
+        MathNode::Matrix { env, rows } => layout_matrix(*env, rows, None, ctx),
+        MathNode::StyledMatrix { env, rows, attrs } => layout_matrix(*env, rows, Some(attrs), ctx),
     }
 }
 
-fn layout_row(items: &[MathNode], ctx: TypesetCtx) -> MathBox {
+fn layout_style_group(attrs: StyleOverrideAttrs, inner: &MathNode, ctx: TypesetCtx<'_>) -> MathBox {
+    let mut sub_ctx = ctx;
+    if let Some(lvl) = attrs.style_level {
+        sub_ctx.style = MathStyle {
+            level: lvl,
+            cramped: false,
+        };
+    }
+    if let Some(pt) = attrs.size_pt {
+        sub_ctx.base_size_pt = pt.clamp(4.0, 96.0);
+    } else if let Some(sc) = attrs.size_scale {
+        sub_ctx.base_size_pt = (ctx.base_size_pt * sc).clamp(4.0, 96.0);
+    }
+    if let Some(c) = attrs.color_rgba {
+        sub_ctx.color_rgba = c;
+    }
+    if let Some(v) = attrs.variant {
+        sub_ctx.variant = Some(v);
+    }
+    let mut inner_box = layout_node(inner, sub_ctx);
+    if let Some(bg_rgba) = attrs.background_rgba {
+        let total_h = inner_box.total_height().max(sub_ctx.font_size() * 0.9);
+        let y_mid = (inner_box.descent - inner_box.ascent) * 0.5;
+        let bg_cmd = LocalMathCmd::Rule {
+            x: 0.0,
+            y_rel: y_mid,
+            width: inner_box.width.max(1.0),
+            thickness: total_h,
+            color_rgba: bg_rgba,
+        };
+        let mut cmds = Vec::with_capacity(inner_box.cmds.len() + 1);
+        cmds.push(bg_cmd);
+        cmds.extend(inner_box.cmds);
+        inner_box.cmds = cmds;
+    }
+    inner_box
+}
+
+fn layout_sized_delimiter(
+    kind: DelimiterKind,
+    size: DelimiterSize,
+    class: AtomClass,
+    ctx: TypesetCtx<'_>,
+) -> MathBox {
+    if kind == DelimiterKind::DotNone {
+        return MathBox::empty();
+    }
+    let axis = ctx.math_axis();
+    let total_h = ctx.font_size() * size.height_em();
+    let half_span = total_h * 0.5;
+    let y_top = -axis - half_span;
+    let delim_w = (ctx.font_size() * 0.34 + total_h * 0.06).clamp(3.0, ctx.font_size() * 0.90);
+    let theta = ctx.rule_thickness() * 1.15;
+    let mut cmds = Vec::new();
+    if let Some(path_d) = build_stretchy_delimiter_svg_path(kind, 0.0, y_top, delim_w, total_h) {
+        cmds.push(LocalMathCmd::StrokePath {
+            x_off: 0.0,
+            y_off: 0.0,
+            path_d,
+            stroke_width: theta,
+            color_rgba: ctx.color_rgba,
+        });
+    }
+    MathBox {
+        width: delim_w,
+        ascent: (axis + half_span).max(0.0),
+        descent: (half_span - axis).max(0.0),
+        class,
+        italic_corr: 0.0,
+        lspace_override: None,
+        rspace_override: None,
+        cmds,
+    }
+}
+
+fn layout_row(items: &[MathNode], ctx: TypesetCtx<'_>) -> MathBox {
     if items.is_empty() {
         return MathBox::empty();
     }
     let mut boxes: Vec<(MathBox, bool)> = Vec::with_capacity(items.len());
     for it in items {
-        let is_explicit_space = matches!(it, MathNode::SpaceMu(_));
+        let is_explicit_space = matches!(it, MathNode::SpaceMu(_) | MathNode::SpaceLength { .. });
         boxes.push((layout_node(it, ctx), is_explicit_space));
     }
 
@@ -722,21 +920,34 @@ fn layout_row(items: &[MathNode], ctx: TypesetCtx) -> MathBox {
     let mut max_desc = 0.0f32;
     let mut cmds = Vec::new();
     let mut last_class: Option<AtomClass> = None;
+    let mut prev_rspace: Option<f32> = None;
 
     for (b, is_space) in &boxes {
         if !*is_space {
             if let Some(lc) = last_class {
-                let mu = lookup_atom_spacing_mu_bitlut(lc, b.class, ctx.style);
-                if mu != 0 {
-                    x += ctx.mu_to_pt(mu);
+                if let Some(explicit_gap) = b.lspace_override.or(prev_rspace) {
+                    x += explicit_gap;
+                } else {
+                    let mu = lookup_atom_spacing_mu_bitlut(lc, b.class, ctx.style);
+                    if mu != 0 {
+                        x += ctx.mu_to_pt(mu);
+                    }
                 }
+            } else if let Some(ls) = b.lspace_override {
+                x += ls;
             }
             last_class = Some(b.class);
+            prev_rspace = b.rspace_override;
+        } else {
+            prev_rspace = None;
         }
         shift_cmds(&b.cmds, x, 0.0, &mut cmds);
         x += b.width;
         max_asc = max_asc.max(b.ascent);
         max_desc = max_desc.max(b.descent);
+    }
+    if let Some(rs) = prev_rspace {
+        x += rs;
     }
 
     let out_class = if boxes.len() == 1 {
@@ -751,6 +962,8 @@ fn layout_row(items: &[MathNode], ctx: TypesetCtx) -> MathBox {
         descent: max_desc,
         class: out_class,
         italic_corr: boxes.last().map_or(0.0, |b| b.0.italic_corr),
+        lspace_override: None,
+        rspace_override: None,
         cmds,
     }
 }
@@ -760,11 +973,13 @@ fn layout_subsup(
     sub: Option<&MathNode>,
     sup: Option<&MathNode>,
     limits_override: Option<bool>,
-    ctx: TypesetCtx,
+    ctx: TypesetCtx<'_>,
 ) -> MathBox {
     let b_box = layout_node(base, ctx);
     let movable = match base {
-        MathNode::Symbol { movable_limits, .. } => *movable_limits,
+        MathNode::Symbol { movable_limits, .. } | MathNode::Operator { movable_limits, .. } => {
+            *movable_limits
+        }
         _ => false,
     };
     let use_limits =
@@ -787,21 +1002,24 @@ fn layout_subsup(
         let bx = (max_w - b_box.width) * 0.5;
         shift_cmds(&b_box.cmds, bx, 0.0, &mut cmds);
 
-        let gap = ctx.rule_thickness() * 2.5;
+        let upper_gap = (ctx.font_size() * ctx.constants.upper_limit_gap_min_em)
+            .max(ctx.rule_thickness() * 2.5);
+        let lower_gap = (ctx.font_size() * ctx.constants.lower_limit_gap_min_em)
+            .max(ctx.rule_thickness() * 2.5);
         let mut asc = b_box.ascent;
         let mut desc = b_box.descent;
 
         if let Some(sp) = sup_box {
             let sx = (max_w - sp.width) * 0.5 + b_box.italic_corr * 0.4;
-            let sy = -(b_box.ascent + gap + sp.descent);
+            let sy = -(b_box.ascent + upper_gap + sp.descent);
             shift_cmds(&sp.cmds, sx, sy, &mut cmds);
-            asc = b_box.ascent + gap + sp.total_height();
+            asc = b_box.ascent + upper_gap + sp.total_height();
         }
         if let Some(sb) = sub_box {
             let sx = (max_w - sb.width) * 0.5 - b_box.italic_corr * 0.4;
-            let sy = b_box.descent + gap + sb.ascent;
+            let sy = b_box.descent + lower_gap + sb.ascent;
             shift_cmds(&sb.cmds, sx, sy, &mut cmds);
-            desc = b_box.descent + gap + sb.total_height();
+            desc = b_box.descent + lower_gap + sb.total_height();
         }
 
         return MathBox {
@@ -810,6 +1028,8 @@ fn layout_subsup(
             descent: desc,
             class: b_box.class,
             italic_corr: 0.0,
+            lspace_override: b_box.lspace_override,
+            rspace_override: b_box.rspace_override,
             cmds,
         };
     }
@@ -817,12 +1037,13 @@ fn layout_subsup(
     let fs = ctx.font_size();
     let base_is_integral = matches!(
         base,
-        MathNode::Symbol { text, .. } if matches!(text.as_str(), "∫" | "∬" | "∭" | "∮")
+        MathNode::Symbol { text, .. } | MathNode::Operator { text, .. }
+            if matches!(text.as_str(), "∫" | "∬" | "∭" | "∮")
     );
     let mut u = if ctx.style.cramped {
-        fs * 0.34
+        fs * ctx.constants.superscript_shift_up_cramped_em
     } else {
-        fs * 0.42
+        fs * ctx.constants.superscript_shift_up_em
     };
     u = if base_is_integral {
         u.max(b_box.ascent - fs * 0.32)
@@ -830,13 +1051,14 @@ fn layout_subsup(
         u.max(b_box.ascent - fs * 0.28)
     };
     let mut v = if base_is_integral {
-        (fs * 0.22).max(b_box.descent - fs * 0.18)
+        (fs * ctx.constants.subscript_shift_down_em).max(b_box.descent - fs * 0.18)
     } else {
-        (fs * 0.22).max(b_box.descent + fs * 0.10)
+        (fs * ctx.constants.subscript_shift_down_em).max(b_box.descent + fs * 0.10)
     };
 
     if let (Some(ref sp), Some(ref sb)) = (&sup_box, &sub_box) {
-        let min_clr = ctx.rule_thickness() * 4.0;
+        let min_clr =
+            (fs * ctx.constants.sub_superscript_gap_min_em).max(ctx.rule_thickness() * 4.0);
         let actual_clr = (u - sp.descent) - (sb.ascent - v);
         if actual_clr < min_clr {
             let diff = min_clr - actual_clr;
@@ -889,6 +1111,118 @@ fn layout_subsup(
         descent: desc,
         class: b_box.class,
         italic_corr: 0.0,
+        lspace_override: b_box.lspace_override,
+        rspace_override: b_box.rspace_override,
+        cmds,
+    }
+}
+
+fn layout_multiscripts(
+    base: &MathNode,
+    post_scripts: &[MultiScriptPair],
+    pre_scripts: &[MultiScriptPair],
+    ctx: TypesetCtx<'_>,
+) -> MathBox {
+    let b_box = layout_node(base, ctx);
+    let fs = ctx.font_size();
+    let mut sup_ctx = ctx;
+    sup_ctx.style = ctx.style.superscript();
+    let mut sub_ctx = ctx;
+    sub_ctx.style = ctx.style.subscript();
+
+    let script_pad = ctx.mu_to_pt(1);
+    let min_clr = (fs * ctx.constants.sub_superscript_gap_min_em).max(ctx.rule_thickness() * 4.0);
+    let base_u = (if ctx.style.cramped {
+        fs * ctx.constants.superscript_shift_up_cramped_em
+    } else {
+        fs * ctx.constants.superscript_shift_up_em
+    })
+    .max(b_box.ascent - fs * 0.28);
+    let base_v = (fs * ctx.constants.subscript_shift_down_em).max(b_box.descent + fs * 0.10);
+
+    let mut cmds = Vec::new();
+    let mut cur_x = 0.0f32;
+    let mut asc = b_box.ascent;
+    let mut desc = b_box.descent;
+
+    for pair in pre_scripts {
+        let sb = pair.sub.as_ref().map(|n| layout_node(n, sub_ctx));
+        let sp = pair.sup.as_ref().map(|n| layout_node(n, sup_ctx));
+        let col_w = sb
+            .as_ref()
+            .map_or(0.0, |b| b.width)
+            .max(sp.as_ref().map_or(0.0, |b| b.width));
+        let mut u = base_u;
+        let mut v = base_v;
+        if let (Some(ref sp_b), Some(ref sb_b)) = (&sp, &sb) {
+            let actual_clr = (u - sp_b.descent) - (sb_b.ascent - v);
+            if actual_clr < min_clr {
+                let diff = min_clr - actual_clr;
+                u += diff * 0.65;
+                v += diff * 0.35;
+            }
+        } else if let Some(ref sb_b) = sb {
+            v = v.max(sb_b.ascent - fs * 0.32);
+        }
+        if let Some(sp_b) = sp {
+            let sx = cur_x + (col_w - sp_b.width);
+            shift_cmds(&sp_b.cmds, sx, -u, &mut cmds);
+            asc = asc.max(u + sp_b.ascent);
+            desc = desc.max((sp_b.descent - u).max(0.0));
+        }
+        if let Some(sb_b) = sb {
+            let sx = cur_x + (col_w - sb_b.width);
+            shift_cmds(&sb_b.cmds, sx, v, &mut cmds);
+            desc = desc.max(v + sb_b.descent);
+            asc = asc.max((sb_b.ascent - v).max(0.0));
+        }
+        cur_x += col_w + script_pad;
+    }
+
+    shift_cmds(&b_box.cmds, cur_x, 0.0, &mut cmds);
+    cur_x += b_box.width;
+
+    for pair in post_scripts {
+        let sb = pair.sub.as_ref().map(|n| layout_node(n, sub_ctx));
+        let sp = pair.sup.as_ref().map(|n| layout_node(n, sup_ctx));
+        let col_w = sb
+            .as_ref()
+            .map_or(0.0, |b| b.width)
+            .max(sp.as_ref().map_or(0.0, |b| b.width));
+        let mut u = base_u;
+        let mut v = base_v;
+        if let (Some(ref sp_b), Some(ref sb_b)) = (&sp, &sb) {
+            let actual_clr = (u - sp_b.descent) - (sb_b.ascent - v);
+            if actual_clr < min_clr {
+                let diff = min_clr - actual_clr;
+                u += diff * 0.65;
+                v += diff * 0.35;
+            }
+        } else if let Some(ref sb_b) = sb {
+            v = v.max(sb_b.ascent - fs * 0.32);
+        }
+        cur_x += script_pad;
+        if let Some(sp_b) = sp {
+            shift_cmds(&sp_b.cmds, cur_x, -u, &mut cmds);
+            asc = asc.max(u + sp_b.ascent);
+            desc = desc.max((sp_b.descent - u).max(0.0));
+        }
+        if let Some(sb_b) = sb {
+            shift_cmds(&sb_b.cmds, cur_x, v, &mut cmds);
+            desc = desc.max(v + sb_b.descent);
+            asc = asc.max((sb_b.ascent - v).max(0.0));
+        }
+        cur_x += col_w;
+    }
+
+    MathBox {
+        width: cur_x + script_pad,
+        ascent: asc,
+        descent: desc,
+        class: b_box.class,
+        italic_corr: 0.0,
+        lspace_override: b_box.lspace_override,
+        rspace_override: b_box.rspace_override,
         cmds,
     }
 }
@@ -898,7 +1232,19 @@ fn layout_fraction(
     denom: &MathNode,
     has_bar: bool,
     display_override: Option<bool>,
-    ctx: TypesetCtx,
+    ctx: TypesetCtx<'_>,
+) -> MathBox {
+    let scale = if has_bar { Some(1.0) } else { Some(0.0) };
+    layout_fraction_custom(numer, denom, None, scale, display_override, ctx)
+}
+
+fn layout_fraction_custom(
+    numer: &MathNode,
+    denom: &MathNode,
+    line_thickness: Option<MathLength>,
+    line_thickness_scale: Option<f32>,
+    display_override: Option<bool>,
+    ctx: TypesetCtx<'_>,
 ) -> MathBox {
     let mut eff_ctx = ctx;
     if let Some(disp) = display_override {
@@ -917,26 +1263,58 @@ fn layout_fraction(
     let n_box = layout_node(numer, n_ctx);
     let d_box = layout_node(denom, d_ctx);
 
+    let fs = eff_ctx.font_size();
     let axis = eff_ctx.math_axis();
-    let theta = if has_bar {
-        eff_ctx.rule_thickness()
+    let base_theta = eff_ctx.rule_thickness();
+    let theta = if let Some(lt) = line_thickness {
+        lt.to_pt(fs).clamp(0.0, 6.0)
+    } else if let Some(scale) = line_thickness_scale {
+        if scale <= 0.0 {
+            0.0
+        } else {
+            (base_theta * scale).clamp(0.25, 6.0)
+        }
     } else {
-        0.0
+        base_theta
     };
+    let has_bar = theta > 0.0;
     let side_pad = eff_ctx.mu_to_pt(2);
     let inner_w = n_box.width.max(d_box.width);
     let bar_w = inner_w + side_pad * 2.0;
 
-    let min_gap = if eff_ctx.style.level == MathStyleLevel::Display {
-        theta * 1.8 + 0.6
+    let is_disp = eff_ctx.style.level == MathStyleLevel::Display;
+    let (num_gap, den_gap) = if !has_bar {
+        let g = (fs * eff_ctx.constants.stack_gap_min_em).max(base_theta * 1.4 + 0.5);
+        (g, g)
+    } else if is_disp {
+        (
+            (fs * eff_ctx.constants.fraction_num_display_style_gap_min_em).max(theta * 1.8 + 0.6),
+            (fs * eff_ctx.constants.fraction_denom_display_style_gap_min_em).max(theta * 1.8 + 0.6),
+        )
     } else {
-        theta * 1.4 + 0.7
+        (
+            (fs * eff_ctx.constants.fraction_numerator_gap_min_em).max(theta * 1.4 + 0.7),
+            (fs * eff_ctx.constants.fraction_denominator_gap_min_em).max(theta * 1.4 + 0.7),
+        )
     };
 
-    let numer_shift_up =
-        (axis + theta * 0.5 + min_gap + n_box.descent).max(eff_ctx.font_size() * 0.56);
-    let denom_shift_down =
-        ((min_gap + theta * 0.5 + d_box.ascent) - axis).max(eff_ctx.font_size() * 0.48);
+    let min_num_shift = if is_disp {
+        fs * eff_ctx
+            .constants
+            .fraction_numerator_display_style_shift_up_em
+    } else {
+        fs * eff_ctx.constants.fraction_numerator_shift_up_em
+    };
+    let min_den_shift = if is_disp {
+        fs * eff_ctx
+            .constants
+            .fraction_denominator_display_style_shift_down_em
+    } else {
+        fs * eff_ctx.constants.fraction_denominator_shift_down_em
+    };
+
+    let numer_shift_up = (axis + theta * 0.5 + num_gap + n_box.descent).max(min_num_shift);
+    let denom_shift_down = ((den_gap + theta * 0.5 + d_box.ascent) - axis).max(min_den_shift);
 
     let mut cmds = Vec::new();
     let nx = side_pad + (inner_w - n_box.width) * 0.5;
@@ -960,25 +1338,93 @@ fn layout_fraction(
         descent: denom_shift_down + d_box.descent,
         class: AtomClass::Inner,
         italic_corr: 0.0,
+        lspace_override: None,
+        rspace_override: None,
         cmds,
     }
 }
 
-fn layout_radical(degree: Option<&MathNode>, radicand: &MathNode, ctx: TypesetCtx) -> MathBox {
+fn layout_bevelled_fraction(
+    numer: &MathNode,
+    denom: &MathNode,
+    display_override: Option<bool>,
+    ctx: TypesetCtx<'_>,
+) -> MathBox {
+    let mut eff_ctx = ctx;
+    if let Some(disp) = display_override {
+        eff_ctx.style = if disp {
+            MathStyle::DISPLAY
+        } else {
+            MathStyle::TEXT
+        };
+    }
+    let mut sub_ctx = eff_ctx;
+    sub_ctx.style = eff_ctx.style.fraction_numer();
+    let n_box = layout_node(numer, sub_ctx);
+    let d_box = layout_node(denom, sub_ctx);
+
+    let fs = eff_ctx.font_size();
+    let axis = eff_ctx.math_axis();
+    let h_gap = (fs * eff_ctx.constants.skewed_fraction_horizontal_gap_em).max(fs * 0.14);
+    let v_gap = (fs * eff_ctx.constants.skewed_fraction_vertical_gap_em).max(fs * 0.08);
+    let num_shift_up = v_gap + axis * 0.55;
+    let den_shift_down = v_gap + axis * 0.25;
+    let slash_w = (fs * 0.36).max(3.5);
+
+    let asc = (num_shift_up + n_box.ascent).max(fs * 0.78);
+    let desc = (den_shift_down + d_box.descent).max(fs * 0.24);
+    let slash_x = n_box.width + h_gap * 0.35;
+    let den_x = slash_x + slash_w + h_gap * 0.35;
+
+    let mut cmds = Vec::new();
+    shift_cmds(&n_box.cmds, 0.0, -num_shift_up, &mut cmds);
+    if let Some(slash_path) =
+        build_stretchy_delimiter_svg_path(DelimiterKind::Slash, slash_x, -asc, slash_w, asc + desc)
+    {
+        cmds.push(LocalMathCmd::StrokePath {
+            x_off: 0.0,
+            y_off: 0.0,
+            path_d: slash_path,
+            stroke_width: eff_ctx.rule_thickness() * 1.05,
+            color_rgba: ctx.color_rgba,
+        });
+    }
+    shift_cmds(&d_box.cmds, den_x, den_shift_down, &mut cmds);
+
+    MathBox {
+        width: den_x + d_box.width,
+        ascent: asc,
+        descent: desc,
+        class: AtomClass::Inner,
+        italic_corr: 0.0,
+        lspace_override: None,
+        rspace_override: None,
+        cmds,
+    }
+}
+
+fn layout_radical(degree: Option<&MathNode>, radicand: &MathNode, ctx: TypesetCtx<'_>) -> MathBox {
     let mut r_ctx = ctx;
     r_ctx.style = ctx.style.as_cramped();
     let r_box = layout_node(radicand, r_ctx);
 
-    let theta = ctx.rule_thickness();
-    let clr = theta + ctx.font_size() * 0.10;
+    let theta = ctx.radical_rule_thickness();
+    let fs = ctx.font_size();
+    let gap_em = if ctx.style.level == MathStyleLevel::Display {
+        ctx.constants.radical_display_style_vertical_gap_em
+    } else {
+        ctx.constants.radical_vertical_gap_em
+    };
+    let clr = (fs * gap_em + theta * 0.25).max(theta * 0.85);
     let top_rel = -(r_box.ascent + clr + theta);
     let bot_rel = r_box.descent + theta * 0.6;
-    let hook_w = (ctx.font_size() * 0.50).max(4.5);
+    let hook_w = (fs * 0.50).max(4.5);
     let rad_pad = ctx.mu_to_pt(1);
 
     let mut cmds = Vec::new();
     let mut x_hook = 0.0f32;
-    let mut asc = (-top_rel) + theta;
+    let extra_asc = fs * ctx.constants.radical_extra_ascender_em;
+    let mut asc = (-top_rel) + theta * 0.5 + extra_asc;
 
     if let Some(deg_node) = degree {
         let mut d_ctx = ctx;
@@ -987,10 +1433,16 @@ fn layout_radical(degree: Option<&MathNode>, radicand: &MathNode, ctx: TypesetCt
             cramped: false,
         };
         let d_box = layout_node(deg_node, d_ctx);
-        let deg_shift_up = (r_box.ascent * 0.55).max(ctx.font_size() * 0.36);
-        shift_cmds(&d_box.cmds, 0.5, -deg_shift_up, &mut cmds);
-        x_hook = (d_box.width - hook_w * 0.38).max(0.0);
-        asc = asc.max(deg_shift_up + d_box.ascent);
+        let h_rad = (-top_rel) + bot_rel;
+        let deg_shift_up = (h_rad * ctx.constants.radical_degree_bottom_raise_percent - bot_rel)
+            .max(r_box.ascent * 0.50)
+            .max(fs * 0.34);
+        let kern_before = (fs * ctx.constants.radical_kern_before_degree_em).max(0.0);
+        let kern_after = fs * ctx.constants.radical_kern_after_degree_em;
+        let deg_x = kern_before;
+        shift_cmds(&d_box.cmds, deg_x, -deg_shift_up, &mut cmds);
+        x_hook = (deg_x + d_box.width + kern_after).max(0.0);
+        asc = asc.max(deg_shift_up + d_box.ascent + extra_asc);
     }
 
     let rad_path = build_radical_sign_svg_path(
@@ -1015,11 +1467,13 @@ fn layout_radical(degree: Option<&MathNode>, radicand: &MathNode, ctx: TypesetCt
         descent: bot_rel,
         class: AtomClass::Ord,
         italic_corr: 0.0,
+        lspace_override: None,
+        rspace_override: None,
         cmds,
     }
 }
 
-fn layout_accent(kind: AccentKind, base: &MathNode, ctx: TypesetCtx) -> MathBox {
+fn layout_accent(kind: AccentKind, base: &MathNode, ctx: TypesetCtx<'_>) -> MathBox {
     let b_box = layout_node(base, ctx);
     let theta = ctx.rule_thickness();
     if matches!(
@@ -1033,6 +1487,8 @@ fn layout_accent(kind: AccentKind, base: &MathNode, ctx: TypesetCtx) -> MathBox 
                 descent: b_box.descent,
                 class: b_box.class,
                 italic_corr: b_box.italic_corr,
+                lspace_override: None,
+                rspace_override: None,
                 cmds: Vec::new(),
             },
             AccentKind::HPhantom => MathBox {
@@ -1041,6 +1497,8 @@ fn layout_accent(kind: AccentKind, base: &MathNode, ctx: TypesetCtx) -> MathBox 
                 descent: 0.0,
                 class: b_box.class,
                 italic_corr: 0.0,
+                lspace_override: None,
+                rspace_override: None,
                 cmds: Vec::new(),
             },
             AccentKind::VPhantom => MathBox {
@@ -1049,6 +1507,8 @@ fn layout_accent(kind: AccentKind, base: &MathNode, ctx: TypesetCtx) -> MathBox 
                 descent: b_box.descent,
                 class: b_box.class,
                 italic_corr: 0.0,
+                lspace_override: None,
+                rspace_override: None,
                 cmds: Vec::new(),
             },
             _ => MathBox::empty(),
@@ -1079,6 +1539,8 @@ fn layout_accent(kind: AccentKind, base: &MathNode, ctx: TypesetCtx) -> MathBox 
             descent: box_desc,
             class: AtomClass::Ord,
             italic_corr: 0.0,
+            lspace_override: None,
+            rspace_override: None,
             cmds,
         };
     }
@@ -1113,7 +1575,8 @@ fn layout_accent(kind: AccentKind, base: &MathNode, ctx: TypesetCtx) -> MathBox 
             desc += theta;
         }
         AccentKind::Overline | AccentKind::Bar => {
-            let y = -(b_box.ascent + theta * 2.0);
+            let gap = (ctx.font_size() * ctx.constants.overbar_vertical_gap_em).max(theta * 2.0);
+            let y = -(b_box.ascent + gap);
             cmds.push(LocalMathCmd::Rule {
                 x: 0.0,
                 y_rel: y,
@@ -1121,10 +1584,11 @@ fn layout_accent(kind: AccentKind, base: &MathNode, ctx: TypesetCtx) -> MathBox 
                 thickness: theta,
                 color_rgba: ctx.color_rgba,
             });
-            asc += theta * 3.5;
+            asc += gap + theta * 1.5;
         }
         AccentKind::Underline => {
-            let y = b_box.descent + theta * 1.8;
+            let gap = (ctx.font_size() * ctx.constants.underbar_vertical_gap_em).max(theta * 1.8);
+            let y = b_box.descent + gap;
             cmds.push(LocalMathCmd::Rule {
                 x: 0.0,
                 y_rel: y,
@@ -1132,7 +1596,7 @@ fn layout_accent(kind: AccentKind, base: &MathNode, ctx: TypesetCtx) -> MathBox 
                 thickness: theta,
                 color_rgba: ctx.color_rgba,
             });
-            desc += theta * 3.5;
+            desc += gap + theta * 1.5;
         }
         AccentKind::Vec => {
             let y = -(b_box.ascent + theta * 2.4);
@@ -1260,7 +1724,7 @@ fn layout_accent(kind: AccentKind, base: &MathNode, ctx: TypesetCtx) -> MathBox 
         other => {
             let fs = ctx.font_size() * 0.78;
             let glyph = other.mathml_glyph();
-            let gw = measure_text_advance(glyph, fs, false, false);
+            let gw = ctx.measure_text(glyph, fs, false, false, false);
             cmds.push(LocalMathCmd::Glyph {
                 x: (w - gw) * 0.5,
                 y_baseline_rel: -(b_box.ascent * 0.35),
@@ -1282,6 +1746,8 @@ fn layout_accent(kind: AccentKind, base: &MathNode, ctx: TypesetCtx) -> MathBox 
         descent: desc,
         class: b_box.class,
         italic_corr: b_box.italic_corr,
+        lspace_override: None,
+        rspace_override: None,
         cmds,
     }
 }
@@ -1290,7 +1756,7 @@ fn layout_leftright(
     left: DelimiterKind,
     right: DelimiterKind,
     body: &MathNode,
-    ctx: TypesetCtx,
+    ctx: TypesetCtx<'_>,
 ) -> MathBox {
     let b_box = layout_node(body, ctx);
     let axis = ctx.math_axis();
@@ -1341,11 +1807,18 @@ fn layout_leftright(
         descent: (half_span - axis).max(b_box.descent),
         class: AtomClass::Inner,
         italic_corr: 0.0,
+        lspace_override: None,
+        rspace_override: None,
         cmds,
     }
 }
 
-fn layout_matrix(env: MatrixEnvKind, rows: &[Vec<MathNode>], ctx: TypesetCtx) -> MathBox {
+fn layout_matrix(
+    env: MatrixEnvKind,
+    rows: &[Vec<MathNode>],
+    table_attrs: Option<&TableLayoutAttrs>,
+    ctx: TypesetCtx<'_>,
+) -> MathBox {
     if rows.is_empty() {
         return MathBox::empty();
     }
@@ -1376,24 +1849,42 @@ fn layout_matrix(env: MatrixEnvKind, rows: &[Vec<MathNode>], ctx: TypesetCtx) ->
         grid.push(r_boxes);
     }
 
-    let col_gap = if matches!(env, MatrixEnvKind::Aligned) {
+    let default_col_gap = if matches!(env, MatrixEnvKind::Aligned) {
         cell_ctx.mu_to_pt(4)
     } else if matches!(env, MatrixEnvKind::Cases | MatrixEnvKind::RightCases) {
         cell_ctx.font_size() * 0.80
     } else {
         cell_ctx.font_size() * 0.72
     };
-    let row_gap = if matches!(env, MatrixEnvKind::Gathered | MatrixEnvKind::Aligned) {
+    let default_row_gap = if matches!(env, MatrixEnvKind::Gathered | MatrixEnvKind::Aligned) {
         cell_ctx.font_size() * 0.34
     } else {
         cell_ctx.font_size() * 0.20
     };
 
-    let inner_w: f32 =
-        col_widths.iter().sum::<f32>() + col_gap * ((num_cols.saturating_sub(1)) as f32);
-    let total_h: f32 = row_asc.iter().sum::<f32>()
-        + row_desc.iter().sum::<f32>()
-        + row_gap * ((num_rows.saturating_sub(1)) as f32);
+    let cell_fs = cell_ctx.font_size();
+    let col_gap_at = |ci: usize| -> f32 {
+        table_attrs
+            .and_then(|a| a.column_spacing.get(ci).or_else(|| a.column_spacing.last()))
+            .map_or(default_col_gap, |l| l.to_pt(cell_fs).max(0.0))
+    };
+    let row_gap_at = |ri: usize| -> f32 {
+        table_attrs
+            .and_then(|a| a.row_spacing.get(ri).or_else(|| a.row_spacing.last()))
+            .map_or(default_row_gap, |l| l.to_pt(cell_fs).max(0.0))
+    };
+
+    let mut total_col_gaps = 0.0f32;
+    for ci in 0..num_cols.saturating_sub(1) {
+        total_col_gaps += col_gap_at(ci);
+    }
+    let mut total_row_gaps = 0.0f32;
+    for ri in 0..num_rows.saturating_sub(1) {
+        total_row_gaps += row_gap_at(ri);
+    }
+
+    let inner_w: f32 = col_widths.iter().sum::<f32>() + total_col_gaps;
+    let total_h: f32 = row_asc.iter().sum::<f32>() + row_desc.iter().sum::<f32>() + total_row_gaps;
 
     let axis = ctx.math_axis();
     let top_rel = -axis - total_h * 0.5;
@@ -1401,30 +1892,49 @@ fn layout_matrix(env: MatrixEnvKind, rows: &[Vec<MathNode>], ctx: TypesetCtx) ->
     let mut inner_cmds = Vec::new();
     let mut cur_y = top_rel;
     for ri in 0..num_rows {
+        let row_h = row_asc[ri] + row_desc[ri];
+        let row_align = table_attrs
+            .and_then(|a| a.row_align.get(ri).or_else(|| a.row_align.last()))
+            .copied();
         let baseline_rel = cur_y + row_asc[ri];
         let mut cur_x = 0.0f32;
         for ci in 0..num_cols {
             let cell = &grid[ri][ci];
-            let align_offset = match env {
-                MatrixEnvKind::Cases | MatrixEnvKind::RightCases => 0.0,
-                MatrixEnvKind::Aligned => {
-                    if (ci & 1) == 0 {
-                        col_widths[ci] - cell.width
-                    } else {
-                        0.0
+            let explicit_col_align = table_attrs
+                .and_then(|a| a.column_align.get(ci).or_else(|| a.column_align.last()))
+                .copied();
+            let align_offset = match explicit_col_align {
+                Some(ColumnAlign::Left) => 0.0,
+                Some(ColumnAlign::Center) => (col_widths[ci] - cell.width) * 0.5,
+                Some(ColumnAlign::Right) => col_widths[ci] - cell.width,
+                None => match env {
+                    MatrixEnvKind::Cases | MatrixEnvKind::RightCases => 0.0,
+                    MatrixEnvKind::Aligned => {
+                        if (ci & 1) == 0 {
+                            col_widths[ci] - cell.width
+                        } else {
+                            0.0
+                        }
                     }
-                }
-                _ => (col_widths[ci] - cell.width) * 0.5,
+                    _ => (col_widths[ci] - cell.width) * 0.5,
+                },
             };
-            shift_cmds(
-                &cell.cmds,
-                cur_x + align_offset,
-                baseline_rel,
-                &mut inner_cmds,
-            );
-            cur_x += col_widths[ci] + col_gap;
+            let cell_y = match row_align {
+                Some(RowAlign::Top) => cur_y + cell.ascent,
+                Some(RowAlign::Bottom) => cur_y + row_h - cell.descent,
+                Some(RowAlign::Center) => cur_y + (row_h - cell.total_height()) * 0.5 + cell.ascent,
+                Some(RowAlign::Baseline | RowAlign::Axis) | None => baseline_rel,
+            };
+            shift_cmds(&cell.cmds, cur_x + align_offset, cell_y, &mut inner_cmds);
+            cur_x += col_widths[ci];
+            if ci + 1 < num_cols {
+                cur_x += col_gap_at(ci);
+            }
         }
-        cur_y += row_asc[ri] + row_desc[ri] + row_gap;
+        cur_y += row_h;
+        if ri + 1 < num_rows {
+            cur_y += row_gap_at(ri);
+        }
     }
 
     let inner_box = MathBox {
@@ -1433,6 +1943,8 @@ fn layout_matrix(env: MatrixEnvKind, rows: &[Vec<MathNode>], ctx: TypesetCtx) ->
         descent: (total_h * 0.5 - axis).max(0.0),
         class: AtomClass::Inner,
         italic_corr: 0.0,
+        lspace_override: None,
+        rspace_override: None,
         cmds: inner_cmds,
     };
 
@@ -1481,6 +1993,8 @@ fn layout_matrix(env: MatrixEnvKind, rows: &[Vec<MathNode>], ctx: TypesetCtx) ->
         descent: (half_span - axis).max(0.0),
         class: AtomClass::Inner,
         italic_corr: 0.0,
+        lspace_override: None,
+        rspace_override: None,
         cmds,
     }
 }

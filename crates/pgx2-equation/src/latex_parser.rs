@@ -4,6 +4,7 @@ use crate::symbols::{
     classify_ascii_math_char, lookup_latex_symbol, AccentKind, AtomClass, DelimiterKind,
     MathFontVariant,
 };
+use crate::tex_box_layout::MathStyleLevel;
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use std::fmt;
 
@@ -58,6 +59,165 @@ impl MatrixEnvKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MathLength {
+    Em(f32),
+    Ex(f32),
+    Pt(f32),
+    Px(f32),
+}
+
+impl MathLength {
+    pub fn to_pt(self, font_size_pt: f32) -> f32 {
+        let raw = match self {
+            MathLength::Em(v) => v * font_size_pt,
+            MathLength::Ex(v) => v * font_size_pt * 0.45,
+            MathLength::Pt(v) => v,
+            MathLength::Px(v) => v * 0.75,
+        };
+        if raw.is_finite() {
+            raw
+        } else {
+            0.0
+        }
+    }
+
+    pub fn clamp_bounds(self, min_em: f32, max_em: f32, min_pt: f32, max_pt: f32) -> Self {
+        match self {
+            MathLength::Em(v) => MathLength::Em(if v.is_finite() {
+                v.clamp(min_em, max_em)
+            } else {
+                0.0
+            }),
+            MathLength::Ex(v) => MathLength::Ex(if v.is_finite() {
+                v.clamp(min_em / 0.45, max_em / 0.45)
+            } else {
+                0.0
+            }),
+            MathLength::Pt(v) => MathLength::Pt(if v.is_finite() {
+                v.clamp(min_pt, max_pt)
+            } else {
+                0.0
+            }),
+            MathLength::Px(v) => MathLength::Px(if v.is_finite() {
+                v.clamp(min_pt / 0.75, max_pt / 0.75)
+            } else {
+                0.0
+            }),
+        }
+    }
+
+    pub fn to_mathml_attr(self) -> String {
+        match self {
+            MathLength::Em(v) => format!("{:.3}em", v),
+            MathLength::Ex(v) => format!("{:.3}ex", v),
+            MathLength::Pt(v) => format!("{:.2}pt", v),
+            MathLength::Px(v) => format!("{:.2}px", v),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnAlign {
+    Left,
+    Center,
+    Right,
+}
+
+impl ColumnAlign {
+    pub const fn as_mathml_str(self) -> &'static str {
+        match self {
+            ColumnAlign::Left => "left",
+            ColumnAlign::Center => "center",
+            ColumnAlign::Right => "right",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowAlign {
+    Top,
+    Bottom,
+    Center,
+    Baseline,
+    Axis,
+}
+
+impl RowAlign {
+    pub const fn as_mathml_str(self) -> &'static str {
+        match self {
+            RowAlign::Top => "top",
+            RowAlign::Bottom => "bottom",
+            RowAlign::Center => "center",
+            RowAlign::Baseline => "baseline",
+            RowAlign::Axis => "axis",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TableLayoutAttrs {
+    pub column_align: Vec<ColumnAlign>,
+    pub row_align: Vec<RowAlign>,
+    pub column_spacing: Vec<MathLength>,
+    pub row_spacing: Vec<MathLength>,
+}
+
+impl TableLayoutAttrs {
+    pub fn is_empty(&self) -> bool {
+        self.column_align.is_empty()
+            && self.row_align.is_empty()
+            && self.column_spacing.is_empty()
+            && self.row_spacing.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DelimiterSize {
+    Big,
+    Big2,
+    Big3,
+    Big4,
+}
+
+impl DelimiterSize {
+    pub const fn height_em(self) -> f32 {
+        match self {
+            DelimiterSize::Big => 1.20,
+            DelimiterSize::Big2 => 1.80,
+            DelimiterSize::Big3 => 2.40,
+            DelimiterSize::Big4 => 3.00,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct StyleOverrideAttrs {
+    pub style_level: Option<MathStyleLevel>,
+    pub size_scale: Option<f32>,
+    pub size_pt: Option<f32>,
+    pub color_rgba: Option<u32>,
+    pub background_rgba: Option<u32>,
+    pub variant: Option<MathFontVariant>,
+}
+
+impl StyleOverrideAttrs {
+    pub fn is_empty(&self) -> bool {
+        self.style_level.is_none()
+            && self.size_scale.is_none()
+            && self.size_pt.is_none()
+            && self.color_rgba.is_none()
+            && self.background_rgba.is_none()
+            && self.variant.is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MultiScriptPair {
+    pub sub: Option<MathNode>,
+    pub sup: Option<MathNode>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum MathNode {
@@ -75,6 +235,11 @@ pub enum MathNode {
         inner: Box<MathNode>,
     },
     SpaceMu(i16),
+    SpaceLength {
+        width: MathLength,
+        height: Option<MathLength>,
+        depth: Option<MathLength>,
+    },
     SubSup {
         base: Box<MathNode>,
         sub: Option<Box<MathNode>>,
@@ -85,6 +250,14 @@ pub enum MathNode {
         numer: Box<MathNode>,
         denom: Box<MathNode>,
         has_bar: bool,
+        display_override: Option<bool>,
+    },
+    ExtendedFraction {
+        numer: Box<MathNode>,
+        denom: Box<MathNode>,
+        bevelled: bool,
+        line_thickness: Option<MathLength>,
+        line_thickness_scale: Option<f32>,
         display_override: Option<bool>,
     },
     Radical {
@@ -100,13 +273,40 @@ pub enum MathNode {
         right: DelimiterKind,
         body: Box<MathNode>,
     },
+    SizedDelimiter {
+        kind: DelimiterKind,
+        size: DelimiterSize,
+        class: AtomClass,
+    },
     Matrix {
         env: MatrixEnvKind,
         rows: Vec<Vec<MathNode>>,
     },
+    StyledMatrix {
+        env: MatrixEnvKind,
+        rows: Vec<Vec<MathNode>>,
+        attrs: TableLayoutAttrs,
+    },
     ColorStyled {
         rgba: u32,
         inner: Box<MathNode>,
+    },
+    StyleGroup {
+        attrs: StyleOverrideAttrs,
+        inner: Box<MathNode>,
+    },
+    Operator {
+        text: String,
+        class: AtomClass,
+        movable_limits: bool,
+        large_op: Option<bool>,
+        lspace: Option<MathLength>,
+        rspace: Option<MathLength>,
+    },
+    MultiScripts {
+        base: Box<MathNode>,
+        post_scripts: Vec<MultiScriptPair>,
+        pre_scripts: Vec<MultiScriptPair>,
     },
 }
 
@@ -281,6 +481,18 @@ impl<'a> LatexParser<'a> {
                 infix_split = Some((items.len(), false));
                 continue;
             }
+            if let Some((cmd_len, level)) = self.match_style_switch_cmd() {
+                self.pos += cmd_len;
+                let rest = self.parse_sequence(depth + 1, stop)?;
+                items.push(MathNode::StyleGroup {
+                    attrs: StyleOverrideAttrs {
+                        style_level: Some(level),
+                        ..StyleOverrideAttrs::default()
+                    },
+                    inner: Box::new(rest),
+                });
+                break;
+            }
 
             let atom = self.parse_scripted_atom(depth + 1)?;
             items.push(atom);
@@ -315,6 +527,20 @@ impl<'a> LatexParser<'a> {
             .chars()
             .next()
             .is_some_and(|c| c.is_ascii_alphabetic())
+    }
+
+    fn match_style_switch_cmd(&self) -> Option<(usize, MathStyleLevel)> {
+        for (tok, lvl) in [
+            ("\\scriptscriptstyle", MathStyleLevel::ScriptScript),
+            ("\\displaystyle", MathStyleLevel::Display),
+            ("\\scriptstyle", MathStyleLevel::Script),
+            ("\\textstyle", MathStyleLevel::Text),
+        ] {
+            if self.starts_with(tok) && !self.is_ident_after(tok.len()) {
+                return Some((tok.len(), lvl));
+            }
+        }
+        None
     }
 
     fn parse_scripted_atom(&mut self, depth: usize) -> Result<MathNode, EquationError> {
@@ -612,9 +838,30 @@ impl<'a> LatexParser<'a> {
                 let env_name = self.parse_raw_braced_text()?;
                 self.parse_environment(&env_name, depth + 1)
             }
-            "text" | "textrm" | "textbf" | "textit" | "mbox" | "hbox" => {
+            "text" | "mbox" | "hbox" => {
                 let txt = self.parse_raw_braced_text()?;
                 Ok(MathNode::TextRun(txt))
+            }
+            "textrm" => {
+                let txt = self.parse_raw_braced_text()?;
+                Ok(MathNode::Styled {
+                    variant: MathFontVariant::Roman,
+                    inner: Box::new(MathNode::TextRun(txt)),
+                })
+            }
+            "textbf" => {
+                let txt = self.parse_raw_braced_text()?;
+                Ok(MathNode::Styled {
+                    variant: MathFontVariant::Bold,
+                    inner: Box::new(MathNode::TextRun(txt)),
+                })
+            }
+            "textit" => {
+                let txt = self.parse_raw_braced_text()?;
+                Ok(MathNode::Styled {
+                    variant: MathFontVariant::Italic,
+                    inner: Box::new(MathNode::TextRun(txt)),
+                })
             }
             "operatorname" => {
                 let name = self.parse_raw_braced_text()?;
@@ -631,8 +878,44 @@ impl<'a> LatexParser<'a> {
             "mathit" | "it" => self.parse_styled(MathFontVariant::Italic, depth + 1),
             "mathbb" => self.parse_styled(MathFontVariant::BlackboardBold, depth + 1),
             "mathcal" | "mathscr" => self.parse_styled(MathFontVariant::Calligraphic, depth + 1),
+            "mathfrak" => self.parse_styled(MathFontVariant::Fraktur, depth + 1),
             "mathsf" => self.parse_styled(MathFontVariant::SansSerif, depth + 1),
             "mathtt" => self.parse_styled(MathFontVariant::Monospace, depth + 1),
+            "big" | "bigl" | "bigr" | "bigm" | "Big" | "Bigl" | "Bigr" | "Bigm" | "bigg"
+            | "biggl" | "biggr" | "biggm" | "Bigg" | "Biggl" | "Biggr" | "Biggm" => {
+                let size = match cmd {
+                    "big" | "bigl" | "bigr" | "bigm" => DelimiterSize::Big,
+                    "Big" | "Bigl" | "Bigr" | "Bigm" => DelimiterSize::Big2,
+                    "bigg" | "biggl" | "biggr" | "biggm" => DelimiterSize::Big3,
+                    _ => DelimiterSize::Big4,
+                };
+                let explicit_class = if cmd.ends_with('l') {
+                    Some(AtomClass::Open)
+                } else if cmd.ends_with('r') {
+                    Some(AtomClass::Close)
+                } else if cmd.ends_with('m') {
+                    Some(AtomClass::Rel)
+                } else {
+                    None
+                };
+                let kind = self.parse_delimiter_token()?;
+                let class = explicit_class.unwrap_or(match kind {
+                    DelimiterKind::ParenL
+                    | DelimiterKind::BracketL
+                    | DelimiterKind::BraceL
+                    | DelimiterKind::AngleL
+                    | DelimiterKind::FloorL
+                    | DelimiterKind::CeilL => AtomClass::Open,
+                    DelimiterKind::ParenR
+                    | DelimiterKind::BracketR
+                    | DelimiterKind::BraceR
+                    | DelimiterKind::AngleR
+                    | DelimiterKind::FloorR
+                    | DelimiterKind::CeilR => AtomClass::Close,
+                    _ => AtomClass::Ord,
+                });
+                Ok(MathNode::SizedDelimiter { kind, size, class })
+            }
             "hat" => self.parse_accent(AccentKind::Hat, depth + 1),
             "widehat" => self.parse_accent(AccentKind::WideHat, depth + 1),
             "tilde" => self.parse_accent(AccentKind::Tilde, depth + 1),
@@ -952,45 +1235,50 @@ fn split_top_level_latex<'a>(input: &'a str, sep: &str) -> Vec<&'a str> {
     parts
 }
 
-fn parse_color_spec_rgba(spec: &str) -> u32 {
+pub(crate) fn parse_color_spec_rgba_opt(spec: &str) -> Option<u32> {
     let s = spec.trim();
     if let Some(hex) = s.strip_prefix('#') {
         if hex.len() == 6 {
             if let Ok(rgb) = u32::from_str_radix(hex, 16) {
-                return (rgb << 8) | 0xFF;
+                return Some((rgb << 8) | 0xFF);
             }
         } else if hex.len() == 8 {
             if let Ok(rgba) = u32::from_str_radix(hex, 16) {
-                return rgba;
+                return Some(rgba);
             }
         } else if hex.len() == 3 {
             if let Ok(rgb12) = u32::from_str_radix(hex, 16) {
                 let r = ((rgb12 >> 8) & 0xF) * 0x11;
                 let g = ((rgb12 >> 4) & 0xF) * 0x11;
                 let b = (rgb12 & 0xF) * 0x11;
-                return (r << 24) | (g << 16) | (b << 8) | 0xFF;
+                return Some((r << 24) | (g << 16) | (b << 8) | 0xFF);
             }
         }
+        return None;
     }
     match s.to_ascii_lowercase().as_str() {
-        "red" => 0xDC26_26FF,
-        "blue" => 0x2563_EBFF,
-        "green" => 0x16A3_4AFF,
-        "orange" => 0xEA58_0CFF,
-        "purple" | "violet" => 0x9333_EAFF,
-        "teal" => 0x0D94_88FF,
-        "cyan" => 0x0891_B2FF,
-        "magenta" => 0xC026_D3FF,
-        "yellow" | "gold" => 0xCA8A_04FF,
-        "brown" | "maroon" => 0x7F1D_1DFF,
-        "pink" => 0xDB27_77FF,
-        "navy" => 0x1E3A_8AFF,
-        "olive" => 0x4D7C_0FFF,
-        "lime" => 0x65A3_0DFF,
-        "white" => 0xFFFF_FFFF,
-        "black" => 0x0000_00FF,
-        "silver" => 0x94A3_B8FF,
-        "gray" | "grey" => 0x6474_8BFF,
-        _ => 0x0F17_2AFF,
+        "red" => Some(0xDC26_26FF),
+        "blue" => Some(0x2563_EBFF),
+        "green" => Some(0x16A3_4AFF),
+        "orange" => Some(0xEA58_0CFF),
+        "purple" | "violet" => Some(0x9333_EAFF),
+        "teal" => Some(0x0D94_88FF),
+        "cyan" | "aqua" => Some(0x0891_B2FF),
+        "magenta" | "fuchsia" => Some(0xC026_D3FF),
+        "yellow" | "gold" => Some(0xCA8A_04FF),
+        "brown" | "maroon" => Some(0x7F1D_1DFF),
+        "pink" => Some(0xDB27_77FF),
+        "navy" => Some(0x1E3A_8AFF),
+        "olive" => Some(0x4D7C_0FFF),
+        "lime" => Some(0x65A3_0DFF),
+        "white" => Some(0xFFFF_FFFF),
+        "black" => Some(0x0000_00FF),
+        "silver" => Some(0x94A3_B8FF),
+        "gray" | "grey" => Some(0x6474_8BFF),
+        _ => None,
     }
+}
+
+fn parse_color_spec_rgba(spec: &str) -> u32 {
+    parse_color_spec_rgba_opt(spec).unwrap_or(0x0F17_2AFF)
 }

@@ -22,6 +22,7 @@ pub enum MathFontVariant {
     BoldItalic,
     BlackboardBold,
     Calligraphic,
+    Fraktur,
     SansSerif,
     Monospace,
 }
@@ -35,8 +36,26 @@ impl MathFontVariant {
             MathFontVariant::BoldItalic => "bold-italic",
             MathFontVariant::BlackboardBold => "double-struck",
             MathFontVariant::Calligraphic => "script",
+            MathFontVariant::Fraktur => "fraktur",
             MathFontVariant::SansSerif => "sans-serif",
             MathFontVariant::Monospace => "monospace",
+        }
+    }
+
+    pub fn from_mathml_attr(attr: &str) -> Option<Self> {
+        match attr.trim().to_ascii_lowercase().as_str() {
+            "normal" => Some(MathFontVariant::Roman),
+            "italic" => Some(MathFontVariant::Italic),
+            "bold" => Some(MathFontVariant::Bold),
+            "bold-italic" => Some(MathFontVariant::BoldItalic),
+            "double-struck" => Some(MathFontVariant::BlackboardBold),
+            "script" | "bold-script" => Some(MathFontVariant::Calligraphic),
+            "fraktur" | "bold-fraktur" => Some(MathFontVariant::Fraktur),
+            "sans-serif" | "bold-sans-serif" | "sans-serif-italic" | "sans-serif-bold-italic" => {
+                Some(MathFontVariant::SansSerif)
+            }
+            "monospace" => Some(MathFontVariant::Monospace),
+            _ => None,
         }
     }
 }
@@ -92,18 +111,18 @@ impl DelimiterKind {
             ")" => Some(DelimiterKind::ParenR),
             "[" | "\\lbrack" => Some(DelimiterKind::BracketL),
             "]" | "\\rbrack" => Some(DelimiterKind::BracketR),
-            "\\{" | "\\lbrace" => Some(DelimiterKind::BraceL),
-            "\\}" | "\\rbrace" => Some(DelimiterKind::BraceR),
-            "\\langle" => Some(DelimiterKind::AngleL),
-            "\\rangle" => Some(DelimiterKind::AngleR),
+            "{" | "\\{" | "\\lbrace" => Some(DelimiterKind::BraceL),
+            "}" | "\\}" | "\\rbrace" => Some(DelimiterKind::BraceR),
+            "⟨" | "\\langle" => Some(DelimiterKind::AngleL),
+            "⟩" | "\\rangle" => Some(DelimiterKind::AngleR),
             "|" | "\\vert" | "\\mid" => Some(DelimiterKind::Pipe),
-            "\\|" | "\\Vert" => Some(DelimiterKind::DoublePipe),
-            "\\lfloor" => Some(DelimiterKind::FloorL),
-            "\\rfloor" => Some(DelimiterKind::FloorR),
-            "\\lceil" => Some(DelimiterKind::CeilL),
-            "\\rceil" => Some(DelimiterKind::CeilR),
+            "‖" | "\\|" | "\\Vert" => Some(DelimiterKind::DoublePipe),
+            "⌊" | "\\lfloor" => Some(DelimiterKind::FloorL),
+            "⌋" | "\\rfloor" => Some(DelimiterKind::FloorR),
+            "⌈" | "\\lceil" => Some(DelimiterKind::CeilL),
+            "⌉" | "\\rceil" => Some(DelimiterKind::CeilR),
             "/" => Some(DelimiterKind::Slash),
-            "\\backslash" => Some(DelimiterKind::Backslash),
+            "\\" | "\\backslash" => Some(DelimiterKind::Backslash),
             _ => None,
         }
     }
@@ -1494,6 +1513,8 @@ pub fn map_styled_unicode_string(s: &str, variant: MathFontVariant) -> String {
                 'R' => 'ℝ',
                 'Z' => 'ℤ',
                 'A'..='Z' => char::from_u32(0x1D538 + ((ch as u32) - ('A' as u32))).unwrap_or(ch),
+                'a'..='z' => char::from_u32(0x1D552 + ((ch as u32) - ('a' as u32))).unwrap_or(ch),
+                '0'..='9' => char::from_u32(0x1D7D8 + ((ch as u32) - ('0' as u32))).unwrap_or(ch),
                 _ => ch,
             },
             MathFontVariant::Calligraphic => match ch {
@@ -1506,6 +1527,16 @@ pub fn map_styled_unicode_string(s: &str, variant: MathFontVariant) -> String {
                 'M' => 'ℳ',
                 'R' => 'ℛ',
                 'A'..='Z' => char::from_u32(0x1D49C + ((ch as u32) - ('A' as u32))).unwrap_or(ch),
+                _ => ch,
+            },
+            MathFontVariant::Fraktur => match ch {
+                'C' => 'ℭ',
+                'H' => 'ℌ',
+                'I' => 'ℑ',
+                'R' => 'ℜ',
+                'Z' => 'ℨ',
+                'A'..='Z' => char::from_u32(0x1D504 + ((ch as u32) - ('A' as u32))).unwrap_or(ch),
+                'a'..='z' => char::from_u32(0x1D51E + ((ch as u32) - ('a' as u32))).unwrap_or(ch),
                 _ => ch,
             },
             _ => ch,
