@@ -5,6 +5,7 @@
 
 use crate::exif::{apply_exif_orientation_rgba, parse_exif_tiff_block, ExifMetadata};
 use crate::header::{probe_image_header, ExifOrientation, ImageError, ImageFormat};
+use crate::icc::{apply_cicp_to_rgba, apply_icc_profile_to_rgba, MAX_ICC_PROFILE_BYTES};
 use crate::jpeg::decode_jpeg;
 use crate::png::decode_png;
 use crate::zlib::zlib_decompress;
@@ -77,6 +78,7 @@ pub(crate) enum HeifColorInfo {
     IccProfile {
         colour_type: String,
         byte_len: usize,
+        profile_bytes: Vec<u8>,
     },
     Other(String),
 }
@@ -646,9 +648,16 @@ fn parse_ipco_property_entry(
                     full_range: (pbody[10] & 0x80) != 0,
                 })
             } else if ctype == b"rICC" || ctype == b"prof" {
+                let raw_prof = &pbody[4..];
+                let profile_bytes = if raw_prof.len() <= MAX_ICC_PROFILE_BYTES {
+                    raw_prof.to_vec()
+                } else {
+                    Vec::new()
+                };
                 HeifItemProperty::Colr(HeifColorInfo::IccProfile {
                     colour_type: fourcc_to_string(ctype),
-                    byte_len: pbody.len().saturating_sub(4),
+                    byte_len: raw_prof.len(),
+                    profile_bytes,
                 })
             } else {
                 HeifItemProperty::Colr(HeifColorInfo::Other(fourcc_to_string(ctype)))
@@ -949,6 +958,7 @@ fn populate_heif_text_metadata(
             HeifColorInfo::IccProfile {
                 colour_type,
                 byte_len,
+                ..
             } => format!("{}({}B)", colour_type, byte_len),
             HeifColorInfo::Other(tag) => tag.clone(),
         };
@@ -1021,13 +1031,40 @@ pub(crate) fn decode_heic_with_diagnostics(
             if let Some(mut img) = decoded {
                 let mut item_irot = None;
                 let mut item_imir = None;
+                let mut item_colr: Option<&HeifColorInfo> = None;
                 for prop in parsed_heif.item_properties_for(item_id) {
-                    match *prop {
+                    match prop {
                         HeifItemProperty::Irot { angle_quarter_ccw } => {
-                            item_irot = Some(angle_quarter_ccw);
+                            item_irot = Some(*angle_quarter_ccw);
                         }
                         HeifItemProperty::Imir { axis } => {
-                            item_imir = Some(axis);
+                            item_imir = Some(*axis);
+                        }
+                        HeifItemProperty::Colr(c) => {
+                            item_colr = Some(c);
+                        }
+                        _ => {}
+                    }
+                }
+                if img.icc_profile.is_none() {
+                    let effective_colr = item_colr.or_else(|| parsed_heif.primary_color_info());
+                    match effective_colr {
+                        Some(HeifColorInfo::IccProfile { profile_bytes, .. })
+                            if !profile_bytes.is_empty() =>
+                        {
+                            apply_icc_profile_to_rgba(&mut img.rgba, profile_bytes, budget)?;
+                            img.icc_profile = Some(profile_bytes.clone());
+                        }
+                        Some(HeifColorInfo::Nclx {
+                            colour_primaries,
+                            transfer_characteristics,
+                            ..
+                        }) if *colour_primaries <= 255 && *transfer_characteristics <= 255 => {
+                            apply_cicp_to_rgba(
+                                &mut img.rgba,
+                                *colour_primaries as u8,
+                                *transfer_characteristics as u8,
+                            );
                         }
                         _ => {}
                     }
@@ -1045,6 +1082,7 @@ pub(crate) fn decode_heic_with_diagnostics(
                     if let Ok(mut rotated) = RasterImage::new_rgba(rw, rh, rot) {
                         rotated.dpi = hdr.dpi;
                         rotated.exif_orientation_applied = eff_orient;
+                        rotated.icc_profile = img.icc_profile.take();
                         img = rotated;
                     }
                 }

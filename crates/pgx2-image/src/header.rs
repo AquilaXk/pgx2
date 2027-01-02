@@ -442,7 +442,7 @@ fn probe_png_header(bytes: &[u8], budget: &SecurityBudget) -> Result<ImageHeader
                     dpi = PhysicalDpi::sanitized((ppu_x as f32) * 0.0254, (ppu_y as f32) * 0.0254);
                 }
             }
-            b"eXIF" => {
+            b"eXIf" => {
                 if let Some(ex) = parse_exif_tiff_block(chunk) {
                     orientation = ex.orientation;
                     if let Some(edpi) = ex.dpi {
@@ -773,6 +773,10 @@ fn probe_tiff_header(bytes: &[u8], budget: &SecurityBudget) -> Result<ImageHeade
         }
         3 => (ColorModel::IndexedPalette, extra_samples > 0),
         5 => (ColorModel::Cmyk, samples_per_pixel > 4),
+        6 => (
+            ColorModel::YCbCr,
+            samples_per_pixel >= 4 || extra_samples > 0,
+        ),
         _ => (ColorModel::Rgb, samples_per_pixel >= 4),
     };
 

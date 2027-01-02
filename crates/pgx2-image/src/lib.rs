@@ -9,6 +9,7 @@ mod color_ops;
 mod exif;
 mod gif;
 mod header;
+mod icc;
 mod jpeg;
 mod media_container;
 mod png;

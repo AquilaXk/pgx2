@@ -483,6 +483,8 @@ fn decode_baseline_or_dc_first_scan(
     comp_ac_tid: &[usize],
     is_progressive: bool,
     al: u32,
+    img_w: usize,
+    img_h: usize,
     max_h: usize,
     max_v: usize,
     mcu_cols: usize,
@@ -497,9 +499,12 @@ fn decode_baseline_or_dc_first_scan(
         let dc_tbl = dc_tables[comp_dc_tid[0]]
             .as_ref()
             .ok_or(ImageError::CorruptHeader("JPEG missing DC DHT"))?;
-        let valid_bx = ((comps[ci].stride_px) / 8).min(comps[ci].blocks_x);
-        let valid_by = ((comps[ci].height_px) / 8).min(comps[ci].blocks_y);
-        let total_blocks = valid_bx * valid_by;
+        let valid_bx = (img_w * comps[ci].h_samp)
+            .div_ceil(max_h * 8)
+            .min(comps[ci].blocks_x);
+        let valid_by = (img_h * comps[ci].v_samp)
+            .div_ceil(max_v * 8)
+            .min(comps[ci].blocks_y);
         let mut blk_seen = 0usize;
         for by in 0..valid_by {
             for bx in 0..valid_bx {
@@ -516,7 +521,6 @@ fn decode_baseline_or_dc_first_scan(
                 dc_pred[0] += diff;
                 comps[ci].coeffs[by * comps[ci].blocks_x + bx][0] = dc_pred[0] << al;
                 blk_seen += 1;
-                let _ = total_blocks;
             }
         }
         return Ok(());
@@ -537,8 +541,14 @@ fn decode_baseline_or_dc_first_scan(
         let ac_tbl = ac_tables[comp_ac_tid[0]]
             .as_ref()
             .ok_or(ImageError::CorruptHeader("JPEG missing AC DHT"))?;
-        for by in 0..comps[ci].blocks_y {
-            for bx in 0..comps[ci].blocks_x {
+        let valid_bx = (img_w * comps[ci].h_samp)
+            .div_ceil(max_h * 8)
+            .min(comps[ci].blocks_x);
+        let valid_by = (img_h * comps[ci].v_samp)
+            .div_ceil(max_v * 8)
+            .min(comps[ci].blocks_y);
+        for by in 0..valid_by {
+            for bx in 0..valid_bx {
                 if restart_interval > 0
                     && mcu_counter > 0
                     && mcu_counter.is_multiple_of(restart_interval)
@@ -1179,6 +1189,8 @@ pub fn decode_jpeg(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
                         &comp_ac_tid,
                         is_progressive,
                         al,
+                        img_w,
+                        img_h,
                         max_h,
                         max_v,
                         mcu_cols,
@@ -1409,10 +1421,16 @@ pub fn decode_jpeg(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
     } else {
         let mut merged = Vec::new();
         for (_, chunk) in icc_chunks {
+            let next_len = merged.len().saturating_add(chunk.len());
+            budget.check_entry_bytes(next_len)?;
             merged.extend_from_slice(&chunk);
         }
         Some(merged)
     };
+
+    if let Some(ref prof) = icc_profile {
+        crate::icc::apply_icc_profile_to_rgba(&mut rgba, prof, budget)?;
+    }
 
     let (final_w, final_h, final_rgba) =
         apply_exif_orientation_rgba(img_w as u32, img_h as u32, &rgba, orientation);

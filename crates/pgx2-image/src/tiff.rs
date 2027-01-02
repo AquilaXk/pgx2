@@ -2,10 +2,180 @@
 
 use crate::exif::apply_exif_orientation_rgba;
 use crate::header::{ColorModel, ExifOrientation, ImageError, ImageFormat, PhysicalDpi};
+use crate::icc::apply_icc_profile_to_rgba;
+use crate::jpeg::decode_jpeg;
 use crate::zlib::{inflate_deflate, zlib_compress, zlib_decompress};
 use crate::RasterImage;
 use pgx2_contracts::SecurityBudget;
 use std::collections::BTreeMap;
+
+#[inline]
+fn scale_u16_to_u8(v: u16) -> u8 {
+    (((v as u32) * 255 + 32_767) / 65_535) as u8
+}
+
+#[inline]
+fn ycbcr_to_rgb_q14(y: i32, cb: i32, cr: i32) -> (u8, u8, u8) {
+    let cb_d = cb - 128;
+    let cr_d = cr - 128;
+    let r = (y + ((22_970 * cr_d + 8192) >> 14)).clamp(0, 255) as u8;
+    let g = (y - ((5_638 * cb_d + 11_700 * cr_d + 8192) >> 14)).clamp(0, 255) as u8;
+    let b = (y + ((29_032 * cb_d + 8192) >> 14)).clamp(0, 255) as u8;
+    (r, g, b)
+}
+
+#[inline]
+fn read_sample8(row: &[u8], idx: usize, bits_per_sample: u16, le: bool) -> u8 {
+    match bits_per_sample {
+        1 => {
+            let b = (row[idx >> 3] >> (7 - (idx & 7))) & 1;
+            if b != 0 {
+                255
+            } else {
+                0
+            }
+        }
+        4 => {
+            let nib = if (idx & 1) == 0 {
+                (row[idx >> 1] >> 4) & 0x0F
+            } else {
+                row[idx >> 1] & 0x0F
+            };
+            nib * 17
+        }
+        8 => row[idx],
+        16 => {
+            let u = if le {
+                u16::from_le_bytes([row[idx * 2], row[idx * 2 + 1]])
+            } else {
+                u16::from_be_bytes([row[idx * 2], row[idx * 2 + 1]])
+            };
+            scale_u16_to_u8(u)
+        }
+        _ => 0,
+    }
+}
+
+fn assemble_tiff_jpeg_stream(
+    jpeg_tables: Option<&[u8]>,
+    chunk: &[u8],
+    budget: &SecurityBudget,
+) -> Result<Vec<u8>, ImageError> {
+    if let Some(tables) = jpeg_tables {
+        let t_start = if tables.len() >= 2 && tables[0] == 0xFF && tables[1] == 0xD8 {
+            2
+        } else {
+            0
+        };
+        let t_end = if tables.len() >= t_start + 2
+            && tables[tables.len() - 2] == 0xFF
+            && tables[tables.len() - 1] == 0xD9
+        {
+            tables.len() - 2
+        } else {
+            tables.len()
+        };
+        let table_body = &tables[t_start..t_end];
+        let c_start = if chunk.len() >= 2 && chunk[0] == 0xFF && chunk[1] == 0xD8 {
+            2
+        } else {
+            0
+        };
+        let total = 2usize
+            .checked_add(table_body.len())
+            .and_then(|v| v.checked_add(chunk.len() - c_start))
+            .and_then(|v| v.checked_add(2))
+            .ok_or(ImageError::CorruptHeader("TIFF JPEG stream size overflow"))?;
+        budget.check_entry_bytes(total)?;
+        let mut merged = Vec::with_capacity(total);
+        merged.extend_from_slice(&[0xFF, 0xD8]);
+        merged.extend_from_slice(table_body);
+        merged.extend_from_slice(&chunk[c_start..]);
+        if merged.len() < 2 || merged[merged.len() - 2] != 0xFF || merged[merged.len() - 1] != 0xD9
+        {
+            merged.extend_from_slice(&[0xFF, 0xD9]);
+        }
+        Ok(merged)
+    } else {
+        budget.check_entry_bytes(chunk.len())?;
+        Ok(chunk.to_vec())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_subsampled_ycbcr_chunk_into_rgba(
+    chunk_buf: &[u8],
+    chunk_w: usize,
+    chunk_h: usize,
+    dst_x0: usize,
+    dst_y0: usize,
+    img_w: usize,
+    img_h: usize,
+    h_sub: usize,
+    v_sub: usize,
+    bits_per_sample: u16,
+    le: bool,
+    rgba: &mut [u8],
+) -> Result<(), ImageError> {
+    let bytes_per_sample = if bits_per_sample == 16 {
+        2usize
+    } else {
+        1usize
+    };
+    let unit_samples = h_sub * v_sub + 2;
+    let unit_bytes = unit_samples * bytes_per_sample;
+    let blocks_x = chunk_w.div_ceil(h_sub);
+    let blocks_y = chunk_h.div_ceil(v_sub);
+    let needed = blocks_x
+        .checked_mul(blocks_y)
+        .and_then(|v| v.checked_mul(unit_bytes))
+        .ok_or(ImageError::CorruptHeader("TIFF YCbCr block size overflow"))?;
+    if chunk_buf.len() < needed {
+        return Err(ImageError::UnexpectedEof("TIFF subsampled YCbCr payload"));
+    }
+    let read_s = |base: usize, s_idx: usize| -> u8 {
+        if bits_per_sample == 16 {
+            let off = base + s_idx * 2;
+            let u = if le {
+                u16::from_le_bytes([chunk_buf[off], chunk_buf[off + 1]])
+            } else {
+                u16::from_be_bytes([chunk_buf[off], chunk_buf[off + 1]])
+            };
+            scale_u16_to_u8(u)
+        } else {
+            chunk_buf[base + s_idx]
+        }
+    };
+    for by in 0..blocks_y {
+        for bx in 0..blocks_x {
+            let unit_base = (by * blocks_x + bx) * unit_bytes;
+            let cb = read_s(unit_base, h_sub * v_sub) as i32;
+            let cr = read_s(unit_base, h_sub * v_sub + 1) as i32;
+            for vy in 0..v_sub {
+                let ly = by * v_sub + vy;
+                let gy = dst_y0 + ly;
+                if ly >= chunk_h || gy >= img_h {
+                    continue;
+                }
+                for vx in 0..h_sub {
+                    let lx = bx * h_sub + vx;
+                    let gx = dst_x0 + lx;
+                    if lx >= chunk_w || gx >= img_w {
+                        continue;
+                    }
+                    let yv = read_s(unit_base, vy * h_sub + vx) as i32;
+                    let (r, g, b) = ycbcr_to_rgb_q14(yv, cb, cr);
+                    let out_off = (gy * img_w + gx) * 4;
+                    rgba[out_off] = r;
+                    rgba[out_off + 1] = g;
+                    rgba[out_off + 2] = b;
+                    rgba[out_off + 3] = 255;
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TiffCompression {
@@ -361,6 +531,8 @@ pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
     let mut color_map: Vec<u16> = Vec::new();
     let mut planar_config = 1u16;
     let mut extra_samples = 0u16;
+    let mut ycbcr_subsampling: Option<(usize, usize)> = None;
+    let mut jpeg_tables: Option<Vec<u8>> = None;
     let mut x_res: Option<f32> = None;
     let mut y_res: Option<f32> = None;
     let mut res_unit = 2u16;
@@ -446,11 +618,36 @@ pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
             324 => tile_offsets = read_u32_array(etype, count, vp)?,
             325 => tile_byte_counts = read_u32_array(etype, count, vp)?,
             338 => extra_samples = *read_u32_array(etype, count, vp)?.first().unwrap_or(&0) as u16,
+            347 => {
+                let len = count as usize;
+                budget.check_entry_bytes(len)?;
+                let off = if len <= 4 { vp } else { rd_u32(vp)? as usize };
+                let end = off
+                    .checked_add(len)
+                    .ok_or(ImageError::UnexpectedEof("TIFF JPEGTables"))?;
+                if end > bytes.len() {
+                    return Err(ImageError::UnexpectedEof("TIFF JPEGTables"));
+                }
+                jpeg_tables = Some(bytes[off..end].to_vec());
+            }
+            530 => {
+                let arr = read_u32_array(etype, count, vp)?;
+                if arr.len() >= 2 {
+                    let hs = arr[0] as usize;
+                    let vs = arr[1] as usize;
+                    if matches!(hs, 1 | 2 | 4) && matches!(vs, 1 | 2 | 4) {
+                        ycbcr_subsampling = Some((hs, vs));
+                    }
+                }
+            }
             34675 => {
                 let len = count as usize;
+                budget.check_entry_bytes(len)?;
                 let off = if len <= 4 { vp } else { rd_u32(vp)? as usize };
-                if off + len <= bytes.len() {
-                    icc_profile = Some(bytes[off..off + len].to_vec());
+                if let Some(end) = off.checked_add(len) {
+                    if end <= bytes.len() {
+                        icc_profile = Some(bytes[off..end].to_vec());
+                    }
                 }
             }
             _ => {}
@@ -458,9 +655,9 @@ pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
     }
 
     budget.check_image_dimensions(width, height)?;
-    if planar_config != 1 {
+    if planar_config != 1 && planar_config != 2 {
         return Err(ImageError::UnsupportedFeature(
-            "TIFF separate planar configuration",
+            "TIFF unsupported planar configuration",
         ));
     }
     if !matches!(bits_per_sample, 1 | 4 | 8 | 16) {
@@ -472,241 +669,698 @@ pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
 
     let w = width as usize;
     let h = height as usize;
-    let bits_per_px = samples_per_pixel
-        .checked_mul(bits_per_sample as usize)
+    let rgba_bytes = w
+        .checked_mul(h)
+        .and_then(|px| px.checked_mul(4))
         .ok_or(ImageError::InvalidDimensions { width, height })?;
-    let full_row_bits = w
-        .checked_mul(bits_per_px)
-        .ok_or(ImageError::InvalidDimensions { width, height })?;
-    let full_row_bytes = full_row_bits.div_ceil(8);
-    let raw_image_bytes = h
-        .checked_mul(full_row_bytes)
-        .ok_or(ImageError::InvalidDimensions { width, height })?;
-    budget.check_total_bytes(raw_image_bytes)?;
-    let mut raw_image = vec![0u8; raw_image_bytes];
+    budget.check_total_bytes(rgba_bytes)?;
+    let mut rgba = vec![255u8; rgba_bytes];
 
-    if !tile_offsets.is_empty() && tile_w > 0 && tile_h > 0 {
-        let tw = tile_w as usize;
-        let th = tile_h as usize;
-        let tile_row_bits = tw
-            .checked_mul(bits_per_px)
-            .ok_or(ImageError::InvalidDimensions {
-                width: tile_w,
-                height: tile_h,
-            })?;
-        let tile_row_bytes = tile_row_bits.div_ceil(8);
-        let expected_tile =
-            th.checked_mul(tile_row_bytes)
+    let (ycbcr_h_sub, ycbcr_v_sub) = if photometric == 6 {
+        ycbcr_subsampling.unwrap_or((1, 1))
+    } else {
+        (1, 1)
+    };
+
+    if compression == 7 {
+        if planar_config != 1 {
+            return Err(ImageError::UnsupportedFeature(
+                "TIFF JPEG compression with separate planar configuration",
+            ));
+        }
+        if !tile_offsets.is_empty() && tile_w > 0 && tile_h > 0 {
+            let tw = tile_w as usize;
+            let th = tile_h as usize;
+            let tiles_across = w.div_ceil(tw);
+            let tiles_down = h.div_ceil(th);
+            let expected_tiles =
+                tiles_across
+                    .checked_mul(tiles_down)
+                    .ok_or(ImageError::InvalidDimensions {
+                        width: tile_w,
+                        height: tile_h,
+                    })?;
+            budget.check_zip_entry_count(tile_offsets.len())?;
+            for (t_idx, &toff_u32) in tile_offsets.iter().enumerate().take(expected_tiles) {
+                let toff = toff_u32 as usize;
+                let tlen = tile_byte_counts
+                    .get(t_idx)
+                    .copied()
+                    .unwrap_or((bytes.len().saturating_sub(toff)) as u32)
+                    as usize;
+                let tend = toff
+                    .checked_add(tlen)
+                    .ok_or(ImageError::UnexpectedEof("TIFF JPEG tile slice"))?;
+                if tend > bytes.len() {
+                    return Err(ImageError::UnexpectedEof("TIFF JPEG tile slice"));
+                }
+                let merged =
+                    assemble_tiff_jpeg_stream(jpeg_tables.as_deref(), &bytes[toff..tend], budget)?;
+                let tile_img = decode_jpeg(&merged, budget)?;
+                let tx0 = (t_idx % tiles_across) * tw;
+                let ty0 = (t_idx / tiles_across) * th;
+                let copy_w = (tile_img.width as usize).min(tw).min(w.saturating_sub(tx0));
+                let copy_h = (tile_img.height as usize)
+                    .min(th)
+                    .min(h.saturating_sub(ty0));
+                for ry in 0..copy_h {
+                    let src_off = ry * (tile_img.width as usize) * 4;
+                    let dst_off = ((ty0 + ry) * w + tx0) * 4;
+                    rgba[dst_off..dst_off + copy_w * 4]
+                        .copy_from_slice(&tile_img.rgba[src_off..src_off + copy_w * 4]);
+                }
+            }
+        } else {
+            if strip_offsets.is_empty() {
+                return Err(ImageError::CorruptHeader("TIFF missing StripOffsets"));
+            }
+            budget.check_zip_entry_count(strip_offsets.len())?;
+            let rps = (rows_per_strip.min(height).max(1)) as usize;
+            let mut cur_row = 0usize;
+            for (s_idx, &soff_u32) in strip_offsets.iter().enumerate() {
+                if cur_row >= h {
+                    break;
+                }
+                let rows_here = rps.min(h - cur_row);
+                let soff = soff_u32 as usize;
+                let slen = strip_byte_counts
+                    .get(s_idx)
+                    .copied()
+                    .unwrap_or((bytes.len().saturating_sub(soff)) as u32)
+                    as usize;
+                let send = soff
+                    .checked_add(slen)
+                    .ok_or(ImageError::UnexpectedEof("TIFF JPEG strip slice"))?;
+                if send > bytes.len() {
+                    return Err(ImageError::UnexpectedEof("TIFF JPEG strip slice"));
+                }
+                let merged =
+                    assemble_tiff_jpeg_stream(jpeg_tables.as_deref(), &bytes[soff..send], budget)?;
+                let strip_img = decode_jpeg(&merged, budget)?;
+                let copy_w = (strip_img.width as usize).min(w);
+                let copy_h = (strip_img.height as usize).min(rows_here);
+                for ry in 0..copy_h {
+                    let src_off = ry * (strip_img.width as usize) * 4;
+                    let dst_off = ((cur_row + ry) * w) * 4;
+                    rgba[dst_off..dst_off + copy_w * 4]
+                        .copy_from_slice(&strip_img.rgba[src_off..src_off + copy_w * 4]);
+                }
+                cur_row += rows_here;
+            }
+        }
+    } else if planar_config == 1 && photometric == 6 && (ycbcr_h_sub > 1 || ycbcr_v_sub > 1) {
+        if !matches!(bits_per_sample, 8 | 16) {
+            return Err(ImageError::UnsupportedFeature(
+                "TIFF subsampled YCbCr non-8/16-bit depth",
+            ));
+        }
+        let bps_bytes = if bits_per_sample == 16 {
+            2usize
+        } else {
+            1usize
+        };
+        let unit_bytes = (ycbcr_h_sub * ycbcr_v_sub + 2) * bps_bytes;
+        if !tile_offsets.is_empty() && tile_w > 0 && tile_h > 0 {
+            let tw = tile_w as usize;
+            let th = tile_h as usize;
+            let tiles_across = w.div_ceil(tw);
+            let expected_tile = tw
+                .div_ceil(ycbcr_h_sub)
+                .checked_mul(th.div_ceil(ycbcr_v_sub))
+                .and_then(|v| v.checked_mul(unit_bytes))
                 .ok_or(ImageError::InvalidDimensions {
                     width: tile_w,
                     height: tile_h,
                 })?;
-        budget.check_total_bytes(expected_tile)?;
-        let tiles_across = w.div_ceil(tw);
-        for (t_idx, &toff_u32) in tile_offsets.iter().enumerate() {
-            let toff = toff_u32 as usize;
-            let tlen = tile_byte_counts
-                .get(t_idx)
-                .copied()
-                .unwrap_or((bytes.len().saturating_sub(toff)) as u32)
-                as usize;
-            let tend = toff
-                .checked_add(tlen)
-                .ok_or(ImageError::UnexpectedEof("TIFF tile slice"))?;
-            if tend > bytes.len() {
-                return Err(ImageError::UnexpectedEof("TIFF tile slice"));
-            }
-            let expected = expected_tile;
-            let mut tile_buf = decompress_tiff_chunk(compression, &bytes[toff..tend], expected)?;
-            if predictor == 2 {
-                apply_horizontal_differencing_predictor(
-                    &mut tile_buf,
+            budget.check_total_bytes(expected_tile)?;
+            budget.check_zip_entry_count(tile_offsets.len())?;
+            for (t_idx, &toff_u32) in tile_offsets.iter().enumerate() {
+                let toff = toff_u32 as usize;
+                let tlen = tile_byte_counts
+                    .get(t_idx)
+                    .copied()
+                    .unwrap_or((bytes.len().saturating_sub(toff)) as u32)
+                    as usize;
+                let tend = toff
+                    .checked_add(tlen)
+                    .ok_or(ImageError::UnexpectedEof("TIFF tile slice"))?;
+                if tend > bytes.len() {
+                    return Err(ImageError::UnexpectedEof("TIFF tile slice"));
+                }
+                let tile_buf =
+                    decompress_tiff_chunk(compression, &bytes[toff..tend], expected_tile)?;
+                let tx0 = (t_idx % tiles_across) * tw;
+                let ty0 = (t_idx / tiles_across) * th;
+                decode_subsampled_ycbcr_chunk_into_rgba(
+                    &tile_buf,
                     tw,
                     th,
-                    samples_per_pixel,
+                    tx0,
+                    ty0,
+                    w,
+                    h,
+                    ycbcr_h_sub,
+                    ycbcr_v_sub,
                     bits_per_sample,
                     le,
-                );
+                    &mut rgba,
+                )?;
             }
-            let tx0 = (t_idx % tiles_across) * tw;
-            let ty0 = (t_idx / tiles_across) * th;
-            let copy_px = tw.min(w.saturating_sub(tx0));
-            let copy_bytes = (copy_px * bits_per_px).div_ceil(8);
-            for ry in 0..th {
-                if ty0 + ry >= h || (ry + 1) * tile_row_bytes > tile_buf.len() {
+        } else {
+            if strip_offsets.is_empty() {
+                return Err(ImageError::CorruptHeader("TIFF missing StripOffsets"));
+            }
+            budget.check_zip_entry_count(strip_offsets.len())?;
+            let rps = (rows_per_strip.min(height).max(1)) as usize;
+            let mut cur_row = 0usize;
+            for (s_idx, &soff_u32) in strip_offsets.iter().enumerate() {
+                if cur_row >= h {
                     break;
                 }
-                let dst_off = (ty0 + ry) * full_row_bytes + (tx0 * bits_per_px) / 8;
-                raw_image[dst_off..dst_off + copy_bytes].copy_from_slice(
-                    &tile_buf[ry * tile_row_bytes..ry * tile_row_bytes + copy_bytes],
-                );
+                let rows_here = rps.min(h - cur_row);
+                let soff = soff_u32 as usize;
+                let slen = strip_byte_counts
+                    .get(s_idx)
+                    .copied()
+                    .unwrap_or((bytes.len().saturating_sub(soff)) as u32)
+                    as usize;
+                let send = soff
+                    .checked_add(slen)
+                    .ok_or(ImageError::UnexpectedEof("TIFF strip slice"))?;
+                if send > bytes.len() {
+                    return Err(ImageError::UnexpectedEof("TIFF strip slice"));
+                }
+                let expected = w
+                    .div_ceil(ycbcr_h_sub)
+                    .checked_mul(rows_here.div_ceil(ycbcr_v_sub))
+                    .and_then(|v| v.checked_mul(unit_bytes))
+                    .ok_or(ImageError::InvalidDimensions { width, height })?;
+                budget.check_total_bytes(expected)?;
+                let strip_buf = decompress_tiff_chunk(compression, &bytes[soff..send], expected)?;
+                decode_subsampled_ycbcr_chunk_into_rgba(
+                    &strip_buf,
+                    w,
+                    rows_here,
+                    0,
+                    cur_row,
+                    w,
+                    h,
+                    ycbcr_h_sub,
+                    ycbcr_v_sub,
+                    bits_per_sample,
+                    le,
+                    &mut rgba,
+                )?;
+                cur_row += rows_here;
+            }
+        }
+    } else if planar_config == 2 {
+        let bps_usize = bits_per_sample as usize;
+        let mut planes: Vec<(usize, usize, usize, Vec<u8>)> = Vec::with_capacity(samples_per_pixel);
+        let mut total_plane_bytes = 0usize;
+        for p in 0..samples_per_pixel {
+            let (pw, ph) = if photometric == 6 && (p == 1 || p == 2) {
+                (w.div_ceil(ycbcr_h_sub), h.div_ceil(ycbcr_v_sub))
+            } else {
+                (w, h)
+            };
+            let row_bytes = pw
+                .checked_mul(bps_usize)
+                .ok_or(ImageError::InvalidDimensions { width, height })?
+                .div_ceil(8);
+            let p_bytes = ph
+                .checked_mul(row_bytes)
+                .ok_or(ImageError::InvalidDimensions { width, height })?;
+            total_plane_bytes = total_plane_bytes
+                .checked_add(p_bytes)
+                .ok_or(ImageError::InvalidDimensions { width, height })?;
+            budget.check_total_bytes(total_plane_bytes)?;
+            planes.push((pw, ph, row_bytes, vec![0u8; p_bytes]));
+        }
+
+        if !tile_offsets.is_empty() && tile_w > 0 && tile_h > 0 {
+            let tw = tile_w as usize;
+            let th = tile_h as usize;
+            let tile_row_bytes = tw
+                .checked_mul(bps_usize)
+                .ok_or(ImageError::InvalidDimensions {
+                    width: tile_w,
+                    height: tile_h,
+                })?
+                .div_ceil(8);
+            let expected_tile =
+                th.checked_mul(tile_row_bytes)
+                    .ok_or(ImageError::InvalidDimensions {
+                        width: tile_w,
+                        height: tile_h,
+                    })?;
+            budget.check_total_bytes(expected_tile)?;
+            budget.check_zip_entry_count(tile_offsets.len())?;
+
+            let mut tile_cursor = 0usize;
+            for (pw, ph, row_bytes, plane_buf) in &mut planes {
+                let tiles_across = (*pw).div_ceil(tw);
+                let tiles_down = (*ph).div_ceil(th);
+                let tiles_in_plane = tiles_across
+                    .checked_mul(tiles_down)
+                    .ok_or(ImageError::InvalidDimensions { width, height })?;
+                if tile_cursor.saturating_add(tiles_in_plane) > tile_offsets.len() {
+                    return Err(ImageError::UnexpectedEof("TIFF planar tile offsets"));
+                }
+                for local_t in 0..tiles_in_plane {
+                    let t_idx = tile_cursor + local_t;
+                    let toff = tile_offsets[t_idx] as usize;
+                    let tlen = tile_byte_counts
+                        .get(t_idx)
+                        .copied()
+                        .unwrap_or((bytes.len().saturating_sub(toff)) as u32)
+                        as usize;
+                    let tend = toff
+                        .checked_add(tlen)
+                        .ok_or(ImageError::UnexpectedEof("TIFF planar tile slice"))?;
+                    if tend > bytes.len() {
+                        return Err(ImageError::UnexpectedEof("TIFF planar tile slice"));
+                    }
+                    let mut tile_buf =
+                        decompress_tiff_chunk(compression, &bytes[toff..tend], expected_tile)?;
+                    if predictor == 2 {
+                        apply_horizontal_differencing_predictor(
+                            &mut tile_buf,
+                            tw,
+                            th,
+                            1,
+                            bits_per_sample,
+                            le,
+                        );
+                    }
+                    let tx0 = (local_t % tiles_across) * tw;
+                    let ty0 = (local_t / tiles_across) * th;
+                    let copy_px = tw.min((*pw).saturating_sub(tx0));
+                    let copy_bytes = (copy_px * bps_usize).div_ceil(8);
+                    for ry in 0..th {
+                        if ty0 + ry >= *ph || (ry + 1) * tile_row_bytes > tile_buf.len() {
+                            break;
+                        }
+                        let dst_off = (ty0 + ry) * *row_bytes + (tx0 * bps_usize) / 8;
+                        plane_buf[dst_off..dst_off + copy_bytes].copy_from_slice(
+                            &tile_buf[ry * tile_row_bytes..ry * tile_row_bytes + copy_bytes],
+                        );
+                    }
+                }
+                tile_cursor += tiles_in_plane;
+            }
+        } else {
+            if strip_offsets.is_empty() {
+                return Err(ImageError::CorruptHeader("TIFF missing StripOffsets"));
+            }
+            budget.check_zip_entry_count(strip_offsets.len())?;
+            let rps = (rows_per_strip.min(height).max(1)) as usize;
+            let mut strip_cursor = 0usize;
+            for (pw, ph, row_bytes, plane_buf) in &mut planes {
+                let strips_in_plane = (*ph).div_ceil(rps);
+                if strip_cursor.saturating_add(strips_in_plane) > strip_offsets.len() {
+                    return Err(ImageError::UnexpectedEof("TIFF planar strip offsets"));
+                }
+                let mut cur_row = 0usize;
+                for local_s in 0..strips_in_plane {
+                    if cur_row >= *ph {
+                        break;
+                    }
+                    let rows_here = rps.min(*ph - cur_row);
+                    let s_idx = strip_cursor + local_s;
+                    let soff = strip_offsets[s_idx] as usize;
+                    let slen = strip_byte_counts
+                        .get(s_idx)
+                        .copied()
+                        .unwrap_or((bytes.len().saturating_sub(soff)) as u32)
+                        as usize;
+                    let send = soff
+                        .checked_add(slen)
+                        .ok_or(ImageError::UnexpectedEof("TIFF planar strip slice"))?;
+                    if send > bytes.len() {
+                        return Err(ImageError::UnexpectedEof("TIFF planar strip slice"));
+                    }
+                    let expected = rows_here
+                        .checked_mul(*row_bytes)
+                        .ok_or(ImageError::InvalidDimensions { width, height })?;
+                    let mut strip_buf =
+                        decompress_tiff_chunk(compression, &bytes[soff..send], expected)?;
+                    if strip_buf.len() < expected {
+                        return Err(ImageError::UnexpectedEof("TIFF decompressed planar strip"));
+                    }
+                    if predictor == 2 {
+                        apply_horizontal_differencing_predictor(
+                            &mut strip_buf,
+                            *pw,
+                            rows_here,
+                            1,
+                            bits_per_sample,
+                            le,
+                        );
+                    }
+                    let dst_start = cur_row * *row_bytes;
+                    plane_buf[dst_start..dst_start + expected]
+                        .copy_from_slice(&strip_buf[..expected]);
+                    cur_row += rows_here;
+                }
+                strip_cursor += strips_in_plane;
+            }
+        }
+
+        let planar_sample = |plane_idx: usize, px: usize, py: usize| -> u8 {
+            let p_clamped = plane_idx.min(planes.len() - 1);
+            let (pw, ph, row_bytes, ref buf) = planes[p_clamped];
+            let sx = px.min(pw.saturating_sub(1));
+            let sy = py.min(ph.saturating_sub(1));
+            let row = &buf[sy * row_bytes..(sy + 1) * row_bytes];
+            read_sample8(row, sx, bits_per_sample, le)
+        };
+
+        for y in 0..h {
+            for x in 0..w {
+                let out_off = (y * w + x) * 4;
+                let (mut r, mut g, mut b, a) = match photometric {
+                    0 | 1 => {
+                        let raw_g = planar_sample(0, x, y);
+                        let g8 = if photometric == 0 { 255 - raw_g } else { raw_g };
+                        let a8 = if samples_per_pixel >= 2 {
+                            planar_sample(1, x, y)
+                        } else {
+                            255
+                        };
+                        (g8, g8, g8, a8)
+                    }
+                    2 => {
+                        let r8 = planar_sample(0, x, y);
+                        let g8 = planar_sample(1, x, y);
+                        let b8 = planar_sample(2, x, y);
+                        let a8 = if samples_per_pixel >= 4 {
+                            planar_sample(3, x, y)
+                        } else {
+                            255
+                        };
+                        (r8, g8, b8, a8)
+                    }
+                    3 => {
+                        let (_, _, row_bytes, ref buf) = planes[0];
+                        let row = &buf[y * row_bytes..(y + 1) * row_bytes];
+                        let raw_idx = match bits_per_sample {
+                            1 => ((row[x >> 3] >> (7 - (x & 7))) & 1) as usize,
+                            4 => {
+                                if (x & 1) == 0 {
+                                    ((row[x >> 1] >> 4) & 0x0F) as usize
+                                } else {
+                                    (row[x >> 1] & 0x0F) as usize
+                                }
+                            }
+                            _ => row[x] as usize,
+                        };
+                        let n_entries = color_map.len() / 3;
+                        if n_entries == 0 || raw_idx >= n_entries {
+                            return Err(ImageError::CorruptHeader(
+                                "TIFF ColorMap index out of bounds",
+                            ));
+                        }
+                        let r8 = scale_u16_to_u8(color_map[raw_idx]);
+                        let g8 = scale_u16_to_u8(color_map[n_entries + raw_idx]);
+                        let b8 = scale_u16_to_u8(color_map[2 * n_entries + raw_idx]);
+                        (r8, g8, b8, 255)
+                    }
+                    5 => {
+                        let c = planar_sample(0, x, y) as u32;
+                        let m = planar_sample(1, x, y) as u32;
+                        let yv = planar_sample(2, x, y) as u32;
+                        let k = if samples_per_pixel >= 4 {
+                            planar_sample(3, x, y) as u32
+                        } else {
+                            0
+                        };
+                        let r8 = (((255 - c) * (255 - k) + 127) / 255) as u8;
+                        let g8 = (((255 - m) * (255 - k) + 127) / 255) as u8;
+                        let b8 = (((255 - yv) * (255 - k) + 127) / 255) as u8;
+                        let a8 = if samples_per_pixel >= 5 {
+                            planar_sample(4, x, y)
+                        } else {
+                            255
+                        };
+                        (r8, g8, b8, a8)
+                    }
+                    6 => {
+                        let yv = planar_sample(0, x, y) as i32;
+                        let cb = planar_sample(1, x / ycbcr_h_sub, y / ycbcr_v_sub) as i32;
+                        let cr = planar_sample(2, x / ycbcr_h_sub, y / ycbcr_v_sub) as i32;
+                        let (r8, g8, b8) = ycbcr_to_rgb_q14(yv, cb, cr);
+                        let a8 = if samples_per_pixel >= 4 {
+                            planar_sample(3, x, y)
+                        } else {
+                            255
+                        };
+                        (r8, g8, b8, a8)
+                    }
+                    _ => {
+                        return Err(ImageError::UnsupportedFeature(
+                            "TIFF photometric interpretation",
+                        ))
+                    }
+                };
+                if extra_samples == 1 && a > 0 && a < 255 {
+                    r = (((r as u32) * 255 + (a as u32) / 2) / (a as u32)).min(255) as u8;
+                    g = (((g as u32) * 255 + (a as u32) / 2) / (a as u32)).min(255) as u8;
+                    b = (((b as u32) * 255 + (a as u32) / 2) / (a as u32)).min(255) as u8;
+                }
+                rgba[out_off] = r;
+                rgba[out_off + 1] = g;
+                rgba[out_off + 2] = b;
+                rgba[out_off + 3] = a;
             }
         }
     } else {
-        if strip_offsets.is_empty() {
-            return Err(ImageError::CorruptHeader("TIFF missing StripOffsets"));
+        let bits_per_px = samples_per_pixel
+            .checked_mul(bits_per_sample as usize)
+            .ok_or(ImageError::InvalidDimensions { width, height })?;
+        let full_row_bits = w
+            .checked_mul(bits_per_px)
+            .ok_or(ImageError::InvalidDimensions { width, height })?;
+        let full_row_bytes = full_row_bits.div_ceil(8);
+        let raw_image_bytes = h
+            .checked_mul(full_row_bytes)
+            .ok_or(ImageError::InvalidDimensions { width, height })?;
+        budget.check_total_bytes(raw_image_bytes)?;
+        let mut raw_image = vec![0u8; raw_image_bytes];
+
+        if !tile_offsets.is_empty() && tile_w > 0 && tile_h > 0 {
+            let tw = tile_w as usize;
+            let th = tile_h as usize;
+            let tile_row_bits =
+                tw.checked_mul(bits_per_px)
+                    .ok_or(ImageError::InvalidDimensions {
+                        width: tile_w,
+                        height: tile_h,
+                    })?;
+            let tile_row_bytes = tile_row_bits.div_ceil(8);
+            let expected_tile =
+                th.checked_mul(tile_row_bytes)
+                    .ok_or(ImageError::InvalidDimensions {
+                        width: tile_w,
+                        height: tile_h,
+                    })?;
+            budget.check_total_bytes(expected_tile)?;
+            let tiles_across = w.div_ceil(tw);
+            for (t_idx, &toff_u32) in tile_offsets.iter().enumerate() {
+                let toff = toff_u32 as usize;
+                let tlen = tile_byte_counts
+                    .get(t_idx)
+                    .copied()
+                    .unwrap_or((bytes.len().saturating_sub(toff)) as u32)
+                    as usize;
+                let tend = toff
+                    .checked_add(tlen)
+                    .ok_or(ImageError::UnexpectedEof("TIFF tile slice"))?;
+                if tend > bytes.len() {
+                    return Err(ImageError::UnexpectedEof("TIFF tile slice"));
+                }
+                let expected = expected_tile;
+                let mut tile_buf =
+                    decompress_tiff_chunk(compression, &bytes[toff..tend], expected)?;
+                if predictor == 2 {
+                    apply_horizontal_differencing_predictor(
+                        &mut tile_buf,
+                        tw,
+                        th,
+                        samples_per_pixel,
+                        bits_per_sample,
+                        le,
+                    );
+                }
+                let tx0 = (t_idx % tiles_across) * tw;
+                let ty0 = (t_idx / tiles_across) * th;
+                let copy_px = tw.min(w.saturating_sub(tx0));
+                let copy_bytes = (copy_px * bits_per_px).div_ceil(8);
+                for ry in 0..th {
+                    if ty0 + ry >= h || (ry + 1) * tile_row_bytes > tile_buf.len() {
+                        break;
+                    }
+                    let dst_off = (ty0 + ry) * full_row_bytes + (tx0 * bits_per_px) / 8;
+                    raw_image[dst_off..dst_off + copy_bytes].copy_from_slice(
+                        &tile_buf[ry * tile_row_bytes..ry * tile_row_bytes + copy_bytes],
+                    );
+                }
+            }
+        } else {
+            if strip_offsets.is_empty() {
+                return Err(ImageError::CorruptHeader("TIFF missing StripOffsets"));
+            }
+            let rps = (rows_per_strip.min(height).max(1)) as usize;
+            let mut cur_row = 0usize;
+            for (s_idx, &soff_u32) in strip_offsets.iter().enumerate() {
+                if cur_row >= h {
+                    break;
+                }
+                let rows_here = rps.min(h - cur_row);
+                let soff = soff_u32 as usize;
+                let slen = strip_byte_counts
+                    .get(s_idx)
+                    .copied()
+                    .unwrap_or((bytes.len().saturating_sub(soff)) as u32)
+                    as usize;
+                let send = soff
+                    .checked_add(slen)
+                    .ok_or(ImageError::UnexpectedEof("TIFF strip slice"))?;
+                if send > bytes.len() {
+                    return Err(ImageError::UnexpectedEof("TIFF strip slice"));
+                }
+                let expected = rows_here
+                    .checked_mul(full_row_bytes)
+                    .ok_or(ImageError::InvalidDimensions { width, height })?;
+                let mut strip_buf =
+                    decompress_tiff_chunk(compression, &bytes[soff..send], expected)?;
+                if strip_buf.len() < expected {
+                    return Err(ImageError::UnexpectedEof("TIFF decompressed strip"));
+                }
+                if predictor == 2 {
+                    apply_horizontal_differencing_predictor(
+                        &mut strip_buf,
+                        w,
+                        rows_here,
+                        samples_per_pixel,
+                        bits_per_sample,
+                        le,
+                    );
+                }
+                let dst_start = cur_row * full_row_bytes;
+                raw_image[dst_start..dst_start + expected].copy_from_slice(&strip_buf[..expected]);
+                cur_row += rows_here;
+            }
         }
-        let rps = (rows_per_strip.min(height).max(1)) as usize;
-        let mut cur_row = 0usize;
-        for (s_idx, &soff_u32) in strip_offsets.iter().enumerate() {
-            if cur_row >= h {
-                break;
+
+        let sample8 =
+            |row: &[u8], idx: usize| -> u8 { read_sample8(row, idx, bits_per_sample, le) };
+
+        for y in 0..h {
+            let row = &raw_image[y * full_row_bytes..(y + 1) * full_row_bytes];
+            for x in 0..w {
+                let out_off = (y * w + x) * 4;
+                let (mut r, mut g, mut b, a) = match photometric {
+                    0 | 1 => {
+                        let raw_g = sample8(row, x * samples_per_pixel);
+                        let g8 = if photometric == 0 { 255 - raw_g } else { raw_g };
+                        let a8 = if samples_per_pixel >= 2 {
+                            sample8(row, x * samples_per_pixel + 1)
+                        } else {
+                            255
+                        };
+                        (g8, g8, g8, a8)
+                    }
+                    2 => {
+                        let base = x * samples_per_pixel;
+                        let r8 = sample8(row, base);
+                        let g8 = sample8(row, base + 1.min(samples_per_pixel - 1));
+                        let b8 = sample8(row, base + 2.min(samples_per_pixel - 1));
+                        let a8 = if samples_per_pixel >= 4 {
+                            sample8(row, base + 3)
+                        } else {
+                            255
+                        };
+                        (r8, g8, b8, a8)
+                    }
+                    3 => {
+                        let raw_idx = match bits_per_sample {
+                            1 => ((row[x >> 3] >> (7 - (x & 7))) & 1) as usize,
+                            4 => {
+                                if (x & 1) == 0 {
+                                    ((row[x >> 1] >> 4) & 0x0F) as usize
+                                } else {
+                                    (row[x >> 1] & 0x0F) as usize
+                                }
+                            }
+                            _ => row[x] as usize,
+                        };
+                        let n_entries = color_map.len() / 3;
+                        if n_entries == 0 || raw_idx >= n_entries {
+                            return Err(ImageError::CorruptHeader(
+                                "TIFF ColorMap index out of bounds",
+                            ));
+                        }
+                        let r8 = scale_u16_to_u8(color_map[raw_idx]);
+                        let g8 = scale_u16_to_u8(color_map[n_entries + raw_idx]);
+                        let b8 = scale_u16_to_u8(color_map[2 * n_entries + raw_idx]);
+                        (r8, g8, b8, 255)
+                    }
+                    5 => {
+                        let base = x * samples_per_pixel;
+                        let c = sample8(row, base) as u32;
+                        let m = sample8(row, base + 1.min(samples_per_pixel - 1)) as u32;
+                        let yv = sample8(row, base + 2.min(samples_per_pixel - 1)) as u32;
+                        let k = if samples_per_pixel >= 4 {
+                            sample8(row, base + 3) as u32
+                        } else {
+                            0
+                        };
+                        let r8 = (((255 - c) * (255 - k) + 127) / 255) as u8;
+                        let g8 = (((255 - m) * (255 - k) + 127) / 255) as u8;
+                        let b8 = (((255 - yv) * (255 - k) + 127) / 255) as u8;
+                        let a8 = if samples_per_pixel >= 5 {
+                            sample8(row, base + 4)
+                        } else {
+                            255
+                        };
+                        (r8, g8, b8, a8)
+                    }
+                    6 => {
+                        let base = x * samples_per_pixel;
+                        let yv = sample8(row, base) as i32;
+                        let cb = sample8(row, base + 1.min(samples_per_pixel - 1)) as i32;
+                        let cr = sample8(row, base + 2.min(samples_per_pixel - 1)) as i32;
+                        let (r8, g8, b8) = ycbcr_to_rgb_q14(yv, cb, cr);
+                        let a8 = if samples_per_pixel >= 4 {
+                            sample8(row, base + 3)
+                        } else {
+                            255
+                        };
+                        (r8, g8, b8, a8)
+                    }
+                    _ => {
+                        return Err(ImageError::UnsupportedFeature(
+                            "TIFF photometric interpretation",
+                        ))
+                    }
+                };
+
+                if extra_samples == 1 && a > 0 && a < 255 {
+                    r = (((r as u32) * 255 + (a as u32) / 2) / (a as u32)).min(255) as u8;
+                    g = (((g as u32) * 255 + (a as u32) / 2) / (a as u32)).min(255) as u8;
+                    b = (((b as u32) * 255 + (a as u32) / 2) / (a as u32)).min(255) as u8;
+                }
+                rgba[out_off] = r;
+                rgba[out_off + 1] = g;
+                rgba[out_off + 2] = b;
+                rgba[out_off + 3] = a;
             }
-            let rows_here = rps.min(h - cur_row);
-            let soff = soff_u32 as usize;
-            let slen = strip_byte_counts
-                .get(s_idx)
-                .copied()
-                .unwrap_or((bytes.len().saturating_sub(soff)) as u32)
-                as usize;
-            let send = soff
-                .checked_add(slen)
-                .ok_or(ImageError::UnexpectedEof("TIFF strip slice"))?;
-            if send > bytes.len() {
-                return Err(ImageError::UnexpectedEof("TIFF strip slice"));
-            }
-            let expected = rows_here
-                .checked_mul(full_row_bytes)
-                .ok_or(ImageError::InvalidDimensions { width, height })?;
-            let mut strip_buf = decompress_tiff_chunk(compression, &bytes[soff..send], expected)?;
-            if strip_buf.len() < expected {
-                return Err(ImageError::UnexpectedEof("TIFF decompressed strip"));
-            }
-            if predictor == 2 {
-                apply_horizontal_differencing_predictor(
-                    &mut strip_buf,
-                    w,
-                    rows_here,
-                    samples_per_pixel,
-                    bits_per_sample,
-                    le,
-                );
-            }
-            let dst_start = cur_row * full_row_bytes;
-            raw_image[dst_start..dst_start + expected].copy_from_slice(&strip_buf[..expected]);
-            cur_row += rows_here;
         }
     }
 
-    let mut rgba = vec![255u8; w * h * 4];
-    let sample8 = |row: &[u8], idx: usize| -> u8 {
-        match bits_per_sample {
-            1 => {
-                let b = (row[idx >> 3] >> (7 - (idx & 7))) & 1;
-                if b != 0 {
-                    255
-                } else {
-                    0
-                }
-            }
-            4 => {
-                let nib = if (idx & 1) == 0 {
-                    (row[idx >> 1] >> 4) & 0x0F
-                } else {
-                    row[idx >> 1] & 0x0F
-                };
-                nib * 17
-            }
-            8 => row[idx],
-            16 => {
-                let u = if le {
-                    u16::from_le_bytes([row[idx * 2], row[idx * 2 + 1]])
-                } else {
-                    u16::from_be_bytes([row[idx * 2], row[idx * 2 + 1]])
-                };
-                (u >> 8) as u8
-            }
-            _ => 0,
-        }
-    };
-
-    for y in 0..h {
-        let row = &raw_image[y * full_row_bytes..(y + 1) * full_row_bytes];
-        for x in 0..w {
-            let out_off = (y * w + x) * 4;
-            let (mut r, mut g, mut b, a) = match photometric {
-                0 | 1 => {
-                    let raw_g = sample8(row, x * samples_per_pixel);
-                    let g8 = if photometric == 0 { 255 - raw_g } else { raw_g };
-                    let a8 = if samples_per_pixel >= 2 {
-                        sample8(row, x * samples_per_pixel + 1)
-                    } else {
-                        255
-                    };
-                    (g8, g8, g8, a8)
-                }
-                2 => {
-                    let base = x * samples_per_pixel;
-                    let r8 = sample8(row, base);
-                    let g8 = sample8(row, base + 1.min(samples_per_pixel - 1));
-                    let b8 = sample8(row, base + 2.min(samples_per_pixel - 1));
-                    let a8 = if samples_per_pixel >= 4 {
-                        sample8(row, base + 3)
-                    } else {
-                        255
-                    };
-                    (r8, g8, b8, a8)
-                }
-                3 => {
-                    let raw_idx = match bits_per_sample {
-                        1 => ((row[x >> 3] >> (7 - (x & 7))) & 1) as usize,
-                        4 => {
-                            if (x & 1) == 0 {
-                                ((row[x >> 1] >> 4) & 0x0F) as usize
-                            } else {
-                                (row[x >> 1] & 0x0F) as usize
-                            }
-                        }
-                        _ => row[x] as usize,
-                    };
-                    let n_entries = color_map.len() / 3;
-                    if n_entries == 0 || raw_idx >= n_entries {
-                        return Err(ImageError::CorruptHeader(
-                            "TIFF ColorMap index out of bounds",
-                        ));
-                    }
-                    let r8 = (color_map[raw_idx] >> 8) as u8;
-                    let g8 = (color_map[n_entries + raw_idx] >> 8) as u8;
-                    let b8 = (color_map[2 * n_entries + raw_idx] >> 8) as u8;
-                    (r8, g8, b8, 255)
-                }
-                5 => {
-                    let base = x * samples_per_pixel;
-                    let c = sample8(row, base) as u32;
-                    let m = sample8(row, base + 1.min(samples_per_pixel - 1)) as u32;
-                    let yv = sample8(row, base + 2.min(samples_per_pixel - 1)) as u32;
-                    let k = if samples_per_pixel >= 4 {
-                        sample8(row, base + 3) as u32
-                    } else {
-                        0
-                    };
-                    let r8 = (((255 - c) * (255 - k) + 127) / 255) as u8;
-                    let g8 = (((255 - m) * (255 - k) + 127) / 255) as u8;
-                    let b8 = (((255 - yv) * (255 - k) + 127) / 255) as u8;
-                    let a8 = if samples_per_pixel >= 5 {
-                        sample8(row, base + 4)
-                    } else {
-                        255
-                    };
-                    (r8, g8, b8, a8)
-                }
-                _ => {
-                    return Err(ImageError::UnsupportedFeature(
-                        "TIFF photometric interpretation",
-                    ))
-                }
-            };
-
-            if extra_samples == 1 && a > 0 && a < 255 {
-                r = (((r as u32) * 255 + (a as u32) / 2) / (a as u32)).min(255) as u8;
-                g = (((g as u32) * 255 + (a as u32) / 2) / (a as u32)).min(255) as u8;
-                b = (((b as u32) * 255 + (a as u32) / 2) / (a as u32)).min(255) as u8;
-            }
-            rgba[out_off] = r;
-            rgba[out_off + 1] = g;
-            rgba[out_off + 2] = b;
-            rgba[out_off + 3] = a;
-        }
+    if let Some(ref prof) = icc_profile {
+        apply_icc_profile_to_rgba(&mut rgba, prof, budget)?;
     }
 
     let dpi = match (x_res, y_res, res_unit) {
@@ -731,6 +1385,7 @@ pub fn decode_tiff(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage,
         }
         3 => ColorModel::IndexedPalette,
         5 => ColorModel::Cmyk,
+        6 => ColorModel::YCbCr,
         _ => {
             if has_alpha {
                 ColorModel::Rgba

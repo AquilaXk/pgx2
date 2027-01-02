@@ -4,6 +4,9 @@ use crate::exif::{apply_exif_orientation_rgba, parse_exif_tiff_block};
 use crate::header::{
     ColorModel, ExifOrientation, ImageError, ImageFormat, PhysicalDpi, PNG_SIGNATURE,
 };
+use crate::icc::{
+    apply_cicp_to_rgba, apply_icc_profile_to_rgba, build_png_gama_chrm_to_srgb, PngChrm,
+};
 use crate::zlib::{crc32_png_pair, zlib_compress, zlib_decompress};
 use crate::RasterImage;
 use pgx2_contracts::SecurityBudget;
@@ -258,6 +261,10 @@ pub fn decode_png(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
     let mut dpi = PhysicalDpi::default();
     let mut orientation = ExifOrientation::Normal;
     let mut icc_profile: Option<Vec<u8>> = None;
+    let mut cicp: Option<(u8, u8, u8, u8)> = None;
+    let mut has_srgb_chunk = false;
+    let mut gama_scaled: Option<u32> = None;
+    let mut chrm: Option<PngChrm> = None;
     let mut text_metadata: BTreeMap<String, String> = BTreeMap::new();
 
     while pos + 12 <= bytes.len() {
@@ -327,13 +334,27 @@ pub fn decode_png(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
                     dpi = PhysicalDpi::sanitized((px as f32) * 0.0254, (py as f32) * 0.0254);
                 }
             }
-            b"eXIF" => {
+            b"eXIf" => {
                 if let Some(ex) = parse_exif_tiff_block(payload) {
                     orientation = ex.orientation;
                     if let Some(edpi) = ex.dpi {
                         dpi = edpi;
                     }
                 }
+            }
+            b"cICP" if clen == 4 => {
+                cicp = Some((payload[0], payload[1], payload[2], payload[3]));
+            }
+            b"sRGB" if clen == 1 => {
+                has_srgb_chunk = true;
+            }
+            b"gAMA" if clen == 4 => {
+                gama_scaled = Some(u32::from_be_bytes([
+                    payload[0], payload[1], payload[2], payload[3],
+                ]));
+            }
+            b"cHRM" if clen == 32 => {
+                chrm = PngChrm::from_chunk(payload);
             }
             b"iCCP" => {
                 if let Some(nul) = payload.iter().position(|&b| b == 0) {
@@ -480,6 +501,18 @@ pub fn decode_png(bytes: &[u8], budget: &SecurityBudget) -> Result<RasterImage, 
                 )?;
                 std::mem::swap(&mut prev_row, &mut cur_row);
             }
+        }
+    }
+
+    if let Some((primaries, transfer, matrix_coeff, _full_range)) = cicp {
+        if matrix_coeff == 0 {
+            apply_cicp_to_rgba(&mut rgba, primaries, transfer);
+        }
+    } else if let Some(ref prof) = icc_profile {
+        apply_icc_profile_to_rgba(&mut rgba, prof, budget)?;
+    } else if !has_srgb_chunk {
+        if let Some(xform) = build_png_gama_chrm_to_srgb(gama_scaled, chrm) {
+            xform.apply_rgba_in_place(&mut rgba);
         }
     }
 

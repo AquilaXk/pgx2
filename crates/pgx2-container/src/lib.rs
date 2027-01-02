@@ -1421,6 +1421,36 @@ pub fn write_stored_zip_slices(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, Con
     write_zip_slices_with_options(entries, ZipWriteOptions::stored())
 }
 
+/// Returns `true` when `bytes` begins with an LZFSE block magic (`bvxn`, `bvx-`, `bvx$`, `bvx2`, `bvx1`).
+#[doc(hidden)]
+pub fn is_lzfse_magic(bytes: &[u8]) -> bool {
+    matches!(
+        bytes.get(..4),
+        Some(b"bvxn" | b"bvx-" | b"bvx$" | b"bvx2" | b"bvx1")
+    )
+}
+
+/// Returns `true` when `path` identifies a non-rendering collaboration `.iwa` component
+/// (`OperationStorage*.iwa` or `ActivityStream*.iwa`).
+#[doc(hidden)]
+pub fn is_non_rendering_collaboration_iwa(path: &str) -> bool {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    let Some(stem) = file_name.strip_suffix(".iwa") else {
+        return false;
+    };
+    stem == "OperationStorage"
+        || stem.starts_with("OperationStorage-")
+        || stem == "ActivityStream"
+        || stem.starts_with("ActivityStream-")
+}
+
+/// Returns `true` when an `.iwa` component is a non-rendering collaboration stream encoded with
+/// LZFSE framing and should be preserved in `raw_assets` so full-package Snappy scans skip it.
+#[inline]
+fn is_skipped_lzfse_collab_component(path: &str, bytes: &[u8]) -> bool {
+    is_non_rendering_collaboration_iwa(path) && is_lzfse_magic(bytes)
+}
+
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 #[doc(hidden)]
@@ -1568,7 +1598,7 @@ impl PagesPackage {
                 for (name, data) in read_zip_entries_with_budget(&index_bytes, budget)? {
                     file_count += 1;
                     total_bytes = total_bytes.saturating_add(data.len());
-                    if name.ends_with(".iwa") {
+                    if name.ends_with(".iwa") && !is_skipped_lzfse_collab_component(&name, &data) {
                         pkg.iwa_components.insert(name, ComponentSlot::Clean(data));
                     } else {
                         pkg.raw_assets.insert(name, data);
@@ -1681,7 +1711,7 @@ impl PagesPackage {
         if let Some((_, index_zip_bytes)) = nested_index {
             topology = ContainerTopology::NestedIndexZip;
             for (name, data) in read_zip_entries_with_budget(index_zip_bytes, budget)? {
-                if name.ends_with(".iwa") {
+                if name.ends_with(".iwa") && !is_skipped_lzfse_collab_component(&name, &data) {
                     iwa_components.insert(name, ComponentSlot::Clean(data));
                 } else {
                     raw_assets.insert(name, data);
@@ -1695,7 +1725,10 @@ impl PagesPackage {
         } else {
             topology = ContainerTopology::FlatZip;
             for (name, data) in outer {
-                if name.starts_with("Index/") && name.ends_with(".iwa") {
+                if name.starts_with("Index/")
+                    && name.ends_with(".iwa")
+                    && !is_skipped_lzfse_collab_component(&name, &data)
+                {
                     iwa_components.insert(name, ComponentSlot::Clean(data));
                 } else {
                     raw_assets.insert(name, data);
@@ -1745,12 +1778,16 @@ impl PagesPackage {
                 for (name, slot) in &self.iwa_components {
                     inner_entries.push((name.clone(), slot.to_iwa_bytes()));
                 }
-                let inner_zip = write_stored_zip(&inner_entries)?;
                 let mut outer_entries = Vec::with_capacity(self.raw_assets.len() + 1);
-                outer_entries.push(("Index.zip".to_string(), inner_zip));
                 for (name, data) in &self.raw_assets {
-                    outer_entries.push((name.clone(), data.clone()));
+                    if is_skipped_lzfse_collab_component(name, data) {
+                        inner_entries.push((name.clone(), data.clone()));
+                    } else {
+                        outer_entries.push((name.clone(), data.clone()));
+                    }
                 }
+                let inner_zip = write_stored_zip(&inner_entries)?;
+                outer_entries.insert(0, ("Index.zip".to_string(), inner_zip));
                 Ok(outer_entries)
             }
         }
@@ -1850,13 +1887,18 @@ impl PagesPackage {
                         lookup_iwa_slice(name.as_str(), slot, override_iwa, &encoded_dirty),
                     ));
                 }
-                let inner_zip = write_zip_slices_with_options(&inner_refs, options)?;
-                let mut outer_refs: Vec<(&str, &[u8])> =
-                    Vec::with_capacity(self.raw_assets.len() + 1);
-                outer_refs.push(("Index.zip", inner_zip.as_slice()));
+                let mut outer_tail: Vec<(&str, &[u8])> = Vec::with_capacity(self.raw_assets.len());
                 for (name, data) in &self.raw_assets {
-                    outer_refs.push((name.as_str(), data.as_slice()));
+                    if is_skipped_lzfse_collab_component(name, data) {
+                        inner_refs.push((name.as_str(), data.as_slice()));
+                    } else {
+                        outer_tail.push((name.as_str(), data.as_slice()));
+                    }
                 }
+                let inner_zip = write_zip_slices_with_options(&inner_refs, options)?;
+                let mut outer_refs: Vec<(&str, &[u8])> = Vec::with_capacity(outer_tail.len() + 1);
+                outer_refs.push(("Index.zip", inner_zip.as_slice()));
+                outer_refs.extend(outer_tail);
                 write_zip_slices_with_options(&outer_refs, options)
             }
         }
@@ -2200,7 +2242,10 @@ fn collect_dir_assets(
                     pbkdf2_iterations: 100_000,
                 });
             }
-            if rel_str.starts_with("Index/") && rel_str.ends_with(".iwa") {
+            if rel_str.starts_with("Index/")
+                && rel_str.ends_with(".iwa")
+                && !is_skipped_lzfse_collab_component(&rel_str, &data)
+            {
                 pkg.iwa_components
                     .insert(rel_str, ComponentSlot::Clean(data));
             } else {
@@ -2445,5 +2490,131 @@ mod tests {
             classify_container_bytes(&plist_zip).unwrap(),
             ContainerFormatKind::EncryptedIwpv2Zip
         );
+    }
+
+    #[test]
+    fn skips_lzfse_collaboration_components_while_failing_closed_on_corrupt_rendering_iwa() {
+        let valid_doc = encode_iwa_objects(&[ArchiveObject::new_single(
+            pgx2_wire::ObjectId(1),
+            10_000,
+            vec![1, 0, 5],
+            pgx2_wire::RawMessage::default(),
+        )]);
+
+        assert!(is_lzfse_magic(b"bvxn1234"));
+        assert!(is_lzfse_magic(b"bvx-1234"));
+        assert!(is_lzfse_magic(b"bvx$1234"));
+        assert!(is_lzfse_magic(b"bvx21234"));
+        assert!(!is_lzfse_magic(&valid_doc));
+        assert!(is_non_rendering_collaboration_iwa(
+            "Index/OperationStorage.iwa"
+        ));
+        assert!(is_non_rendering_collaboration_iwa(
+            "Index/ActivityStream.iwa"
+        ));
+        assert!(is_non_rendering_collaboration_iwa(
+            "Index/OperationStorage-42.iwa"
+        ));
+        assert!(!is_non_rendering_collaboration_iwa("Index/Document.iwa"));
+        assert!(!is_non_rendering_collaboration_iwa("Index/Metadata.iwa"));
+
+        let lzfse_ops = b"bvx2\x10\x00\x00\x00collab-ops-payload".to_vec();
+        let lzfse_act = b"bvxn\x08\x00\x00\x00activity-stream".to_vec();
+        let lzfse_dash = b"bvx-\x04\x00\x00\x00raw".to_vec();
+        let lzfse_eos = b"bvx$".to_vec();
+
+        let flat_zip = write_stored_zip(&[
+            ("Index/Document.iwa".to_string(), valid_doc.clone()),
+            ("Index/OperationStorage.iwa".to_string(), lzfse_ops.clone()),
+            ("Index/ActivityStream.iwa".to_string(), lzfse_act.clone()),
+            (
+                "Index/OperationStorage-2.iwa".to_string(),
+                lzfse_dash.clone(),
+            ),
+            ("Index/ActivityStream-2.iwa".to_string(), lzfse_eos.clone()),
+        ])
+        .unwrap();
+        let mut flat_pkg = PagesPackage::from_zip_bytes(&flat_zip).unwrap();
+        assert!(flat_pkg.iwa_components.contains_key("Index/Document.iwa"));
+        assert!(!flat_pkg
+            .iwa_components
+            .contains_key("Index/OperationStorage.iwa"));
+        assert!(!flat_pkg
+            .iwa_components
+            .contains_key("Index/ActivityStream.iwa"));
+        assert_eq!(
+            flat_pkg.raw_assets.get("Index/OperationStorage.iwa"),
+            Some(&lzfse_ops)
+        );
+        assert_eq!(
+            flat_pkg.raw_assets.get("Index/ActivityStream.iwa"),
+            Some(&lzfse_act)
+        );
+        for slot in flat_pkg.iwa_components.values_mut() {
+            assert!(!slot.ensure_decoded().unwrap().is_empty());
+        }
+
+        let roundtripped = flat_pkg.to_zip_bytes().unwrap();
+        let reopened = PagesPackage::from_zip_bytes(&roundtripped).unwrap();
+        assert_eq!(
+            reopened.raw_assets.get("Index/OperationStorage.iwa"),
+            Some(&lzfse_ops)
+        );
+
+        let inner_zip = write_stored_zip(&[
+            ("Index/Document.iwa".to_string(), valid_doc.clone()),
+            ("Index/OperationStorage.iwa".to_string(), lzfse_ops.clone()),
+        ])
+        .unwrap();
+        let nested_zip = write_stored_zip(&[("Index.zip".to_string(), inner_zip)]).unwrap();
+        let mut nested_pkg = PagesPackage::from_zip_bytes(&nested_zip).unwrap();
+        assert!(!nested_pkg
+            .iwa_components
+            .contains_key("Index/OperationStorage.iwa"));
+        assert_eq!(
+            nested_pkg.raw_assets.get("Index/OperationStorage.iwa"),
+            Some(&lzfse_ops)
+        );
+        for slot in nested_pkg.iwa_components.values_mut() {
+            assert!(!slot.ensure_decoded().unwrap().is_empty());
+        }
+        let nested_rt = nested_pkg.to_zip_bytes().unwrap();
+        let nested_reopened = PagesPackage::from_zip_bytes(&nested_rt).unwrap();
+        assert_eq!(nested_reopened.topology, ContainerTopology::NestedIndexZip);
+        assert_eq!(
+            nested_reopened.raw_assets.get("Index/OperationStorage.iwa"),
+            Some(&lzfse_ops)
+        );
+
+        let corrupt_doc_zip =
+            write_stored_zip(&[("Index/Document.iwa".to_string(), lzfse_ops.clone())]).unwrap();
+        let mut corrupt_pkg = PagesPackage::from_zip_bytes(&corrupt_doc_zip).unwrap();
+        assert!(corrupt_pkg
+            .iwa_components
+            .contains_key("Index/Document.iwa"));
+        let err = corrupt_pkg
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .unwrap()
+            .ensure_decoded()
+            .unwrap_err();
+        assert!(matches!(err, ContainerError::Wire(_)));
+
+        let corrupt_meta_zip = write_stored_zip(&[
+            ("Index/Document.iwa".to_string(), valid_doc),
+            ("Index/Metadata.iwa".to_string(), lzfse_ops),
+        ])
+        .unwrap();
+        let mut corrupt_meta_pkg = PagesPackage::from_zip_bytes(&corrupt_meta_zip).unwrap();
+        assert!(corrupt_meta_pkg
+            .iwa_components
+            .contains_key("Index/Metadata.iwa"));
+        let meta_err = corrupt_meta_pkg
+            .iwa_components
+            .get_mut("Index/Metadata.iwa")
+            .unwrap()
+            .ensure_decoded()
+            .unwrap_err();
+        assert!(matches!(meta_err, ContainerError::Wire(_)));
     }
 }
