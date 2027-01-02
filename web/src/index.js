@@ -7,7 +7,12 @@ export {
 
 export {
   PGXW_OP,
+  PGX2_RENDER_MODE,
   PGX2_WEBGPU_WGSL,
+  PGX2_WEBGPU_OPAQUE_WGSL,
+  isPixelAccurateRenderMode,
+  computeExactRenderDpi,
+  getSrgbCanvas2DContext,
   isWebGpuSupported,
   swapCanvasElement,
   decodePgxwStream,

@@ -1,5 +1,9 @@
 import {
+  PGX2_RENDER_MODE,
   loadPgx2Wasm,
+  computeExactRenderDpi,
+  getSrgbCanvas2DContext,
+  isPixelAccurateRenderMode,
   blitRgbaToCanvas2D,
   renderPgxwToCanvas2D,
   swapCanvasElement,
@@ -465,8 +469,10 @@ async function renderSinglePageView(pageIndex) {
   }
 
   const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
-  const renderDpi = Math.max(36, Math.min(600, Math.round(96 * zoomScale * dpr)));
-  const wantsWebGpu = renderMode === "webgpu";
+  const baseDpi = 96 * zoomScale;
+  const rawExactDpi = Math.max(36, Math.min(600, baseDpi * dpr));
+  const exactDpi = computeExactRenderDpi(baseDpi, dpr, info);
+  const wantsWebGpu = renderMode === PGX2_RENDER_MODE.WEBGPU;
 
   if (wantsWebGpu && view.backend !== "webgpu") {
     view.gpu?.dispose();
@@ -481,27 +487,35 @@ async function renderSinglePageView(pageIndex) {
     view.backend = "2d";
   }
 
-  view.canvas.style.width = `${cssW}px`;
-  view.canvas.style.height = `${cssH}px`;
-
-  if (renderMode === "pgxw") {
-    const pgxw = session.renderPgxw(pageIndex, renderDpi);
+  if (renderMode === PGX2_RENDER_MODE.PGXW_PREVIEW && !isPixelAccurateRenderMode(renderMode)) {
+    const pgxwDpi = Math.max(36, Math.min(300, Math.round(exactDpi)));
+    view.canvas.style.width = `${cssW}px`;
+    view.canvas.style.height = `${cssH}px`;
+    const pgxw = session.renderPgxw(pageIndex, pgxwDpi);
     renderPgxwToCanvas2D(view.canvas, pgxw);
-    return `PGXW ${renderDpi}dpi`;
+    return `PGXW Preview ${pgxwDpi}dpi`;
   }
-  const frame = session.renderPageRgbaZeroCopy(pageIndex, renderDpi);
+  const frame = session.renderPageRgbaExactDpiZeroCopy(pageIndex, exactDpi);
+  const exactCssW = exactDpi === rawExactDpi ? frame.width / dpr : cssW;
+  const exactCssH = exactDpi === rawExactDpi ? frame.height / dpr : cssH;
+  view.frame.style.width = `${exactCssW}px`;
+  view.frame.style.height = `${exactCssH}px`;
+  view.canvas.style.width = `${exactCssW}px`;
+  view.canvas.style.height = `${exactCssH}px`;
+  const dpiLabel = Number.isInteger(exactDpi) ? `${exactDpi}` : exactDpi.toFixed(2);
   if (wantsWebGpu && view.gpu) {
     const used = view.gpu.present(frame);
-    return `${used.toUpperCase()} ${frame.width}×${frame.height} @${renderDpi}dpi`;
+    return `${used.toUpperCase()} ${frame.width}×${frame.height} @${dpiLabel}dpi`;
   }
   blitRgbaToCanvas2D(view.canvas, frame);
-  return `RGBA8 ${frame.width}×${frame.height} @${renderDpi}dpi`;
+  return `RGBA8 ${frame.width}×${frame.height} @${dpiLabel}dpi`;
 }
 
 function renderThumbnails() {
   if (!session || !thumbList || !pagesLayout) return;
   thumbList.innerHTML = "";
   if (thumbCountEl) thumbCountEl.textContent = String(pagesLayout.pageCount);
+  const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
   for (const pageInfo of pagesLayout.pages) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -510,7 +524,8 @@ function renderThumbnails() {
 
     const tc = document.createElement("canvas");
     tc.className = "thumb-canvas";
-    const frame = session.renderPageRgbaZeroCopy(pageInfo.pageIndex, 42);
+    const thumbDpi = computeExactRenderDpi(42, dpr, pageInfo);
+    const frame = session.renderPageRgbaExactDpiZeroCopy(pageInfo.pageIndex, thumbDpi);
     blitRgbaToCanvas2D(tc, frame);
 
     const lbl = document.createElement("span");
@@ -556,7 +571,7 @@ function drawRulers() {
   rulerTop.height = Math.round(22 * dpr);
   rulerTop.style.width = `${topW}px`;
   rulerTop.style.height = "22px";
-  const tctx = rulerTop.getContext("2d");
+  const tctx = getSrgbCanvas2DContext(rulerTop);
   if (tctx) {
     tctx.scale(dpr, dpr);
     tctx.clearRect(0, 0, topW, 22);
@@ -588,7 +603,7 @@ function drawRulers() {
   rulerLeft.height = Math.max(1, Math.round(leftH * dpr));
   rulerLeft.style.width = "22px";
   rulerLeft.style.height = `${leftH}px`;
-  const lctx = rulerLeft.getContext("2d");
+  const lctx = getSrgbCanvas2DContext(rulerLeft);
   if (lctx) {
     lctx.scale(dpr, dpr);
     lctx.clearRect(0, 0, 22, leftH);

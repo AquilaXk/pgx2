@@ -60,7 +60,10 @@ export function createPgx2ReactAdapter(React) {
     const renderToCanvas = React.useCallback(
       (canvas, pageIndex = 0, targetDpi = dpi) => {
         if (!session || !canvas) return;
-        const frame = session.renderPageRgbaZeroCopy(pageIndex, targetDpi);
+        const frame =
+          typeof session.renderPageRgbaExactDpiZeroCopy === "function"
+            ? session.renderPageRgbaExactDpiZeroCopy(pageIndex, targetDpi)
+            : session.renderPageRgbaZeroCopy(pageIndex, targetDpi);
         blitRgbaToCanvas2D(canvas, frame);
       },
       [session, dpi]

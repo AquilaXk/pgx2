@@ -89,14 +89,18 @@ export class Pgx2ViewerElement extends BaseElement {
   renderPage(pageIndex = this._pageIndex, dpi = this._dpi) {
     if (!this._session) return;
     this._pageIndex = Math.max(0, Math.floor(pageIndex));
-    this._dpi = Math.max(36, Math.min(600, Math.round(dpi)));
-    const dpr = typeof globalThis.devicePixelRatio === "number" ? Math.max(1, globalThis.devicePixelRatio) : 1;
-    const renderDpi = Math.min(600, Math.round(this._dpi * dpr));
-    const frame = this._session.renderPageRgbaZeroCopy(this._pageIndex, renderDpi);
+    const parsedDpi = Number(dpi);
+    this._dpi = Number.isFinite(parsedDpi) ? Math.max(36, Math.min(600, parsedDpi)) : 96;
+    const dpr = typeof globalThis.devicePixelRatio === "number" ? Math.max(1, Math.min(3, globalThis.devicePixelRatio)) : 1;
+    const renderDpi = Math.max(36, Math.min(600, this._dpi * dpr));
+    const frame =
+      typeof this._session.renderPageRgbaExactDpiZeroCopy === "function"
+        ? this._session.renderPageRgbaExactDpiZeroCopy(this._pageIndex, renderDpi)
+        : this._session.renderPageRgbaZeroCopy(this._pageIndex, Math.round(renderDpi));
     if (this._canvas) {
       blitRgbaToCanvas2D(this._canvas, frame);
-      this._canvas.style.width = `${Math.round(frame.width / dpr)}px`;
-      this._canvas.style.height = `${Math.round(frame.height / dpr)}px`;
+      this._canvas.style.width = `${frame.width / dpr}px`;
+      this._canvas.style.height = `${frame.height / dpr}px`;
     }
     return frame;
   }

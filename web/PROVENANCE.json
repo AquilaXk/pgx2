@@ -3,7 +3,7 @@
   "package": "pgx2-web",
   "version": "2.0.0",
   "license": "MIT",
-  "commit": "73a3779ecf27427435e0046ac978502b0483bc8c",
+  "commit": "ec37fa0f35653b58f967f3e0ebe5348f05f0e89a",
   "rustToolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "target": "wasm32-unknown-unknown",
   "rustflags": "--remap-path-prefix=$WORKSPACE=/pgx2",
@@ -11,13 +11,13 @@
   "artifacts": [
     {
       "path": "dist/pgx2_wasm.wasm",
-      "bytes": 6030366,
-      "sha256": "5a34c0de7feba65dcbeaa64c86a8ea78826c2f1bc9cc05fbe27c95892af618cf"
+      "bytes": 7067662,
+      "sha256": "f9b9c1912be070068b215bfe856dd4a9cd41e1ff1c8a9cadc0215509eded8831"
     },
     {
       "path": "src/index.js",
-      "bytes": 588,
-      "sha256": "c5b1bed48beb6531df59b7ce3dc0969c29f174b5770f55037f15ad6919c35e69"
+      "bytes": 715,
+      "sha256": "98d69f1fde7d89cd74619bb7f3ab8403de79574811aeae22f5227e30f24f0d30"
     },
     {
       "path": "src/index.d.ts",
@@ -26,23 +26,23 @@
     },
     {
       "path": "src/pgx2-wasm.js",
-      "bytes": 25849,
-      "sha256": "50fe6e42b0d7701b35bd47f8a73638102dcfe069db9b20e0524ba804356e6cd9"
+      "bytes": 27518,
+      "sha256": "9d840253c121e4e4909326a341962f9d849af1cda3cb7665ee3525eedae954b9"
     },
     {
       "path": "src/pgx2-wasm.d.ts",
-      "bytes": 7725,
-      "sha256": "4adac67db9eac14d39241bb7ae3855cd8af469620b470cc6b0f2262bdd76c720"
+      "bytes": 7925,
+      "sha256": "9e3298443d9814c57aef42ff1ec13a07767730073e834e205a7a8855f84660c1"
     },
     {
       "path": "src/renderer.js",
-      "bytes": 19306,
-      "sha256": "f250d40095473e40781952721f61344290deec98859ca54b875481ef1989f01a"
+      "bytes": 23994,
+      "sha256": "418af1afd3b7064034135bd9d7566d2b2359697597e8ec825948f2f00c5f0d01"
     },
     {
       "path": "src/renderer.d.ts",
-      "bytes": 1321,
-      "sha256": "e3b2cb8cb094e9375047d982aacfc83016a2375705e89675ff30ae6eda986cef"
+      "bytes": 2068,
+      "sha256": "65146d20ed281ea2a4c50d2391618c0315a5fa2becaee6a41d3de7aa46ed9a4f"
     },
     {
       "path": "embed/protocol.ts",
@@ -76,8 +76,8 @@
     },
     {
       "path": "src/adapters/react.js",
-      "bytes": 2955,
-      "sha256": "2a4ed303da20cb9fcdaa8639cea08523857d3add257aa6cb646a8f9157264f11"
+      "bytes": 3115,
+      "sha256": "793133299b15475256236fbc74359515a646978b9b6fbfb3e7da6b8e9e2356fb"
     },
     {
       "path": "src/adapters/react.d.ts",
@@ -86,8 +86,8 @@
     },
     {
       "path": "src/adapters/vue.js",
-      "bytes": 2885,
-      "sha256": "f072b0df36ba8c81dc5ec7de30e46e6eb65069719b3300211e89526500669ac3"
+      "bytes": 3051,
+      "sha256": "ba4654f1e116d18aede2329d316d183b42f4861e7364c365b59b36cf89a2d622"
     },
     {
       "path": "src/adapters/vue.d.ts",
@@ -96,8 +96,8 @@
     },
     {
       "path": "src/adapters/web-component.js",
-      "bytes": 3727,
-      "sha256": "ba19c6f85e119169b7215694ceb0de857ec31b8f12d07dd26531f02b66e7c7ee"
+      "bytes": 3959,
+      "sha256": "2eabe195a7dd241b76516b357df6bf5607b16c80f00d5b260539fef23d00c8af"
     },
     {
       "path": "src/adapters/web-component.d.ts",
@@ -106,8 +106,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 20068,
-      "sha256": "e709913a96ab41775cb5729c1486538e1dd14937718906d164e3f3e70ce0a648"
+      "bytes": 20117,
+      "sha256": "709672f495a968e258bd9d8b9a9f56244d43201072eb36414b72081f6290d4fc"
     },
     {
       "path": "studio.css",
@@ -116,8 +116,8 @@
     },
     {
       "path": "studio.js",
-      "bytes": 64209,
-      "sha256": "ce7a8f3bfc4e3b8276176afea744baff4807cc7c0096e567ddc5c8cdb42e9b21"
+      "bytes": 65128,
+      "sha256": "b7a1f595fec2fdadc73a0ac4e720a1df57134d743544e50968f33d0159088e8d"
     },
     {
       "path": "dev-server.mjs",

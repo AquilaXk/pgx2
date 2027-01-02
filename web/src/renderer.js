@@ -15,6 +15,75 @@ export const PGXW_OP = Object.freeze({
   END_FRAME_CHECKSUM64: 0x7f,
 });
 
+/**
+ * Canonical rendering mode contracts for `pgx2-wasm` web hosts:
+ * - `"rgba8"` and `"webgpu"` route through exact-DPI `pgx2-raster` straight sRGB RGBA8 pixel buffers
+ *   (0-LSB parity with native CLI PNG rendering).
+ * - `"pgxw"` is a fast-preview incremental Canvas2D vector/text replay mode that uses browser font
+ *   rasterization and is intentionally non-pixel-accurate.
+ */
+export const PGX2_RENDER_MODE = Object.freeze({
+  RGBA8: "rgba8",
+  WEBGPU: "webgpu",
+  PGXW_PREVIEW: "pgxw",
+});
+
+/**
+ * Returns `true` when `mode` routes through pixel-accurate `pgx2-raster` RGBA8 rendering
+ * (`"rgba8"` Canvas2D sRGB or `"webgpu"` sRGB textured quad), and `false` for fast-preview `"pgxw"`.
+ * @param {string} mode
+ */
+export function isPixelAccurateRenderMode(mode) {
+  return mode === PGX2_RENDER_MODE.RGBA8 || mode === PGX2_RENDER_MODE.WEBGPU;
+}
+
+/**
+ * Compute an exact floating-point render DPI (`baseDpi * devicePixelRatio`) for 1:1 physical Retina
+ * pixels, bounded to `36..=600` DPI and the `64 MiB` (`16,777,216` px) WASM framebuffer cap.
+ * @param {number} baseDpi
+ * @param {number} [devicePixelRatio]
+ * @param {{ widthPt?: number, heightPt?: number }} [pageMetrics]
+ */
+export function computeExactRenderDpi(baseDpi, devicePixelRatio = 1, pageMetrics) {
+  const safeBase = Number.isFinite(baseDpi) && baseDpi > 0 ? baseDpi : 96;
+  const dpr = Number.isFinite(devicePixelRatio) ? Math.max(1, Math.min(3, devicePixelRatio)) : 1;
+  let maxDpi = 600;
+  if (
+    pageMetrics &&
+    Number.isFinite(pageMetrics.widthPt) &&
+    Number.isFinite(pageMetrics.heightPt) &&
+    pageMetrics.widthPt > 0 &&
+    pageMetrics.heightPt > 0
+  ) {
+    const sqInches = (pageMetrics.widthPt / 72) * (pageMetrics.heightPt / 72);
+    if (sqInches > 0) {
+      const maxFramebufferPixels = 16_777_216;
+      maxDpi = Math.min(600, Math.floor(Math.sqrt(maxFramebufferPixels / sqInches) * 100) / 100);
+    }
+  }
+  return Math.max(36, Math.min(maxDpi, safeBase * dpr));
+}
+
+/**
+ * Acquire a CanvasRenderingContext2D explicitly pinned to `"srgb"` so wide-gamut displays
+ * (e.g. Display P3) preserve exact sRGB pixel values, falling back cleanly if a minimal mock
+ * omits or rejects context attribute options.
+ * @param {HTMLCanvasElement} canvas
+ * @returns {CanvasRenderingContext2D | null}
+ */
+export function getSrgbCanvas2DContext(canvas) {
+  let ctx = null;
+  try {
+    ctx = canvas.getContext("2d", { colorSpace: "srgb" });
+  } catch {
+    ctx = null;
+  }
+  if (!ctx) {
+    ctx = canvas.getContext("2d");
+  }
+  return ctx;
+}
+
 function fnv1a64(bytes) {
   let h = 0xcbf29ce484222325n;
   const prime = 0x00000100000001b3n;
@@ -161,7 +230,9 @@ export function decodePgxwStream(bytes) {
 }
 
 /**
- * Fullscreen textured quad WGSL shader for WebGPU RGBA8 page blitting.
+ * Fullscreen textured quad WGSL shader for WebGPU RGBA8 page blitting with `alphaMode: "premultiplied"`.
+ * `pgx2-raster` outputs straight (unpremultiplied) sRGB RGBA8, so the fragment shader premultiplies
+ * `c.rgb * c.a` to match sRGB reference pixels accurately across opaque and translucent edges.
  */
 export const PGX2_WEBGPU_WGSL = /* wgsl */ `
 struct VsOut {
@@ -192,7 +263,46 @@ fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-  return textureSample(page_tex, page_sampler, in.uv);
+  let c = textureSample(page_tex, page_sampler, in.uv);
+  return vec4<f32>(c.rgb * c.a, c.a);
+}
+`;
+
+/**
+ * Fullscreen textured quad WGSL shader for WebGPU RGBA8 page blitting with `alphaMode: "opaque"`.
+ * Composites straight sRGB RGBA8 over opaque white so pages always present with alpha = 1.0.
+ */
+export const PGX2_WEBGPU_OPAQUE_WGSL = /* wgsl */ `
+struct VsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
+  var positions = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -3.0),
+    vec2<f32>( 3.0,  1.0),
+    vec2<f32>(-1.0,  1.0)
+  );
+  var uvs = array<vec2<f32>, 3>(
+    vec2<f32>(0.0, 2.0),
+    vec2<f32>(2.0, 0.0),
+    vec2<f32>(0.0, 0.0)
+  );
+  var out: VsOut;
+  out.pos = vec4<f32>(positions[idx], 0.0, 1.0);
+  out.uv = uvs[idx];
+  return out;
+}
+
+@group(0) @binding(0) var page_sampler: sampler;
+@group(0) @binding(1) var page_tex: texture_2d<f32>;
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+  let c = textureSample(page_tex, page_sampler, in.uv);
+  return vec4<f32>(mix(vec3<f32>(1.0, 1.0, 1.0), c.rgb, c.a), 1.0);
 }
 `;
 
@@ -211,7 +321,7 @@ export function isWebGpuSupported() {
 export function blitRgbaToCanvas2D(canvas, frame) {
   if (canvas.width !== frame.width) canvas.width = frame.width;
   if (canvas.height !== frame.height) canvas.height = frame.height;
-  const ctx = canvas.getContext("2d");
+  const ctx = getSrgbCanvas2DContext(canvas);
   if (!ctx) throw new Error("CanvasRenderingContext2D unavailable");
   const isShared =
     typeof SharedArrayBuffer !== "undefined" && frame.rgba.buffer instanceof SharedArrayBuffer;
@@ -220,17 +330,28 @@ export function blitRgbaToCanvas2D(canvas, frame) {
     : frame.rgba instanceof Uint8ClampedArray
       ? frame.rgba
       : new Uint8ClampedArray(frame.rgba.buffer, frame.rgba.byteOffset, frame.rgba.byteLength);
-  const imgData = new ImageData(clamped, frame.width, frame.height);
+  let imgData;
+  try {
+    imgData = new ImageData(clamped, frame.width, frame.height, { colorSpace: "srgb" });
+  } catch {
+    imgData = new ImageData(clamped, frame.width, frame.height);
+  }
   ctx.putImageData(imgData, 0, 0);
 }
 
 /**
- * WebGPU RGBA8 textured-quad page renderer with automatic Canvas2D fallback.
+ * WebGPU RGBA8 textured-quad page renderer with sRGB color space, straight-to-premultiplied
+ * (or opaque-white) alpha conversion, and automatic Canvas2D fallback.
  */
 export class WebGpuPageRenderer {
-  /** @param {HTMLCanvasElement} canvas */
-  constructor(canvas) {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {{ alphaMode?: "premultiplied" | "opaque" }} [options]
+   */
+  constructor(canvas, options) {
     this.canvas = canvas;
+    this.alphaMode = options?.alphaMode === "opaque" ? "opaque" : "premultiplied";
+    this.colorSpace = "srgb";
     this.backend = "uninitialized";
     this.device = null;
     this.context = null;
@@ -265,8 +386,15 @@ export class WebGpuPageRenderer {
         typeof gpu.getPreferredCanvasFormat === "function"
           ? gpu.getPreferredCanvasFormat()
           : "bgra8unorm";
-      ctx.configure({ device, format, alphaMode: "premultiplied" });
-      const module = device.createShaderModule({ code: PGX2_WEBGPU_WGSL });
+      ctx.configure({
+        device,
+        format,
+        colorSpace: this.colorSpace,
+        alphaMode: this.alphaMode,
+      });
+      const shaderCode =
+        this.alphaMode === "opaque" ? PGX2_WEBGPU_OPAQUE_WGSL : PGX2_WEBGPU_WGSL;
+      const module = device.createShaderModule({ code: shaderCode });
       const pipeline = device.createRenderPipeline({
         layout: "auto",
         vertex: { module, entryPoint: "vs_main" },
@@ -511,13 +639,16 @@ function drawSvgFragment(ctx, x, y, svg) {
 }
 
 /**
- * Replay a decoded `PGXW` binary command stream directly onto a CanvasRenderingContext2D.
+ * Fast-preview replay of a decoded `PGXW` binary command stream directly onto a CanvasRenderingContext2D.
+ * Uses browser Canvas2D font rasterization and vector primitives for low-latency preview;
+ * for 0-LSB pixel-accurate parity with native rendering, route through `blitRgbaToCanvas2D`
+ * or `WebGpuPageRenderer` using `renderPageRgbaExactDpiZeroCopy`.
  * @param {HTMLCanvasElement} canvas
  * @param {Uint8Array} pgxwBytes
  */
 export function renderPgxwToCanvas2D(canvas, pgxwBytes) {
   const { commands } = decodePgxwStream(pgxwBytes);
-  const ctx = canvas.getContext("2d");
+  const ctx = getSrgbCanvas2DContext(canvas);
   if (!ctx) throw new Error("CanvasRenderingContext2D unavailable");
   let clipped = false;
   for (const cmd of commands) {

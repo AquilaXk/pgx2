@@ -217,6 +217,24 @@ pub extern "C" fn pgx2_render_page_rgba(handle: u32, page_idx: u32, dpi: u32) ->
     })
 }
 
+/// Renders a page at an exact floating-point DPI into the session's RGBA8 framebuffer.
+#[no_mangle]
+pub extern "C" fn pgx2_render_page_rgba_exact_dpi(handle: u32, page_idx: u32, dpi: f32) -> i32 {
+    with_store(|s| match s.get_mut(handle) {
+        Some(sess) => match sess.render_page_scene_rgba_exact_dpi(page_idx as usize, dpi) {
+            Ok(_) => 0,
+            Err(_) => -2,
+        },
+        None => -1,
+    })
+}
+
+/// Export alias matching `render_page_scene_rgba_exact_dpi` for exact floating-point DPI rendering.
+#[no_mangle]
+pub extern "C" fn render_page_scene_rgba_exact_dpi(handle: u32, page_idx: u32, dpi: f32) -> i32 {
+    pgx2_render_page_rgba_exact_dpi(handle, page_idx, dpi)
+}
+
 /// Returns the linear-memory pointer to the session's last RGBA8 pixel buffer.
 #[no_mangle]
 pub extern "C" fn pgx2_last_rgba_ptr(handle: u32) -> *const u8 {

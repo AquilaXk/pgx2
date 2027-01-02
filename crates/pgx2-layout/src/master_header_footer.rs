@@ -150,15 +150,19 @@ fn estimate_text_width_q26(text: &str, font_size: FpPt, bold: bool, cfg: &Layout
     sum
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Computes the current UTC calendar date formatted as `YYYY-MM-DD` using Howard Hinnant's
 /// civil-from-days algorithm without external dependencies.
 fn current_utc_iso_date() -> String {
+    #[cfg(not(target_arch = "wasm32"))]
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
+    #[cfg(target_arch = "wasm32")]
+    let secs = 0i64;
     let days = secs.div_euclid(86_400);
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;

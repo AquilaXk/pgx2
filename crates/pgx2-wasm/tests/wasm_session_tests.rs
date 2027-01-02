@@ -5,8 +5,9 @@
 
 use pgx2::DocumentBuilder;
 use pgx2_wasm::{
-    decode_wasm_command_stream, replay_wasm_command_stream, verify_pages_bytes, WasmDocSession,
-    WasmRpcSession, WasmSessionStore, MAX_WASM_DOCUMENT_BYTES,
+    decode_wasm_command_stream, render_page_scene_rgba_exact_dpi, replay_wasm_command_stream,
+    verify_pages_bytes, WasmDocSession, WasmRpcSession, WasmSessionError, WasmSessionStore,
+    MAX_WASM_DOCUMENT_BYTES, MAX_WASM_EXACT_DPI, MIN_WASM_EXACT_DPI,
 };
 
 fn build_sample_pages_bytes() -> Vec<u8> {
@@ -599,4 +600,106 @@ fn wasm_session_ops_tracked_changes_comments_and_docx_import_metadata() {
     assert!(s_reject.import_docx(&docx).expect("import docx 2") >= 1);
     let rejected = s_reject.resolve_tracked_changes(false).expect("reject all");
     assert!(rejected >= 1);
+}
+
+#[test]
+fn wasm_exact_dpi_rendering_matches_fractional_retina_and_fails_closed_on_invalid_bounds() {
+    let mut sess = WasmDocSession::new();
+    assert!(matches!(
+        sess.render_page_scene_rgba_exact_dpi(0, 96.0),
+        Err(WasmSessionError::NoDocumentOpen)
+    ));
+    assert!(!sess.last_error_bytes().is_empty());
+
+    assert_eq!(sess.create_sample().expect("sample"), 2);
+
+    let (w96_int, h96_int) = sess.render_page_rgba(0, 96).expect("int 96 dpi");
+    let int_rgba = sess.last_rgba_bytes().to_vec();
+    let (w96_f, h96_f) = sess
+        .render_page_scene_rgba_exact_dpi(0, 96.0)
+        .expect("exact 96.0 dpi");
+    assert_eq!((w96_f, h96_f), (w96_int, h96_int));
+    assert_eq!(
+        sess.last_rgba_bytes(),
+        int_rgba.as_slice(),
+        "exact 96.0 DPI must preserve 0-LSB identity with integer 96 DPI"
+    );
+
+    let frac_dpi = 87.574f32;
+    let (wf, hf) = sess
+        .render_page_scene_rgba_exact_dpi(0, frac_dpi)
+        .expect("fractional 87.574 dpi");
+    assert_eq!(
+        sess.last_rgba_bytes().len(),
+        (wf as usize) * (hf as usize) * 4
+    );
+
+    let retina_frac_dpi = 96.0f32 * 1.15f32 * 1.5f32;
+    let (wr, hr) = sess
+        .render_page_scene_rgba_exact_dpi(0, retina_frac_dpi)
+        .expect("fractional retina dpi");
+    let (w_int_floor, _) = sess
+        .render_page_scene_rgba_exact_dpi(0, retina_frac_dpi.floor())
+        .expect("floor retina dpi");
+    assert!(
+        wr > w_int_floor,
+        "exact fractional Retina DPI {} width {} should exceed floored DPI width {}",
+        retina_frac_dpi,
+        wr,
+        w_int_floor
+    );
+    assert!(hr > hf);
+
+    let mut ed = DocumentBuilder::a4_korean()
+        .paragraph("Exact DPI free-function check")
+        .build_editor()
+        .expect("editor");
+    let (scene, _) = ed.layout(pgx2::Dpi::Css96).expect("layout");
+    let page0 = &scene.pages[0];
+    let (img, stats) = render_page_scene_rgba_exact_dpi(page0, 144.5).expect("free fn exact dpi");
+    let expected_w = (((page0.width.0 as f32) * (144.5 / (72.0 * 64.0))).round() as u32).max(1);
+    let expected_h = (((page0.height.0 as f32) * (144.5 / (72.0 * 64.0))).round() as u32).max(1);
+    assert_eq!((img.width, img.height), (expected_w, expected_h));
+    assert_eq!((stats.width_px, stats.height_px), (expected_w, expected_h));
+    assert!(img.rgba.len() <= MAX_WASM_DOCUMENT_BYTES);
+
+    assert_eq!(MIN_WASM_EXACT_DPI, 1.0);
+    assert_eq!(MAX_WASM_EXACT_DPI, 600.0);
+
+    for bad_dpi in [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        0.0,
+        -96.0,
+        0.5,
+        600.1,
+        10_000.0,
+    ] {
+        let err = sess
+            .render_page_scene_rgba_exact_dpi(0, bad_dpi)
+            .expect_err("invalid DPI must fail closed");
+        assert!(
+            matches!(err, WasmSessionError::InvalidDpi(_)),
+            "expected InvalidDpi for {}, got {:?}",
+            bad_dpi,
+            err
+        );
+        assert!(!sess.last_error_bytes().is_empty());
+        assert!(render_page_scene_rgba_exact_dpi(page0, bad_dpi).is_err());
+    }
+
+    assert!(matches!(
+        sess.render_page_scene_rgba_exact_dpi(99, 96.0),
+        Err(WasmSessionError::PageOutOfRange { .. })
+    ));
+
+    let cap_err = sess
+        .render_page_scene_rgba_exact_dpi(0, 600.0)
+        .expect_err("A4 at 600 DPI exceeds 64 MiB WASM transfer cap and must fail closed");
+    assert!(
+        cap_err.to_string().contains("transfer cap") || cap_err.to_string().contains("budget"),
+        "unexpected cap error: {}",
+        cap_err
+    );
 }

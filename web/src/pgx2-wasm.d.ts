@@ -228,6 +228,8 @@ export declare class Pgx2Session {
   getPagesLayout(): Pgx2PagesLayout;
   renderPageRgbaZeroCopy(pageIndex?: number, dpi?: number): Pgx2ZeroCopyFrame;
   renderPageRgba(pageIndex?: number, dpi?: number): { width: number; height: number; rgba: Uint8Array };
+  renderPageRgbaExactDpiZeroCopy(pageIndex?: number, dpi?: number): Pgx2ZeroCopyFrame;
+  renderPageRgbaExactDpi(pageIndex?: number, dpi?: number): { width: number; height: number; rgba: Uint8Array };
   renderPgxw(pageIndex?: number, dpi?: number): Uint8Array;
   hitTest(pageIndex: number, xPt: number, yPt: number): Pgx2HitTestResult;
   getSelectionRects(startUtf16: number, endUtf16: number, dpi?: number): Pgx2SelectionRectsResult;

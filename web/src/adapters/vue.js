@@ -55,7 +55,10 @@ export function createPgx2VueAdapter(Vue) {
 
     function renderToCanvas(canvas, pageIndex = 0, targetDpi = dpi) {
       if (!session.value || !canvas) return;
-      const frame = session.value.renderPageRgbaZeroCopy(pageIndex, targetDpi);
+      const frame =
+        typeof session.value.renderPageRgbaExactDpiZeroCopy === "function"
+          ? session.value.renderPageRgbaExactDpiZeroCopy(pageIndex, targetDpi)
+          : session.value.renderPageRgbaZeroCopy(pageIndex, targetDpi);
       blitRgbaToCanvas2D(canvas, frame);
     }
 

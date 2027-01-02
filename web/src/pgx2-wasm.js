@@ -387,6 +387,45 @@ export class Pgx2Session {
     };
   }
 
+  /**
+   * Render a page at an exact floating-point DPI to Zero-Copy RGBA8 pixels directly inside
+   * WebAssembly.Memory (bounded Fail-Closed to finite `1.0..=600.0` DPI and the 64 MiB transfer cap).
+   * Eliminates integer-DPI rounding blur on Retina / fractional-DPR displays.
+   */
+  renderPageRgbaExactDpiZeroCopy(pageIndex = 0, dpi = 96) {
+    this.assertOpen();
+    const exactDpi = Number(dpi);
+    if (!Number.isFinite(exactDpi) || exactDpi < 1 || exactDpi > 600) {
+      throw new RangeError(`renderPageRgbaExactDpiZeroCopy rejected invalid DPI: ${dpi}`);
+    }
+    this.mod.syncHostClock();
+    const ex = this.mod.exports;
+    const fn = ex.pgx2_render_page_rgba_exact_dpi || ex.render_page_scene_rgba_exact_dpi;
+    if (typeof fn !== "function") {
+      throw new Error("WASM module missing pgx2_render_page_rgba_exact_dpi export");
+    }
+    this.checkRc(
+      fn(this.handle, pageIndex >>> 0, exactDpi),
+      "pgx2_render_page_rgba_exact_dpi"
+    );
+    const ptr = ex.pgx2_last_rgba_ptr(this.handle);
+    const byteLength = ex.pgx2_last_rgba_len(this.handle);
+    const width = ex.pgx2_last_rgba_width(this.handle);
+    const height = ex.pgx2_last_rgba_height(this.handle);
+    const rgba = new Uint8ClampedArray(this.mod.memory.buffer, ptr, byteLength);
+    return { width, height, ptr, byteLength, rgba };
+  }
+
+  /** Render a page at an exact floating-point DPI and return an owned copy of its RGBA8 buffer. */
+  renderPageRgbaExactDpi(pageIndex = 0, dpi = 96) {
+    const view = this.renderPageRgbaExactDpiZeroCopy(pageIndex, dpi);
+    return {
+      width: view.width,
+      height: view.height,
+      rgba: new Uint8Array(view.rgba),
+    };
+  }
+
   /** Render a page to a compiled binary `PGXW` Canvas2D command stream. */
   renderPgxw(pageIndex = 0, dpi = 96) {
     this.assertOpen();

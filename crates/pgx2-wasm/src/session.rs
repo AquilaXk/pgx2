@@ -12,6 +12,10 @@ use std::fmt;
 
 /// Maximum `.pages` archive size accepted by `open_bytes` (host office shell 64 MiB contract).
 pub const MAX_WASM_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
+/// Minimum finite floating-point DPI accepted by exact-DPI RGBA8 rendering.
+pub const MIN_WASM_EXACT_DPI: f32 = 1.0;
+/// Maximum finite floating-point DPI accepted by exact-DPI RGBA8 rendering.
+pub const MAX_WASM_EXACT_DPI: f32 = 600.0;
 
 /// Structured error returned by `WasmDocSession` operations.
 #[non_exhaustive]
@@ -37,6 +41,8 @@ pub enum WasmSessionError {
     FontRegistration(String),
     /// Malformed Copilot edit payload or out-of-range edit index.
     InvalidEditPayload(String),
+    /// Invalid, non-finite, or out-of-bounds floating-point DPI argument.
+    InvalidDpi(String),
     /// Underlying `pgx2` engine, layout, editing, or export failure.
     Engine(String),
 }
@@ -57,6 +63,7 @@ impl fmt::Display for WasmSessionError {
             }
             Self::FontRegistration(msg) => write!(f, "font registration failed: {}", msg),
             Self::InvalidEditPayload(msg) => write!(f, "invalid edit payload: {}", msg),
+            Self::InvalidDpi(msg) => write!(f, "invalid DPI: {}", msg),
             Self::Engine(msg) => write!(f, "{}", msg),
         }
     }
@@ -336,6 +343,47 @@ impl WasmDocSession {
                 Ok((img, _, _)) => img,
                 Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
             }
+        };
+        self.last_rgba_w = img.width;
+        self.last_rgba_h = img.height;
+        self.last_rgba = img.rgba;
+        Ok((self.last_rgba_w, self.last_rgba_h))
+    }
+
+    /// Rasterizes a page at an exact floating-point DPI into the session's RGBA8 framebuffer
+    /// and returns `(width, height)`.
+    ///
+    /// Preserves fractional Retina / HiDPI scaling without integer-DPI quantization while
+    /// enforcing finite `1.0..=600.0` DPI bounds, `SecurityBudget::strict_default()`, and the
+    /// `64 MiB` (`MAX_WASM_DOCUMENT_BYTES`) transfer cap (Fail-Closed).
+    pub fn render_page_scene_rgba_exact_dpi(
+        &mut self,
+        page_idx: usize,
+        dpi: f32,
+    ) -> Result<(u32, u32), WasmSessionError> {
+        self.clear_error();
+        let exact_dpi = match validate_exact_dpi(dpi) {
+            Ok(v) => v,
+            Err(err) => return Err(self.fail(err)),
+        };
+        let Some(ed) = self.editor.as_mut() else {
+            return Err(self.fail(WasmSessionError::NoDocumentOpen));
+        };
+        let layout_dpi = map_dpi(exact_dpi.round().clamp(36.0, MAX_WASM_EXACT_DPI) as u32);
+        let (scene, _) = match ed.layout(layout_dpi) {
+            Ok(v) => v,
+            Err(e) => return Err(self.fail(WasmSessionError::Engine(e.to_string()))),
+        };
+        let Some(page) = scene.pages.get(page_idx) else {
+            let total = scene.pages.len();
+            return Err(self.fail(WasmSessionError::PageOutOfRange {
+                requested: page_idx,
+                total,
+            }));
+        };
+        let (img, _) = match crate::render_page_scene_rgba_exact_dpi(page, exact_dpi) {
+            Ok(v) => v,
+            Err(err) => return Err(self.fail(err)),
         };
         self.last_rgba_w = img.width;
         self.last_rgba_h = img.height;
@@ -856,6 +904,16 @@ pub fn inspect_bytes_json(bytes: &[u8]) -> String {
         iterations,
         enc_count
     )
+}
+
+pub(crate) fn validate_exact_dpi(dpi: f32) -> Result<f32, WasmSessionError> {
+    if !dpi.is_finite() || !(MIN_WASM_EXACT_DPI..=MAX_WASM_EXACT_DPI).contains(&dpi) {
+        return Err(WasmSessionError::InvalidDpi(format!(
+            "DPI {} violates finite {}..={} bound",
+            dpi, MIN_WASM_EXACT_DPI, MAX_WASM_EXACT_DPI
+        )));
+    }
+    Ok(dpi)
 }
 
 pub(crate) fn map_dpi(dpi: u32) -> Dpi {

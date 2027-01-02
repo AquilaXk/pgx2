@@ -11,14 +11,61 @@ mod wasm_abi;
 
 pub use session::{
     inspect_bytes_json, verify_pages_bytes, CaretRect, WasmDocSession, WasmSessionError,
-    WasmSessionStore, MAX_WASM_DOCUMENT_BYTES,
+    WasmSessionStore, MAX_WASM_DOCUMENT_BYTES, MAX_WASM_EXACT_DPI, MIN_WASM_EXACT_DPI,
 };
 
 use pgx2::{Dpi, Editor, PageScene, Utf16Offset};
 use pgx2_contracts::{fnv1a64_fingerprint, SecurityBudget};
+use pgx2_image::RasterImage;
 use pgx2_layout::PagePrimitive;
-use pgx2_raster::{compute_page_tile_digests, IntRectPx, TileDirtyBitmask64, TILE_SIZE_PX};
+use pgx2_raster::{
+    compute_page_tile_digests, IntRectPx, PageRasterStats, RasterConfig, TileDirtyBitmask64,
+    TILE_SIZE_PX,
+};
 use std::fmt;
+
+/// Renders a laid-out [`PageScene`] to straight sRGB RGBA8 pixels at an exact floating-point DPI.
+///
+/// Enforces finite `MIN_WASM_EXACT_DPI..=MAX_WASM_EXACT_DPI` bounds,
+/// `SecurityBudget::strict_default()`, and the `64 MiB` (`MAX_WASM_DOCUMENT_BYTES`)
+/// WASM linear-memory transfer cap (Fail-Closed).
+pub fn render_page_scene_rgba_exact_dpi(
+    page: &PageScene,
+    dpi: f32,
+) -> Result<(RasterImage, PageRasterStats), WasmSessionError> {
+    let exact_dpi = session::validate_exact_dpi(dpi)?;
+    let budget = SecurityBudget::strict_default();
+    let scale_q26 = exact_dpi / (72.0 * 64.0);
+    let w_px = (((page.width.0 as f32) * scale_q26).round() as u32).max(1);
+    let h_px = (((page.height.0 as f32) * scale_q26).round() as u32).max(1);
+    let rgba_bytes = (w_px as usize)
+        .checked_mul(h_px as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| {
+            WasmSessionError::Engine(format!(
+                "exact-DPI framebuffer dimensions {}x{} overflow byte length",
+                w_px, h_px
+            ))
+        })?;
+    if rgba_bytes > MAX_WASM_DOCUMENT_BYTES {
+        return Err(WasmSessionError::Engine(format!(
+            "exact-DPI framebuffer {}x{} ({} bytes) exceeds {} byte WASM transfer cap",
+            w_px, h_px, rgba_bytes, MAX_WASM_DOCUMENT_BYTES
+        )));
+    }
+    let cfg = RasterConfig::with_dpi(exact_dpi.round().max(1.0) as u32);
+    let (img, stats) =
+        pgx2_raster::render_page_scene_rgba_exact_dpi(page, exact_dpi, &cfg, &budget)
+            .map_err(|e| WasmSessionError::Engine(e.to_string()))?;
+    if img.rgba.len() > MAX_WASM_DOCUMENT_BYTES {
+        return Err(WasmSessionError::Engine(format!(
+            "exact-DPI framebuffer ({} bytes) exceeds {} byte WASM transfer cap",
+            img.rgba.len(),
+            MAX_WASM_DOCUMENT_BYTES
+        )));
+    }
+    Ok((img, stats))
+}
 
 /// 4-byte binary magic prefix for compiled Canvas2D / WebGPU command streams.
 pub const PGXW_MAGIC: [u8; 4] = *b"PGXW";

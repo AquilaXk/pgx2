@@ -9,8 +9,14 @@ import zlib from "node:zlib";
 
 import {
   PGX2_MAX_FILE_BYTES,
+  PGX2_RENDER_MODE,
   PGX2_WEBGPU_WGSL,
+  PGX2_WEBGPU_OPAQUE_WGSL,
   loadPgx2Wasm,
+  computeExactRenderDpi,
+  getSrgbCanvas2DContext,
+  isPixelAccurateRenderMode,
+  blitRgbaToCanvas2D,
   decodePgxwStream,
   renderPgxwToCanvas2D,
   swapCanvasElement,
@@ -830,5 +836,259 @@ test("9. Security hardening: seedHostEntropy fails closed without CSPRNG and non
     }
   } finally {
     s.free();
+  }
+});
+
+test("10. Exact floating-point DPI WASM export, sRGB Canvas2D, WebGPU alpha parity, and Fail-Closed bounds", async () => {
+  const mod = await loadPgx2Wasm();
+  assert.equal(typeof mod.exports.pgx2_render_page_rgba_exact_dpi, "function");
+  assert.equal(typeof mod.exports.render_page_scene_rgba_exact_dpi, "function");
+
+  const session = mod.createSample();
+  try {
+    // 0-LSB identity between integer 96 DPI and exact floating-point 96.0 DPI.
+    const int96 = session.renderPageRgba(0, 96);
+    const exact96 = session.renderPageRgbaExactDpi(0, 96.0);
+    assert.equal(exact96.width, int96.width);
+    assert.equal(exact96.height, int96.height);
+    assert.deepEqual(exact96.rgba, int96.rgba);
+
+    // Exact fractional Retina DPI (e.g. zoom=1.15, dpr=1.5 => 165.6 DPI) produces exact physical dims.
+    const layout = session.getPagesLayout();
+    const page0 = layout.pages[0];
+    const fracDpi = 96 * 1.15 * 1.5;
+    const exactFrac = session.renderPageRgbaExactDpiZeroCopy(0, fracDpi);
+    assert.equal(exactFrac.rgba.buffer, mod.memory.buffer, "zero-copy view over WebAssembly.Memory");
+    const expectedW = Math.max(1, Math.round((page0.widthPt * fracDpi) / 72));
+    const expectedH = Math.max(1, Math.round((page0.heightPt * fracDpi) / 72));
+    assert.ok(
+      Math.abs(exactFrac.width - expectedW) <= 1,
+      `fractional DPI ${fracDpi} width ${exactFrac.width} expected ~${expectedW}`
+    );
+    assert.ok(
+      Math.abs(exactFrac.height - expectedH) <= 1,
+      `fractional DPI ${fracDpi} height ${exactFrac.height} expected ~${expectedH}`
+    );
+    const floorFrac = session.renderPageRgbaExactDpi(0, Math.floor(fracDpi));
+    assert.ok(
+      exactFrac.width > floorFrac.width,
+      `fractional ${fracDpi}dpi width (${exactFrac.width}) must exceed integer ${Math.floor(fracDpi)}dpi width (${floorFrac.width})`
+    );
+
+    // Fail-Closed invalid/NaN/Inf/huge DPI bounds in BOTH JS wrapper and raw WASM C-ABI.
+    for (const badDpi of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0, -96, 0.5, 600.1, 10_000]) {
+      assert.throws(() => session.renderPageRgbaExactDpiZeroCopy(0, badDpi), RangeError);
+      assert.equal(mod.exports.pgx2_render_page_rgba_exact_dpi(session.handle, 0, badDpi), -2);
+      assert.equal(mod.exports.render_page_scene_rgba_exact_dpi(session.handle, 0, badDpi), -2);
+      assert.ok(session.lastError().length > 0, `expected non-empty error for badDpi=${badDpi}`);
+    }
+    // A4 at 600 DPI exceeds the 64 MiB WASM framebuffer transfer cap -> Fail-Closed.
+    assert.throws(() => session.renderPageRgbaExactDpiZeroCopy(0, 600.0), /transfer cap|budget|failed/);
+
+    // Canvas2D explicit { colorSpace: "srgb" } + safe fallback for minimal mocks.
+    const ctxCalls = [];
+    const putCalls = [];
+    const origImageData = globalThis.ImageData;
+    let lastImageDataOpts = null;
+    class MockImageData {
+      constructor(data, width, height, opts) {
+        this.data = data;
+        this.width = width;
+        this.height = height;
+        lastImageDataOpts = opts || null;
+      }
+    }
+    globalThis.ImageData = /** @type {any} */ (MockImageData);
+    try {
+      const srgbCanvas = {
+        width: 0,
+        height: 0,
+        getContext(kind, opts) {
+          ctxCalls.push({ kind, opts });
+          return {
+            putImageData(img, x, y) {
+              putCalls.push({ img, x, y });
+            },
+          };
+        },
+      };
+      blitRgbaToCanvas2D(/** @type {any} */ (srgbCanvas), {
+        width: 2,
+        height: 2,
+        rgba: new Uint8ClampedArray(16).fill(255),
+      });
+      assert.equal(ctxCalls.length, 1);
+      assert.equal(ctxCalls[0].kind, "2d");
+      assert.deepEqual(ctxCalls[0].opts, { colorSpace: "srgb" });
+      assert.deepEqual(lastImageDataOpts, { colorSpace: "srgb" });
+      assert.equal(putCalls.length, 1);
+
+      // Minimal mock that rejects options object falls back safely to getContext("2d").
+      let fallbackCalls = 0;
+      const legacyCanvas = {
+        getContext(kind, opts) {
+          fallbackCalls += 1;
+          if (opts !== undefined) {
+            throw new TypeError("options unsupported");
+          }
+          return { kind };
+        },
+      };
+      const fbCtx = getSrgbCanvas2DContext(/** @type {any} */ (legacyCanvas));
+      assert.ok(fbCtx);
+      assert.equal(fallbackCalls, 2);
+    } finally {
+      globalThis.ImageData = origImageData;
+    }
+
+    // PGXW fast-preview Canvas2D also requests explicit { colorSpace: "srgb" }.
+    const pgxwCtxCalls = [];
+    const pgxwBytes = session.renderPgxw(0, 96);
+    const pgxwCanvas = {
+      width: 0,
+      height: 0,
+      getContext(kind, opts) {
+        pgxwCtxCalls.push({ kind, opts });
+        return {
+          save() {},
+          restore() {},
+          translate() {},
+          beginPath() {},
+          rect() {},
+          clip() {},
+          roundRect() {},
+          fill() {},
+          fillRect() {},
+          strokeRect() {},
+          moveTo() {},
+          lineTo() {},
+          stroke() {},
+          fillText() {},
+          quadraticCurveTo() {},
+          closePath() {},
+        };
+      },
+    };
+    renderPgxwToCanvas2D(/** @type {any} */ (pgxwCanvas), pgxwBytes);
+    assert.deepEqual(pgxwCtxCalls[0], { kind: "2d", opts: { colorSpace: "srgb" } });
+
+    // WebGPU sRGB + straight-to-premultiplied & opaque alphaMode handling.
+    assert.ok(PGX2_WEBGPU_WGSL.includes("c.rgb * c.a"), "premultiplied WGSL must premultiply straight RGBA");
+    assert.ok(PGX2_WEBGPU_OPAQUE_WGSL.includes("mix(vec3<f32>(1.0, 1.0, 1.0), c.rgb, c.a)"));
+
+    const origNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const gpuConfigCalls = [];
+    const shaderSources = [];
+    const writeTextureCalls = [];
+    const mockDevice = {
+      createShaderModule({ code }) {
+        shaderSources.push(code);
+        return { code };
+      },
+      createRenderPipeline(desc) {
+        return { desc, getBindGroupLayout: () => ({}) };
+      },
+      createSampler() {
+        return {};
+      },
+      createTexture(desc) {
+        return { desc, createView: () => ({}), destroy() {} };
+      },
+      createBindGroup() {
+        return {};
+      },
+      createCommandEncoder() {
+        return {
+          beginRenderPass() {
+            return { setPipeline() {}, setBindGroup() {}, draw() {}, end() {} };
+          },
+          finish() {
+            return {};
+          },
+        };
+      },
+      queue: {
+        writeTexture(dst, data, layout, size) {
+          writeTextureCalls.push({ dst, byteLength: data.byteLength, layout, size });
+        },
+        submit() {},
+      },
+    };
+    Object.defineProperty(globalThis, "navigator", {
+      value: {
+        gpu: {
+          getPreferredCanvasFormat: () => "bgra8unorm",
+          requestAdapter: async () => ({ requestDevice: async () => mockDevice }),
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const makeGpuCanvas = () => ({
+        width: 0,
+        height: 0,
+        getContext(kind) {
+          if (kind !== "webgpu") return null;
+          return {
+            configure(cfg) {
+              gpuConfigCalls.push(cfg);
+            },
+            getCurrentTexture: () => ({ createView: () => ({}) }),
+          };
+        },
+      });
+
+      const premulGpu = new WebGpuPageRenderer(/** @type {any} */ (makeGpuCanvas()));
+      assert.equal(await premulGpu.init(), "webgpu");
+      assert.equal(gpuConfigCalls[0].colorSpace, "srgb");
+      assert.equal(gpuConfigCalls[0].alphaMode, "premultiplied");
+      assert.equal(shaderSources[0], PGX2_WEBGPU_WGSL);
+      const presented = premulGpu.present({
+        width: 3,
+        height: 2,
+        rgba: new Uint8ClampedArray(3 * 2 * 4).fill(128),
+      });
+      assert.equal(presented, "webgpu");
+      assert.equal(writeTextureCalls[0].layout.bytesPerRow, 256);
+      premulGpu.dispose();
+
+      const opaqueGpu = new WebGpuPageRenderer(/** @type {any} */ (makeGpuCanvas()), {
+        alphaMode: "opaque",
+      });
+      assert.equal(await opaqueGpu.init(), "webgpu");
+      assert.equal(gpuConfigCalls[1].colorSpace, "srgb");
+      assert.equal(gpuConfigCalls[1].alphaMode, "opaque");
+      assert.equal(shaderSources[1], PGX2_WEBGPU_OPAQUE_WGSL);
+      opaqueGpu.dispose();
+    } finally {
+      if (origNavigator) {
+        Object.defineProperty(globalThis, "navigator", origNavigator);
+      } else {
+        delete /** @type {any} */ (globalThis).navigator;
+      }
+    }
+
+    // Pixel-accurate vs PGXW fast-preview routing guard + Retina DPI calculation + studio wiring.
+    assert.equal(isPixelAccurateRenderMode(PGX2_RENDER_MODE.RGBA8), true);
+    assert.equal(isPixelAccurateRenderMode(PGX2_RENDER_MODE.WEBGPU), true);
+    assert.equal(isPixelAccurateRenderMode(PGX2_RENDER_MODE.PGXW_PREVIEW), false);
+    assert.equal(isPixelAccurateRenderMode("pgxw"), false);
+
+    assert.equal(computeExactRenderDpi(96 * 1.15, 1.5, { widthPt: 595.28, heightPt: 841.89 }), 165.6);
+    const cappedA4Dpi = computeExactRenderDpi(96 * 4, 3, { widthPt: 595.28, heightPt: 841.89 });
+    assert.ok(cappedA4Dpi > 400 && cappedA4Dpi < 420, `A4 400%x3dpr should cap under 64 MiB: ${cappedA4Dpi}`);
+
+    const studioSrc = fs.readFileSync(path.join(webDir, "studio.js"), "utf8");
+    assert.ok(
+      studioSrc.includes("renderPageRgbaExactDpiZeroCopy"),
+      "studio.js must route pixel-accurate rendering through renderPageRgbaExactDpiZeroCopy"
+    );
+    assert.ok(
+      !studioSrc.includes("Math.round(96 * zoomScale * dpr)"),
+      "studio.js must not round Retina DPI to integer"
+    );
+  } finally {
+    session.free();
   }
 });
