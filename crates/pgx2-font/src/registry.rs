@@ -2786,9 +2786,15 @@ fn score_fallback_candidate(
             }
         }
         FallbackScriptGroup::Hebrew => {
-            if has("arialhebrew") || has("arialhb") || has("sfhebrew") || has("notosanshebrew") {
-                score += 580;
-            } else if has("lucidagrande") || has("dejavusans") {
+            if has("lucidagrande") {
+                score += 600;
+            } else if has("arialhebrew")
+                || has("arialhb")
+                || has("sfhebrew")
+                || has("notosanshebrew")
+            {
+                score += 560;
+            } else if has("dejavusans") {
                 score += 400;
             } else if has("arialunicode") {
                 score += 200;

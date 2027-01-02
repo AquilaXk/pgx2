@@ -531,3 +531,64 @@ fn substitute_font_metrics_static_tables_kerning_punct_and_anisotropic_outlines(
     assert!(!iso.commands.is_empty());
     assert!(aniso.bounds.max_x > iso.bounds.max_x);
 }
+
+#[test]
+fn apple_aat_kern_format1_uses_body_relative_offsets_and_fails_closed_on_truncation() {
+    let mut body = Vec::new();
+    let num_classes: u16 = 6;
+    let class_table_off: u16 = 12;
+    let state_array_off: u16 = 20;
+    let entry_table_off: u16 = 38;
+    let value_table_off: u16 = 50;
+    body.extend_from_slice(&num_classes.to_be_bytes());
+    body.extend_from_slice(&class_table_off.to_be_bytes());
+    body.extend_from_slice(&state_array_off.to_be_bytes());
+    body.extend_from_slice(&entry_table_off.to_be_bytes());
+    body.extend_from_slice(&value_table_off.to_be_bytes());
+    body.extend_from_slice(&0u16.to_be_bytes());
+    assert_eq!(body.len(), class_table_off as usize);
+
+    body.extend_from_slice(&1u16.to_be_bytes());
+    body.extend_from_slice(&4u16.to_be_bytes());
+    body.extend_from_slice(&[4, 5, 1, 1]);
+    assert_eq!(body.len(), state_array_off as usize);
+
+    body.extend_from_slice(&[0, 0, 0, 0, 1, 0]);
+    body.extend_from_slice(&[0, 0, 0, 0, 1, 0]);
+    body.extend_from_slice(&[0, 0, 0, 0, 1, 2]);
+    assert_eq!(body.len(), entry_table_off as usize);
+
+    body.extend_from_slice(&state_array_off.to_be_bytes());
+    body.extend_from_slice(&0u16.to_be_bytes());
+    let state2_off = state_array_off + num_classes * 2;
+    body.extend_from_slice(&state2_off.to_be_bytes());
+    body.extend_from_slice(&0x8000u16.to_be_bytes());
+    body.extend_from_slice(&state_array_off.to_be_bytes());
+    body.extend_from_slice(&(0x8000u16 | value_table_off).to_be_bytes());
+    assert_eq!(body.len(), value_table_off as usize);
+
+    body.extend_from_slice(&(-161i16).to_be_bytes());
+
+    let sub_len = (8 + body.len()) as u32;
+    let mut kern = Vec::new();
+    kern.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+    kern.extend_from_slice(&1u32.to_be_bytes());
+    kern.extend_from_slice(&sub_len.to_be_bytes());
+    kern.extend_from_slice(&0x0001u16.to_be_bytes());
+    kern.extend_from_slice(&0u16.to_be_bytes());
+    kern.extend_from_slice(&body);
+
+    let parsed = pgx2_font::KernTable::parse(&kern).expect("parse Apple v1 Format 1 kern");
+    assert_eq!(parsed.subtable_count(), 1);
+    let mut adj = [0i32; 2];
+    parsed.apply_horizontal_kerning_slice(&[1, 2], &mut adj);
+    assert_eq!(adj, [0, -162]);
+
+    let mut non_match = [0i32; 2];
+    parsed.apply_horizontal_kerning_slice(&[2, 1], &mut non_match);
+    assert_eq!(non_match, [0, 0]);
+
+    for trunc in 0..kern.len().min(20) {
+        let _ = pgx2_font::KernTable::parse(&kern[..trunc]);
+    }
+}

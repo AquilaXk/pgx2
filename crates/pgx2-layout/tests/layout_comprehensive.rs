@@ -1378,3 +1378,59 @@ fn p0_8_p1_3_p1_4_layout_invariants_and_fail_closed_bounds() {
             .any(|p| matches!(p, PagePrimitive::VerticalTextFlow { .. })));
     }
 }
+
+#[test]
+fn resume_tab_leaders_and_academic_tall_equation_invariants() {
+    let cfg = LayoutConfig::with_system_fonts();
+    let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+
+    let resume_path =
+        base.join("../../fixtures/samples/native_pages/native_resume_cv_layout.pages");
+    if resume_path.exists() {
+        let mut doc = PagesDocument::open_path(&resume_path).expect("open resume");
+        let scene = paginate_document(&mut doc, &cfg).expect("paginate resume");
+        let leaders: Vec<_> = scene.pages[0]
+            .lines
+            .iter()
+            .filter(|l| l.text.starts_with("..."))
+            .collect();
+        assert!(
+            leaders.len() >= 4,
+            "expected >=4 dot leader lines on resume, got {}",
+            leaders.len()
+        );
+        for l in &leaders {
+            assert!(
+                (l.font_size.to_f32() - 9.5).abs() < 0.25,
+                "expected dot leader font size ~9.5pt from tab run, got {}",
+                l.font_size.to_f32()
+            );
+        }
+    }
+
+    let acad_path =
+        base.join("../../fixtures/samples/native_pages/native_academic_paper_showcase.pages");
+    if acad_path.exists() {
+        let mut doc = PagesDocument::open_path(&acad_path).expect("open academic");
+        let scene = paginate_document(&mut doc, &cfg).expect("paginate academic");
+        let eq_box = scene.pages[0].primitives.iter().find_map(|p| match p {
+            PagePrimitive::EquationBox {
+                width,
+                ascent,
+                descent,
+                display_mode,
+                ..
+            } if *display_mode => Some((width.to_f32(), ascent.to_f32() + descent.to_f32())),
+            _ => None,
+        });
+        let (eq_w, eq_h) = eq_box.expect("display EquationBox in academic paper");
+        assert!(
+            eq_w > 105.0 && eq_w < 165.0,
+            "unexpected display equation width: {eq_w}"
+        );
+        assert!(
+            eq_h > 32.0 && eq_h < 45.0,
+            "unexpected display equation height: {eq_h}"
+        );
+    }
+}

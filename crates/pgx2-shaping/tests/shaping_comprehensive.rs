@@ -1721,3 +1721,50 @@ fn arabic_contextual_shaping_on_dejavusans_and_fallback_preserves_ligatures_and_
         .total_advance
     );
 }
+
+#[test]
+fn rtl_aat_kern_format1_applies_visual_order_advance_and_x_offset() {
+    let geeza_path = std::path::Path::new("/System/Library/Fonts/GeezaPro.ttc");
+    if !geeza_path.exists() {
+        return;
+    }
+    let budget = SecurityBudget::strict_default();
+    let face = pgx2_font::FontFace::load_preferred_face(geeza_path, "GeezaPro", &budget)
+        .expect("load GeezaPro");
+    let mut cache = ShapingWordCache::new();
+    let fsz = Q26Pt::from_int_pt(11);
+    let with_kern = OpenTypeFeatureSet::standard_horizontal();
+    let mut no_kern = OpenTypeFeatureSet::standard_horizontal();
+    no_kern.disable_tag(SfntTag::KERN);
+
+    for word in ["والأرقام", "والتشكيل", "مرحبا"] {
+        let shaped_kerned = TextShaper::shape_line_single_face(
+            word,
+            0,
+            &face,
+            fsz,
+            &with_kern,
+            ParagraphDirection::Auto,
+            &mut cache,
+        );
+        let shaped_raw = TextShaper::shape_line_single_face(
+            word,
+            0,
+            &face,
+            fsz,
+            &no_kern,
+            ParagraphDirection::Auto,
+            &mut cache,
+        );
+        assert!(
+            shaped_kerned.total_advance.0 < shaped_raw.total_advance.0,
+            "expected AAT Format 1 kern to tighten Arabic word {word:?}: kerned={} raw={}",
+            shaped_kerned.total_advance.0,
+            shaped_raw.total_advance.0
+        );
+        assert!(
+            shaped_kerned.glyphs.iter().any(|g| g.x_offset.0 < 0),
+            "expected RTL AAT kerned glyph in {word:?} to carry negative x_offset"
+        );
+    }
+}

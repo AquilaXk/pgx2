@@ -441,21 +441,22 @@ fn parse_kern_subtable_body(sub: &[u8], body_off: usize, format: u8) -> Option<K
             if body_off + 10 > sub.len() {
                 return None;
             }
-            let num_classes = be_u16_at(sub, body_off)? as usize;
-            let class_table_off = be_u16_at(sub, body_off + 2)? as usize;
-            let state_array_off = be_u16_at(sub, body_off + 4)? as usize;
-            let entry_table_off = be_u16_at(sub, body_off + 6)? as usize;
-            let value_table_off = be_u16_at(sub, body_off + 8)? as usize;
+            let body = &sub[body_off..];
+            let num_classes = be_u16_at(body, 0)? as usize;
+            let class_table_off = be_u16_at(body, 2)? as usize;
+            let state_array_off = be_u16_at(body, 4)? as usize;
+            let entry_table_off = be_u16_at(body, 6)? as usize;
+            let value_table_off = be_u16_at(body, 8)? as usize;
             if !(4..=MAX_AAT_CLASSES).contains(&num_classes)
-                || class_table_off + 4 > sub.len()
-                || state_array_off >= sub.len()
-                || entry_table_off >= sub.len()
-                || value_table_off > sub.len()
+                || class_table_off + 4 > body.len()
+                || state_array_off >= body.len()
+                || entry_table_off >= body.len()
+                || value_table_off > body.len()
             {
                 return None;
             }
             Some(KernSubtable::Format1 {
-                sub_raw: sub.to_vec(),
+                sub_raw: body.to_vec(),
                 num_classes,
                 class_table_off,
                 state_array_off,

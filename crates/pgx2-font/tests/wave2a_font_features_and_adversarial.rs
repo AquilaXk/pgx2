@@ -560,10 +560,10 @@ fn aat_kern_fmt1_kerx_formats_0_1_2_6_and_morx_types_0_1_5_work_and_resist_cycle
     sub.extend_from_slice(&0u32.to_be_bytes());
     sub.extend_from_slice(&0x0001u16.to_be_bytes());
     sub.extend_from_slice(&0u16.to_be_bytes());
-    let class_off = 18u16;
-    let state_off = 24u16;
-    let entry_off = 42u16;
-    let val_off = 54u16;
+    let class_off = 10u16;
+    let state_off = 16u16;
+    let entry_off = 34u16;
+    let val_off = 46u16;
     sub.extend_from_slice(&6u16.to_be_bytes());
     sub.extend_from_slice(&class_off.to_be_bytes());
     sub.extend_from_slice(&state_off.to_be_bytes());

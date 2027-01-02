@@ -861,19 +861,28 @@ impl TextShaper {
         }
 
         if !gpos_outcome.kern_applied
-            && mask.has(SfntTag::KERN)
+            && (mask.has(SfntTag::KERN) || mask.has(SfntTag::KERX))
             && features.has_bit(OpenTypeFeatureSet::BIT_KERN)
         {
-            for i in 0..slots.len().saturating_sub(1) {
-                if is_mark_flags[i] || is_joiner_flags[i] {
-                    continue;
-                }
-                if let Some(nxt) =
-                    ((i + 1)..slots.len()).find(|&k| !is_mark_flags[k] && !is_joiner_flags[k])
-                {
-                    let k_units =
-                        face.legacy_pair_kerning_units(slots[i].gid, slots[nxt].gid) as i32;
-                    pos_adjusts[i].x_advance += k_units;
+            let mut vis_indices: Vec<usize> = (0..slots.len())
+                .filter(|&i| !is_mark_flags[i] && !is_joiner_flags[i])
+                .collect();
+            if is_rtl {
+                vis_indices.reverse();
+            }
+            if vis_indices.len() >= 2 {
+                let vis_gids: Vec<u16> = vis_indices.iter().map(|&i| slots[i].gid).collect();
+                let mut vis_adj = vec![0i32; vis_gids.len()];
+                if face.apply_aat_kerning_slice(&vis_gids, &mut vis_adj) {
+                    for (k, &orig_idx) in vis_indices.iter().enumerate() {
+                        let v = vis_adj[k];
+                        if v != 0 {
+                            pos_adjusts[orig_idx].x_advance += v;
+                            if is_rtl {
+                                pos_adjusts[orig_idx].x_placement += v;
+                            }
+                        }
+                    }
                 }
             }
         }

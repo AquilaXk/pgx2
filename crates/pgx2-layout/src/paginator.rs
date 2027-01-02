@@ -26,14 +26,162 @@ use crate::*;
 use pgx2_contracts::{Q26Pt, SecurityBudget};
 use pgx2_font::{substitute_font_metrics, FontFace};
 use pgx2_model::{
-    BodyStorageSnapshot, DocumentMode, FloatingShape, FootnoteEntry, InlineImage, ListKind,
-    ModelError, NumberAttachmentKind, NumberAttachmentSpan, PagesChart, PagesDocument,
-    PagesEquation, PagesTable, SectionStartKind, ShapeAnchor, TabStopAlignment, TextAlignment,
-    OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
+    BodyStorageSnapshot, DocumentMode, ExtendedParagraphStyle, FloatingShape, FootnoteEntry,
+    InlineImage, LineSpacingMode, ListKind, ModelError, NumberAttachmentKind, NumberAttachmentSpan,
+    PagesChart, PagesDocument, PagesEquation, PagesTable, ParagraphStyleSummary, SectionStartKind,
+    ShapeAnchor, TabStopAlignment, TextAlignment, OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
 };
 use pgx2_shaping::{justify_shaped_line_in_place, ShapingWordCache};
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
+
+fn is_rtl_script_char(c: char) -> bool {
+    let cp = c as u32;
+    matches!(
+        cp,
+        0x0590..=0x05FF
+            | 0x0600..=0x06FF
+            | 0x0750..=0x077F
+            | 0x08A0..=0x08FF
+            | 0xFB1D..=0xFDFF
+            | 0xFE70..=0xFEFF
+    )
+}
+
+/// Expands line height and baseline offset when Arabic or Hebrew characters on a line
+/// are missing from their effective segment font and trigger a taller fallback font.
+#[allow(clippy::too_many_arguments)]
+fn apply_rtl_fallback_line_metrics(
+    display_text: &str,
+    segments: &[InlineSegment],
+    font_fp: FpPt,
+    style: &ParagraphStyleSummary,
+    ext_style: Option<&ExtendedParagraphStyle>,
+    cfg: &LayoutConfig,
+    line_h: &mut i32,
+    baseline_off: &mut i32,
+) {
+    if matches!(
+        ext_style.and_then(|e| e.line_spacing),
+        Some(LineSpacingMode::ExactPt(_))
+    ) {
+        return;
+    }
+    if !display_text.chars().any(is_rtl_script_char) {
+        return;
+    }
+    let Some(reg) = cfg.font_registry.as_ref() else {
+        return;
+    };
+    let q_size = Q26Pt(font_fp.0);
+    let mut best_union_lh = 0i32;
+    let mut best_max_asc = 0i32;
+
+    let mut check_run = |text: &str, fam: &str, bold: bool, italic: bool| {
+        if !text.chars().any(is_rtl_script_char) {
+            return;
+        }
+        let is_mono = fam.contains("Menlo") || fam.contains("Mono") || fam.contains("Courier");
+        let Some((prim_id, prim_face)) = cfg.resolve_face_for_style(fam, bold, italic, is_mono)
+        else {
+            return;
+        };
+        if substitute_font_metrics(fam, prim_face, style.font_size_pt, is_mono).is_some() {
+            return;
+        }
+        let Some(sample_ch) = text
+            .chars()
+            .find(|&c| is_rtl_script_char(c) && prim_face.glyph_id(c) == 0)
+        else {
+            return;
+        };
+        let Some((fb_id, _)) = reg.resolve_char_fallback(prim_id, sample_ch) else {
+            return;
+        };
+        let Some(fb) = reg.face(fb_id) else {
+            return;
+        };
+        let prim_asc = prim_face
+            .design_units_to_q26(prim_face.typographic_ascender().max(0) as i32, q_size)
+            .0;
+        let prim_desc = prim_face
+            .design_units_to_q26((-prim_face.typographic_descender()).max(0) as i32, q_size)
+            .0;
+        let prim_gap = prim_face
+            .design_units_to_q26(prim_face.typographic_line_gap().max(0) as i32, q_size)
+            .0;
+        let fb_asc = fb
+            .design_units_to_q26(fb.hhea.ascender.max(0) as i32, q_size)
+            .0;
+        let fb_desc = fb
+            .design_units_to_q26((-fb.hhea.descender).max(0) as i32, q_size)
+            .0;
+        let fb_gap = fb
+            .design_units_to_q26(fb.hhea.line_gap.max(0) as i32, q_size)
+            .0;
+        let fb_total = fb_asc + fb_desc + fb_gap;
+        if fb_total <= prim_asc + prim_desc + prim_gap || fb_total <= *line_h {
+            return;
+        }
+        let max_asc = prim_asc.max(fb_asc);
+        let max_desc = prim_desc.max(fb_desc);
+        let max_gap = prim_gap.max(fb_gap);
+        let union_lh = max_asc + max_desc + max_gap;
+        if union_lh > best_union_lh {
+            best_union_lh = union_lh;
+            best_max_asc = max_asc;
+        }
+    };
+
+    if segments.is_empty() {
+        check_run(
+            display_text,
+            &style.font_family,
+            style.bold_heading,
+            style.italic,
+        );
+    } else {
+        for seg in segments {
+            let fam = seg
+                .font_family
+                .as_deref()
+                .filter(|f| !f.is_empty())
+                .unwrap_or(&style.font_family);
+            check_run(&seg.text, fam, seg.bold, seg.italic);
+        }
+    }
+
+    if best_union_lh <= 0 {
+        return;
+    }
+    let mut union_lh = best_union_lh;
+    match ext_style.and_then(|e| e.line_spacing) {
+        Some(LineSpacingMode::Multiple(mult)) if mult > 0.1 && mult < 10.0 => {
+            union_lh = ((union_lh as f32) * mult).round() as i32;
+        }
+        Some(LineSpacingMode::AtLeastPt(pt)) => {
+            union_lh = union_lh.max(FpPt::from_f32(pt.max(1.0)).0);
+        }
+        Some(LineSpacingMode::MaximumPt(pt)) => {
+            union_lh = union_lh.min(FpPt::from_f32(pt.max(1.0)).0).max(font_fp.0);
+        }
+        Some(LineSpacingMode::BetweenPt(_)) => {}
+        _ => {
+            if let Some(mult) = style.line_spacing_multiple {
+                if mult > 0.5 && mult < 5.0 {
+                    union_lh = ((union_lh as f32) * mult).round() as i32;
+                }
+            }
+        }
+    }
+    if union_lh > *line_h {
+        *line_h = union_lh;
+    }
+    let target_bo = best_max_asc.min(*line_h - (font_fp.0 >> 3));
+    if target_bo > *baseline_off {
+        *baseline_off = target_bo;
+    }
+}
 
 fn format_cjk_numeral(mut n: u32) -> String {
     const DIGITS: [char; 10] = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
@@ -2075,6 +2223,16 @@ pub fn paginate_snapshot_cached(
                 &mut body_lh,
                 &mut body_bo,
             );
+            apply_rtl_fallback_line_metrics(
+                &clean_para,
+                &[],
+                font_fp,
+                active_style,
+                ext_para,
+                cfg,
+                &mut body_lh,
+                &mut body_bo,
+            );
             let dc_span_h = (dc_lines as i32) * body_lh;
             let fn_res_dc = if !para_fns.is_empty() {
                 measure_footnotes_reserve(
@@ -2821,6 +2979,16 @@ pub fn paginate_snapshot_cached(
                     &mut eff_line_h,
                     &mut eff_baseline_off,
                 );
+                apply_rtl_fallback_line_metrics(
+                    l_text,
+                    &segments,
+                    font_fp,
+                    active_style,
+                    ext_para,
+                    cfg,
+                    &mut eff_line_h,
+                    &mut eff_baseline_off,
+                );
                 if !is_last_line
                     && segments.iter().any(|s| {
                         s.font_family
@@ -3083,39 +3251,68 @@ pub fn paginate_snapshot_cached(
                             }
                             _ => stop_x.max(pen_x + min_tab_gap),
                         };
-                        let pad_lr = FpPt::from_f32(1.0).0;
-                        let gap_w = seg_x - pen_x - pad_lr * 2;
+                        let pad_l = FpPt::from_f32(1.5).0;
+                        let pad_r = FpPt::from_f32(0.5).0;
+                        let gap_w = seg_x - pen_x - pad_l - pad_r;
                         if let (Some(leader_glyph), true) =
                             (leader_glyph_opt, gap_w > FpPt::from_f32(4.0).0)
                         {
+                            let tab_segs = build_inline_segments_from_runs(
+                                "\t",
+                                tab_u16,
+                                active_style,
+                                &snap.char_runs,
+                                &meta.char_styles,
+                                &meta.hyperlinks,
+                                &meta.comments,
+                                cfg.show_comments,
+                                &meta.tracked_changes,
+                                &meta.tracked_change_color_hex,
+                                &footnote_sup_ranges,
+                            );
+                            let leader_fp = tab_segs
+                                .first()
+                                .and_then(|s| s.font_size_override)
+                                .or_else(|| seg_segs.first().and_then(|s| s.font_size_override))
+                                .unwrap_or(font_fp);
+                            let leader_col = tab_segs
+                                .first()
+                                .map(|s| s.color_hex.clone())
+                                .unwrap_or_else(|| color_hex.clone());
                             let mut leader_st = active_style.clone();
                             leader_st.bold_heading = false;
                             leader_st.italic = false;
+                            leader_st.font_size_pt = leader_fp.to_f32();
                             let glyph_s = leader_glyph.to_string();
                             let dot_w = shape_single_line_for_style(
                                 &glyph_s,
                                 0,
-                                font_fp,
+                                leader_fp,
                                 &leader_st,
                                 cfg,
                                 &mut cache.word_cache,
                             )
                             .map(|sl| sl.total_advance.0)
                             .filter(|&w| w > 0)
-                            .unwrap_or_else(|| measure_char_q26(leader_glyph, font_fp, false, cfg))
+                            .unwrap_or_else(|| {
+                                measure_char_q26(leader_glyph, leader_fp, false, cfg)
+                            })
                             .max(FpPt::from_f32(1.8).0);
                             let n_dots = ((gap_w / dot_w).max(1) as usize).min(240);
                             let leader_str: String =
                                 std::iter::repeat_n(leader_glyph, n_dots).collect();
                             let leader_w = (n_dots as i32).saturating_mul(dot_w);
-                            let leader_x = (seg_x - pad_lr - leader_w).max(pen_x + pad_lr);
-                            let l_seg = InlineSegment::plain(
+                            let leader_x = (seg_x - pad_r - leader_w).max(pen_x + pad_l);
+                            let mut l_seg = InlineSegment::plain(
                                 leader_str.clone(),
                                 false,
                                 false,
                                 false,
-                                color_hex.clone(),
+                                leader_col.clone(),
                             );
+                            if leader_fp != font_fp {
+                                l_seg.font_size_override = Some(leader_fp);
+                            }
                             cur_lines.push(PositionedLine {
                                 text: leader_str,
                                 utf16_start: tab_u16,
@@ -3126,12 +3323,12 @@ pub fn paginate_snapshot_cached(
                                 width: FpPt(leader_w),
                                 target_width: FpPt(leader_w),
                                 height: FpPt(eff_line_h),
-                                font_size: font_fp,
+                                font_size: leader_fp,
                                 alignment: TextAlignment::Left,
                                 bold: false,
                                 italic: false,
                                 underline: false,
-                                color_hex: color_hex.clone(),
+                                color_hex: leader_col,
                                 font_family: active_style.font_family.clone(),
                                 tracked_change_bar_hex: None,
                                 list_marker: None,
@@ -3680,6 +3877,16 @@ pub fn paginate_snapshot_cached(
                         &mut dyn_line_h,
                         &mut dyn_baseline_off,
                     );
+                    apply_rtl_fallback_line_metrics(
+                        &l_text,
+                        &segments,
+                        font_fp,
+                        active_style,
+                        ext_para,
+                        cfg,
+                        &mut dyn_line_h,
+                        &mut dyn_baseline_off,
+                    );
                     row_line_h = row_line_h.max(dyn_line_h);
                     let has_left_border =
                         (active_style.border_sides & 4) != 0 && !l_text.trim().is_empty();
@@ -3812,11 +4019,12 @@ pub fn paginate_snapshot_cached(
                 .border_color
                 .map(|c| c.to_css_hex())
                 .unwrap_or_else(|| "#6e6e6e".to_string());
+            let rule_thick = FpPt::from_f32(active_style.border_width_pt.max(0.5));
             cur_prims.push(PagePrimitive::HorizontalRule {
                 x: FpPt(left_m.0 + c_rx),
-                y: FpPt(cur_y),
+                y: FpPt(cur_y.saturating_sub(rule_thick.0 >> 1)),
                 width: FpPt(c_w),
-                thickness: FpPt::from_f32(active_style.border_width_pt.max(0.5)),
+                thickness: rule_thick,
                 color_hex: rule_col,
             });
         }

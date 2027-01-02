@@ -180,8 +180,15 @@ pub(crate) fn typeset_equation_with_layout_metrics(
     let t0 = compile_at(eq.font_size_pt)?;
     let target_h = eq.ascent_pt + eq.descent_pt;
     let is_tall_display_frac = eq.display_mode && target_h > 30.0 && eq.descent_pt > 14.0;
-    let mut res = if is_tall_display_frac {
-        let eff_fs = (eq.font_size_pt * 0.84).clamp(7.0, 22.0);
+    let mut res = if is_tall_display_frac && t0.total_height_pt > 4.0 {
+        let h_scale = target_h / t0.total_height_pt;
+        let w_scale = if eq.width_pt > 8.0 && t0.width_pt > 4.0 {
+            eq.width_pt / t0.width_pt
+        } else {
+            h_scale
+        };
+        let scale = w_scale.min(h_scale * 1.12).clamp(0.92, 1.06);
+        let eff_fs = (eq.font_size_pt * scale).clamp(8.0, 22.0);
         compile_at(eff_fs)?
     } else if eq.display_mode && target_h > 18.0 && t0.total_height_pt > 4.0 {
         let eff_target_w = eq.width_pt * 1.22;
@@ -216,9 +223,12 @@ pub(crate) fn typeset_equation_with_layout_metrics(
     } else {
         t0
     };
-    if eq.display_mode && !is_tall_display_frac && target_h > 18.0 && res.total_height_pt > target_h
-    {
-        let dy = 0.5 * (target_h - res.total_height_pt);
+    if eq.display_mode && target_h > 18.0 && res.total_height_pt > target_h {
+        let dy = if is_tall_display_frac {
+            (eq.ascent_pt - res.ascent_pt).clamp(-3.0, 3.0)
+        } else {
+            0.5 * (target_h - res.total_height_pt)
+        };
         for p in &mut res.primitives {
             match p {
                 pgx2_equation::EquationPrimitive::GlyphRun { y_baseline_pt, .. } => {
