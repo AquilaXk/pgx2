@@ -1510,15 +1510,15 @@ impl Default for ReflectionSpec {
 }
 
 impl ReflectionSpec {
-    /// Decodes a `TSD.ReflectionArchive` message (`f1` = opacity, defaulting to `0.5` when omitted
-    /// or when the submessage is empty).
+    /// Decodes a `TSD.ReflectionArchive` message (`f1` = opacity, defaulting to `0.5` when a
+    /// non-empty submessage omits `f1`). Returns `Ok(None)` for 0-byte empty submessages, which
+    /// style property maps emit as disabled/null placeholders matching `ShadowArchive`.
     #[doc(hidden)]
     pub fn decode_tsd_reflection_bytes(bytes: &[u8]) -> Result<Option<Self>, WireError> {
-        let msg = if bytes.is_empty() {
-            RawMessage::default()
-        } else {
-            RawMessage::decode(bytes)?
-        };
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        let msg = RawMessage::decode(bytes)?;
         let opacity = msg.get_f32(1).unwrap_or(0.5);
         if !opacity.is_finite() || opacity <= 0.0 {
             return Ok(None);

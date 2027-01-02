@@ -477,10 +477,18 @@ fn p0_11_shadow_reflection_defaults_mask_transform_and_instant_alpha() {
     assert_eq!(det_cv.kind, ShadowKind::Curved);
     assert!((det_cv.curve - (-0.45)).abs() < 1e-4);
 
-    let refl_empty = ReflectionSpec::decode_tsd_reflection_bytes(&[])
+    assert!(
+        ReflectionSpec::decode_tsd_reflection_bytes(&[])
+            .unwrap()
+            .is_none(),
+        "0-byte empty ReflectionArchive placeholder must decode as None"
+    );
+    let mut refl_default = RawMessage::default();
+    refl_default.set_varint(2, 1);
+    let refl_nonempty_default = ReflectionSpec::decode_tsd_reflection_bytes(&refl_default.encode())
         .unwrap()
-        .expect("empty ReflectionArchive defaults opacity to 0.5");
-    assert!((refl_empty.opacity - 0.5).abs() < 1e-4);
+        .expect("non-empty ReflectionArchive omitting f1 defaults opacity to 0.5");
+    assert!((refl_nonempty_default.opacity - 0.5).abs() < 1e-4);
 
     let mut refl_zero = RawMessage::default();
     refl_zero.set_f32(1, 0.0);

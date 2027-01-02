@@ -5,9 +5,12 @@
 use crate::paint_blend::{BlendMode, PaintShader, RasterCanvas, StrokeStylePx};
 use crate::subpixel_edge::{RasterError, RasterPath2D};
 use pgx2_contracts::SecurityBudget;
-use pgx2_drawable::{BezierPath, ColorRgba8, DashPattern, FillRule, LineCap, LineJoin};
+use pgx2_drawable::{
+    BezierPath, ColorRgba8, DashPattern, FillRule, GradientStop, LineCap, LineJoin,
+};
 use pgx2_image::RasterImage;
 use pgx2_layout::PageScene;
+use std::collections::BTreeMap;
 
 use super::text_render::{
     measure_text_run_styled_px, render_text_run_styled_rotated, snap_baseline_px,
@@ -108,6 +111,130 @@ fn resolve_svg_font_family<'a>(tag: &'a str, page: &PageScene) -> (&'a str, bool
     ("HelveticaNeue", false)
 }
 
+const MAX_SVG_LINEAR_GRADIENTS: usize = 256;
+const MAX_SVG_GRADIENT_STOPS: usize = 64;
+
+#[derive(Debug, Clone)]
+struct SvgLinearGradientDef {
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    user_space_on_use: bool,
+    stops: Vec<GradientStop>,
+}
+
+fn parse_svg_grad_coord(raw: Option<&str>, default_val: f32) -> f32 {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return default_val;
+    };
+    if let Some(pct) = s.strip_suffix('%') {
+        if let Ok(v) = pct.trim().parse::<f32>() {
+            if v.is_finite() {
+                return v / 100.0;
+            }
+        }
+        return default_val;
+    }
+    if let Ok(v) = s.trim_end_matches("px").parse::<f32>() {
+        if v.is_finite() {
+            return v;
+        }
+    }
+    default_val
+}
+
+fn extract_style_prop<'a>(tag: &'a str, prop: &str) -> Option<&'a str> {
+    let style = extract_xml_attr(tag, "style")?;
+    for decl in style.split(';') {
+        if let Some((k, v)) = decl.split_once(':') {
+            if k.trim().eq_ignore_ascii_case(prop) {
+                let val = v.trim();
+                if !val.is_empty() {
+                    return Some(val);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_svg_stop_element(tag: &str) -> Option<GradientStop> {
+    let offset_raw = extract_xml_attr(tag, "offset").unwrap_or("0");
+    let fraction = if let Some(pct) = offset_raw.trim().strip_suffix('%') {
+        pct.trim().parse::<f32>().ok().unwrap_or(0.0) / 100.0
+    } else {
+        offset_raw.trim().parse::<f32>().ok().unwrap_or(0.0)
+    }
+    .clamp(0.0, 1.0);
+    let color_str = extract_xml_attr(tag, "stop-color")
+        .or_else(|| extract_style_prop(tag, "stop-color"))
+        .unwrap_or("#000000");
+    let mut color = parse_css_color(color_str, ColorRgba8::BLACK);
+    let op = extract_xml_attr(tag, "stop-opacity")
+        .or_else(|| extract_style_prop(tag, "stop-opacity"))
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .unwrap_or(1.0)
+        .clamp(0.0, 1.0);
+    color.a = ((color.a as f32) * op).round().clamp(0.0, 255.0) as u8;
+    Some(GradientStop::new(fraction, color))
+}
+
+fn extract_url_fragment_id(raw: &str) -> Option<&str> {
+    let t = raw.trim();
+    let inner = t.strip_prefix("url(")?.strip_suffix(')')?.trim();
+    let unquoted = inner.trim_matches(|c| c == '"' || c == '\'').trim();
+    let id = unquoted.strip_prefix('#')?;
+    if id.is_empty() {
+        None
+    } else {
+        Some(id)
+    }
+}
+
+fn build_svg_gradient_shader(
+    def: &SvgLinearGradientDef,
+    path: &RasterPath2D,
+    ox: f32,
+    oy: f32,
+    pt_to_px: f32,
+    opacity: f32,
+) -> Option<PaintShader> {
+    if def.stops.is_empty() {
+        return None;
+    }
+    let (x0, y0, x1, y1) = if def.user_space_on_use {
+        (
+            def.x1 * pt_to_px + ox,
+            def.y1 * pt_to_px + oy,
+            def.x2 * pt_to_px + ox,
+            def.y2 * pt_to_px + oy,
+        )
+    } else {
+        let bounds = path.control_bounds_px();
+        if !bounds.is_valid() {
+            return None;
+        }
+        let bw = bounds.width().max(1.0);
+        let bh = bounds.height().max(1.0);
+        (
+            bounds.min_x + def.x1 * bw,
+            bounds.min_y + def.y1 * bh,
+            bounds.min_x + def.x2 * bw,
+            bounds.min_y + def.y2 * bh,
+        )
+    };
+    Some(PaintShader::linear_from_points(
+        x0,
+        y0,
+        x1,
+        y1,
+        &def.stops,
+        opacity.clamp(0.0, 1.0),
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn rasterize_svg_group_fragment(
     canvas: &mut RasterCanvas,
@@ -120,7 +247,20 @@ pub fn rasterize_svg_group_fragment(
     budget: &SecurityBudget,
 ) -> Result<(), RasterError> {
     budget.validate()?;
+    let max_bytes = budget.max_entry_bytes().min(4 * 1024 * 1024);
+    if svg.len() > max_bytes {
+        return Err(RasterError::Budget(
+            pgx2_contracts::BudgetViolation::EntryBytesExceeded {
+                actual: svg.len(),
+                limit: max_bytes,
+            },
+        ));
+    }
+    let max_gradients = budget.max_xml_nodes().clamp(1, MAX_SVG_LINEAR_GRADIENTS);
     let mut tx_stack: Vec<(f32, f32)> = vec![(base_ox_px, base_oy_px)];
+    let mut gradients: BTreeMap<String, SvgLinearGradientDef> = BTreeMap::new();
+    let mut active_grad: Option<(String, SvgLinearGradientDef)> = None;
+    let mut in_defs = false;
     let mut idx = 0usize;
     let bytes = svg.as_bytes();
 
@@ -140,6 +280,15 @@ pub fn rasterize_svg_group_fragment(
             let close_name = rest.trim();
             if close_name == "g" && tx_stack.len() > 1 {
                 tx_stack.pop();
+            } else if close_name == "defs" {
+                in_defs = false;
+            } else if close_name == "linearGradient" {
+                if let Some((gid, mut gdef)) = active_grad.take() {
+                    if !gdef.stops.is_empty() && gradients.len() < max_gradients {
+                        gdef.stops.sort_by(|a, b| a.fraction.total_cmp(&b.fraction));
+                        gradients.insert(gid, gdef);
+                    }
+                }
             }
             continue;
         }
@@ -157,6 +306,40 @@ pub fn rasterize_svg_group_fragment(
         let (cur_ox, cur_oy) = *tx_stack.last().unwrap_or(&(base_ox_px, base_oy_px));
 
         match tag_name {
+            "defs" => {
+                if !self_closing {
+                    in_defs = true;
+                }
+            }
+            "linearGradient" => {
+                if gradients.len() < max_gradients {
+                    if let Some(gid) = extract_xml_attr(clean_tag, "id").filter(|s| !s.is_empty()) {
+                        let user_space = extract_xml_attr(clean_tag, "gradientUnits")
+                            .is_some_and(|u| u.trim() == "userSpaceOnUse");
+                        let gdef = SvgLinearGradientDef {
+                            x1: parse_svg_grad_coord(extract_xml_attr(clean_tag, "x1"), 0.0),
+                            y1: parse_svg_grad_coord(extract_xml_attr(clean_tag, "y1"), 0.0),
+                            x2: parse_svg_grad_coord(extract_xml_attr(clean_tag, "x2"), 1.0),
+                            y2: parse_svg_grad_coord(extract_xml_attr(clean_tag, "y2"), 0.0),
+                            user_space_on_use: user_space,
+                            stops: Vec::new(),
+                        };
+                        if !self_closing {
+                            active_grad = Some((gid.to_string(), gdef));
+                        }
+                    }
+                }
+            }
+            "stop" => {
+                if let Some((_, ref mut gdef)) = active_grad {
+                    if gdef.stops.len() < MAX_SVG_GRADIENT_STOPS {
+                        if let Some(st) = parse_svg_stop_element(clean_tag) {
+                            gdef.stops.push(st);
+                        }
+                    }
+                }
+            }
+            _ if in_defs => {}
             "g" => {
                 let (dx, dy) = parse_svg_translate_px(clean_tag, pt_to_px);
                 if !self_closing {
@@ -177,7 +360,9 @@ pub fn rasterize_svg_group_fragment(
                     if let Some((deg, cx, cy)) = parse_svg_rotate_px(clean_tag, ox, oy, pt_to_px) {
                         p = p.rotated_around_px(cx, cy, deg);
                     }
-                    paint_svg_element_path(canvas, &p, clean_tag, pt_to_px, true, budget)?;
+                    paint_svg_element_path(
+                        canvas, &p, clean_tag, ox, oy, pt_to_px, true, &gradients, budget,
+                    )?;
                 }
             }
             "line" => {
@@ -193,27 +378,37 @@ pub fn rasterize_svg_group_fragment(
                 if let Some((deg, cx, cy)) = parse_svg_rotate_px(clean_tag, ox, oy, pt_to_px) {
                     p = p.rotated_around_px(cx, cy, deg);
                 }
-                paint_svg_element_path(canvas, &p, clean_tag, pt_to_px, false, budget)?;
+                paint_svg_element_path(
+                    canvas, &p, clean_tag, ox, oy, pt_to_px, false, &gradients, budget,
+                )?;
             }
             "circle" => {
                 let (tdx, tdy) = parse_svg_translate_px(clean_tag, pt_to_px);
-                let cx = attr_f32(clean_tag, "cx", 0.0) * pt_to_px + cur_ox + tdx;
-                let cy = attr_f32(clean_tag, "cy", 0.0) * pt_to_px + cur_oy + tdy;
+                let ox = cur_ox + tdx;
+                let oy = cur_oy + tdy;
+                let cx = attr_f32(clean_tag, "cx", 0.0) * pt_to_px + ox;
+                let cy = attr_f32(clean_tag, "cy", 0.0) * pt_to_px + oy;
                 let r = attr_f32(clean_tag, "r", 0.0) * pt_to_px;
                 if r > 0.0 {
                     let p = RasterPath2D::circle_px(cx, cy, r);
-                    paint_svg_element_path(canvas, &p, clean_tag, pt_to_px, true, budget)?;
+                    paint_svg_element_path(
+                        canvas, &p, clean_tag, ox, oy, pt_to_px, true, &gradients, budget,
+                    )?;
                 }
             }
             "ellipse" => {
                 let (tdx, tdy) = parse_svg_translate_px(clean_tag, pt_to_px);
-                let cx = attr_f32(clean_tag, "cx", 0.0) * pt_to_px + cur_ox + tdx;
-                let cy = attr_f32(clean_tag, "cy", 0.0) * pt_to_px + cur_oy + tdy;
+                let ox = cur_ox + tdx;
+                let oy = cur_oy + tdy;
+                let cx = attr_f32(clean_tag, "cx", 0.0) * pt_to_px + ox;
+                let cy = attr_f32(clean_tag, "cy", 0.0) * pt_to_px + oy;
                 let rx = attr_f32(clean_tag, "rx", 0.0) * pt_to_px;
                 let ry = attr_f32(clean_tag, "ry", 0.0) * pt_to_px;
                 if rx > 0.0 && ry > 0.0 {
                     let p = RasterPath2D::ellipse_px(cx, cy, rx, ry);
-                    paint_svg_element_path(canvas, &p, clean_tag, pt_to_px, true, budget)?;
+                    paint_svg_element_path(
+                        canvas, &p, clean_tag, ox, oy, pt_to_px, true, &gradients, budget,
+                    )?;
                 }
             }
             "polygon" | "polyline" => {
@@ -241,7 +436,9 @@ pub fn rasterize_svg_group_fragment(
                         {
                             p = p.rotated_around_px(cx, cy, deg);
                         }
-                        paint_svg_element_path(canvas, &p, clean_tag, pt_to_px, closed, budget)?;
+                        paint_svg_element_path(
+                            canvas, &p, clean_tag, ox, oy, pt_to_px, closed, &gradients, budget,
+                        )?;
                     }
                 }
             }
@@ -257,7 +454,9 @@ pub fn rasterize_svg_group_fragment(
                         {
                             p = p.rotated_around_px(cx, cy, deg);
                         }
-                        paint_svg_element_path(canvas, &p, clean_tag, pt_to_px, true, budget)?;
+                        paint_svg_element_path(
+                            canvas, &p, clean_tag, ox, oy, pt_to_px, true, &gradients, budget,
+                        )?;
                     }
                 }
             }
@@ -335,12 +534,16 @@ pub fn rasterize_svg_group_fragment(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_svg_element_path(
     canvas: &mut RasterCanvas,
     path: &RasterPath2D,
     tag_attrs: &str,
+    ox: f32,
+    oy: f32,
     pt_to_px: f32,
     default_fill: bool,
+    gradients: &BTreeMap<String, SvgLinearGradientDef>,
     budget: &SecurityBudget,
 ) -> Result<(), RasterError> {
     let fill_opacity =
@@ -348,71 +551,87 @@ fn paint_svg_element_path(
     let stroke_opacity =
         attr_f32(tag_attrs, "stroke-opacity", 1.0) * attr_f32(tag_attrs, "opacity", 1.0);
 
-    let fill_str = extract_xml_attr(tag_attrs, "fill");
-    let should_fill = match fill_str {
-        Some(f) => !f.eq_ignore_ascii_case("none") && !f.starts_with("url("),
-        None => default_fill,
+    let fr = match extract_xml_attr(tag_attrs, "fill-rule") {
+        Some("evenodd") => FillRule::EvenOdd,
+        _ => FillRule::NonZero,
     };
-    if should_fill {
-        let mut fc = fill_str
-            .map(|f| parse_css_color(f, ColorRgba8::SLATE_900))
-            .unwrap_or(ColorRgba8::SLATE_900);
-        fc.a = ((fc.a as f32) * fill_opacity.clamp(0.0, 1.0)).round() as u8;
-        if fc.a > 0 {
-            let fr = match extract_xml_attr(tag_attrs, "fill-rule") {
-                Some("evenodd") => FillRule::EvenOdd,
-                _ => FillRule::NonZero,
-            };
-            canvas.fill_path(
-                path,
-                fr,
-                &PaintShader::Solid(fc),
-                BlendMode::SrcOver,
-                budget,
-            )?;
+    let fill_str =
+        extract_xml_attr(tag_attrs, "fill").or_else(|| extract_style_prop(tag_attrs, "fill"));
+    if let Some(grad_id) = fill_str.and_then(extract_url_fragment_id) {
+        if let Some(gdef) = gradients.get(grad_id) {
+            if let Some(shader) =
+                build_svg_gradient_shader(gdef, path, ox, oy, pt_to_px, fill_opacity)
+            {
+                canvas.fill_path(path, fr, &shader, BlendMode::SrcOver, budget)?;
+            }
         }
-    }
-
-    if let Some(st_str) = extract_xml_attr(tag_attrs, "stroke") {
-        if !st_str.eq_ignore_ascii_case("none") {
-            let mut sc = parse_css_color(st_str, ColorRgba8::SLATE_900);
-            sc.a = ((sc.a as f32) * stroke_opacity.clamp(0.0, 1.0)).round() as u8;
-            let sw = (attr_f32(tag_attrs, "stroke-width", 1.0) * pt_to_px).max(0.75);
-            if sc.a > 0 && sw > 0.0 {
-                let mut st = StrokeStylePx::solid(sw);
-                if let Some(cap) = extract_xml_attr(tag_attrs, "stroke-linecap") {
-                    st.cap = match cap {
-                        "round" => LineCap::Round,
-                        "square" => LineCap::Square,
-                        _ => LineCap::Butt,
-                    };
-                }
-                if let Some(join) = extract_xml_attr(tag_attrs, "stroke-linejoin") {
-                    st.join = match join {
-                        "round" => LineJoin::Round,
-                        "bevel" => LineJoin::Bevel,
-                        _ => LineJoin::Miter,
-                    };
-                }
-                if let Some(da) = extract_xml_attr(tag_attrs, "stroke-dasharray") {
-                    let segs: Vec<f32> = da
-                        .split(|c: char| c == ',' || c.is_whitespace())
-                        .filter(|s| !s.is_empty())
-                        .filter_map(|s| s.parse::<f32>().ok())
-                        .map(|v| (v * pt_to_px).max(0.75))
-                        .collect();
-                    if segs.len() >= 2 {
-                        st.dash_segments_px = segs;
-                    }
-                }
-                let _ = DashPattern::Solid;
-                canvas.stroke_path(
+    } else {
+        let should_fill = match fill_str {
+            Some(f) => !f.eq_ignore_ascii_case("none") && !f.starts_with("url("),
+            None => default_fill,
+        };
+        if should_fill {
+            let mut fc = fill_str
+                .map(|f| parse_css_color(f, ColorRgba8::SLATE_900))
+                .unwrap_or(ColorRgba8::SLATE_900);
+            fc.a = ((fc.a as f32) * fill_opacity.clamp(0.0, 1.0)).round() as u8;
+            if fc.a > 0 {
+                canvas.fill_path(
                     path,
-                    &st,
-                    &PaintShader::Solid(sc),
+                    fr,
+                    &PaintShader::Solid(fc),
                     BlendMode::SrcOver,
                     budget,
                 )?;
+            }
+        }
+    }
+
+    if let Some(st_str) =
+        extract_xml_attr(tag_attrs, "stroke").or_else(|| extract_style_prop(tag_attrs, "stroke"))
+    {
+        if !st_str.eq_ignore_ascii_case("none") {
+            let stroke_shader = if let Some(grad_id) = extract_url_fragment_id(st_str) {
+                gradients.get(grad_id).and_then(|gdef| {
+                    build_svg_gradient_shader(gdef, path, ox, oy, pt_to_px, stroke_opacity)
+                })
+            } else {
+                let mut sc = parse_css_color(st_str, ColorRgba8::SLATE_900);
+                sc.a = ((sc.a as f32) * stroke_opacity.clamp(0.0, 1.0)).round() as u8;
+                (sc.a > 0).then_some(PaintShader::Solid(sc))
+            };
+            let sw = (attr_f32(tag_attrs, "stroke-width", 1.0) * pt_to_px).max(0.75);
+            if let Some(shader) = stroke_shader {
+                if sw > 0.0 {
+                    let mut st = StrokeStylePx::solid(sw);
+                    if let Some(cap) = extract_xml_attr(tag_attrs, "stroke-linecap") {
+                        st.cap = match cap {
+                            "round" => LineCap::Round,
+                            "square" => LineCap::Square,
+                            _ => LineCap::Butt,
+                        };
+                    }
+                    if let Some(join) = extract_xml_attr(tag_attrs, "stroke-linejoin") {
+                        st.join = match join {
+                            "round" => LineJoin::Round,
+                            "bevel" => LineJoin::Bevel,
+                            _ => LineJoin::Miter,
+                        };
+                    }
+                    if let Some(da) = extract_xml_attr(tag_attrs, "stroke-dasharray") {
+                        let segs: Vec<f32> = da
+                            .split(|c: char| c == ',' || c.is_whitespace())
+                            .filter(|s| !s.is_empty())
+                            .filter_map(|s| s.parse::<f32>().ok())
+                            .map(|v| (v * pt_to_px).max(0.0))
+                            .collect();
+                        if segs.len() >= 2 {
+                            st.dash_segments_px = segs;
+                        }
+                    }
+                    let _ = DashPattern::Solid;
+                    canvas.stroke_path(path, &st, &shader, BlendMode::SrcOver, budget)?;
+                }
             }
         }
     }
@@ -589,10 +808,27 @@ pub fn resize_rgba_bilinear(src: &RasterImage, dst_w: u32, dst_h: u32) -> Raster
             let p01 = src.pixel_rgba(x0, y1);
             let p11 = src.pixel_rgba(x1, y1);
             let idx = ((y * dw + x) as usize) * 4;
-            for c in 0..4 {
-                let top = (p00[c] as f32) * (1.0 - wx) + (p10[c] as f32) * wx;
-                let bot = (p01[c] as f32) * (1.0 - wx) + (p11[c] as f32) * wx;
-                out[idx + c] = (top * (1.0 - wy) + bot * wy).round().clamp(0.0, 255.0) as u8;
+            let w00 = (1.0 - wx) * (1.0 - wy);
+            let w10 = wx * (1.0 - wy);
+            let w01 = (1.0 - wx) * wy;
+            let w11 = wx * wy;
+            let wa00 = w00 * (p00[3] as f32);
+            let wa10 = w10 * (p10[3] as f32);
+            let wa01 = w01 * (p01[3] as f32);
+            let wa11 = w11 * (p11[3] as f32);
+            let sum_a = wa00 + wa10 + wa01 + wa11;
+            if sum_a <= 1.0e-5 {
+                out[idx..idx + 4].copy_from_slice(&[0, 0, 0, 0]);
+            } else {
+                let inv_a = 1.0 / sum_a;
+                for c in 0..3 {
+                    let premul = wa00 * (p00[c] as f32)
+                        + wa10 * (p10[c] as f32)
+                        + wa01 * (p01[c] as f32)
+                        + wa11 * (p11[c] as f32);
+                    out[idx + c] = (premul * inv_a).round().clamp(0.0, 255.0) as u8;
+                }
+                out[idx + 3] = sum_a.round().clamp(0.0, 255.0) as u8;
             }
         }
     }

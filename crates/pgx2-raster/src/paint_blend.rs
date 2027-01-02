@@ -7,8 +7,9 @@ use crate::subpixel_edge::{
 };
 use pgx2_contracts::{Affine2DQ26, SecurityBudget};
 use pgx2_drawable::{
-    ColorRgba8, DashPattern, DrawableFill, DrawableStroke, DropShadowSpec, FillRule, GradientStop,
-    ImageFillTechnique, LineCap, LineJoin, PointF32, RectF32, ReflectionSpec,
+    ColorRgba8, DashPattern, DrawableFill, DrawableStroke, DropShadowSpec, ExtendedBlendMode,
+    FillRule, GradientStop, ImageFillTechnique, LineCap, LineJoin, PointF32, RectF32,
+    ReflectionSpec, ShadowDetails, ShadowKind,
 };
 use pgx2_image::{PhysicalDpi, RasterImage};
 use std::f32::consts::{PI, TAU};
@@ -28,6 +29,65 @@ pub enum BlendMode {
     Screen,
     Darken,
     Lighten,
+    Overlay,
+    ColorDodge,
+    ColorBurn,
+    HardLight,
+    SoftLight,
+    Difference,
+    Exclusion,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
+}
+
+impl BlendMode {
+    /// Converts a drawable [`ExtendedBlendMode`] into the rasterizer [`BlendMode`].
+    #[inline]
+    pub(crate) const fn from_extended(mode: ExtendedBlendMode) -> Self {
+        match mode {
+            ExtendedBlendMode::Normal => Self::SrcOver,
+            ExtendedBlendMode::Multiply => Self::Multiply,
+            ExtendedBlendMode::Screen => Self::Screen,
+            ExtendedBlendMode::Overlay => Self::Overlay,
+            ExtendedBlendMode::Darken => Self::Darken,
+            ExtendedBlendMode::Lighten => Self::Lighten,
+            ExtendedBlendMode::ColorDodge => Self::ColorDodge,
+            ExtendedBlendMode::ColorBurn => Self::ColorBurn,
+            ExtendedBlendMode::HardLight => Self::HardLight,
+            ExtendedBlendMode::SoftLight => Self::SoftLight,
+            ExtendedBlendMode::Difference => Self::Difference,
+            ExtendedBlendMode::Exclusion => Self::Exclusion,
+            ExtendedBlendMode::Hue => Self::Hue,
+            ExtendedBlendMode::Saturation => Self::Saturation,
+            ExtendedBlendMode::Color => Self::Color,
+            ExtendedBlendMode::Luminosity => Self::Luminosity,
+        }
+    }
+
+    #[inline]
+    const fn to_extended(self) -> Option<ExtendedBlendMode> {
+        match self {
+            Self::SrcOver => Some(ExtendedBlendMode::Normal),
+            Self::Src => None,
+            Self::Multiply => Some(ExtendedBlendMode::Multiply),
+            Self::Screen => Some(ExtendedBlendMode::Screen),
+            Self::Overlay => Some(ExtendedBlendMode::Overlay),
+            Self::Darken => Some(ExtendedBlendMode::Darken),
+            Self::Lighten => Some(ExtendedBlendMode::Lighten),
+            Self::ColorDodge => Some(ExtendedBlendMode::ColorDodge),
+            Self::ColorBurn => Some(ExtendedBlendMode::ColorBurn),
+            Self::HardLight => Some(ExtendedBlendMode::HardLight),
+            Self::SoftLight => Some(ExtendedBlendMode::SoftLight),
+            Self::Difference => Some(ExtendedBlendMode::Difference),
+            Self::Exclusion => Some(ExtendedBlendMode::Exclusion),
+            Self::Hue => Some(ExtendedBlendMode::Hue),
+            Self::Saturation => Some(ExtendedBlendMode::Saturation),
+            Self::Color => Some(ExtendedBlendMode::Color),
+            Self::Luminosity => Some(ExtendedBlendMode::Luminosity),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +167,28 @@ impl PaintShader {
             lut[i] = [color.r, color.g, color.b, a];
         }
         lut
+    }
+
+    /// Builds a linear gradient shader directly from explicit start and end coordinates in pixels.
+    pub(crate) fn linear_from_points(
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        stops: &[GradientStop],
+        opacity: f32,
+    ) -> Self {
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let len_sq = (dx * dx + dy * dy).max(1.0e-6);
+        Self::LinearGradient256 {
+            x0,
+            y0,
+            dx,
+            dy,
+            inv_len_sq: 1.0 / len_sq,
+            lut: Self::build_gradient_lut(stops, opacity),
+        }
     }
 
     pub fn linear_in_rect(
@@ -233,14 +315,34 @@ impl PaintShader {
                 radius,
                 lut,
             } => {
-                let dfx = px_x - *fx;
-                let dfy = px_y - *fy;
-                let dcx = px_x - *cx;
-                let dcy = px_y - *cy;
-                let dist_focal = (dfx * dfx + dfy * dfy).sqrt();
-                let dist_center = (dcx * dcx + dcy * dcy).sqrt();
-                let blended = 0.65 * dist_focal + 0.35 * dist_center;
-                let t = (blended / (*radius)).clamp(0.0, 1.0);
+                let r = (*radius).max(1.0e-4);
+                let mut fpx = *fx;
+                let mut fpy = *fy;
+                let mut dx = *cx - fpx;
+                let mut dy = *cy - fpy;
+                let dist_fc_sq = dx * dx + dy * dy;
+                let t = if dist_fc_sq <= 1.0e-8 {
+                    let px = px_x - *cx;
+                    let py = px_y - *cy;
+                    ((px * px + py * py).sqrt() / r).clamp(0.0, 1.0)
+                } else {
+                    let max_fc = r * 0.995;
+                    if dist_fc_sq > max_fc * max_fc {
+                        let dist_fc = dist_fc_sq.sqrt();
+                        let scale = max_fc / dist_fc;
+                        dx *= scale;
+                        dy *= scale;
+                        fpx = *cx - dx;
+                        fpy = *cy - dy;
+                    }
+                    let px = px_x - fpx;
+                    let py = px_y - fpy;
+                    let neg_a = (r * r - (dx * dx + dy * dy)).max(1.0e-6);
+                    let hb = -(px * dx + py * dy);
+                    let c_q = px * px + py * py;
+                    let disc = (hb * hb + neg_a * c_q).max(0.0);
+                    ((hb + disc.sqrt()) / neg_a).clamp(0.0, 1.0)
+                };
                 let idx = (t * 255.0 + 0.5) as usize;
                 lut[idx.min(255)]
             }
@@ -416,6 +518,28 @@ pub fn blend_pixel_rgba8(dst: &mut [u8], src: [u8; 4], cov_alpha: u8, mode: Blen
         return;
     }
 
+    if !matches!(
+        mode,
+        BlendMode::SrcOver
+            | BlendMode::Src
+            | BlendMode::Multiply
+            | BlendMode::Screen
+            | BlendMode::Darken
+            | BlendMode::Lighten
+    ) {
+        if let Some(ext) = mode.to_extended() {
+            let res = ext.blend_rgba8_pixel(
+                [dst[0], dst[1], dst[2], dst[3]],
+                [src[0], src[1], src[2], sa],
+            );
+            dst[0] = res[0];
+            dst[1] = res[1];
+            dst[2] = res[2];
+            dst[3] = res[3];
+            return;
+        }
+    }
+
     let sr_u = src[0] as u32;
     let sg_u = src[1] as u32;
     let sb_u = src[2] as u32;
@@ -437,6 +561,7 @@ pub fn blend_pixel_rgba8(dst: &mut [u8], src: [u8; 4], cov_alpha: u8, mode: Blen
         ),
         BlendMode::Darken => (sr_u.min(dr_u), sg_u.min(dg_u), sb_u.min(db_u)),
         BlendMode::Lighten => (sr_u.max(dr_u), sg_u.max(dg_u), sb_u.max(db_u)),
+        _ => (sr_u, sg_u, sb_u),
     };
 
     let sa_u = sa as u32;
@@ -471,6 +596,7 @@ pub struct StrokeStylePx {
     pub join: LineJoin,
     pub miter_limit: f32,
     pub dash_segments_px: Vec<f32>,
+    pub(crate) dash_phase_px: f32,
 }
 
 impl StrokeStylePx {
@@ -481,16 +607,43 @@ impl StrokeStylePx {
             join: LineJoin::Miter,
             miter_limit: 4.0,
             dash_segments_px: Vec::new(),
+            dash_phase_px: 0.0,
         }
     }
 
     pub fn from_drawable_stroke(st: &DrawableStroke, pt_to_px: f32) -> Self {
+        Self::from_drawable_stroke_with_phase(st, 0.0, 0.0, pt_to_px)
+    }
+
+    /// Converts a [`DrawableStroke`] into pixel units while preserving dash phase, pattern
+    /// offset distance, and zero/dot dash lengths for round/square dotted strokes.
+    pub(crate) fn from_drawable_stroke_with_phase(
+        st: &DrawableStroke,
+        dash_phase_pt: f32,
+        pattern_offset_pt: f32,
+        pt_to_px: f32,
+    ) -> Self {
         let width_px = (st.width_pt * pt_to_px).max(0.65);
         let dash_pt = st.dash.resolve_segments_pt(st.width_pt);
         let dash_segments_px = dash_pt
             .into_iter()
-            .map(|d| (d * pt_to_px).max(0.75))
+            .map(|d| {
+                if d.is_finite() && d >= 0.0 {
+                    d * pt_to_px
+                } else {
+                    0.0
+                }
+            })
             .collect();
+        let combined_phase = if dash_phase_pt.is_finite() {
+            dash_phase_pt
+        } else {
+            0.0
+        } + if pattern_offset_pt.is_finite() {
+            pattern_offset_pt
+        } else {
+            0.0
+        };
         let _ = DashPattern::Solid;
         Self {
             width_px,
@@ -498,6 +651,7 @@ impl StrokeStylePx {
             join: st.join,
             miter_limit: st.miter_limit.max(1.0),
             dash_segments_px,
+            dash_phase_px: combined_phase * pt_to_px,
         }
     }
 }
@@ -521,7 +675,14 @@ pub fn expand_stroke_to_path_px(
             continue;
         }
         if style.dash_segments_px.len() >= 2 {
-            let dashed_runs = slice_polyline_by_dashes(&pts, closed, &style.dash_segments_px);
+            let dashed_runs = slice_polyline_by_dashes(
+                &pts,
+                closed,
+                &style.dash_segments_px,
+                style.dash_phase_px,
+                style.cap,
+                budget,
+            )?;
             for run in dashed_runs {
                 if run.len() >= 2 {
                     stroke_single_polyline(&run, false, half_w, style, &mut out);
@@ -621,16 +782,60 @@ fn extract_subpath_polylines(
     Ok(result)
 }
 
-fn slice_polyline_by_dashes(pts: &[PointF32], closed: bool, pattern: &[f32]) -> Vec<Vec<PointF32>> {
+fn slice_polyline_by_dashes(
+    pts: &[PointF32],
+    closed: bool,
+    pattern: &[f32],
+    phase_px: f32,
+    cap: LineCap,
+    budget: &SecurityBudget,
+) -> Result<Vec<Vec<PointF32>>, RasterError> {
     let mut out: Vec<Vec<PointF32>> = Vec::new();
     if pts.len() < 2 || pattern.is_empty() {
-        return out;
+        return Ok(out);
     }
+    let clean_pat: Vec<f32> = pattern
+        .iter()
+        .copied()
+        .map(|v| if v.is_finite() && v >= 0.0 { v } else { 0.0 })
+        .collect();
+    let cycle_len: f32 = clean_pat.iter().copied().sum();
+    if cycle_len <= 1.0e-4 {
+        let mut solid_pts = pts.to_vec();
+        if closed && solid_pts.len() >= 2 {
+            solid_pts.push(solid_pts[0]);
+        }
+        out.push(solid_pts);
+        return Ok(out);
+    }
+
     let seg_count = if closed { pts.len() } else { pts.len() - 1 };
     let mut pat_idx = 0usize;
-    let mut pat_rem = pattern[0].max(0.5);
     let mut draw_on = true;
+    let mut rem_phase = if phase_px.is_finite() && phase_px.abs() > 1.0e-5 {
+        phase_px.rem_euclid(cycle_len)
+    } else {
+        0.0
+    };
+    let mut pat_rem = clean_pat[0];
+    let mut phase_guard = 0usize;
+    while rem_phase > 1.0e-5 && phase_guard < clean_pat.len() * 4 + 4 {
+        if rem_phase >= pat_rem {
+            rem_phase -= pat_rem;
+            pat_idx = (pat_idx + 1) % clean_pat.len();
+            pat_rem = clean_pat[pat_idx];
+            draw_on = !draw_on;
+        } else {
+            pat_rem -= rem_phase;
+            rem_phase = 0.0;
+        }
+        phase_guard += 1;
+    }
+
+    let emit_dot_cap = matches!(cap, LineCap::Round | LineCap::Square);
+    let max_runs = budget.max_raster_path_segments().max(256);
     let mut active_run: Vec<PointF32> = Vec::new();
+    let mut dot_guard = 0usize;
 
     for s in 0..seg_count {
         let a = pts[s];
@@ -642,31 +847,63 @@ fn slice_polyline_by_dashes(pts: &[PointF32], closed: bool, pattern: &[f32]) -> 
         }
         let dir = seg_vec.scale(1.0 / seg_len);
         let mut consumed = 0.0f32;
-        if draw_on && active_run.is_empty() {
+        if draw_on && active_run.is_empty() && pat_rem > 1.0e-3 {
             active_run.push(a);
         }
         while consumed < seg_len {
             let avail = seg_len - consumed;
+            if pat_rem <= 1.0e-3 {
+                if draw_on && emit_dot_cap {
+                    let dot_pt = a.add(dir.scale(consumed));
+                    let dot_end = dot_pt.add(dir.scale(0.01));
+                    out.push(vec![dot_pt, dot_end]);
+                    if out.len() > max_runs {
+                        budget.check_raster_path_segments(out.len())?;
+                    }
+                }
+                active_run.clear();
+                pat_idx = (pat_idx + 1) % clean_pat.len();
+                pat_rem = clean_pat[pat_idx];
+                draw_on = !draw_on;
+                dot_guard += 1;
+                if dot_guard > max_runs.saturating_mul(2) {
+                    budget.check_raster_path_segments(dot_guard)?;
+                }
+                if draw_on && pat_rem > 1.0e-3 && consumed < seg_len - 1.0e-5 {
+                    active_run.push(a.add(dir.scale(consumed)));
+                }
+                continue;
+            }
             if pat_rem <= avail + 1.0e-5 {
+                let start_pos = consumed;
                 consumed += pat_rem;
                 let cut = a.add(dir.scale(consumed));
                 if draw_on {
+                    if active_run.is_empty() {
+                        active_run.push(a.add(dir.scale(start_pos)));
+                    }
                     active_run.push(cut);
                     if active_run.len() >= 2 {
                         out.push(std::mem::take(&mut active_run));
+                        if out.len() > max_runs {
+                            budget.check_raster_path_segments(out.len())?;
+                        }
                     } else {
                         active_run.clear();
                     }
                 }
-                pat_idx = (pat_idx + 1) % pattern.len();
-                pat_rem = pattern[pat_idx].max(0.5);
+                pat_idx = (pat_idx + 1) % clean_pat.len();
+                pat_rem = clean_pat[pat_idx];
                 draw_on = !draw_on;
-                if draw_on && consumed < seg_len - 1.0e-5 {
+                if draw_on && pat_rem > 1.0e-3 && consumed < seg_len - 1.0e-5 {
                     active_run.push(cut);
                 }
             } else {
                 pat_rem -= avail;
                 if draw_on {
+                    if active_run.is_empty() {
+                        active_run.push(a.add(dir.scale(consumed)));
+                    }
                     active_run.push(b);
                 }
                 break;
@@ -676,7 +913,7 @@ fn slice_polyline_by_dashes(pts: &[PointF32], closed: bool, pattern: &[f32]) -> 
     if draw_on && active_run.len() >= 2 {
         out.push(active_run);
     }
-    out
+    Ok(out)
 }
 
 fn stroke_single_polyline(
@@ -693,18 +930,21 @@ fn stroke_single_polyline(
     let seg_count = if closed { n } else { n - 1 };
     let mut dirs = Vec::with_capacity(seg_count);
     let mut norms = Vec::with_capacity(seg_count);
+    let mut lens = Vec::with_capacity(seg_count);
 
     for i in 0..seg_count {
         let a = pts[i];
         let b = pts[(i + 1) % n];
-        let d = b.sub(a).normalized();
-        let dir = if d.length_sq() > 0.1 {
-            d
+        let raw = b.sub(a);
+        let seg_len = raw.length();
+        let dir = if seg_len > 1.0e-5 {
+            raw.scale(1.0 / seg_len)
         } else {
             PointF32::new(1.0, 0.0)
         };
         dirs.push(dir);
         norms.push(PointF32::new(-dir.y, dir.x));
+        lens.push(seg_len);
     }
 
     if closed {
@@ -717,8 +957,10 @@ fn stroke_single_polyline(
                 p,
                 dirs[prev],
                 norms[prev],
+                lens[prev],
                 dirs[i],
                 norms[i],
+                lens[i],
                 half_w,
                 style.join,
                 style.miter_limit,
@@ -729,8 +971,10 @@ fn stroke_single_polyline(
                 p,
                 dirs[i].scale(-1.0),
                 norms[i].scale(-1.0),
+                lens[i],
                 dirs[prev].scale(-1.0),
                 norms[prev].scale(-1.0),
+                lens[prev],
                 half_w,
                 style.join,
                 style.miter_limit,
@@ -762,12 +1006,14 @@ fn stroke_single_polyline(
             pts[i],
             dirs[i - 1],
             norms[i - 1],
+            lens[i - 1],
             dirs[i],
             norms[i],
+            lens[i],
             half_w,
             style.join,
             style.miter_limit,
-            true,
+            false,
             &mut contour,
         );
     }
@@ -786,12 +1032,14 @@ fn stroke_single_polyline(
             pts[i],
             dirs[i].scale(-1.0),
             norms[i].scale(-1.0),
+            lens[i],
             dirs[i - 1].scale(-1.0),
             norms[i - 1].scale(-1.0),
+            lens[i - 1],
             half_w,
             style.join,
             style.miter_limit,
-            true,
+            false,
             &mut contour,
         );
     }
@@ -818,18 +1066,41 @@ fn append_join_vertices(
     vertex: PointF32,
     dir0: PointF32,
     n0: PointF32,
+    len0: f32,
     dir1: PointF32,
     n1: PointF32,
+    len1: f32,
     half_w: f32,
     join: LineJoin,
     miter_limit: f32,
-    _positive_side: bool,
+    closed_contour: bool,
     out: &mut Vec<PointF32>,
 ) {
     let p0 = vertex.add(n0.scale(half_w));
     let p1 = vertex.add(n1.scale(half_w));
     let cross = dir0.cross(dir1);
     if cross.abs() <= 1.0e-4 && dir0.dot(dir1) > 0.0 {
+        out.push(p1);
+        return;
+    }
+
+    if cross > 1.0e-4 {
+        let denom = 1.0 + n0.dot(n1);
+        if denom > 1.0e-4 {
+            let miter_scale = 2.0 / denom;
+            let miter_len_ratio = miter_scale.sqrt();
+            let shift_along_seg = half_w * (miter_scale - 1.0).max(0.0).sqrt();
+            let min_seg = len0.min(len1);
+            if miter_len_ratio <= miter_limit.min(4.0) && shift_along_seg <= min_seg * 0.95 {
+                let offset = n0.add(n1).scale(0.5 * miter_scale * half_w);
+                out.push(vertex.add(offset));
+                return;
+            }
+        }
+        out.push(p0);
+        if !closed_contour {
+            out.push(vertex);
+        }
         out.push(p1);
         return;
     }
@@ -916,7 +1187,7 @@ pub fn blur_coverage_mask_3pass(
     if src.is_empty() || radius_px == 0 {
         return src.clone();
     }
-    let r = radius_px.min(48) as i32;
+    let r = radius_px.min(128) as i32;
     let pad = r * 3;
     let dst_box = src.bounds_px().expand(pad).intersect(clip_bounds);
     if dst_box.is_empty() {
@@ -937,32 +1208,44 @@ pub fn blur_coverage_mask_3pass(
     }
 
     let kernel = (2 * r + 1) as u32;
+    let w_i = w as i32;
+    let h_i = h as i32;
     for _ in 0..3 {
         for y in 0..h {
             let row = y * w;
             let mut acc = 0u32;
-            for k in -r..=r {
-                let sx = k.clamp(0, (w as i32) - 1) as usize;
-                acc += buf_a[row + sx] as u32;
+            let init_end = r.min(w_i - 1);
+            for k in 0..=init_end {
+                acc += buf_a[row + (k as usize)] as u32;
             }
             for x in 0..w {
                 buf_b[row + x] = ((acc + kernel / 2) / kernel) as u8;
-                let left_x = ((x as i32) - r).clamp(0, (w as i32) - 1) as usize;
-                let right_x = ((x as i32) + r + 1).clamp(0, (w as i32) - 1) as usize;
-                acc = acc + (buf_a[row + right_x] as u32) - (buf_a[row + left_x] as u32);
+                let left_x = (x as i32) - r;
+                let right_x = (x as i32) + r + 1;
+                if right_x >= 0 && right_x < w_i {
+                    acc += buf_a[row + (right_x as usize)] as u32;
+                }
+                if left_x >= 0 && left_x < w_i {
+                    acc -= buf_a[row + (left_x as usize)] as u32;
+                }
             }
         }
         for x in 0..w {
             let mut acc = 0u32;
-            for k in -r..=r {
-                let sy = k.clamp(0, (h as i32) - 1) as usize;
-                acc += buf_b[sy * w + x] as u32;
+            let init_end = r.min(h_i - 1);
+            for k in 0..=init_end {
+                acc += buf_b[(k as usize) * w + x] as u32;
             }
             for y in 0..h {
                 buf_a[y * w + x] = ((acc + kernel / 2) / kernel) as u8;
-                let top_y = ((y as i32) - r).clamp(0, (h as i32) - 1) as usize;
-                let bot_y = ((y as i32) + r + 1).clamp(0, (h as i32) - 1) as usize;
-                acc = acc + (buf_b[bot_y * w + x] as u32) - (buf_b[top_y * w + x] as u32);
+                let top_y = (y as i32) - r;
+                let bot_y = (y as i32) + r + 1;
+                if bot_y >= 0 && bot_y < h_i {
+                    acc += buf_b[(bot_y as usize) * w + x] as u32;
+                }
+                if top_y >= 0 && top_y < h_i {
+                    acc -= buf_b[(top_y as usize) * w + x] as u32;
+                }
             }
         }
     }
@@ -984,6 +1267,7 @@ pub struct RasterCanvas {
     dpi_f32: f32,
     pub rgba: Vec<u8>,
     pub scissor: IntRectPx,
+    clip_rect_stack: Vec<IntRectPx>,
     clip_stack: Vec<PixelCoverageMask>,
     scratch_segs: Vec<(f32, f32, f32, f32)>,
     scratch_deltas: Vec<i32>,
@@ -1036,6 +1320,7 @@ impl RasterCanvas {
             dpi_f32,
             rgba,
             scissor: IntRectPx::new(0, 0, width as i32, height as i32),
+            clip_rect_stack: Vec::new(),
             clip_stack: Vec::new(),
             scratch_segs: Vec::new(),
             scratch_deltas: Vec::new(),
@@ -1056,6 +1341,11 @@ impl RasterCanvas {
         self.dpi_f32 / (72.0 * 64.0)
     }
 
+    #[inline]
+    pub(crate) fn dpi_f32(&self) -> f32 {
+        self.dpi_f32
+    }
+
     pub fn set_scissor(&mut self, rect: IntRectPx) {
         let full = IntRectPx::new(0, 0, self.width as i32, self.height as i32);
         self.scissor = rect.intersect(full);
@@ -1063,6 +1353,166 @@ impl RasterCanvas {
 
     pub fn reset_scissor(&mut self) {
         self.scissor = IntRectPx::new(0, 0, self.width as i32, self.height as i32);
+    }
+
+    /// Pushes an axis-aligned pixel clip rectangle intersected with the active scissor.
+    pub(crate) fn push_clip_rect(&mut self, rect: IntRectPx) {
+        self.clip_rect_stack.push(self.scissor);
+        self.scissor = self.scissor.intersect(rect);
+    }
+
+    /// Restores the scissor rectangle saved by the matching [`Self::push_clip_rect`].
+    pub(crate) fn pop_clip_rect(&mut self) {
+        if let Some(prev) = self.clip_rect_stack.pop() {
+            self.scissor = prev;
+        }
+    }
+
+    /// Composites an offscreen RGBA8 canvas at `(dst_x, dst_y)` with group opacity and blend mode.
+    pub(crate) fn composite_canvas_alpha(
+        &mut self,
+        src: &RasterCanvas,
+        dst_x: i32,
+        dst_y: i32,
+        opacity: f32,
+        mode: BlendMode,
+    ) {
+        let op_u8 = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        if op_u8 == 0 || self.scissor.is_empty() || src.width == 0 || src.height == 0 {
+            return;
+        }
+        let src_rect = IntRectPx::new(
+            dst_x,
+            dst_y,
+            dst_x.saturating_add(src.width as i32),
+            dst_y.saturating_add(src.height as i32),
+        )
+        .intersect(self.scissor);
+        if src_rect.is_empty() {
+            return;
+        }
+        self.draw_calls += 1;
+        let dst_w = self.width as usize;
+        let src_w = src.width as usize;
+        let active_clip = self.clip_stack.last();
+        for cy_i in src_rect.y0..src_rect.y1 {
+            let cy = cy_i as u32;
+            let sy = (cy_i - dst_y) as usize;
+            let dst_row = (cy as usize) * dst_w * 4;
+            let src_row = sy * src_w * 4;
+            for cx_i in src_rect.x0..src_rect.x1 {
+                let cx = cx_i as u32;
+                let sx = (cx_i - dst_x) as usize;
+                let s_idx = src_row + sx * 4;
+                let s_px = [
+                    src.rgba[s_idx],
+                    src.rgba[s_idx + 1],
+                    src.rgba[s_idx + 2],
+                    src.rgba[s_idx + 3],
+                ];
+                if s_px[3] == 0 {
+                    continue;
+                }
+                let mut cov = op_u8;
+                if let Some(clip) = active_clip {
+                    let ca = clip.alpha_at_canvas(cx, cy);
+                    if ca == 0 {
+                        continue;
+                    }
+                    cov = div255_u32((cov as u32) * (ca as u32));
+                    if cov == 0 {
+                        continue;
+                    }
+                }
+                let d_idx = dst_row + (cx as usize) * 4;
+                blend_pixel_rgba8(&mut self.rgba[d_idx..d_idx + 4], s_px, cov, mode);
+            }
+        }
+    }
+
+    /// Blits a vertically mirrored, linearly faded reflection of an offscreen rendered object
+    /// directly beneath `bottom_y_px + gap_px`.
+    pub(crate) fn composite_canvas_reflection(
+        &mut self,
+        src: &RasterCanvas,
+        dst_x: i32,
+        bottom_y_px: f32,
+        refl: ReflectionSpec,
+        eff_opacity: f32,
+    ) {
+        if refl.opacity <= 0.01
+            || refl.fade_height_ratio <= 0.02
+            || src.width == 0
+            || src.height == 0
+            || self.scissor.is_empty()
+        {
+            return;
+        }
+        let gap_px = refl.gap_pt * self.pt_to_px();
+        let refl_h = ((src.height as f32) * refl.fade_height_ratio.clamp(0.05, 1.0)).max(2.0);
+        let refl_y0 = bottom_y_px + gap_px;
+        let rbox = IntRectPx::new(
+            dst_x,
+            refl_y0.floor() as i32,
+            dst_x.saturating_add(src.width as i32),
+            (refl_y0 + refl_h).ceil() as i32,
+        )
+        .intersect(self.scissor);
+        if rbox.is_empty() {
+            return;
+        }
+        self.draw_calls += 1;
+        let dst_w = self.width as usize;
+        let src_w = src.width as usize;
+        let src_h_f = src.height as f32;
+        let active_clip = self.clip_stack.last();
+        for cy_i in rbox.y0..rbox.y1 {
+            let cy = cy_i as u32;
+            let t_fade = (((cy as f32) + 0.5 - refl_y0) / refl_h).clamp(0.0, 1.0);
+            let fade_a = ((1.0 - t_fade) * refl.opacity * eff_opacity * 255.0)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            if fade_a == 0 {
+                continue;
+            }
+            let mirror_y = ((1.0 - t_fade * refl.fade_height_ratio) * (src_h_f - 1.0))
+                .round()
+                .clamp(0.0, src_h_f - 1.0) as usize;
+            let src_row = mirror_y * src_w * 4;
+            let dst_row = (cy as usize) * dst_w * 4;
+            for cx_i in rbox.x0..rbox.x1 {
+                let cx = cx_i as u32;
+                let sx = (cx_i - dst_x) as usize;
+                let s_idx = src_row + sx * 4;
+                let s_px = [
+                    src.rgba[s_idx],
+                    src.rgba[s_idx + 1],
+                    src.rgba[s_idx + 2],
+                    src.rgba[s_idx + 3],
+                ];
+                if s_px[3] == 0 {
+                    continue;
+                }
+                let mut cov = fade_a;
+                if let Some(clip) = active_clip {
+                    let ca = clip.alpha_at_canvas(cx, cy);
+                    if ca == 0 {
+                        continue;
+                    }
+                    cov = div255_u32((cov as u32) * (ca as u32));
+                    if cov == 0 {
+                        continue;
+                    }
+                }
+                let d_idx = dst_row + (cx as usize) * 4;
+                blend_pixel_rgba8(
+                    &mut self.rgba[d_idx..d_idx + 4],
+                    s_px,
+                    cov,
+                    BlendMode::SrcOver,
+                );
+            }
+        }
     }
 
     pub fn clear_scissor_region(&mut self, color: ColorRgba8) {
@@ -1623,22 +2073,104 @@ impl RasterCanvas {
         shadow: &DropShadowSpec,
         budget: &SecurityBudget,
     ) -> Result<(), RasterError> {
+        self.draw_shadow_with_details(path, fill_rule, shadow, None, 1.0, budget)
+    }
+
+    /// Renders a `TSD` drop, contact, or curved shadow with DPI-scaled blur (`<= 128px`)
+    /// bounded by [`SecurityBudget`] and scaled by `eff_opacity`.
+    pub(crate) fn draw_shadow_with_details(
+        &mut self,
+        path: &RasterPath2D,
+        fill_rule: FillRule,
+        shadow: &DropShadowSpec,
+        details: Option<&ShadowDetails>,
+        eff_opacity: f32,
+        budget: &SecurityBudget,
+    ) -> Result<(), RasterError> {
         budget.validate()?;
-        if path.is_empty() || self.scissor.is_empty() || shadow.opacity <= 1.0e-3 {
+        let eff_op = eff_opacity.clamp(0.0, 1.0);
+        if path.is_empty() || self.scissor.is_empty() || shadow.opacity * eff_op <= 1.0e-3 {
             return Ok(());
         }
         let scale = self.pt_to_px();
-        let (dx_pt, dy_pt) = shadow.dx_dy_pt();
-        let shifted = path.translated(dx_pt * scale, dy_pt * scale);
-        let blur_px = ((shadow.blur_radius_pt * scale * 0.45).round() as u32).clamp(1, 24);
+        let kind = details.map(|d| d.kind).unwrap_or(ShadowKind::Drop);
+        let raw_blur = shadow.blur_radius_pt * scale * 0.45;
+        let blur_px = if raw_blur <= 0.05 {
+            0u32
+        } else {
+            (raw_blur.round() as u32).clamp(1, 128)
+        };
+        let shadow_path = match kind {
+            ShadowKind::Drop => {
+                let (dx_pt, dy_pt) = shadow.dx_dy_pt();
+                path.translated(dx_pt * scale, dy_pt * scale)
+            }
+            ShadowKind::Contact => {
+                let bounds = path.control_bounds_px();
+                if !bounds.is_valid() || bounds.width() < 1.0 || bounds.height() < 1.0 {
+                    return Ok(());
+                }
+                let det = details.copied().unwrap_or_default();
+                let persp = det.contact_perspective.clamp(0.0, 1.0);
+                let rx = (bounds.width() * 0.5 * (1.0 - 0.15 * persp)).max(2.0);
+                let ry =
+                    (bounds.height() * 0.5 * det.contact_height.clamp(0.05, 0.65)).max(2.0 * scale);
+                let cy = bounds.max_y + (shadow.offset_pt + det.contact_offset * 12.0) * scale;
+                RasterPath2D::ellipse_px(bounds.center().x, cy, rx, ry)
+            }
+            ShadowKind::Curved => {
+                let bounds = path.control_bounds_px();
+                if !bounds.is_valid() || bounds.width() < 1.0 || bounds.height() < 1.0 {
+                    return Ok(());
+                }
+                let det = details.copied().unwrap_or_default();
+                let curve = det.curve.clamp(-1.0, 1.0);
+                let off_y = shadow.offset_pt.max(2.0) * scale;
+                let thickness = (bounds.height() * 0.14).clamp(4.0 * scale, 28.0 * scale);
+                let inset_x = bounds.width() * 0.025;
+                let x0 = bounds.min_x + inset_x;
+                let x1 = bounds.max_x - inset_x;
+                let xm = bounds.center().x;
+                let top_y = bounds.max_y - thickness * 0.45 + off_y * 0.25;
+                let dip = thickness * 0.85 * curve;
+                let corner_y = bounds.max_y + off_y + dip.max(0.0);
+                let mid_y = bounds.max_y + off_y + (-dip).max(0.0);
+                let mut cp = RasterPath2D::with_capacity(6);
+                cp.move_to(x0, top_y)
+                    .line_to(x1, top_y)
+                    .line_to(x1, corner_y)
+                    .quad_to(xm, mid_y, x0, corner_y)
+                    .close();
+                cp
+            }
+        };
+        let shadow_rule = if kind == ShadowKind::Drop {
+            fill_rule
+        } else {
+            FillRule::NonZero
+        };
         let expanded_clip = self.scissor.expand((blur_px as i32) * 3);
         let base_mask =
-            rasterize_path_coverage_analytic(&shifted, fill_rule, expanded_clip, budget)?;
-        let blurred = blur_coverage_mask_3pass(&base_mask, blur_px, self.scissor);
-        let base_alpha = (shadow.color.a as f32 / 255.0).max(0.35);
-        let eff_a = (base_alpha * shadow.opacity * 255.0)
+            rasterize_path_coverage_analytic(&shadow_path, shadow_rule, expanded_clip, budget)?;
+        let blurred = if blur_px > 0 {
+            let dst_box = base_mask
+                .bounds_px()
+                .expand((blur_px as i32) * 3)
+                .intersect(self.scissor);
+            if !dst_box.is_empty() {
+                budget.check_raster_framebuffer(dst_box.width(), dst_box.height())?;
+            }
+            blur_coverage_mask_3pass(&base_mask, blur_px, self.scissor)
+        } else {
+            base_mask
+        };
+        let base_alpha = (shadow.color.a as f32) / 255.0;
+        let eff_a = (base_alpha * shadow.opacity * eff_op * 255.0)
             .round()
             .clamp(0.0, 255.0) as u8;
+        if eff_a == 0 {
+            return Ok(());
+        }
         let col = shadow.color.with_alpha(eff_a);
         self.composite_mask(&blurred, &PaintShader::Solid(col), BlendMode::SrcOver);
         Ok(())
@@ -1654,6 +2186,31 @@ impl RasterCanvas {
         opacity: f32,
         reflection: Option<ReflectionSpec>,
     ) {
+        let opts = ImageBlitOptions {
+            technique,
+            ..ImageBlitOptions::default()
+        };
+        let _ =
+            self.blit_rgba_image_full(img, dst_rect_px, crop_norm, opts, opacity, reflection, None);
+    }
+
+    /// Blits `img` into axis-aligned `dst_rect_px` supporting all `ImageFillTechnique` modes
+    /// (`OriginalSize`, `Stretch`, `Tile`, `ScaleToFill` cover-crop, `ScaleToFit`), `scale`,
+    /// `fill_size_pt`, `tint` overlay, `blend_mode`, and `SecurityBudget` tile-count bounds.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn blit_rgba_image_full(
+        &mut self,
+        img: &RasterImage,
+        dst_rect_px: RectF32,
+        crop_norm: Option<RectF32>,
+        opts: ImageBlitOptions,
+        opacity: f32,
+        reflection: Option<ReflectionSpec>,
+        budget: Option<&SecurityBudget>,
+    ) -> Result<(), RasterError> {
+        if let Some(b) = budget {
+            b.validate()?;
+        }
         if !dst_rect_px.is_valid()
             || dst_rect_px.width() < 0.5
             || dst_rect_px.height() < 0.5
@@ -1661,30 +2218,138 @@ impl RasterCanvas {
             || img.height == 0
             || self.scissor.is_empty()
         {
-            return;
+            return Ok(());
         }
         let cn = crop_norm.unwrap_or(RectF32::from_xywh(0.0, 0.0, 1.0, 1.0));
         let sx0 = (cn.min_x.clamp(0.0, 1.0)) * (img.width as f32);
         let sy0 = (cn.min_y.clamp(0.0, 1.0)) * (img.height as f32);
         let sw = (cn.width().clamp(0.01, 1.0) * (img.width as f32)).max(1.0);
         let sh = (cn.height().clamp(0.01, 1.0) * (img.height as f32)).max(1.0);
+        let eff_scale = if opts.scale.is_finite() && opts.scale > 1.0e-3 {
+            opts.scale.clamp(0.01, 64.0)
+        } else {
+            1.0
+        };
+        let pt_px = self.pt_to_px();
+        let (nat_w_px, nat_h_px) = match opts.fill_size_pt {
+            Some((fw_pt, fh_pt))
+                if fw_pt.is_finite() && fh_pt.is_finite() && fw_pt > 0.1 && fh_pt > 0.1 =>
+            {
+                (
+                    (fw_pt * pt_px * eff_scale).max(1.0),
+                    (fh_pt * pt_px * eff_scale).max(1.0),
+                )
+            }
+            _ => ((sw * eff_scale).max(1.0), (sh * eff_scale).max(1.0)),
+        };
 
-        let fitted = compute_fitted_image_rect(dst_rect_px, sw, sh, technique);
-        let box_px = IntRectPx::new(
+        let dst_box = IntRectPx::new(
+            dst_rect_px.min_x.floor() as i32,
+            dst_rect_px.min_y.floor() as i32,
+            dst_rect_px.max_x.ceil() as i32,
+            dst_rect_px.max_y.ceil() as i32,
+        )
+        .intersect(self.scissor);
+        if dst_box.is_empty() {
+            return Ok(());
+        }
+
+        let op_u8 = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        if op_u8 == 0 {
+            return Ok(());
+        }
+        let canvas_w = self.width as usize;
+
+        if opts.technique == ImageFillTechnique::Tile {
+            let tw = nat_w_px.max(1.0);
+            let th = nat_h_px.max(1.0);
+            let tiles_x = (dst_rect_px.width() / tw).ceil().max(1.0) as u64;
+            let tiles_y = (dst_rect_px.height() / th).ceil().max(1.0) as u64;
+            let tile_count = tiles_x.saturating_mul(tiles_y);
+            if let Some(b) = budget {
+                let max_tiles = b.max_raster_path_segments().clamp(1, 16_384);
+                if tile_count > (max_tiles as u64) {
+                    b.check_raster_path_segments(tile_count.min(usize::MAX as u64) as usize)?;
+                    return Err(RasterError::Budget(
+                        pgx2_contracts::BudgetViolation::RasterFramebufferBudgetExceeded {
+                            width: tiles_x.min(u32::MAX as u64) as u32,
+                            height: tiles_y.min(u32::MAX as u64) as u32,
+                            pixels: tile_count,
+                            limit: max_tiles as u64,
+                        },
+                    ));
+                }
+            } else if tile_count > 16_384 {
+                return Ok(());
+            }
+            self.draw_calls += 1;
+            let active_clip = self.clip_stack.last();
+            let use_area_box = tw < sw * 0.5 || th < sh * 0.5;
+            let foot_u = sw / tw;
+            let foot_v = sh / th;
+            for cy_i in dst_box.y0..dst_box.y1 {
+                let cy = cy_i as u32;
+                let ly = ((cy as f32) + 0.5 - dst_rect_px.min_y).rem_euclid(th);
+                let v = (ly / th).clamp(0.0, 1.0);
+                let src_y = sy0 + v * (sh - 1.0);
+                let box_sy0 = sy0 + (ly / th) * sh - 0.5 * foot_v;
+                let box_sy1 = box_sy0 + foot_v;
+                let dst_row = (cy as usize) * canvas_w * 4;
+                for cx_i in dst_box.x0..dst_box.x1 {
+                    let cx = cx_i as u32;
+                    let mut cov = op_u8;
+                    if let Some(clip) = active_clip {
+                        let ca = clip.alpha_at_canvas(cx, cy);
+                        if ca == 0 {
+                            continue;
+                        }
+                        cov = div255_u32((cov as u32) * (ca as u32));
+                    }
+                    if cov == 0 {
+                        continue;
+                    }
+                    let lx = ((cx as f32) + 0.5 - dst_rect_px.min_x).rem_euclid(tw);
+                    let raw_tex = if use_area_box {
+                        let box_sx0 = sx0 + (lx / tw) * sw - 0.5 * foot_u;
+                        sample_area_box_rgba(img, box_sx0, box_sy0, box_sx0 + foot_u, box_sy1)
+                    } else {
+                        let u = (lx / tw).clamp(0.0, 1.0);
+                        sample_bilinear_rgba(img, sx0 + u * (sw - 1.0), src_y)
+                    };
+                    let tex = apply_image_tint(raw_tex, opts.tint);
+                    let dst_idx = dst_row + (cx as usize) * 4;
+                    blend_pixel_rgba8(
+                        &mut self.rgba[dst_idx..dst_idx + 4],
+                        tex,
+                        cov,
+                        opts.blend_mode,
+                    );
+                }
+            }
+            return Ok(());
+        }
+
+        let fitted = compute_fitted_image_rect_scaled(
+            dst_rect_px,
+            sw,
+            sh,
+            nat_w_px,
+            nat_h_px,
+            opts.technique,
+        );
+        let fitted_box = IntRectPx::new(
             fitted.min_x.floor() as i32,
             fitted.min_y.floor() as i32,
             fitted.max_x.ceil() as i32,
             fitted.max_y.ceil() as i32,
-        )
-        .intersect(self.scissor);
+        );
+        let box_px = fitted_box.intersect(dst_box);
         if box_px.is_empty() {
-            return;
+            return Ok(());
         }
 
         self.draw_calls += 1;
-        let op_u8 = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
         let active_clip = self.clip_stack.last();
-        let canvas_w = self.width as usize;
         let fw = fitted.width().max(1.0);
         let fh = fitted.height().max(1.0);
         let use_area_box = fw < sw * 0.5 || fh < sh * 0.5;
@@ -1712,7 +2377,7 @@ impl RasterCanvas {
                 if cov == 0 {
                     continue;
                 }
-                let tex = if use_area_box {
+                let raw_tex = if use_area_box {
                     let u0 = (((cx as f32) - fitted.min_x) / fw).clamp(0.0, 1.0);
                     let u1 = ((((cx + 1) as f32) - fitted.min_x) / fw).clamp(0.0, 1.0);
                     sample_area_box_rgba(img, sx0 + u0 * sw, box_sy0, sx0 + u1 * sw, box_sy1)
@@ -1721,12 +2386,13 @@ impl RasterCanvas {
                     let src_x = sx0 + u * (sw - 1.0);
                     sample_bilinear_rgba(img, src_x, src_y)
                 };
+                let tex = apply_image_tint(raw_tex, opts.tint);
                 let dst_idx = dst_row + (cx as usize) * 4;
                 blend_pixel_rgba8(
                     &mut self.rgba[dst_idx..dst_idx + 4],
                     tex,
                     cov,
-                    BlendMode::SrcOver,
+                    opts.blend_mode,
                 );
             }
         }
@@ -1734,8 +2400,19 @@ impl RasterCanvas {
         if let Some(refl) = reflection {
             if refl.opacity > 0.01 && refl.fade_height_ratio > 0.02 {
                 let gap_px = refl.gap_pt * self.pt_to_px();
-                let refl_h = (fh * refl.fade_height_ratio.clamp(0.05, 1.0)).max(2.0);
-                let refl_rect = RectF32::from_xywh(fitted.min_x, fitted.max_y + gap_px, fw, refl_h);
+                let vis_rect = RectF32::from_xywh(
+                    box_px.x0 as f32,
+                    box_px.y0 as f32,
+                    box_px.width() as f32,
+                    box_px.height() as f32,
+                );
+                let refl_h = (vis_rect.height() * refl.fade_height_ratio.clamp(0.05, 1.0)).max(2.0);
+                let refl_rect = RectF32::from_xywh(
+                    vis_rect.min_x,
+                    vis_rect.max_y + gap_px,
+                    vis_rect.width(),
+                    refl_h,
+                );
                 let rbox = IntRectPx::new(
                     refl_rect.min_x.floor() as i32,
                     refl_rect.min_y.floor() as i32,
@@ -1752,26 +2429,28 @@ impl RasterCanvas {
                     if fade_a == 0 {
                         continue;
                     }
-                    let v_mirror = (1.0 - t_fade * refl.fade_height_ratio).clamp(0.0, 1.0);
+                    let mirror_y_px = vis_rect.max_y - t_fade * refl_h;
+                    let v_mirror = ((mirror_y_px - fitted.min_y) / fh).clamp(0.0, 1.0);
                     let src_y = sy0 + v_mirror * (sh - 1.0);
                     let t0 = (((cy as f32) - refl_rect.min_y) / refl_h).clamp(0.0, 1.0);
                     let t1 = ((((cy + 1) as f32) - refl_rect.min_y) / refl_h).clamp(0.0, 1.0);
-                    let vm0 = (1.0 - t1 * refl.fade_height_ratio).clamp(0.0, 1.0);
-                    let vm1 = (1.0 - t0 * refl.fade_height_ratio).clamp(0.0, 1.0);
+                    let vm0 = ((vis_rect.max_y - t1 * refl_h - fitted.min_y) / fh).clamp(0.0, 1.0);
+                    let vm1 = ((vis_rect.max_y - t0 * refl_h - fitted.min_y) / fh).clamp(0.0, 1.0);
                     let r_sy0 = sy0 + vm0 * sh;
                     let r_sy1 = sy0 + vm1 * sh;
                     let dst_row = (cy as usize) * canvas_w * 4;
                     for cx_i in rbox.x0..rbox.x1 {
                         let cx = cx_i as u32;
-                        let tex = if use_area_box {
-                            let u0 = (((cx as f32) - refl_rect.min_x) / fw).clamp(0.0, 1.0);
-                            let u1 = ((((cx + 1) as f32) - refl_rect.min_x) / fw).clamp(0.0, 1.0);
+                        let raw_tex = if use_area_box {
+                            let u0 = (((cx as f32) - fitted.min_x) / fw).clamp(0.0, 1.0);
+                            let u1 = ((((cx + 1) as f32) - fitted.min_x) / fw).clamp(0.0, 1.0);
                             sample_area_box_rgba(img, sx0 + u0 * sw, r_sy0, sx0 + u1 * sw, r_sy1)
                         } else {
-                            let u = (((cx as f32) + 0.5 - refl_rect.min_x) / fw).clamp(0.0, 1.0);
+                            let u = (((cx as f32) + 0.5 - fitted.min_x) / fw).clamp(0.0, 1.0);
                             let src_x = sx0 + u * (sw - 1.0);
                             sample_bilinear_rgba(img, src_x, src_y)
                         };
+                        let tex = apply_image_tint(raw_tex, opts.tint);
                         let dst_idx = dst_row + (cx as usize) * 4;
                         blend_pixel_rgba8(
                             &mut self.rgba[dst_idx..dst_idx + 4],
@@ -1783,21 +2462,27 @@ impl RasterCanvas {
                 }
             }
         }
+        Ok(())
     }
 
-    /// Blits `img` mapped from `local_frame_pt` through an arbitrary 2D affine transform `world_xf`
-    /// (supporting rotation, mirroring, and scaling) with crop, clip mask, and opacity.
+    /// Affine-transformed image blit supporting all `ImageFillTechnique` modes (`Tile`,
+    /// `ScaleToFill`, `OriginalSize`, `Stretch`, `ScaleToFit`), `scale`, `fill_size_pt`, `tint`,
+    /// `blend_mode`, and rotated/flipped reflections bounded by [`SecurityBudget`].
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn blit_rgba_image_affine(
+    pub(crate) fn blit_rgba_image_affine_full(
         &mut self,
         img: &RasterImage,
         local_frame_pt: RectF32,
         world_xf: Affine2DQ26,
         crop_norm: Option<RectF32>,
-        technique: ImageFillTechnique,
+        opts: ImageBlitOptions,
         opacity: f32,
         reflection: Option<ReflectionSpec>,
-    ) {
+        budget: Option<&SecurityBudget>,
+    ) -> Result<(), RasterError> {
+        if let Some(b) = budget {
+            b.validate()?;
+        }
         let pt_px = self.pt_to_px();
         if world_xf.b_q16 == 0 && world_xf.c_q16 == 0 && world_xf.a_q16 > 0 && world_xf.d_q16 > 0 {
             let world_rect_pt =
@@ -1808,8 +2493,8 @@ impl RasterCanvas {
                 world_rect_pt.width() * pt_px,
                 world_rect_pt.height() * pt_px,
             );
-            self.blit_rgba_image(img, dst_px, crop_norm, technique, opacity, reflection);
-            return;
+            return self
+                .blit_rgba_image_full(img, dst_px, crop_norm, opts, opacity, reflection, budget);
         }
         if !local_frame_pt.is_valid()
             || local_frame_pt.width() < 0.25
@@ -1818,7 +2503,7 @@ impl RasterCanvas {
             || img.height == 0
             || self.scissor.is_empty()
         {
-            return;
+            return Ok(());
         }
 
         let cn = crop_norm.unwrap_or(RectF32::from_xywh(0.0, 0.0, 1.0, 1.0));
@@ -1826,12 +2511,63 @@ impl RasterCanvas {
         let sy0 = cn.min_y.clamp(0.0, 1.0) * (img.height as f32);
         let sw = (cn.width().clamp(0.01, 1.0) * (img.width as f32)).max(1.0);
         let sh = (cn.height().clamp(0.01, 1.0) * (img.height as f32)).max(1.0);
+        let eff_scale = if opts.scale.is_finite() && opts.scale > 1.0e-3 {
+            opts.scale.clamp(0.01, 64.0)
+        } else {
+            1.0
+        };
+        let inv_pt_px = 1.0 / pt_px.max(1.0e-4);
+        let (nat_w_pt, nat_h_pt) = match opts.fill_size_pt {
+            Some((fw_pt, fh_pt))
+                if fw_pt.is_finite() && fh_pt.is_finite() && fw_pt > 0.1 && fh_pt > 0.1 =>
+            {
+                ((fw_pt * eff_scale).max(0.5), (fh_pt * eff_scale).max(0.5))
+            }
+            _ => (
+                (sw * eff_scale * inv_pt_px).max(0.5),
+                (sh * eff_scale * inv_pt_px).max(0.5),
+            ),
+        };
 
-        let fitted_local = compute_fitted_image_rect(local_frame_pt, sw, sh, technique);
+        let is_tile = opts.technique == ImageFillTechnique::Tile;
+        if is_tile {
+            let tiles_x = (local_frame_pt.width() / nat_w_pt).ceil().max(1.0) as u64;
+            let tiles_y = (local_frame_pt.height() / nat_h_pt).ceil().max(1.0) as u64;
+            let tile_count = tiles_x.saturating_mul(tiles_y);
+            if let Some(b) = budget {
+                let max_tiles = b.max_raster_path_segments().clamp(1, 16_384);
+                if tile_count > (max_tiles as u64) {
+                    b.check_raster_path_segments(tile_count.min(usize::MAX as u64) as usize)?;
+                    return Err(RasterError::Budget(
+                        pgx2_contracts::BudgetViolation::RasterFramebufferBudgetExceeded {
+                            width: tiles_x.min(u32::MAX as u64) as u32,
+                            height: tiles_y.min(u32::MAX as u64) as u32,
+                            pixels: tile_count,
+                            limit: max_tiles as u64,
+                        },
+                    ));
+                }
+            } else if tile_count > 16_384 {
+                return Ok(());
+            }
+        }
+
+        let fitted_local = if is_tile {
+            local_frame_pt
+        } else {
+            compute_fitted_image_rect_scaled(
+                local_frame_pt,
+                sw,
+                sh,
+                nat_w_pt,
+                nat_h_pt,
+                opts.technique,
+            )
+        };
         let fw = fitted_local.width();
         let fh = fitted_local.height();
         if fw <= 1.0e-3 || fh <= 1.0e-3 {
-            return;
+            return Ok(());
         }
 
         let a = (world_xf.a_q16 as f32) / 65_536.0;
@@ -1840,13 +2576,13 @@ impl RasterCanvas {
         let d = (world_xf.d_q16 as f32) / 65_536.0;
         let det = a * d - b * c;
         if det.abs() < 1.0e-6 {
-            return;
+            return Ok(());
         }
         let inv_det = 1.0 / det;
         let tx = world_xf.tx.to_pt_f32();
         let ty = world_xf.ty.to_pt_f32();
 
-        let world_aabb = RectF32::from_q26(world_xf.transformed_aabb(fitted_local.to_q26()));
+        let world_aabb = RectF32::from_q26(world_xf.transformed_aabb(local_frame_pt.to_q26()));
         let box_px = IntRectPx::new(
             (world_aabb.min_x * pt_px).floor() as i32,
             (world_aabb.min_y * pt_px).floor() as i32,
@@ -1855,19 +2591,49 @@ impl RasterCanvas {
         )
         .intersect(self.scissor);
         if box_px.is_empty() {
-            return;
+            return Ok(());
         }
 
-        self.draw_calls += 1;
         let op_u8 = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        if op_u8 == 0 {
+            return Ok(());
+        }
+
+        let need_refl = reflection.is_some_and(|r| r.opacity > 0.01 && r.fade_height_ratio > 0.02);
+        let mut refl_capture: Option<RasterCanvas> = if need_refl {
+            let bw = box_px.width();
+            let bh = box_px.height();
+            if bw > 0 && bh > 0 {
+                let default_budget = SecurityBudget::strict_default();
+                let eff_budget = budget.unwrap_or(&default_budget);
+                RasterCanvas::new_rgba_exact_dpi(
+                    bw,
+                    bh,
+                    self.dpi_f32,
+                    ColorRgba8::TRANSPARENT,
+                    eff_budget,
+                )
+                .ok()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        self.draw_calls += 1;
         let active_clip = self.clip_stack.last();
         let canvas_w = self.width as usize;
-        let inv_pt_px = 1.0 / pt_px.max(1.0e-4);
 
-        let d_sx_dx = (d * inv_det * inv_pt_px / fw) * sw;
-        let d_sy_dx = (-b * inv_det * inv_pt_px / fh) * sh;
-        let d_sx_dy = (-c * inv_det * inv_pt_px / fw) * sw;
-        let d_sy_dy = (a * inv_det * inv_pt_px / fh) * sh;
+        let (denom_u, denom_v) = if is_tile {
+            (nat_w_pt, nat_h_pt)
+        } else {
+            (fw, fh)
+        };
+        let d_sx_dx = (d * inv_det * inv_pt_px / denom_u) * sw;
+        let d_sy_dx = (-b * inv_det * inv_pt_px / denom_v) * sh;
+        let d_sx_dy = (-c * inv_det * inv_pt_px / denom_u) * sw;
+        let d_sy_dy = (a * inv_det * inv_pt_px / denom_v) * sh;
         let foot_x = d_sx_dx.abs() + d_sx_dy.abs();
         let foot_y = d_sy_dx.abs() + d_sy_dy.abs();
         let use_area_box = foot_x > 1.8 || foot_y > 1.8;
@@ -1892,17 +2658,27 @@ impl RasterCanvas {
                 let wx = ((cx as f32) + 0.5) * inv_pt_px - tx;
                 let lx = (d * wx - c * wy) * inv_det;
                 let ly = (-b * wx + a * wy) * inv_det;
-                let u = (lx - fitted_local.min_x) / fw;
-                let v = (ly - fitted_local.min_y) / fh;
-                if active_clip.is_none() && !(0.0..=1.0).contains(&u) {
+                if active_clip.is_none()
+                    && (lx < local_frame_pt.min_x
+                        || lx > local_frame_pt.max_x
+                        || ly < local_frame_pt.min_y
+                        || ly > local_frame_pt.max_y)
+                {
                     continue;
                 }
-                if active_clip.is_none() && !(0.0..=1.0).contains(&v) {
-                    continue;
-                }
-                let uc = u.clamp(0.0, 1.0);
-                let vc = v.clamp(0.0, 1.0);
-                let tex = if use_area_box {
+                let (uc, vc) = if is_tile {
+                    let tu = (lx - local_frame_pt.min_x).rem_euclid(nat_w_pt) / nat_w_pt;
+                    let tv = (ly - local_frame_pt.min_y).rem_euclid(nat_h_pt) / nat_h_pt;
+                    (tu.clamp(0.0, 1.0), tv.clamp(0.0, 1.0))
+                } else {
+                    let u = (lx - fitted_local.min_x) / fw;
+                    let v = (ly - fitted_local.min_y) / fh;
+                    if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+                        continue;
+                    }
+                    (u, v)
+                };
+                let raw_tex = if use_area_box {
                     let scx = sx0 + uc * sw;
                     let scy = sy0 + vc * sh;
                     sample_area_box_rgba(
@@ -1915,15 +2691,34 @@ impl RasterCanvas {
                 } else {
                     sample_bilinear_rgba(img, sx0 + uc * (sw - 1.0), sy0 + vc * (sh - 1.0))
                 };
+                let tex = apply_image_tint(raw_tex, opts.tint);
                 let dst_idx = dst_row + (cx as usize) * 4;
                 blend_pixel_rgba8(
                     &mut self.rgba[dst_idx..dst_idx + 4],
                     tex,
                     cov,
-                    BlendMode::SrcOver,
+                    opts.blend_mode,
                 );
+                if let Some(rc) = refl_capture.as_mut() {
+                    let rx = (cx_i - box_px.x0) as usize;
+                    let ry = (cy_i - box_px.y0) as usize;
+                    let r_idx = (ry * (rc.width as usize) + rx) * 4;
+                    let ca = active_clip
+                        .map(|cl| cl.alpha_at_canvas(cx, cy))
+                        .unwrap_or(255);
+                    let ra = div255_u32((tex[3] as u32) * (ca as u32));
+                    rc.rgba[r_idx] = tex[0];
+                    rc.rgba[r_idx + 1] = tex[1];
+                    rc.rgba[r_idx + 2] = tex[2];
+                    rc.rgba[r_idx + 3] = ra;
+                }
             }
         }
+
+        if let (Some(refl), Some(rc)) = (reflection, refl_capture) {
+            self.composite_canvas_reflection(&rc, box_px.x0, box_px.y1 as f32, refl, opacity);
+        }
+        Ok(())
     }
 
     pub fn into_raster_image(self) -> Result<RasterImage, RasterError> {
@@ -1933,22 +2728,77 @@ impl RasterCanvas {
     }
 }
 
-fn compute_fitted_image_rect(
+/// Extended image blitting options for fit mode, explicit fill size, scale, tint, and blend mode.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ImageBlitOptions {
+    pub technique: ImageFillTechnique,
+    pub scale: f32,
+    pub fill_size_pt: Option<(f32, f32)>,
+    pub tint: Option<ColorRgba8>,
+    pub blend_mode: BlendMode,
+}
+
+impl Default for ImageBlitOptions {
+    fn default() -> Self {
+        Self {
+            technique: ImageFillTechnique::Stretch,
+            scale: 1.0,
+            fill_size_pt: None,
+            tint: None,
+            blend_mode: BlendMode::SrcOver,
+        }
+    }
+}
+
+#[inline]
+fn apply_image_tint(tex: [u8; 4], tint: Option<ColorRgba8>) -> [u8; 4] {
+    let Some(t) = tint else {
+        return tex;
+    };
+    if t.a == 0 || tex[3] == 0 {
+        return tex;
+    }
+    let ta = t.a as u32;
+    let inv = 255 - ta;
+    [
+        div255_u32((tex[0] as u32) * inv + (t.r as u32) * ta),
+        div255_u32((tex[1] as u32) * inv + (t.g as u32) * ta),
+        div255_u32((tex[2] as u32) * inv + (t.b as u32) * ta),
+        tex[3],
+    ]
+}
+
+fn compute_fitted_image_rect_scaled(
     dst: RectF32,
     src_w: f32,
     src_h: f32,
+    nat_w: f32,
+    nat_h: f32,
     tech: ImageFillTechnique,
 ) -> RectF32 {
+    let dw = dst.width().max(1.0);
+    let dh = dst.height().max(1.0);
     match tech {
-        ImageFillTechnique::Stretch
-        | ImageFillTechnique::ScaleToFill
-        | ImageFillTechnique::Tile => dst,
-        ImageFillTechnique::OriginalSize | ImageFillTechnique::ScaleToFit => {
-            let dw = dst.width().max(1.0);
-            let dh = dst.height().max(1.0);
-            let scale = (dw / src_w).min(dh / src_h);
+        ImageFillTechnique::Stretch | ImageFillTechnique::Tile => dst,
+        ImageFillTechnique::ScaleToFit => {
+            let scale = (dw / src_w.max(1.0)).min(dh / src_h.max(1.0));
             let fw = src_w * scale;
             let fh = src_h * scale;
+            let ox = dst.min_x + 0.5 * (dw - fw);
+            let oy = dst.min_y + 0.5 * (dh - fh);
+            RectF32::from_xywh(ox, oy, fw, fh)
+        }
+        ImageFillTechnique::ScaleToFill => {
+            let scale = (dw / src_w.max(1.0)).max(dh / src_h.max(1.0));
+            let fw = src_w * scale;
+            let fh = src_h * scale;
+            let ox = dst.min_x + 0.5 * (dw - fw);
+            let oy = dst.min_y + 0.5 * (dh - fh);
+            RectF32::from_xywh(ox, oy, fw, fh)
+        }
+        ImageFillTechnique::OriginalSize => {
+            let fw = nat_w.max(1.0);
+            let fh = nat_h.max(1.0);
             let ox = dst.min_x + 0.5 * (dw - fw);
             let oy = dst.min_y + 0.5 * (dh - fh);
             RectF32::from_xywh(ox, oy, fw, fh)
@@ -1956,6 +2806,8 @@ fn compute_fitted_image_rect(
     }
 }
 
+/// Samples a straight-RGBA8 image using premultiplied-alpha bilinear interpolation so
+/// transparent PNG edges never bleed dark or bright halo fringes.
 #[inline]
 fn sample_bilinear_rgba(img: &RasterImage, sx: f32, sy: f32) -> [u8; 4] {
     let x = sx.clamp(0.0, (img.width.saturating_sub(1)) as f32);
@@ -1972,13 +2824,42 @@ fn sample_bilinear_rgba(img: &RasterImage, sx: f32, sy: f32) -> [u8; 4] {
     let p01 = img.pixel_rgba(x0, y1);
     let p11 = img.pixel_rgba(x1, y1);
 
-    let mut out = [0u8; 4];
-    for c in 0..4 {
-        let top = (p00[c] as f32) + ((p10[c] as f32) - (p00[c] as f32)) * fx;
-        let bot = (p01[c] as f32) + ((p11[c] as f32) - (p01[c] as f32)) * fx;
-        out[c] = (top + (bot - top) * fy).round().clamp(0.0, 255.0) as u8;
+    let w00 = (1.0 - fx) * (1.0 - fy);
+    let w10 = fx * (1.0 - fy);
+    let w01 = (1.0 - fx) * fy;
+    let w11 = fx * fy;
+
+    let wa00 = w00 * (p00[3] as f32);
+    let wa10 = w10 * (p10[3] as f32);
+    let wa01 = w01 * (p01[3] as f32);
+    let wa11 = w11 * (p11[3] as f32);
+
+    let sum_a = wa00 + wa10 + wa01 + wa11;
+    if sum_a <= 1.0e-5 {
+        return [0, 0, 0, 0];
     }
-    out
+    let inv_a = 1.0 / sum_a;
+    let r = (wa00 * (p00[0] as f32)
+        + wa10 * (p10[0] as f32)
+        + wa01 * (p01[0] as f32)
+        + wa11 * (p11[0] as f32))
+        * inv_a;
+    let g = (wa00 * (p00[1] as f32)
+        + wa10 * (p10[1] as f32)
+        + wa01 * (p01[1] as f32)
+        + wa11 * (p11[1] as f32))
+        * inv_a;
+    let b = (wa00 * (p00[2] as f32)
+        + wa10 * (p10[2] as f32)
+        + wa01 * (p01[2] as f32)
+        + wa11 * (p11[2] as f32))
+        * inv_a;
+    [
+        r.round().clamp(0.0, 255.0) as u8,
+        g.round().clamp(0.0, 255.0) as u8,
+        b.round().clamp(0.0, 255.0) as u8,
+        sum_a.round().clamp(0.0, 255.0) as u8,
+    ]
 }
 
 /// Integrates exact premultiplied-alpha box area over `[x0, x1] x [y0, y1]` for aliasing-free downsampling.

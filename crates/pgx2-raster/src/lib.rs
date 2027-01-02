@@ -10,9 +10,11 @@ pub use glyph_scene::RasterConfig;
 #[doc(hidden)]
 pub use glyph_scene::{
     compute_page_tile_digests, compute_ssim_luma_rgba, count_non_background_pixels,
-    estimate_text_width_px, rasterize_svg_group_fragment, render_page_into_canvas,
-    render_page_scene_rgba_exact_dpi, render_plain_text_run, resize_rgba_bilinear,
-    synthesize_fallback_glyph_paths_px, IncrementalPageFramebuffer,
+    estimate_text_width_px, rasterize_svg_group_fragment, render_cell_control_widget,
+    render_page_into_canvas, render_page_scene_rgba_exact_dpi, render_pages_table_direct,
+    render_plain_text_run, render_raster_cell_fill, render_table_title_bar, resize_rgba_bilinear,
+    synthesize_fallback_glyph_paths_px, IncrementalPageFramebuffer, RasterCellControlWidget,
+    RasterCellFill,
 };
 #[doc(hidden)]
 pub use glyph_scene::{
