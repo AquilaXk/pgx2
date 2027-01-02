@@ -12,10 +12,13 @@
 //! ```
 
 mod budget;
+mod color;
 mod geometry;
 mod manifest;
 
 pub use budget::{BudgetViolation, SecurityBudget};
+#[doc(hidden)]
+pub use color::display_p3_to_srgb;
 #[doc(hidden)]
 pub use geometry::{
     cos_deg_f32_q16, cos_deg_tenths_q16, sin_deg_f32_q16, sin_deg_tenths_q16, EMU_PER_PT,

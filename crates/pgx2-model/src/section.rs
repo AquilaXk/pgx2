@@ -2,10 +2,11 @@
 
 use crate::rich::RgbaColor;
 use crate::{MSG_COLUMN_STYLE, MSG_SECTION};
+use pgx2_contracts::SecurityBudget;
 use pgx2_wire::{
     decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage, WireError,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const SECTION_BREAK_CHAR: char = '\u{0004}';
 
@@ -239,13 +240,18 @@ pub fn decode_column_styles_resolved(
     objs: &[&ArchiveObject],
 ) -> Result<BTreeMap<ObjectId, ColumnStyleSummary>, WireError> {
     let mut raw_cols: BTreeMap<ObjectId, Option<ColumnLayoutSpec>> = BTreeMap::new();
+    let mut clear_cols: BTreeMap<ObjectId, bool> = BTreeMap::new();
     let mut raw_cont: BTreeMap<ObjectId, Option<bool>> = BTreeMap::new();
+    let mut raw_rule: BTreeMap<ObjectId, Option<bool>> = BTreeMap::new();
     let mut map: BTreeMap<ObjectId, ColumnStyleSummary> = BTreeMap::new();
 
     for obj in objs
         .iter()
         .filter(|o| o.primary_type() == Some(MSG_COLUMN_STYLE))
     {
+        if map.contains_key(&obj.id) {
+            continue;
+        }
         if let Some(msg) = obj.primary_message() {
             let sup = match msg.get_bytes(1) {
                 Some(b) => RawMessage::decode(b)?,
@@ -263,11 +269,14 @@ pub fn decode_column_styles_resolved(
                 Some(b) => Some(ColumnLayoutSpec::decode_columns_archive(b)?),
                 None => None,
             };
+            let cols_null = props.get_bool(6) == Some(true) && cols_opt.is_none();
             let cont_opt = props.get_bool(1);
-            let show_rule = props.get_bool(13).unwrap_or(false);
+            let rule_opt = props.get_bool(13);
 
             raw_cols.insert(obj.id, cols_opt.clone());
+            clear_cols.insert(obj.id, cols_null);
             raw_cont.insert(obj.id, cont_opt);
+            raw_rule.insert(obj.id, rule_opt);
 
             map.insert(
                 obj.id,
@@ -278,29 +287,46 @@ pub fn decode_column_styles_resolved(
                     parent,
                     continuous: cont_opt.unwrap_or(true),
                     columns: cols_opt.unwrap_or_default(),
-                    show_column_rule: show_rule,
+                    show_column_rule: rule_opt.unwrap_or(false),
                 },
             );
         }
     }
 
+    let max_hops = SecurityBudget::strict_default().max_idref_hops();
     let snapshot = map.clone();
     for (id, entry) in map.iter_mut() {
+        let mut has_cols = raw_cols.get(id).and_then(|c| c.as_ref()).is_some()
+            || *clear_cols.get(id).unwrap_or(&false);
+        let mut has_cont = raw_cont.get(id).copied().flatten().is_some();
+        let mut has_rule = raw_rule.get(id).copied().flatten().is_some();
         let mut cur = entry.parent;
         let mut hops = 0usize;
+        let mut visited = BTreeSet::new();
+        visited.insert(*id);
         while let Some(pid) = cur {
-            if pid == *id || hops > snapshot.len() {
+            if hops >= max_hops || !visited.insert(pid) {
                 break;
             }
             if let Some(p) = snapshot.get(&pid) {
-                if raw_cols.get(id).cloned().flatten().is_none() {
-                    if let Some(pc) = raw_cols.get(&pid).cloned().flatten() {
-                        entry.columns = pc;
+                if !has_cols {
+                    if let Some(pc) = raw_cols.get(&pid).and_then(|c| c.as_ref()) {
+                        entry.columns = pc.clone();
+                        has_cols = true;
+                    } else if *clear_cols.get(&pid).unwrap_or(&false) {
+                        has_cols = true;
                     }
                 }
-                if raw_cont.get(id).copied().flatten().is_none() {
+                if !has_cont {
                     if let Some(pcont) = raw_cont.get(&pid).copied().flatten() {
                         entry.continuous = pcont;
+                        has_cont = true;
+                    }
+                }
+                if !has_rule {
+                    if let Some(prule) = raw_rule.get(&pid).copied().flatten() {
+                        entry.show_column_rule = prule;
+                        has_rule = true;
                     }
                 }
                 if entry.name.is_empty() && !p.name.is_empty() {
@@ -342,7 +368,15 @@ pub fn build_section_object(
 ) -> ArchiveObject {
     let mut msg = RawMessage::default();
     msg.set_bool(17, inherit_previous_header_footer);
-    msg.set_varint(22, start_kind as u64);
+    let wire_start_kind = match start_kind {
+        SectionStartKind::NextPage => 0,
+        SectionStartKind::OddPage => 1,
+        SectionStartKind::EvenPage => 2,
+        SectionStartKind::ContinuousSamePage => 3,
+    };
+    msg.set_varint(20, wire_start_kind);
+    msg.set_varint(21, 0);
+    msg.set_varint(22, 1);
     msg.set_str(26, name);
     ArchiveObject::new_single(id, MSG_SECTION, vec![1, 0, 5], msg)
 }
@@ -358,9 +392,62 @@ pub fn decode_section_object(
         None => return Ok(None),
     };
     let inherit_hf = msg.get_bool(17).unwrap_or(true);
-    let start_kind = SectionStartKind::from_u64(msg.get_varint(22).unwrap_or(1));
+    let start_kind = if let Some(v) = msg.get_varint(20) {
+        match v {
+            1 => SectionStartKind::OddPage,
+            2 => SectionStartKind::EvenPage,
+            3 => SectionStartKind::ContinuousSamePage,
+            _ => SectionStartKind::NextPage,
+        }
+    } else if msg.get_varint(21).is_none() {
+        match msg.get_varint(22) {
+            Some(0) => SectionStartKind::ContinuousSamePage,
+            Some(2) => SectionStartKind::OddPage,
+            Some(3) => SectionStartKind::EvenPage,
+            _ => SectionStartKind::NextPage,
+        }
+    } else {
+        SectionStartKind::NextPage
+    };
     let name = msg.get_str(26)?.unwrap_or("Section").to_string();
     Ok(Some((name, start_kind, inherit_hf)))
+}
+
+/// Decodes `TP.SectionArchive.f28` (`section_template_first_page_hides_header_footer`).
+#[doc(hidden)]
+pub fn decode_section_first_page_hides_header_footer(obj: &ArchiveObject) -> bool {
+    if obj.primary_type() != Some(MSG_SECTION) {
+        return false;
+    }
+    obj.primary_message()
+        .and_then(|msg| msg.get_bool(28))
+        .unwrap_or(false)
+}
+
+/// Decodes `TP.SectionArchive` page numbering settings (`f21` kind, `f22` 1-based start page).
+#[doc(hidden)]
+pub fn decode_section_numbering_fields(obj: &ArchiveObject) -> Option<(u64, u32)> {
+    if obj.primary_type() != Some(MSG_SECTION) {
+        return None;
+    }
+    let msg = obj.primary_message()?;
+    let kind = msg.get_varint(21)?;
+    let start = (msg.get_varint(22).unwrap_or(1) as u32).max(1);
+    Some((kind, start))
+}
+
+fn decode_section_fill_bytes(fill_bytes: &[u8]) -> Option<RgbaColor> {
+    if fill_bytes.is_empty() {
+        return None;
+    }
+    if let Ok(fill_msg) = RawMessage::decode(fill_bytes) {
+        if let Some(col_b) = fill_msg.get_bytes(1) {
+            if let Ok(c) = RgbaColor::from_tsp_color_bytes(col_b) {
+                return Some(c);
+            }
+        }
+    }
+    RgbaColor::from_tsp_color_bytes(fill_bytes).ok()
 }
 
 pub fn decode_section_background_color(obj: &ArchiveObject) -> Option<RgbaColor> {
@@ -368,14 +455,13 @@ pub fn decode_section_background_color(obj: &ArchiveObject) -> Option<RgbaColor>
         return None;
     }
     let msg = obj.primary_message()?;
-    let fill_bytes = msg.get_bytes(28)?;
-    let fill_msg = RawMessage::decode(fill_bytes).ok()?;
-    if let Some(col_b) = fill_msg.get_bytes(1) {
-        if let Ok(c) = RgbaColor::from_tsp_color_bytes(col_b) {
+    if let Some(fill_bytes) = msg.get_bytes(30) {
+        if let Some(c) = decode_section_fill_bytes(fill_bytes) {
             return Some(c);
         }
     }
-    RgbaColor::from_tsp_color_bytes(fill_bytes).ok()
+    let legacy_fill_bytes = msg.get_bytes(28)?;
+    decode_section_fill_bytes(legacy_fill_bytes)
 }
 
 pub fn set_section_object_background_color(obj: &mut ArchiveObject, color: Option<RgbaColor>) {
@@ -384,10 +470,10 @@ pub fn set_section_object_background_color(obj: &mut ArchiveObject, color: Optio
             Some(c) => {
                 let mut fill_msg = RawMessage::default();
                 fill_msg.set_bytes(1, c.to_tsp_color_bytes());
-                msg.set_bytes(28, fill_msg.encode());
+                msg.set_bytes(30, fill_msg.encode());
             }
             None => {
-                msg.remove_field(28);
+                msg.remove_field(30);
             }
         }
     }

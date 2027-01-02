@@ -4,8 +4,9 @@
 
 use crate::*;
 use pgx2_container::{ComponentSlot, ContainerTopology, PagesPackage};
+use pgx2_contracts::SecurityBudget;
 use pgx2_wire::{decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl PagesDocument {
     pub fn open_zip_bytes(bytes: &[u8]) -> Result<Self, ModelError> {
@@ -54,9 +55,13 @@ impl PagesDocument {
                         .iter()
                         .find(|o| o.id == sid && o.primary_type() == Some(MSG_TP_SETTINGS))
                 })
+                .or_else(|| {
+                    doc_objs
+                        .iter()
+                        .find(|o| o.primary_type() == Some(MSG_TP_SETTINGS))
+                })
                 .and_then(|so| so.primary_message())
                 .and_then(|sm| sm.get_bool(1))
-                .or_else(|| root_msg.get_bool(38))
                 .unwrap_or(true);
             match root_msg.get_bytes(4) {
                 Some(ref_b) => {
@@ -248,7 +253,6 @@ impl PagesDocument {
                 encode_reference(default_col_style_id),
             ],
         );
-        ss_msg.set_bool(3, false);
 
         let mut ident_entries = Vec::new();
         for (ident, oid) in &[
@@ -402,6 +406,7 @@ impl PagesDocument {
         settings_msg.set_bool(2, true);
         settings_msg.set_bool(3, true);
         settings_msg.set_bool(9, false);
+        settings_msg.set_bool(34, false);
         let settings_obj =
             ArchiveObject::new_single(settings_id, MSG_TP_SETTINGS, vec![1, 0, 5], settings_msg);
 
@@ -421,7 +426,16 @@ impl PagesDocument {
         root_msg.set_f32(35, setup.bottom_margin_pt);
         root_msg.set_f32(36, setup.header_margin_pt);
         root_msg.set_f32(37, setup.footer_margin_pt);
-        root_msg.set_f32(43, 1.0);
+        root_msg.set_f32(38, 1.0);
+        root_msg.set_bool(39, false);
+        root_msg.set_varint(
+            42,
+            if setup.page_width_pt > setup.page_height_pt {
+                1
+            } else {
+                0
+            },
+        );
         root_msg.set_str(44, &setup.paper_id);
 
         let mut root_obj =
@@ -548,6 +562,7 @@ impl PagesDocument {
         let mut sm = RawMessage::default();
         sm.set_bool(1, true);
         sm.set_bool(9, false);
+        sm.set_bool(34, false);
         let s_obj = ArchiveObject::new_single(new_sid, MSG_TP_SETTINGS, vec![1, 0, 5], sm);
         let doc_objs = self
             .package
@@ -593,7 +608,6 @@ impl PagesDocument {
             })
             .and_then(|so| so.primary_message())
             .and_then(|sm| sm.get_bool(1))
-            .or_else(|| msg.get_bool(38))
             .unwrap_or(true);
         Ok(DocumentMode::from_has_body_flag(has_body))
     }
@@ -658,19 +672,360 @@ impl PagesDocument {
             })
             .and_then(|so| so.primary_message())
         {
-            if settings_msg.get_bool(9).is_some() || settings_msg.get_bytes(85).is_some() {
-                return Ok(decode_facing_pages_fields(
-                    settings_msg,
-                    setup.left_margin_pt,
-                    setup.right_margin_pt,
-                )?);
+            return Ok(decode_facing_pages_fields(
+                settings_msg,
+                setup.left_margin_pt,
+                setup.right_margin_pt,
+            )?);
+        }
+        Ok(FacingPagesSpec {
+            enabled: false,
+            inner_margin_pt: setup.left_margin_pt,
+            outer_margin_pt: setup.right_margin_pt,
+            binding_gutter_pt: 0.0,
+            creep_per_sheet_pt: 0.0,
+            sheets_per_signature: 4,
+            start_on_recto: true,
+        })
+    }
+
+    /// Decodes canonical `TP.DocumentArchive` (`10000`) properties (`f21`, `f38`, `f39`, `f42`, `f43`, `f44`, `f47`, `f48`).
+    #[doc(hidden)]
+    pub fn tp_document_properties(
+        &mut self,
+        budget: &SecurityBudget,
+    ) -> Result<TpDocumentProperties, ModelError> {
+        budget.validate()?;
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        let root = doc_objs
+            .iter()
+            .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+            .ok_or(ModelError::NotPagesDocument)?;
+        let root_msg = root.primary_message().ok_or(ModelError::NotPagesDocument)?;
+        decode_tp_document_properties(root_msg, budget)
+    }
+
+    /// Decodes canonical `TP.SettingsArchive` (`10012`) settings (`f1`, `f2`, `f3`, `f9`, `f10`, `f18`, `f20`, `f21`, `f22`, `f33`, `f34`).
+    #[doc(hidden)]
+    pub fn tp_settings_properties(&mut self) -> Result<TpSettingsProperties, ModelError> {
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        let root = doc_objs
+            .iter()
+            .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+            .ok_or(ModelError::NotPagesDocument)?;
+        let root_msg = root.primary_message().ok_or(ModelError::NotPagesDocument)?;
+        let sid_opt = root_msg.get_bytes(7).and_then(|b| decode_reference(b).ok());
+        if let Some(settings_msg) = sid_opt
+            .and_then(|sid| {
+                doc_objs
+                    .iter()
+                    .find(|o| o.id == sid && o.primary_type() == Some(MSG_TP_SETTINGS))
+            })
+            .or_else(|| {
+                doc_objs
+                    .iter()
+                    .find(|o| o.primary_type() == Some(MSG_TP_SETTINGS))
+            })
+            .and_then(|so| so.primary_message())
+        {
+            return Ok(decode_tp_settings_properties(settings_msg)?);
+        }
+        Ok(TpSettingsProperties::default())
+    }
+
+    /// Decodes native `TP.PageTemplateArchive` (`10017`) master templates referenced by `10000.f48` or present in `Document.iwa`.
+    #[doc(hidden)]
+    pub fn page_templates(
+        &mut self,
+        budget: &SecurityBudget,
+    ) -> Result<Vec<PageTemplateSummary>, ModelError> {
+        budget.validate()?;
+        let doc_props = self.tp_document_properties(budget)?;
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        let by_id: BTreeMap<ObjectId, &ArchiveObject> =
+            doc_objs.iter().map(|o| (o.id, o)).collect();
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut total_drawables = 0usize;
+        for tid in doc_props.page_template_ids {
+            if !seen.insert(tid) {
+                continue;
+            }
+            if let Some(obj) = by_id.get(&tid) {
+                if let Some(tpl) = decode_page_template_object(obj, budget)? {
+                    total_drawables = total_drawables.saturating_add(tpl.drawable_ids.len());
+                    budget.check_object_graph_nodes(total_drawables)?;
+                    out.push(tpl);
+                }
             }
         }
-        Ok(decode_facing_pages_fields(
-            root_msg,
-            setup.left_margin_pt,
-            setup.right_margin_pt,
-        )?)
+        for obj in doc_objs {
+            if obj.primary_type() != Some(MSG_PAGE_TEMPLATE) || !seen.insert(obj.id) {
+                continue;
+            }
+            if let Some(tpl) = decode_page_template_object(obj, budget)? {
+                total_drawables = total_drawables.saturating_add(tpl.drawable_ids.len());
+                budget.check_object_graph_nodes(total_drawables)?;
+                out.push(tpl);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Collects master drawable references from `10143.f3` header/footer fragments and `10017.f2` page templates, bounded by `SecurityBudget`.
+    #[doc(hidden)]
+    pub fn master_drawable_ids(
+        &mut self,
+        budget: &SecurityBudget,
+    ) -> Result<Vec<ObjectId>, ModelError> {
+        budget.validate()?;
+        let templates = self.page_templates(budget)?;
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        for tpl in templates {
+            for did in tpl.drawable_ids {
+                if seen.insert(did) {
+                    budget.check_object_graph_nodes(out.len().saturating_add(1))?;
+                    out.push(did);
+                }
+            }
+        }
+        let doc_objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .ensure_decoded()?;
+        for obj in doc_objs
+            .iter()
+            .filter(|o| o.primary_type() == Some(MSG_HEADER_FOOTER_FRAGMENT))
+        {
+            for did in decode_header_footer_fragment_drawables(obj, budget)? {
+                if seen.insert(did) {
+                    budget.check_object_graph_nodes(out.len().saturating_add(1))?;
+                    out.push(did);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Discovers ordered stylesheet `.iwa` component keys via `Metadata.iwa` `ComponentInfo` and `TSS.StylesheetArchive.parent` (`f3`) chains.
+    #[doc(hidden)]
+    pub fn stylesheet_component_keys(&mut self) -> Result<Vec<String>, ModelError> {
+        self.stylesheet_component_keys_with_budget(&SecurityBudget::strict_default())
+    }
+
+    /// Discovers ordered stylesheet `.iwa` component keys bounded by an explicit `SecurityBudget`.
+    #[doc(hidden)]
+    pub fn stylesheet_component_keys_with_budget(
+        &mut self,
+        budget: &SecurityBudget,
+    ) -> Result<Vec<String>, ModelError> {
+        budget.validate()?;
+        let mut component_by_id: BTreeMap<ObjectId, String> = BTreeMap::new();
+        let mut metadata_ss_keys: Vec<String> = Vec::new();
+        let mut metadata_theme_keys: Vec<String> = Vec::new();
+
+        let existing_keys: BTreeSet<String> = self.package.iwa_components.keys().cloned().collect();
+        let resolve_locator = |loc: &str| -> Option<String> {
+            let trimmed = loc.trim();
+            if trimmed.is_empty()
+                || trimmed.contains("..")
+                || trimmed.starts_with('/')
+                || trimmed.contains('\\')
+            {
+                return None;
+            }
+            let direct = if trimmed.starts_with("Index/") && trimmed.ends_with(".iwa") {
+                trimmed.to_string()
+            } else if trimmed.ends_with(".iwa") {
+                format!("Index/{}", trimmed)
+            } else {
+                format!("Index/{}.iwa", trimmed)
+            };
+            if existing_keys.contains(&direct) {
+                Some(direct)
+            } else {
+                None
+            }
+        };
+
+        if let Some(meta_slot) = self.package.iwa_components.get_mut("Index/Metadata.iwa") {
+            let meta_objs = meta_slot.ensure_decoded()?;
+            for obj in meta_objs {
+                if obj.primary_type() != Some(MSG_PACKAGE_METADATA) {
+                    continue;
+                }
+                let Some(msg) = obj.primary_message() else {
+                    continue;
+                };
+                let comp_infos = msg.get_all_bytes(3);
+                budget.check_object_graph_nodes(comp_infos.len())?;
+                for ci_b in comp_infos {
+                    let Ok(ci) = RawMessage::decode(ci_b) else {
+                        continue;
+                    };
+                    let cid = ObjectId(ci.get_varint(1).unwrap_or(0));
+                    let pref = ci.get_str(2).ok().flatten().unwrap_or("");
+                    let loc = ci.get_str(3).ok().flatten().unwrap_or("");
+                    let resolved = resolve_locator(loc).or_else(|| resolve_locator(pref));
+                    if let Some(key) = resolved {
+                        if cid.0 != 0 {
+                            component_by_id.insert(cid, key.clone());
+                        }
+                        if pref.starts_with("DocumentStylesheet")
+                            || loc.starts_with("DocumentStylesheet")
+                        {
+                            if !metadata_ss_keys.contains(&key) {
+                                metadata_ss_keys.push(key);
+                            }
+                        } else if (pref.starts_with("Theme") || loc.starts_with("Theme"))
+                            && !metadata_theme_keys.contains(&key)
+                        {
+                            metadata_theme_keys.push(key);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut candidate_keys: Vec<String> = Vec::new();
+        let push_unique = |dst: &mut Vec<String>, key: String| {
+            if !dst.contains(&key) {
+                dst.push(key);
+            }
+        };
+        if let Some(primary) = component_by_id.get(&self.stylesheet_id).cloned() {
+            push_unique(&mut candidate_keys, primary);
+        }
+        for k in &metadata_ss_keys {
+            push_unique(&mut candidate_keys, k.clone());
+        }
+        if existing_keys.contains("Index/DocumentStylesheet.iwa") {
+            push_unique(
+                &mut candidate_keys,
+                "Index/DocumentStylesheet.iwa".to_string(),
+            );
+        }
+        for k in &existing_keys {
+            if k.starts_with("Index/DocumentStylesheet-") && k.ends_with(".iwa") {
+                push_unique(&mut candidate_keys, k.clone());
+            }
+        }
+        for k in &metadata_theme_keys {
+            push_unique(&mut candidate_keys, k.clone());
+        }
+        for k in &existing_keys {
+            if (k == "Index/Theme.iwa" || k.starts_with("Index/Theme-")) && k.ends_with(".iwa") {
+                push_unique(&mut candidate_keys, k.clone());
+            }
+        }
+
+        let mut ordered: Vec<String> = Vec::new();
+        let mut visited_ss: BTreeSet<ObjectId> = BTreeSet::new();
+        let mut cur_ss = if self.stylesheet_id.0 != 0 {
+            Some(self.stylesheet_id)
+        } else {
+            None
+        };
+        let mut hops = 0usize;
+
+        while let Some(ss_id) = cur_ss {
+            if !visited_ss.insert(ss_id) {
+                return Err(ModelError::CyclicStyleInheritance(ss_id));
+            }
+            let mut found_key: Option<String> = component_by_id.get(&ss_id).cloned();
+            let mut parent_ss: Option<ObjectId> = None;
+
+            if let Some(ref k) = found_key {
+                if let Some(slot) = self.package.iwa_components.get_mut(k) {
+                    let objs = slot.ensure_decoded()?;
+                    if let Some(ss_obj) = objs
+                        .iter()
+                        .find(|o| o.id == ss_id && o.primary_type() == Some(MSG_STYLESHEET))
+                    {
+                        parent_ss = ss_obj
+                            .primary_message()
+                            .and_then(|m| m.get_bytes(3))
+                            .and_then(|b| decode_reference(b).ok());
+                    }
+                }
+            } else {
+                for k in &candidate_keys {
+                    if let Some(slot) = self.package.iwa_components.get_mut(k) {
+                        let objs = slot.ensure_decoded()?;
+                        if let Some(ss_obj) = objs
+                            .iter()
+                            .find(|o| o.id == ss_id && o.primary_type() == Some(MSG_STYLESHEET))
+                        {
+                            found_key = Some(k.clone());
+                            parent_ss = ss_obj
+                                .primary_message()
+                                .and_then(|m| m.get_bytes(3))
+                                .and_then(|b| decode_reference(b).ok());
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if let Some(k) = found_key {
+                if !ordered.contains(&k) {
+                    ordered.push(k);
+                }
+            }
+            if let Some(pid) = parent_ss {
+                if visited_ss.contains(&pid) {
+                    return Err(ModelError::CyclicStyleInheritance(pid));
+                }
+                hops += 1;
+                budget.check_idref_hops(hops)?;
+                cur_ss = Some(pid);
+            } else {
+                break;
+            }
+        }
+
+        for k in candidate_keys {
+            if !ordered.contains(&k) {
+                ordered.push(k);
+            }
+        }
+        Ok(ordered)
+    }
+
+    pub(crate) fn primary_stylesheet_component_key(&mut self) -> Result<String, ModelError> {
+        let keys = self.stylesheet_component_keys()?;
+        keys.into_iter().next().ok_or(ModelError::MissingStylesheet)
+    }
+
+    pub(crate) fn style_scan_component_keys(&mut self) -> Result<Vec<String>, ModelError> {
+        let mut keys = self.stylesheet_component_keys()?;
+        if self
+            .package
+            .iwa_components
+            .contains_key("Index/Document.iwa")
+            && !keys.iter().any(|k| k == "Index/Document.iwa")
+        {
+            keys.push("Index/Document.iwa".to_string());
+        }
+        Ok(keys)
     }
 
     pub fn set_facing_pages_spec(&mut self, spec: &FacingPagesSpec) -> Result<(), ModelError> {
@@ -937,17 +1292,42 @@ impl PagesDocument {
                 let Some(sm) = sec_obj.primary_message() else {
                     continue;
                 };
+                let match_prev = sm.get_bool(17).unwrap_or(false);
                 let diff_first = sm.get_bool(18).unwrap_or(false);
                 let diff_even_odd = sm.get_bool(19).unwrap_or(false);
+                let hide_first = decode_section_first_page_hides_header_footer(sec_obj);
+                let numbering_fields = decode_section_numbering_fields(sec_obj);
+                let start_mode = match numbering_fields {
+                    Some((1, start)) => PageNumberStartMode::RestartAt(start),
+                    _ => PageNumberStartMode::ContinueFromPrevious,
+                };
+                let bg_fill = decode_section_background_color(sec_obj);
                 let f_first = sm.get_bytes(23).and_then(|b| decode_reference(b).ok());
                 let f_even = sm.get_bytes(24).and_then(|b| decode_reference(b).ok());
                 let f_odd = sm.get_bytes(25).and_then(|b| decode_reference(b).ok());
-                if f_first.is_none() && f_even.is_none() && f_odd.is_none() {
+                let has_section_overrides = hide_first
+                    || matches!(start_mode, PageNumberStartMode::RestartAt(_))
+                    || bg_fill.is_some();
+                if f_first.is_none()
+                    && f_even.is_none()
+                    && f_odd.is_none()
+                    && !has_section_overrides
+                {
                     continue;
                 }
                 let mut master = SectionMasterSet {
                     section_id: sec_obj.id,
+                    hide_on_first_page: hide_first,
                     different_left_right: diff_even_odd,
+                    match_previous_section: match_prev,
+                    numbering: SectionPageNumbering {
+                        start_mode,
+                        ..SectionPageNumbering::default()
+                    },
+                    background: MasterBackgroundWatermark {
+                        fill_top_rgba: bg_fill,
+                        ..MasterBackgroundWatermark::default()
+                    },
                     ..SectionMasterSet::default()
                 };
                 if let Some(fid) = f_odd {
@@ -981,6 +1361,7 @@ impl PagesDocument {
                     || !master.first_page_footer.is_empty()
                     || !master.even_verso_header.is_empty()
                     || !master.even_verso_footer.is_empty()
+                    || has_section_overrides
                 {
                     explicit.insert(sec_obj.id, master);
                 }
@@ -1172,8 +1553,21 @@ impl PagesDocument {
     #[doc(hidden)]
     pub fn native_toc_settings(&mut self) -> Result<Vec<NativeTocSettings>, ModelError> {
         let mut out = Vec::new();
-        for comp in ["Index/Document.iwa", "Index/DocumentStylesheet.iwa"] {
-            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+        let mut comps = Vec::new();
+        if self
+            .package
+            .iwa_components
+            .contains_key("Index/Document.iwa")
+        {
+            comps.push("Index/Document.iwa".to_string());
+        }
+        for k in self.stylesheet_component_keys()? {
+            if !comps.contains(&k) {
+                comps.push(k);
+            }
+        }
+        for comp in comps {
+            if let Some(slot) = self.package.iwa_components.get_mut(&comp) {
                 for obj in slot.ensure_decoded()? {
                     if let Some(ns) = decode_toc_settings_2051(obj)? {
                         if !out.iter().any(|x: &NativeTocSettings| x.id == ns.id) {
@@ -1191,8 +1585,8 @@ impl PagesDocument {
     pub fn native_toc_entry_styles(
         &mut self,
     ) -> Result<BTreeMap<ObjectId, NativeTocEntryStyle>, ModelError> {
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+        for comp in self.style_scan_component_keys()? {
+            if let Some(slot) = self.package.iwa_components.get_mut(&comp) {
                 let _ = slot.ensure_decoded()?;
             }
         }
@@ -1375,8 +1769,9 @@ impl PagesDocument {
         let mut raw_omin: BTreeMap<ObjectId, Option<u8>> = BTreeMap::new();
         let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
         let mut ids: Vec<ObjectId> = Vec::new();
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            let Some(slot) = self.package.iwa_components.get_mut(comp) else {
+        let scan_comps = self.style_scan_component_keys()?;
+        for comp in scan_comps {
+            let Some(slot) = self.package.iwa_components.get_mut(&comp) else {
                 continue;
             };
             for obj in slot.ensure_decoded()? {
@@ -1405,14 +1800,15 @@ impl PagesDocument {
                 raw_wo.insert(obj.id, props_msg.get_varint(26).map(|v| v != 0));
                 raw_wmin.insert(
                     obj.id,
-                    props_msg.get_varint(41).map(|v| (v as u8).clamp(1, 8)),
+                    props_msg.get_varint(81).map(|v| (v as u8).clamp(1, 8)),
                 );
                 raw_omin.insert(
                     obj.id,
-                    props_msg.get_varint(42).map(|v| (v as u8).clamp(1, 8)),
+                    props_msg.get_varint(82).map(|v| (v as u8).clamp(1, 8)),
                 );
             }
         }
+        let max_hops = SecurityBudget::strict_default().max_idref_hops();
         let mut out = BTreeMap::new();
         for id in ids {
             let mut keep = raw_keep.get(&id).copied().flatten();
@@ -1422,7 +1818,7 @@ impl PagesDocument {
             let mut cur = parents.get(&id).copied();
             let mut hops = 0usize;
             while let Some(pid) = cur {
-                if pid == id || hops >= 32 {
+                if pid == id || hops >= max_hops {
                     break;
                 }
                 if keep.is_none() {
@@ -1468,8 +1864,9 @@ impl PagesDocument {
         policy: ParagraphBreakPolicy,
     ) -> Result<bool, ModelError> {
         self.meta_generation = self.meta_generation.wrapping_add(1);
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            let Some(slot) = self.package.iwa_components.get_mut(comp) else {
+        let scan_comps = self.style_scan_component_keys()?;
+        for comp in scan_comps {
+            let Some(slot) = self.package.iwa_components.get_mut(&comp) else {
                 continue;
             };
             let objs = slot.decode_mut()?;
@@ -1484,8 +1881,8 @@ impl PagesDocument {
                     };
                     props_msg.set_bool(9, policy.keep_lines_together);
                     props_msg.set_bool(26, policy.widow_orphan_control);
-                    props_msg.set_varint(41, policy.widow_min_lines.max(1) as u64);
-                    props_msg.set_varint(42, policy.orphan_min_lines.max(1) as u64);
+                    props_msg.set_varint(81, policy.widow_min_lines.max(1) as u64);
+                    props_msg.set_varint(82, policy.orphan_min_lines.max(1) as u64);
                     msg.set_bytes(12, props_msg.encode());
                     return Ok(true);
                 }

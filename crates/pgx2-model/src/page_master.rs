@@ -2,13 +2,16 @@
 
 use crate::rich::RgbaColor;
 use crate::section::SectionStartKind;
-use crate::TextAlignment;
-use pgx2_contracts::{Q26Pt, RectQ26};
+use crate::{ModelError, TextAlignment, MSG_HEADER_FOOTER_FRAGMENT};
+use pgx2_contracts::{Q26Pt, RectQ26, SecurityBudget};
 use pgx2_wire::{
     decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage, WireError,
 };
 use std::collections::BTreeMap;
 
+/// Native `TP.PageTemplateArchive` (`10017`) message type identifier.
+#[doc(hidden)]
+pub const MSG_PAGE_TEMPLATE: u32 = 10_017;
 pub const MSG_PAGE_MASTER: u32 = 10_144;
 pub const MSG_PAGE_MASTER_LEGACY: u32 = 10_815;
 
@@ -1315,7 +1318,7 @@ pub fn decode_section_master_object(
 }
 
 pub fn encode_facing_pages_fields(settings_msg: &mut RawMessage, spec: &FacingPagesSpec) {
-    settings_msg.set_bool(9, spec.enabled);
+    settings_msg.set_bool(34, spec.enabled);
     if spec.enabled {
         let mut sub = RawMessage::default();
         sub.set_f32(1, spec.inner_margin_pt);
@@ -1331,16 +1334,13 @@ pub fn encode_facing_pages_fields(settings_msg: &mut RawMessage, spec: &FacingPa
 }
 
 pub fn decode_facing_pages_fields(
-    root_msg: &RawMessage,
+    settings_msg: &RawMessage,
     default_left_pt: f32,
     default_right_pt: f32,
 ) -> Result<FacingPagesSpec, WireError> {
-    let enabled = root_msg
-        .get_bool(9)
-        .or_else(|| root_msg.get_bool(39))
-        .unwrap_or(false);
-    if let Some(sub_bytes) = root_msg.get_bytes(85) {
+    if let Some(sub_bytes) = settings_msg.get_bytes(85) {
         let sub = RawMessage::decode(sub_bytes)?;
+        let enabled = settings_msg.get_bool(34).unwrap_or(true);
         return Ok(FacingPagesSpec {
             enabled,
             inner_margin_pt: sub.get_f32(1).unwrap_or(default_left_pt),
@@ -1351,6 +1351,13 @@ pub fn decode_facing_pages_fields(
             start_on_recto: sub.get_bool(6).unwrap_or(true),
         });
     }
+    let has_legacy_footnote_collision =
+        settings_msg.get_f32(35).is_some() && settings_msg.get_f32(41).is_some();
+    let enabled = if has_legacy_footnote_collision {
+        false
+    } else {
+        settings_msg.get_bool(34).unwrap_or(false)
+    };
     Ok(FacingPagesSpec {
         enabled,
         inner_margin_pt: default_left_pt,
@@ -1360,6 +1367,233 @@ pub fn decode_facing_pages_fields(
         sheets_per_signature: 4,
         start_on_recto: true,
     })
+}
+
+/// Decoded canonical `TP.DocumentArchive` (`10000`) metadata fields.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct TpDocumentProperties {
+    pub uses_single_header_footer: bool,
+    pub page_scale: f32,
+    pub lays_out_body_vertically: bool,
+    pub orientation: PageOrientation,
+    pub printer_id: String,
+    pub paper_id: String,
+    pub bookmark_storage_id: Option<ObjectId>,
+    pub page_template_ids: Vec<ObjectId>,
+}
+
+impl Default for TpDocumentProperties {
+    fn default() -> Self {
+        Self {
+            uses_single_header_footer: false,
+            page_scale: 1.0,
+            lays_out_body_vertically: false,
+            orientation: PageOrientation::Portrait,
+            printer_id: String::new(),
+            paper_id: "iso-a4".to_string(),
+            bookmark_storage_id: None,
+            page_template_ids: Vec::new(),
+        }
+    }
+}
+
+/// Decodes canonical `TP.DocumentArchive` (`10000`) properties (`f21`, `f38`, `f39`, `f42`, `f43`, `f44`, `f47`, `f48`).
+#[doc(hidden)]
+pub fn decode_tp_document_properties(
+    root_msg: &RawMessage,
+    budget: &SecurityBudget,
+) -> Result<TpDocumentProperties, ModelError> {
+    budget.validate()?;
+    let page_scale = root_msg
+        .get_f32(38)
+        .filter(|v| v.is_finite() && *v > 0.01 && *v <= 100.0)
+        .unwrap_or(1.0);
+    let lays_out_body_vertically = root_msg.get_bool(39).unwrap_or(false);
+    let uses_single_header_footer = root_msg.get_bool(21).unwrap_or(false);
+    let orientation = PageOrientation::from_u64(root_msg.get_varint(42).unwrap_or(0));
+    let printer_id = root_msg.get_str(43)?.unwrap_or("").to_string();
+    let paper_id = root_msg.get_str(44)?.unwrap_or("iso-a4").to_string();
+    let bookmark_storage_id = root_msg
+        .get_bytes(47)
+        .and_then(|b| decode_reference(b).ok());
+    let raw_templates = root_msg.get_all_bytes(48);
+    budget.check_object_graph_nodes(raw_templates.len())?;
+    let mut page_template_ids = Vec::with_capacity(raw_templates.len());
+    for rb in raw_templates {
+        if let Ok(tid) = decode_reference(rb) {
+            if !page_template_ids.contains(&tid) {
+                page_template_ids.push(tid);
+            }
+        }
+    }
+    Ok(TpDocumentProperties {
+        uses_single_header_footer,
+        page_scale,
+        lays_out_body_vertically,
+        orientation,
+        printer_id,
+        paper_id,
+        bookmark_storage_id,
+        page_template_ids,
+    })
+}
+
+/// Decoded canonical `TP.SettingsArchive` (`10012`) document settings fields.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TpSettingsProperties {
+    pub has_body: bool,
+    pub headers_enabled: bool,
+    pub footers_enabled: bool,
+    pub hyphenation: bool,
+    pub use_ligatures: bool,
+    pub document_is_rtl: bool,
+    pub decimal_tab: String,
+    pub language: String,
+    pub hyphenation_language: String,
+    pub footnote_gap_pt: u32,
+    pub facing_pages: bool,
+}
+
+impl Default for TpSettingsProperties {
+    fn default() -> Self {
+        Self {
+            has_body: true,
+            headers_enabled: true,
+            footers_enabled: true,
+            hyphenation: false,
+            use_ligatures: false,
+            document_is_rtl: false,
+            decimal_tab: ".".to_string(),
+            language: String::new(),
+            hyphenation_language: String::new(),
+            footnote_gap_pt: 0,
+            facing_pages: false,
+        }
+    }
+}
+
+/// Decodes canonical `TP.SettingsArchive` (`10012`) settings (`f1`, `f2`, `f3`, `f9`, `f10`, `f18`, `f20`, `f21`, `f22`, `f33`, `f34`).
+#[doc(hidden)]
+pub fn decode_tp_settings_properties(
+    settings_msg: &RawMessage,
+) -> Result<TpSettingsProperties, WireError> {
+    let has_legacy_footnote_collision =
+        settings_msg.get_f32(35).is_some() && settings_msg.get_f32(41).is_some();
+    let facing_pages = if settings_msg.get_bytes(85).is_some() {
+        settings_msg.get_bool(34).unwrap_or(true)
+    } else if has_legacy_footnote_collision {
+        false
+    } else {
+        settings_msg.get_bool(34).unwrap_or(false)
+    };
+    Ok(TpSettingsProperties {
+        has_body: settings_msg.get_bool(1).unwrap_or(true),
+        headers_enabled: settings_msg.get_bool(2).unwrap_or(true),
+        footers_enabled: settings_msg.get_bool(3).unwrap_or(true),
+        hyphenation: settings_msg.get_bool(9).unwrap_or(false),
+        use_ligatures: settings_msg.get_bool(10).unwrap_or(false),
+        document_is_rtl: settings_msg.get_bool(18).unwrap_or(false),
+        decimal_tab: settings_msg.get_str(20)?.unwrap_or(".").to_string(),
+        language: settings_msg.get_str(21)?.unwrap_or("").to_string(),
+        hyphenation_language: settings_msg.get_str(22)?.unwrap_or("").to_string(),
+        footnote_gap_pt: settings_msg.get_varint(33).unwrap_or(0).min(1000) as u32,
+        facing_pages,
+    })
+}
+
+/// Decoded native `TP.PageTemplateArchive` (`10017`) master template metadata and drawable references.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageTemplateSummary {
+    pub template_id: ObjectId,
+    pub name: String,
+    pub drawable_ids: Vec<ObjectId>,
+    pub headers_footers_in_front: bool,
+    pub headers_footers_match_previous_page: bool,
+    pub background_color: Option<RgbaColor>,
+}
+
+/// Decodes a `TSD.FillArchive` color (solid `f1` or direct `TSP.Color`).
+fn decode_fill_archive_rgba(fill_bytes: &[u8]) -> Option<RgbaColor> {
+    if fill_bytes.is_empty() {
+        return None;
+    }
+    if let Ok(fill_msg) = RawMessage::decode(fill_bytes) {
+        if let Some(col_b) = fill_msg.get_bytes(1) {
+            if let Ok(c) = RgbaColor::from_tsp_color_bytes(col_b) {
+                return Some(c);
+            }
+        }
+    }
+    RgbaColor::from_tsp_color_bytes(fill_bytes).ok()
+}
+
+/// Decodes master drawable references from `TP.HeaderFooterFragmentArchive` (`10143`) field `3`, bounded by `SecurityBudget`.
+#[doc(hidden)]
+pub fn decode_header_footer_fragment_drawables(
+    frag_obj: &ArchiveObject,
+    budget: &SecurityBudget,
+) -> Result<Vec<ObjectId>, ModelError> {
+    budget.validate()?;
+    if frag_obj.primary_type() != Some(MSG_HEADER_FOOTER_FRAGMENT) {
+        return Ok(Vec::new());
+    }
+    let Some(fm) = frag_obj.primary_message() else {
+        return Ok(Vec::new());
+    };
+    let raw_refs = fm.get_all_bytes(3);
+    budget.check_object_graph_nodes(raw_refs.len())?;
+    let mut out = Vec::with_capacity(raw_refs.len());
+    for rb in raw_refs {
+        if let Ok(did) = decode_reference(rb) {
+            if did.0 != 0 && !out.contains(&did) {
+                out.push(did);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Decodes a native `TP.PageTemplateArchive` (`10017`) object (`f1`, `f2`, `f4`, `f5`, `f6`), bounded by `SecurityBudget`.
+#[doc(hidden)]
+pub fn decode_page_template_object(
+    obj: &ArchiveObject,
+    budget: &SecurityBudget,
+) -> Result<Option<PageTemplateSummary>, ModelError> {
+    budget.validate()?;
+    if obj.primary_type() != Some(MSG_PAGE_TEMPLATE) {
+        return Ok(None);
+    }
+    let Some(m) = obj.primary_message() else {
+        return Ok(None);
+    };
+    let name = m.get_str(1)?.unwrap_or("").to_string();
+    let raw_refs = m.get_all_bytes(2);
+    budget.check_object_graph_nodes(raw_refs.len())?;
+    let mut drawable_ids = Vec::with_capacity(raw_refs.len());
+    for rb in raw_refs {
+        if let Ok(did) = decode_reference(rb) {
+            if did.0 != 0 && !drawable_ids.contains(&did) {
+                drawable_ids.push(did);
+            }
+        }
+    }
+    let headers_footers_in_front = m.get_bool(4).unwrap_or(true);
+    let headers_footers_match_previous_page = m.get_bool(5).unwrap_or(false);
+    let background_color = m.get_bytes(6).and_then(decode_fill_archive_rgba);
+    Ok(Some(PageTemplateSummary {
+        template_id: obj.id,
+        name,
+        drawable_ids,
+        headers_footers_in_front,
+        headers_footers_match_previous_page,
+        background_color,
+    }))
 }
 
 pub fn resolve_section_master_chain(

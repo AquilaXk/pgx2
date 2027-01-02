@@ -4,10 +4,111 @@
 
 use crate::*;
 use pgx2_container::ComponentSlot;
+use pgx2_contracts::SecurityBudget;
 use pgx2_wire::{
     decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage, WireError,
 };
 use std::collections::BTreeMap;
+
+/// Writes canonical `TSWP.StorageArchive` (`2001`) text and attribute tables from a snapshot.
+pub(crate) fn write_snapshot_into_storage_msg(msg: &mut RawMessage, snap: &BodyStorageSnapshot) {
+    if snap.text.is_empty() {
+        msg.remove_field(3);
+    } else {
+        msg.set_str(3, &snap.text);
+    }
+    msg.set_bytes(5, encode_object_attribute_table(&snap.para_runs));
+
+    let set_or_clear_runs = |m: &mut RawMessage, field: u32, runs: &[StyleRun]| {
+        if runs.is_empty() {
+            m.remove_field(field);
+        } else {
+            m.set_bytes(field, encode_object_attribute_table(runs));
+        }
+    };
+    set_or_clear_runs(msg, 7, &snap.list_runs);
+    set_or_clear_runs(msg, 8, &snap.char_runs);
+    set_or_clear_runs(msg, 9, &snap.attachment_runs);
+    set_or_clear_runs(msg, 11, &snap.smartfield_runs);
+    set_or_clear_runs(msg, 12, &snap.column_runs);
+    set_or_clear_runs(msg, 16, &snap.footnote_runs);
+    set_or_clear_runs(msg, 17, &snap.section_runs);
+    set_or_clear_runs(msg, 21, &snap.insertion_runs);
+    set_or_clear_runs(msg, 22, &snap.deletion_runs);
+    set_or_clear_runs(msg, 23, &snap.comment_runs);
+
+    if snap.para_data.is_empty() {
+        msg.remove_field(6);
+    } else {
+        msg.set_bytes(6, encode_para_data_table(&snap.para_data));
+    }
+    if snap.para_starts.is_empty() {
+        msg.remove_field(14);
+    } else {
+        msg.set_bytes(14, encode_para_data_table(&snap.para_starts));
+    }
+}
+
+/// Decoded per-paragraph writing direction run from `TSWP.StorageArchive.f24` (`table_para_bidi`).
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParaBidiRun {
+    pub utf16_index: u32,
+    pub is_rtl: bool,
+}
+
+impl ParaBidiRun {
+    /// Creates a paragraph BiDi run at a UTF-16 character offset.
+    #[inline]
+    pub const fn new(utf16_index: u32, is_rtl: bool) -> Self {
+        Self {
+            utf16_index,
+            is_rtl,
+        }
+    }
+}
+
+/// Decodes `TSWP.StorageArchive.f24` (`table_para_bidi`) entries with UTF-16 bounds and budget enforcement.
+#[doc(hidden)]
+pub fn decode_storage_para_bidi(
+    msg: &RawMessage,
+    utf16_len: u32,
+) -> Result<Vec<ParaBidiRun>, ModelError> {
+    let Some(bytes) = msg.get_bytes(24) else {
+        return Ok(Vec::new());
+    };
+    let entries = decode_para_data_table(bytes)?;
+    SecurityBudget::strict_default().check_object_graph_nodes(entries.len())?;
+    let mut out = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if entry.utf16_index > utf16_len && utf16_len > 0 {
+            return Err(ModelError::InvalidUtf16RunBounds {
+                run_index: entry.utf16_index,
+                utf16_len,
+            });
+        }
+        out.push(ParaBidiRun {
+            utf16_index: entry.utf16_index,
+            is_rtl: entry.first == 1,
+        });
+    }
+    Ok(out)
+}
+
+/// Encodes per-paragraph BiDi runs into a `TSWP.ParaDataAttributeTable` payload for `StorageArchive.f24`.
+#[doc(hidden)]
+pub fn encode_storage_para_bidi(runs: &[ParaBidiRun]) -> Vec<u8> {
+    let entries: Vec<ParaDataEntry> = runs
+        .iter()
+        .map(|r| ParaDataEntry {
+            utf16_index: r.utf16_index,
+            first: if r.is_rtl { 1 } else { 0 },
+            second: 0,
+        })
+        .collect();
+    encode_para_data_table(&entries)
+}
 
 impl PagesDocument {
     pub fn read_body_snapshot(&self) -> Result<BodyStorageSnapshot, ModelError> {
@@ -144,40 +245,73 @@ impl PagesDocument {
             .primary_message_mut()
             .ok_or(ModelError::MissingBodyStorage)?;
 
-        if snap.text.is_empty() {
-            msg.remove_field(3);
-        } else {
-            msg.set_str(3, &snap.text);
-        }
-        msg.set_bytes(5, encode_object_attribute_table(&snap.para_runs));
+        write_snapshot_into_storage_msg(msg, snap);
+        Ok(())
+    }
 
-        let set_or_clear_runs = |m: &mut RawMessage, field: u32, runs: &[StyleRun]| {
-            if runs.is_empty() {
-                m.remove_field(field);
-            } else {
-                m.set_bytes(field, encode_object_attribute_table(runs));
+    /// Decodes per-paragraph RTL direction runs from body `TSWP.StorageArchive.f24` (`table_para_bidi`).
+    #[doc(hidden)]
+    pub fn body_paragraph_bidi_runs(&self) -> Result<Vec<ParaBidiRun>, ModelError> {
+        let doc_slot = self
+            .package
+            .iwa_components
+            .get("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?;
+        let owned_objs;
+        let objs: &[ArchiveObject] = match doc_slot {
+            ComponentSlot::Clean(raw) => {
+                owned_objs = pgx2_wire::decode_iwa_objects(raw)?;
+                &owned_objs
             }
+            ComponentSlot::Decoded { objects, .. } => objects.as_slice(),
+            _ => return Err(ModelError::NotPagesDocument),
         };
-        set_or_clear_runs(msg, 7, &snap.list_runs);
-        set_or_clear_runs(msg, 8, &snap.char_runs);
-        set_or_clear_runs(msg, 9, &snap.attachment_runs);
-        set_or_clear_runs(msg, 11, &snap.smartfield_runs);
-        set_or_clear_runs(msg, 12, &snap.column_runs);
-        set_or_clear_runs(msg, 16, &snap.footnote_runs);
-        set_or_clear_runs(msg, 17, &snap.section_runs);
-        set_or_clear_runs(msg, 21, &snap.insertion_runs);
-        set_or_clear_runs(msg, 22, &snap.deletion_runs);
-        set_or_clear_runs(msg, 23, &snap.comment_runs);
-
-        if snap.para_data.is_empty() {
-            msg.remove_field(6);
-        } else {
-            msg.set_bytes(6, encode_para_data_table(&snap.para_data));
+        let storage = objs
+            .iter()
+            .find(|o| o.id == self.body_storage_id && o.primary_type() == Some(MSG_STORAGE))
+            .ok_or(ModelError::MissingBodyStorage)?;
+        let msg = storage
+            .primary_message()
+            .ok_or(ModelError::MissingBodyStorage)?;
+        let mut utf16_len = 0u32;
+        for chunk in msg.get_all_bytes(3) {
+            let s = std::str::from_utf8(chunk).map_err(|_| WireError::InvalidUtf8)?;
+            utf16_len = utf16_len.saturating_add(s.encode_utf16().count() as u32);
         }
-        if snap.para_starts.is_empty() {
-            msg.remove_field(14);
+        decode_storage_para_bidi(msg, utf16_len)
+    }
+
+    /// Writes per-paragraph BiDi runs into body `TSWP.StorageArchive.f24` (`table_para_bidi`).
+    #[doc(hidden)]
+    pub fn set_body_paragraph_bidi_runs(&mut self, runs: &[ParaBidiRun]) -> Result<(), ModelError> {
+        let snap = self.read_body_snapshot()?;
+        let utf16_len = snap.text.encode_utf16().count() as u32;
+        for r in runs {
+            if r.utf16_index > utf16_len && utf16_len > 0 {
+                return Err(ModelError::InvalidUtf16RunBounds {
+                    run_index: r.utf16_index,
+                    utf16_len,
+                });
+            }
+        }
+        let body_id = self.body_storage_id;
+        let objs = self
+            .package
+            .iwa_components
+            .get_mut("Index/Document.iwa")
+            .ok_or(ModelError::NotPagesDocument)?
+            .decode_mut()?;
+        let storage = objs
+            .iter_mut()
+            .find(|o| o.id == body_id)
+            .ok_or(ModelError::MissingBodyStorage)?;
+        let msg = storage
+            .primary_message_mut()
+            .ok_or(ModelError::MissingBodyStorage)?;
+        if runs.is_empty() {
+            msg.remove_field(24);
         } else {
-            msg.set_bytes(14, encode_para_data_table(&snap.para_starts));
+            msg.set_bytes(24, encode_storage_para_bidi(runs));
         }
         Ok(())
     }
@@ -339,10 +473,11 @@ impl PagesDocument {
         self.meta_generation = self.meta_generation.wrapping_add(1);
         let sid = style_obj.id;
         let ss_id = self.stylesheet_id;
+        let ss_key = self.primary_stylesheet_component_key()?;
         let ss_objs = self
             .package
             .iwa_components
-            .get_mut("Index/DocumentStylesheet.iwa")
+            .get_mut(&ss_key)
             .ok_or(ModelError::MissingStylesheet)?
             .decode_mut()?;
         if let Some(ss_root) = ss_objs.iter_mut().find(|o| o.id == ss_id) {
@@ -526,12 +661,10 @@ impl PagesDocument {
             }
         }
 
-        if let Some(slot) = self
-            .package
-            .iwa_components
-            .get_mut("Index/DocumentStylesheet.iwa")
-        {
-            let _ = slot.ensure_decoded();
+        for ss_key in self.stylesheet_component_keys()? {
+            if let Some(slot) = self.package.iwa_components.get_mut(&ss_key) {
+                let _ = slot.ensure_decoded();
+            }
         }
         for dep in dependency_ids {
             let _ = self.ensure_component_for_object(dep);
@@ -742,12 +875,17 @@ impl PagesDocument {
         ModelError,
     > {
         let snap = self.read_body_snapshot()?;
-        for comp in [
-            "Index/Document.iwa",
-            "Index/DocumentStylesheet.iwa",
-            "Index/ObjectContainer.iwa",
-        ] {
-            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+        let mut comps = self.style_scan_component_keys()?;
+        if self
+            .package
+            .iwa_components
+            .contains_key("Index/ObjectContainer.iwa")
+            && !comps.iter().any(|k| k == "Index/ObjectContainer.iwa")
+        {
+            comps.push("Index/ObjectContainer.iwa".to_string());
+        }
+        for comp in comps {
+            if let Some(slot) = self.package.iwa_components.get_mut(&comp) {
                 let _ = slot.ensure_decoded()?;
             }
         }

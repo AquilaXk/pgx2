@@ -4,8 +4,9 @@
 
 use crate::*;
 use pgx2_container::{ComponentSlot, PagesPackage};
+use pgx2_contracts::SecurityBudget;
 use pgx2_wire::{decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Maps desktop-only font families absent on iOS builds to the platform substitute family.
 /// Returns `true` when a substitution occurred.
@@ -89,10 +90,14 @@ impl PagesDocument {
         let mut clear_color: BTreeMap<ObjectId, bool> = BTreeMap::new();
         let mut clear_bg: BTreeMap<ObjectId, bool> = BTreeMap::new();
         let mut clear_font: BTreeMap<ObjectId, bool> = BTreeMap::new();
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+        let scan_comps = self.style_scan_component_keys()?;
+        for comp in scan_comps {
+            if let Some(slot) = self.package.iwa_components.get_mut(&comp) {
                 for o in slot.ensure_decoded()? {
                     if let Some(mut cs) = decode_character_style(o)? {
+                        if raw.contains_key(&cs.id) {
+                            continue;
+                        }
                         if let Some(msg) = o.primary_message() {
                             if let Some(pid) = msg
                                 .get_bytes(1)
@@ -134,6 +139,7 @@ impl PagesDocument {
                 }
             }
         }
+        let max_hops = SecurityBudget::strict_default().max_idref_hops();
         let ios_touch_build = self.is_ios_touch_build();
         let mut out = BTreeMap::new();
         for (&id, base) in &raw {
@@ -146,8 +152,10 @@ impl PagesDocument {
             let mut stop_font = *clear_font.get(&id).unwrap_or(&false);
             let mut cur = parents.get(&id).copied();
             let mut hops = 0usize;
+            let mut visited = BTreeSet::new();
+            visited.insert(id);
             while let Some(pid) = cur {
-                if pid == id || hops >= 16 {
+                if hops >= max_hops || !visited.insert(pid) {
                     break;
                 }
                 if let Some(p) = raw.get(&pid) {
@@ -232,10 +240,11 @@ impl PagesDocument {
         let mut raw_kind: BTreeMap<ObjectId, Option<ListKind>> = BTreeMap::new();
         let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
         let mut all_ids: Vec<ObjectId> = Vec::new();
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+        let scan_comps = self.style_scan_component_keys()?;
+        for comp in scan_comps {
+            if let Some(slot) = self.package.iwa_components.get_mut(&comp) {
                 for o in slot.ensure_decoded()? {
-                    if o.primary_type() != Some(MSG_LIST_STYLE) {
+                    if o.primary_type() != Some(MSG_LIST_STYLE) || raw_kind.contains_key(&o.id) {
                         continue;
                     }
                     all_ids.push(o.id);
@@ -284,15 +293,21 @@ impl PagesDocument {
                 }
             }
         }
+        let max_hops = SecurityBudget::strict_default().max_idref_hops();
         let mut out = BTreeMap::new();
         for id in all_ids {
             let mut resolved = raw_kind.get(&id).copied().flatten();
             let mut cur = parents.get(&id).copied();
             let mut hops = 0usize;
-            while resolved.is_none() && hops < 16 {
+            let mut visited = BTreeSet::new();
+            visited.insert(id);
+            while resolved.is_none() && hops < max_hops {
                 let Some(pid) = cur else {
                     break;
                 };
+                if !visited.insert(pid) {
+                    break;
+                }
                 if let Some(Some(pk)) = raw_kind.get(&pid) {
                     resolved = Some(*pk);
                     break;
@@ -313,10 +328,12 @@ impl PagesDocument {
         let mut raw_label: BTreeMap<ObjectId, Vec<f32>> = BTreeMap::new();
         let mut raw_text: BTreeMap<ObjectId, Vec<f32>> = BTreeMap::new();
         let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+        let mut seen_list_ids = BTreeSet::new();
+        let scan_comps = self.style_scan_component_keys()?;
+        for comp in scan_comps {
+            if let Some(slot) = self.package.iwa_components.get_mut(&comp) {
                 for o in slot.ensure_decoded()? {
-                    if o.primary_type() != Some(MSG_LIST_STYLE) {
+                    if o.primary_type() != Some(MSG_LIST_STYLE) || !seen_list_ids.insert(o.id) {
                         continue;
                     }
                     if let Some(msg) = o.primary_message() {
@@ -367,16 +384,22 @@ impl PagesDocument {
                 }
             }
         }
+        let max_hops = SecurityBudget::strict_default().max_idref_hops();
         let mut out = BTreeMap::new();
         for (id, kind) in kinds {
             let mut label_indents_pt = raw_label.get(&id).cloned().unwrap_or_default();
             let mut text_indents_em = raw_text.get(&id).cloned().unwrap_or_default();
             let mut cur = parents.get(&id).copied();
             let mut hops = 0usize;
-            while (label_indents_pt.is_empty() || text_indents_em.is_empty()) && hops < 16 {
+            let mut visited = BTreeSet::new();
+            visited.insert(id);
+            while (label_indents_pt.is_empty() || text_indents_em.is_empty()) && hops < max_hops {
                 let Some(pid) = cur else {
                     break;
                 };
+                if !visited.insert(pid) {
+                    break;
+                }
                 if label_indents_pt.is_empty() {
                     if let Some(v) = raw_label.get(&pid) {
                         label_indents_pt = v.clone();
@@ -414,10 +437,12 @@ impl PagesDocument {
         let mut raw_tiered: BTreeMap<ObjectId, Vec<bool>> = BTreeMap::new();
         let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
         let mut all_ids = Vec::new();
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+        let mut seen_list_specs = BTreeSet::new();
+        let scan_comps = self.style_scan_component_keys()?;
+        for comp in scan_comps {
+            if let Some(slot) = self.package.iwa_components.get_mut(&comp) {
                 for o in slot.ensure_decoded()? {
-                    if o.primary_type() != Some(MSG_LIST_STYLE) {
+                    if o.primary_type() != Some(MSG_LIST_STYLE) || !seen_list_specs.insert(o.id) {
                         continue;
                     }
                     all_ids.push(o.id);
@@ -496,6 +521,7 @@ impl PagesDocument {
                 }
             }
         }
+        let max_hops = SecurityBudget::strict_default().max_idref_hops();
         let mut out = BTreeMap::new();
         for id in all_ids {
             let mut n = raw_num.get(&id).cloned().unwrap_or_default();
@@ -503,11 +529,13 @@ impl PagesDocument {
             let mut t = raw_tiered.get(&id).cloned().unwrap_or_default();
             let mut cur = parents.get(&id).copied();
             let mut hops = 0usize;
-            while (n.is_empty() || s.is_empty() || t.is_empty()) && hops < 16 {
+            let mut visited = BTreeSet::new();
+            visited.insert(id);
+            while (n.is_empty() || s.is_empty() || t.is_empty()) && hops < max_hops {
                 let Some(pid) = cur else {
                     break;
                 };
-                if pid == id {
+                if !visited.insert(pid) {
                     break;
                 }
                 if n.is_empty() {
@@ -550,14 +578,18 @@ impl PagesDocument {
         let mut raw_first_indent_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
         let mut raw_linespace_opt: BTreeMap<ObjectId, Option<f32>> = BTreeMap::new();
         let mut raw_border_opt: BTreeMap<ObjectId, Option<ParaBorderSpec>> = BTreeMap::new();
+        let mut raw_keep_next_opt: BTreeMap<ObjectId, Option<bool>> = BTreeMap::new();
+        let mut raw_page_break_opt: BTreeMap<ObjectId, Option<bool>> = BTreeMap::new();
+        let mut raw_callout_opt: BTreeMap<ObjectId, Option<bool>> = BTreeMap::new();
         let mut raw_clear_color: BTreeMap<ObjectId, bool> = BTreeMap::new();
         let mut raw_clear_bg: BTreeMap<ObjectId, bool> = BTreeMap::new();
         let mut raw_clear_family: BTreeMap<ObjectId, bool> = BTreeMap::new();
         let mut raw_clear_ls: BTreeMap<ObjectId, bool> = BTreeMap::new();
         let mut raw_clear_border: BTreeMap<ObjectId, bool> = BTreeMap::new();
 
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            let slot = match self.package.iwa_components.get_mut(comp) {
+        let scan_comps = self.style_scan_component_keys()?;
+        for comp in scan_comps {
+            let slot = match self.package.iwa_components.get_mut(&comp) {
                 Some(s) => s,
                 None => continue,
             };
@@ -591,8 +623,18 @@ impl PagesDocument {
                     };
                     let name = super_msg.get_str(1)?.unwrap_or("").to_string();
                     let identifier = super_msg.get_str(2)?.unwrap_or("").to_string();
-                    let is_callout =
-                        identifier.contains("callout") || props_msg.get_bytes(6).is_some();
+                    let has_fill_bytes = props_msg.get_bytes(6).is_some_and(|b| !b.is_empty());
+                    let clear_fill_flag = props_msg.get_bool(5) == Some(true) && !has_fill_bytes;
+                    let callout_opt = if identifier.contains("callout") || has_fill_bytes {
+                        Some(true)
+                    } else if clear_fill_flag {
+                        Some(false)
+                    } else {
+                        None
+                    };
+                    let is_callout = callout_opt.unwrap_or(false);
+                    let keep_next_opt = props_msg.get_varint(10).map(|v| v != 0);
+                    let page_break_opt = props_msg.get_varint(14).map(|v| v != 0);
 
                     let outline_raw = props_msg.get_varint(27);
                     let heading_level = match outline_raw {
@@ -696,11 +738,14 @@ impl PagesDocument {
                     raw_first_indent_opt.insert(obj.id, first_indent_opt);
                     raw_linespace_opt.insert(obj.id, linespace_opt);
                     raw_border_opt.insert(obj.id, border_opt);
+                    raw_keep_next_opt.insert(obj.id, keep_next_opt);
+                    raw_page_break_opt.insert(obj.id, page_break_opt);
+                    raw_callout_opt.insert(obj.id, callout_opt);
                     raw_clear_color.insert(obj.id, clear_color_flag);
                     raw_clear_bg.insert(obj.id, clear_bg_flag);
                     raw_clear_family.insert(obj.id, clear_family_flag);
-                    raw_clear_ls.insert(obj.id, clear_ls_flag);
-                    raw_clear_border.insert(obj.id, clear_border_flag);
+                    raw_clear_ls.insert(obj.id, clear_ls_flag && linespace_opt.is_none());
+                    raw_clear_border.insert(obj.id, clear_border_flag && border_opt.is_none());
 
                     let (b_sides, b_w, b_col, b_off) = border_opt.unwrap_or((0, 0.5, None, 0.0));
                     styles.push(ParagraphStyleSummary {
@@ -710,8 +755,8 @@ impl PagesDocument {
                         parent,
                         is_variation: super_msg.get_varint(4).unwrap_or(0) != 0,
                         alignment: align_opt.unwrap_or(TextAlignment::Left),
-                        keep_with_next: props_msg.get_varint(10).unwrap_or(0) != 0,
-                        page_break_before: props_msg.get_varint(14).unwrap_or(0) != 0,
+                        keep_with_next: keep_next_opt.unwrap_or(false),
+                        page_break_before: page_break_opt.unwrap_or(false),
                         is_callout,
                         heading_level,
                         first_line_indent_pt: first_indent_opt.unwrap_or(0.0),
@@ -734,10 +779,13 @@ impl PagesDocument {
             }
         }
 
+        let max_hops = SecurityBudget::strict_default().max_idref_hops();
         let snapshot_styles = styles.clone();
         for s in &mut styles {
             let mut cur = s.parent;
             let mut hops = 0usize;
+            let mut visited = BTreeSet::new();
+            visited.insert(s.id);
             let mut has_font = raw_font_opt.get(&s.id).copied().flatten().is_some();
             let mut has_bold = raw_bold_opt.get(&s.id).copied().flatten().is_some();
             let mut has_italic = raw_italic_opt.get(&s.id).copied().flatten().is_some();
@@ -756,9 +804,12 @@ impl PagesDocument {
                 || *raw_clear_ls.get(&s.id).unwrap_or(&false);
             let mut has_border = raw_border_opt.get(&s.id).copied().flatten().is_some()
                 || *raw_clear_border.get(&s.id).unwrap_or(&false);
+            let mut has_keep_next = raw_keep_next_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_page_break = raw_page_break_opt.get(&s.id).copied().flatten().is_some();
+            let mut has_callout = raw_callout_opt.get(&s.id).copied().flatten().is_some();
 
             while let Some(pid) = cur {
-                if pid == s.id || hops > snapshot_styles.len() {
+                if !visited.insert(pid) || hops >= max_hops {
                     return Err(ModelError::CyclicStyleInheritance(s.id));
                 }
                 if let Some(p_style) = snapshot_styles.iter().find(|x| x.id == pid) {
@@ -854,6 +905,24 @@ impl PagesDocument {
                             has_border = true;
                         }
                     }
+                    if !has_keep_next {
+                        if let Some(pkn) = raw_keep_next_opt.get(&pid).copied().flatten() {
+                            s.keep_with_next = pkn;
+                            has_keep_next = true;
+                        }
+                    }
+                    if !has_page_break {
+                        if let Some(ppb) = raw_page_break_opt.get(&pid).copied().flatten() {
+                            s.page_break_before = ppb;
+                            has_page_break = true;
+                        }
+                    }
+                    if !has_callout {
+                        if let Some(pc) = raw_callout_opt.get(&pid).copied().flatten() {
+                            s.is_callout = pc;
+                            has_callout = true;
+                        }
+                    }
                     if s.name.is_empty() && !p_style.name.is_empty() {
                         s.name = p_style.name.clone();
                     }
@@ -926,8 +995,8 @@ impl PagesDocument {
     }
 
     pub fn column_styles(&mut self) -> Result<BTreeMap<ObjectId, ColumnStyleSummary>, ModelError> {
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+        for comp in self.style_scan_component_keys()? {
+            if let Some(slot) = self.package.iwa_components.get_mut(&comp) {
                 let _ = slot.ensure_decoded()?;
             }
         }
@@ -940,13 +1009,14 @@ impl PagesDocument {
     /// with parent style inheritance for every `TSWP.ColumnStyleArchive` (`2024`).
     #[doc(hidden)]
     pub fn column_style_paddings(&mut self) -> Result<BTreeMap<ObjectId, [f32; 4]>, ModelError> {
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+        for comp in self.style_scan_component_keys()? {
+            if let Some(slot) = self.package.iwa_components.get_mut(&comp) {
                 let _ = slot.ensure_decoded()?;
             }
         }
         let all_map = self.decoded_object_map();
         let mut raw_pad: BTreeMap<ObjectId, Option<[f32; 4]>> = BTreeMap::new();
+        let mut clear_pad: BTreeMap<ObjectId, bool> = BTreeMap::new();
         let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
         for (&oid, &obj) in &all_map {
             if obj.primary_type() != Some(MSG_COLUMN_STYLE) {
@@ -964,9 +1034,9 @@ impl PagesDocument {
                     }
                 }
             }
-            let pad = msg
-                .get_bytes(11)
-                .and_then(|b| RawMessage::decode(b).ok())
+            let props_opt = msg.get_bytes(11).and_then(|b| RawMessage::decode(b).ok());
+            let pad = props_opt
+                .as_ref()
                 .and_then(|props| {
                     props
                         .get_bytes(9)
@@ -999,21 +1069,33 @@ impl PagesDocument {
                         None
                     }
                 });
+            let pad_null = props_opt
+                .as_ref()
+                .is_some_and(|props| props.get_bool(8) == Some(true))
+                && pad.is_none();
             raw_pad.insert(oid, pad);
+            clear_pad.insert(oid, pad_null);
         }
+        let max_hops = SecurityBudget::strict_default().max_idref_hops();
         let mut out = BTreeMap::new();
         for (&oid, &own) in &raw_pad {
             let mut resolved = own;
+            let mut stopped = *clear_pad.get(&oid).unwrap_or(&false);
             let mut cur = parents.get(&oid).copied();
             let mut hops = 0usize;
-            while resolved.is_none() && hops < 16 {
+            let mut visited = BTreeSet::new();
+            visited.insert(oid);
+            while !stopped && resolved.is_none() && hops < max_hops {
                 let Some(pid) = cur else {
                     break;
                 };
-                if pid == oid {
+                if !visited.insert(pid) {
                     break;
                 }
                 resolved = raw_pad.get(&pid).copied().flatten();
+                if resolved.is_none() && *clear_pad.get(&pid).unwrap_or(&false) {
+                    stopped = true;
+                }
                 cur = parents.get(&pid).copied();
                 hops += 1;
             }
@@ -1249,39 +1331,7 @@ impl PagesDocument {
         let msg = storage
             .primary_message_mut()
             .ok_or(ModelError::MissingBodyStorage)?;
-        if snap.text.is_empty() {
-            msg.remove_field(3);
-        } else {
-            msg.set_str(3, &snap.text);
-        }
-        msg.set_bytes(5, encode_object_attribute_table(&snap.para_runs));
-        let set_or_clear_runs = |m: &mut RawMessage, field: u32, runs: &[StyleRun]| {
-            if runs.is_empty() {
-                m.remove_field(field);
-            } else {
-                m.set_bytes(field, encode_object_attribute_table(runs));
-            }
-        };
-        set_or_clear_runs(msg, 8, &snap.char_runs);
-        set_or_clear_runs(msg, 9, &snap.attachment_runs);
-        set_or_clear_runs(msg, 12, &snap.footnote_runs);
-        set_or_clear_runs(msg, 13, &snap.section_runs);
-        set_or_clear_runs(msg, 16, &snap.list_runs);
-        set_or_clear_runs(msg, 17, &snap.column_runs);
-        set_or_clear_runs(msg, 19, &snap.smartfield_runs);
-        set_or_clear_runs(msg, 20, &snap.insertion_runs);
-        set_or_clear_runs(msg, 21, &snap.deletion_runs);
-        set_or_clear_runs(msg, 23, &snap.comment_runs);
-        if snap.para_data.is_empty() {
-            msg.remove_field(6);
-        } else {
-            msg.set_bytes(6, encode_para_data_table(&snap.para_data));
-        }
-        if snap.para_starts.is_empty() {
-            msg.remove_field(14);
-        } else {
-            msg.set_bytes(14, encode_para_data_table(&snap.para_starts));
-        }
+        crate::doc_objects::write_snapshot_into_storage_msg(msg, snap);
         let doc_iwa_bytes = pgx2_wire::encode_iwa_objects(&doc_objs);
         Ok(self
             .package
@@ -1339,8 +1389,8 @@ impl PagesDocument {
 
     pub fn floating_shapes(&mut self) -> Result<Vec<FloatingShape>, ModelError> {
         let snap = self.read_body_snapshot()?;
-        for comp in ["Index/Document.iwa", "Index/DocumentStylesheet.iwa"] {
-            if let Some(slot) = self.package.iwa_components.get_mut(comp) {
+        for comp in self.style_scan_component_keys()? {
+            if let Some(slot) = self.package.iwa_components.get_mut(&comp) {
                 let _ = slot.ensure_decoded()?;
             }
         }
@@ -1520,8 +1570,9 @@ impl PagesDocument {
         let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
         let mut explicit_shape_enabled: BTreeMap<ObjectId, bool> = BTreeMap::new();
 
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            let Some(slot) = self.package.iwa_components.get_mut(comp) else {
+        let scan_comps = self.style_scan_component_keys()?;
+        for comp in scan_comps {
+            let Some(slot) = self.package.iwa_components.get_mut(&comp) else {
                 continue;
             };
             for obj in slot.ensure_decoded()? {
@@ -1709,13 +1760,16 @@ impl PagesDocument {
             }
         }
 
+        let max_hops = SecurityBudget::strict_default().max_idref_hops();
         let mut out = BTreeMap::new();
         for (&id, base) in &raw {
             let mut merged = base.clone();
             let mut cur = parents.get(&id).copied();
             let mut hops = 0usize;
+            let mut visited = BTreeSet::new();
+            visited.insert(id);
             while let Some(pid) = cur {
-                if pid == id || hops >= 16 {
+                if hops >= max_hops || !visited.insert(pid) {
                     break;
                 }
                 if let Some(p) = raw.get(&pid) {
@@ -1830,8 +1884,9 @@ impl PagesDocument {
         let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
         let mut para_ids: Vec<ObjectId> = Vec::new();
 
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            let Some(slot) = self.package.iwa_components.get_mut(comp) else {
+        let scan_comps = self.style_scan_component_keys()?;
+        for comp in scan_comps {
+            let Some(slot) = self.package.iwa_components.get_mut(&comp) else {
                 continue;
             };
             for obj in slot.ensure_decoded()? {
@@ -1854,12 +1909,14 @@ impl PagesDocument {
                 }
                 if let Some(props_b) = msg.get_bytes(12) {
                     if let Ok(props_msg) = RawMessage::decode(props_b) {
-                        if let Some(dc_ref) = props_msg
-                            .get_bytes(43)
-                            .and_then(|b| decode_reference(b).ok())
-                        {
-                            if drop_cap_styles.contains_key(&dc_ref) {
-                                direct.insert(obj.id, dc_ref);
+                        if props_msg.get_bool(43).is_none() {
+                            if let Some(dc_ref) = props_msg
+                                .get_bytes(43)
+                                .and_then(|b| decode_reference(b).ok())
+                            {
+                                if drop_cap_styles.contains_key(&dc_ref) {
+                                    direct.insert(obj.id, dc_ref);
+                                }
                             }
                         }
                     }
@@ -1867,12 +1924,14 @@ impl PagesDocument {
             }
         }
 
+        let max_hops = SecurityBudget::strict_default().max_idref_hops();
         let mut out = BTreeMap::new();
         for id in para_ids {
             let mut cur = Some(id);
             let mut hops = 0usize;
+            let mut visited = BTreeSet::new();
             while let Some(cid) = cur {
-                if hops >= 32 {
+                if hops >= max_hops || !visited.insert(cid) {
                     break;
                 }
                 if let Some(dc_id) = direct.get(&cid) {
@@ -1881,11 +1940,7 @@ impl PagesDocument {
                     }
                     break;
                 }
-                let next = parents.get(&cid).copied();
-                if next == Some(cid) {
-                    break;
-                }
-                cur = next;
+                cur = parents.get(&cid).copied();
                 hops += 1;
             }
         }
@@ -1911,8 +1966,9 @@ impl PagesDocument {
             .filter_map(|(&id, dc)| dc.number_of_lines.map(|lines| (id, lines)))
             .collect();
 
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            let Some(slot) = self.package.iwa_components.get_mut(comp) else {
+        let scan_comps = self.style_scan_component_keys()?;
+        for comp in scan_comps {
+            let Some(slot) = self.package.iwa_components.get_mut(&comp) else {
                 continue;
             };
             for obj in slot.ensure_decoded()? {
@@ -1983,6 +2039,8 @@ impl PagesDocument {
                             has_ls.insert(obj.id, true);
                         }
                     }
+                } else if props_msg.get_bool(12) == Some(true) {
+                    has_ls.insert(obj.id, true);
                 }
                 if let Some(ri) = props_msg.get_f32(19) {
                     if ri.is_finite() && ri >= 0.0 {
@@ -1996,7 +2054,11 @@ impl PagesDocument {
                         has_def_tab.insert(obj.id, true);
                     }
                 }
-                if let Some(tabs_b) = props_msg.get_bytes(25).or_else(|| props_msg.get_bytes(22)) {
+                if props_msg.get_bool(24) == Some(true) && props_msg.get_bytes(25).is_none() {
+                    has_tabs.insert(obj.id, true);
+                } else if let Some(tabs_b) =
+                    props_msg.get_bytes(25).or_else(|| props_msg.get_bytes(22))
+                {
                     if let Ok(tm) = RawMessage::decode(tabs_b) {
                         let mut parsed_tabs = Vec::new();
                         for tb in tm.get_all_bytes(1).into_iter().take(64) {
@@ -2036,6 +2098,8 @@ impl PagesDocument {
                             has_fill.insert(obj.id, true);
                         }
                     }
+                } else if props_msg.get_bool(5) == Some(true) {
+                    has_fill.insert(obj.id, true);
                 }
                 if let Some(hyp) = props_msg.get_varint(8) {
                     ext.hyphenate = Some(hyp != 0);
@@ -2065,13 +2129,9 @@ impl PagesDocument {
                         }
                     }
                 }
-                if let Some(bp) = props_msg.get_varint(45) {
-                    ext.border_positions = Some(bp as u32);
-                }
-                if let Some(rc) = props_msg.get_bool(46) {
-                    ext.rounded_corners = Some(rc);
-                }
-                if let Some(dc_ref) = props_msg
+                if let Some(show_bm) = props_msg.get_bool(43) {
+                    ext.show_in_bookmarks_list = Some(show_bm);
+                } else if let Some(dc_ref) = props_msg
                     .get_bytes(43)
                     .and_then(|b| decode_reference(b).ok())
                 {
@@ -2079,10 +2139,17 @@ impl PagesDocument {
                         ext.drop_cap_lines = Some(lines);
                     }
                 }
+                if let Some(bp) = props_msg.get_varint(45) {
+                    ext.border_positions = Some(bp as u32);
+                }
+                if let Some(rc) = props_msg.get_bool(46) {
+                    ext.rounded_corners = Some(rc);
+                }
                 raw.insert(obj.id, ext);
             }
         }
 
+        let max_hops = SecurityBudget::strict_default().max_idref_hops();
         let mut out = BTreeMap::new();
         for (&id, base) in &raw {
             let mut merged = base.clone();
@@ -2094,8 +2161,10 @@ impl PagesDocument {
             let mut m_rtl = *has_rtl.get(&id).unwrap_or(&false);
             let mut cur = parents.get(&id).copied();
             let mut hops = 0usize;
+            let mut visited = BTreeSet::new();
+            visited.insert(id);
             while let Some(pid) = cur {
-                if pid == id || hops >= 32 {
+                if hops >= max_hops || !visited.insert(pid) {
                     break;
                 }
                 if let Some(p) = raw.get(&pid) {
@@ -2142,6 +2211,9 @@ impl PagesDocument {
                     if merged.rounded_corners.is_none() {
                         merged.rounded_corners = p.rounded_corners;
                     }
+                    if merged.show_in_bookmarks_list.is_none() {
+                        merged.show_in_bookmarks_list = p.show_in_bookmarks_list;
+                    }
                 }
                 cur = parents.get(&pid).copied();
                 hops += 1;
@@ -2158,8 +2230,13 @@ impl PagesDocument {
     ) -> Result<BTreeMap<ObjectId, ExtendedCharacterStyle>, ModelError> {
         let mut raw: BTreeMap<ObjectId, ExtendedCharacterStyle> = BTreeMap::new();
         let mut parents: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
-        for comp in ["Index/DocumentStylesheet.iwa", "Index/Document.iwa"] {
-            let Some(slot) = self.package.iwa_components.get_mut(comp) else {
+        let mut explicit_cap: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut clear_ul_color: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut clear_st_color: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let mut clear_bg: BTreeMap<ObjectId, bool> = BTreeMap::new();
+        let scan_comps = self.style_scan_component_keys()?;
+        for comp in scan_comps {
+            let Some(slot) = self.package.iwa_components.get_mut(&comp) else {
                 continue;
             };
             for obj in slot.ensure_decoded()? {
@@ -2182,33 +2259,37 @@ impl PagesDocument {
                     Some(b) => RawMessage::decode(b)?,
                     None => RawMessage::default(),
                 };
-                let tracking = props
-                    .get_f32(27)
-                    .or_else(|| props.get_f32(19))
-                    .filter(|v| v.is_finite());
-                let baseline_shift_pt = props
-                    .get_f32(15)
-                    .or_else(|| props.get_f32(4))
-                    .filter(|v| v.is_finite());
-                let capitalization = props
-                    .get_varint(13)
-                    .or_else(|| props.get_varint(23))
+                let tracking = props.get_f32(27).filter(|v| v.is_finite());
+                let baseline_shift_pt = props.get_f32(14).filter(|v| v.is_finite());
+                let cap_raw = props.get_varint(13);
+                if cap_raw.is_some() {
+                    explicit_cap.insert(obj.id, true);
+                }
+                let capitalization = cap_raw
                     .map(TextCapitalization::from_u64)
                     .unwrap_or(TextCapitalization::None);
-                let ligatures = props.get_varint(21).map(|v| v as u32);
+                let ligatures = props.get_varint(16).map(|v| v as u32);
                 let underline_color = props
-                    .get_bytes(13)
+                    .get_bytes(29)
                     .filter(|b| !b.is_empty())
                     .and_then(|b| RgbaColor::from_tsp_color_bytes(b).ok());
                 let strikethrough_color = props
-                    .get_bytes(16)
-                    .or_else(|| props.get_bytes(17))
+                    .get_bytes(23)
                     .filter(|b| !b.is_empty())
                     .and_then(|b| RgbaColor::from_tsp_color_bytes(b).ok());
                 let background_fill_rgba = props
                     .get_bytes(26)
                     .filter(|b| !b.is_empty())
                     .and_then(|b| RgbaColor::from_tsp_color_bytes(b).ok());
+                if props.get_bool(28) == Some(true) && underline_color.is_none() {
+                    clear_ul_color.insert(obj.id, true);
+                }
+                if props.get_bool(22) == Some(true) && strikethrough_color.is_none() {
+                    clear_st_color.insert(obj.id, true);
+                }
+                if props.get_bool(25) == Some(true) && background_fill_rgba.is_none() {
+                    clear_bg.insert(obj.id, true);
+                }
                 let (pill_inset_h_pt, pill_inset_v_pt) = if background_fill_rgba
                     .is_some_and(|c| !(c.r >= 250 && c.g >= 250 && c.b >= 250))
                 {
@@ -2233,13 +2314,20 @@ impl PagesDocument {
                 );
             }
         }
+        let max_hops = SecurityBudget::strict_default().max_idref_hops();
         let mut out = BTreeMap::new();
         for (&id, base) in &raw {
             let mut merged = base.clone();
+            let mut has_cap = *explicit_cap.get(&id).unwrap_or(&false);
+            let mut stop_ul_color = *clear_ul_color.get(&id).unwrap_or(&false);
+            let mut stop_st_color = *clear_st_color.get(&id).unwrap_or(&false);
+            let mut stop_bg = *clear_bg.get(&id).unwrap_or(&false);
             let mut cur = parents.get(&id).copied();
             let mut hops = 0usize;
+            let mut visited = BTreeSet::new();
+            visited.insert(id);
             while let Some(pid) = cur {
-                if pid == id || hops >= 32 {
+                if hops >= max_hops || !visited.insert(pid) {
                     break;
                 }
                 if let Some(p) = raw.get(&pid) {
@@ -2249,23 +2337,36 @@ impl PagesDocument {
                     if merged.baseline_shift_pt.is_none() {
                         merged.baseline_shift_pt = p.baseline_shift_pt;
                     }
-                    if merged.capitalization == TextCapitalization::None {
+                    if !has_cap && *explicit_cap.get(&pid).unwrap_or(&false) {
                         merged.capitalization = p.capitalization;
+                        has_cap = true;
                     }
                     if merged.ligatures.is_none() {
                         merged.ligatures = p.ligatures;
                     }
-                    if merged.underline_color.is_none() {
-                        merged.underline_color = p.underline_color;
+                    if !stop_ul_color && merged.underline_color.is_none() {
+                        if p.underline_color.is_some() {
+                            merged.underline_color = p.underline_color;
+                        } else if *clear_ul_color.get(&pid).unwrap_or(&false) {
+                            stop_ul_color = true;
+                        }
                     }
-                    if merged.strikethrough_color.is_none() {
-                        merged.strikethrough_color = p.strikethrough_color;
+                    if !stop_st_color && merged.strikethrough_color.is_none() {
+                        if p.strikethrough_color.is_some() {
+                            merged.strikethrough_color = p.strikethrough_color;
+                        } else if *clear_st_color.get(&pid).unwrap_or(&false) {
+                            stop_st_color = true;
+                        }
                     }
-                    if merged.background_fill_rgba.is_none() {
-                        merged.background_fill_rgba = p.background_fill_rgba;
-                        if merged.pill_inset_h_pt == 0.0 {
-                            merged.pill_inset_h_pt = p.pill_inset_h_pt;
-                            merged.pill_inset_v_pt = p.pill_inset_v_pt;
+                    if !stop_bg && merged.background_fill_rgba.is_none() {
+                        if p.background_fill_rgba.is_some() {
+                            merged.background_fill_rgba = p.background_fill_rgba;
+                            if merged.pill_inset_h_pt == 0.0 {
+                                merged.pill_inset_h_pt = p.pill_inset_h_pt;
+                                merged.pill_inset_v_pt = p.pill_inset_v_pt;
+                            }
+                        } else if *clear_bg.get(&pid).unwrap_or(&false) {
+                            stop_bg = true;
                         }
                     }
                 }
@@ -2425,6 +2526,7 @@ pub struct ExtendedParagraphStyle {
     pub widow_control: Option<bool>,
     pub border_positions: Option<u32>,
     pub rounded_corners: Option<bool>,
+    pub show_in_bookmarks_list: Option<bool>,
 }
 
 impl Default for ExtendedParagraphStyle {
@@ -2444,6 +2546,7 @@ impl Default for ExtendedParagraphStyle {
             widow_control: None,
             border_positions: None,
             rounded_corners: None,
+            show_in_bookmarks_list: None,
         }
     }
 }
@@ -2857,9 +2960,11 @@ mod wave2_style_tests {
         p_cprops.set_bytes(46, p_fill.encode());
         p_cprops.set_bytes(26, encode_rgb_tsp_color(0.1, 0.1, 0.1, 1.0));
         p_cprops.set_f32(27, 0.02);
-        p_cprops.set_f32(15, 1.5);
-        p_cprops.set_varint(23, 2);
-        p_cprops.set_varint(21, 1);
+        p_cprops.set_f32(14, 1.5);
+        p_cprops.set_varint(13, 2);
+        p_cprops.set_varint(16, 1);
+        p_cprops.set_bytes(29, encode_rgb_tsp_color(0.9, 0.1, 0.2, 1.0));
+        p_cprops.set_bytes(23, encode_rgb_tsp_color(0.1, 0.8, 0.3, 1.0));
         let mut p_cmsg = RawMessage::default();
         p_cmsg.set_bytes(11, p_cprops.encode());
         doc.upsert_stylesheet_style(ArchiveObject::new_single(
@@ -2922,6 +3027,8 @@ mod wave2_style_tests {
         assert!((epcs.baseline_shift_pt.unwrap_or(0.0) - 1.5).abs() < 1e-6);
         assert_eq!(epcs.capitalization, TextCapitalization::SmallCaps);
         assert_eq!(epcs.ligatures, Some(1));
+        assert!(epcs.underline_color.is_some());
+        assert!(epcs.strikethrough_color.is_some());
     }
 
     #[test]

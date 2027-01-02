@@ -1107,6 +1107,18 @@ impl SecurityBudget {
         }
         Ok(())
     }
+
+    /// Checks an object-graph node or reference count against `max_object_graph_nodes`.
+    #[doc(hidden)]
+    pub fn check_object_graph_nodes(&self, nodes: usize) -> Result<(), BudgetViolation> {
+        if nodes > self.max_object_graph_nodes {
+            return Err(BudgetViolation::IdRefCycleOrDepthExceeded {
+                actual: nodes,
+                limit: self.max_object_graph_nodes,
+            });
+        }
+        Ok(())
+    }
 }
 
 #[non_exhaustive]

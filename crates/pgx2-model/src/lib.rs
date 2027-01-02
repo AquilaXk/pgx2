@@ -34,13 +34,15 @@ pub use markdown::render_document_markdown;
 pub use media_drawable::{floating_shape_to_drawable_node, EmbeddedMediaAsset};
 #[doc(hidden)]
 pub use page_master::{
-    decode_facing_pages_fields, decode_section_master_object, encode_facing_pages_fields,
-    encode_section_master_object, expand_smart_field_template, expand_smart_field_tokens,
-    parse_smart_field_template, resolve_section_master_chain, FacingPagesSpec,
-    HeaderFooterSlotSpec, HeaderFooterTriad, MasterBackgroundWatermark, MasterBorderOrnament,
-    MasterCapabilityMask64, PageNumberFormat, PageNumberStartMode, PageParity,
-    ResolvedHorizontalMarginsQ26, SectionMasterSet, SectionPageNumbering, SmartFieldContext,
-    SmartFieldToken, MSG_PAGE_MASTER,
+    decode_facing_pages_fields, decode_header_footer_fragment_drawables,
+    decode_page_template_object, decode_section_master_object, decode_tp_document_properties,
+    decode_tp_settings_properties, encode_facing_pages_fields, encode_section_master_object,
+    expand_smart_field_template, expand_smart_field_tokens, parse_smart_field_template,
+    resolve_section_master_chain, FacingPagesSpec, HeaderFooterSlotSpec, HeaderFooterTriad,
+    MasterBackgroundWatermark, MasterBorderOrnament, MasterCapabilityMask64, PageNumberFormat,
+    PageNumberStartMode, PageParity, PageTemplateSummary, ResolvedHorizontalMarginsQ26,
+    SectionMasterSet, SectionPageNumbering, SmartFieldContext, SmartFieldToken,
+    TpDocumentProperties, TpSettingsProperties, MSG_PAGE_MASTER, MSG_PAGE_TEMPLATE,
 };
 pub use page_master::{DocumentMode, PageOrientation, PaperPreset};
 #[doc(hidden)]
@@ -59,7 +61,8 @@ pub use rich::{
 #[doc(hidden)]
 pub use section::{
     build_column_style_object, build_section_object, decode_column_styles_resolved,
-    decode_section_background_color, decode_section_object, set_section_object_background_color,
+    decode_section_background_color, decode_section_first_page_hides_header_footer,
+    decode_section_numbering_fields, decode_section_object, set_section_object_background_color,
     ColumnLayoutSpec, ColumnStyleSummary, PagesSection, SectionStartKind, SECTION_BREAK_CHAR,
 };
 #[doc(hidden)]
@@ -105,7 +108,8 @@ pub use doc_core::known_iwa_message_name;
 pub use doc_core::{IwaObjectCoverageReport, UnknownIwaTypeStat};
 #[doc(hidden)]
 pub use doc_objects::{
-    BookmarkSpan, NumberAttachmentKind, NumberAttachmentSpan, TrackedChangeMetadata,
+    decode_storage_para_bidi, encode_storage_para_bidi, BookmarkSpan, NumberAttachmentKind,
+    NumberAttachmentSpan, ParaBidiRun, TrackedChangeMetadata,
 };
 #[doc(hidden)]
 pub use doc_styles::{

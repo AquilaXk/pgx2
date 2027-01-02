@@ -92,7 +92,14 @@ impl RgbaColor {
     pub fn from_tsp_color_bytes(bytes: &[u8]) -> Result<Self, WireError> {
         let msg = RawMessage::decode(bytes)?;
         let model = msg.get_varint(1).unwrap_or(1);
-        let conv = |f: f32| (f.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let sanitize = |f: f32| -> f32 {
+            if f.is_finite() {
+                f.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        let conv = |f: f32| (sanitize(f) * 255.0).round() as u8;
         let a = conv(msg.get_f32(6).unwrap_or(1.0));
         if model == 3 {
             let w = conv(msg.get_f32(11).unwrap_or(0.0));
@@ -104,10 +111,10 @@ impl RgbaColor {
             });
         }
         if model == 2 {
-            let c = msg.get_f32(7).unwrap_or(0.0).clamp(0.0, 1.0);
-            let m = msg.get_f32(8).unwrap_or(0.0).clamp(0.0, 1.0);
-            let y = msg.get_f32(9).unwrap_or(0.0).clamp(0.0, 1.0);
-            let k = msg.get_f32(10).unwrap_or(0.0).clamp(0.0, 1.0);
+            let c = sanitize(msg.get_f32(7).unwrap_or(0.0));
+            let m = sanitize(msg.get_f32(8).unwrap_or(0.0));
+            let y = sanitize(msg.get_f32(9).unwrap_or(0.0));
+            let k = sanitize(msg.get_f32(10).unwrap_or(0.0));
             return Ok(Self {
                 r: conv((1.0 - c) * (1.0 - k)),
                 g: conv((1.0 - m) * (1.0 - k)),
@@ -115,10 +122,18 @@ impl RgbaColor {
                 a,
             });
         }
+        let rf = sanitize(msg.get_f32(3).unwrap_or(0.0));
+        let gf = sanitize(msg.get_f32(4).unwrap_or(0.0));
+        let bf = sanitize(msg.get_f32(5).unwrap_or(0.0));
+        let (sr, sg, sb) = if msg.get_varint(12) == Some(2) {
+            pgx2_contracts::display_p3_to_srgb(rf, gf, bf)
+        } else {
+            (rf, gf, bf)
+        };
         Ok(Self {
-            r: conv(msg.get_f32(3).unwrap_or(0.0)),
-            g: conv(msg.get_f32(4).unwrap_or(0.0)),
-            b: conv(msg.get_f32(5).unwrap_or(0.0)),
+            r: conv(sr),
+            g: conv(sg),
+            b: conv(sb),
             a,
         })
     }
