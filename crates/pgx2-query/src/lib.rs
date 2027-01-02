@@ -52,7 +52,12 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let doc = PagesDocument::new_blank_korean_a4(&text).unwrap();
+        let raw = PagesDocument::new_blank_korean_a4(&text)
+            .unwrap()
+            .package
+            .to_zip_bytes()
+            .unwrap();
+        let doc = PagesDocument::open_zip_bytes(&raw).unwrap();
         let mut session = EditorSession::new(doc);
         let mut opt = QueryOptimizer::new();
         let cfg = LayoutConfig::default();
@@ -83,7 +88,7 @@ mod tests {
         assert!(report2
             .plan
             .pruned_components
-            .contains(&"Index/CalculationEngine.iwa".to_string()));
+            .contains(&"Index/Metadata.iwa".to_string()));
 
         let total_u16 = session.utf_index().total_utf16();
         session
