@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "pgx2"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-calc",
  "pgx2-chart",
@@ -31,14 +31,14 @@ dependencies = [
 
 [[package]]
 name = "pgx2-calc"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-contracts",
 ]
 
 [[package]]
 name = "pgx2-chart"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-calc",
  "pgx2-contracts",
@@ -47,7 +47,7 @@ dependencies = [
 
 [[package]]
 name = "pgx2-cli"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2",
  "pgx2-calc",
@@ -78,7 +78,7 @@ dependencies = [
 
 [[package]]
 name = "pgx2-conformance"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2",
  "pgx2-calc",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "pgx2-container"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-contracts",
  "pgx2-snappy",
@@ -118,11 +118,11 @@ dependencies = [
 
 [[package]]
 name = "pgx2-contracts"
-version = "2.1.0"
+version = "2.1.1"
 
 [[package]]
 name = "pgx2-corpus"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2",
  "pgx2-calc",
@@ -152,14 +152,14 @@ dependencies = [
 
 [[package]]
 name = "pgx2-crypto"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-contracts",
 ]
 
 [[package]]
 name = "pgx2-drawable"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-contracts",
  "pgx2-image",
@@ -168,7 +168,7 @@ dependencies = [
 
 [[package]]
 name = "pgx2-edit"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-model",
  "pgx2-wire",
@@ -176,14 +176,14 @@ dependencies = [
 
 [[package]]
 name = "pgx2-equation"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-contracts",
 ]
 
 [[package]]
 name = "pgx2-ffi"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2",
  "pgx2-contracts",
@@ -192,21 +192,21 @@ dependencies = [
 
 [[package]]
 name = "pgx2-font"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-contracts",
 ]
 
 [[package]]
 name = "pgx2-image"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-contracts",
 ]
 
 [[package]]
 name = "pgx2-interop"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-calc",
  "pgx2-chart",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "pgx2-layout"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-calc",
  "pgx2-chart",
@@ -240,7 +240,7 @@ dependencies = [
 
 [[package]]
 name = "pgx2-legacy09"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-chart",
  "pgx2-container",
@@ -252,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "pgx2-model"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-calc",
  "pgx2-chart",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "pgx2-pdf"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-chart",
  "pgx2-contracts",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "pgx2-query"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-contracts",
  "pgx2-edit",
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "pgx2-raster"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-chart",
  "pgx2-contracts",
@@ -312,7 +312,7 @@ dependencies = [
 
 [[package]]
 name = "pgx2-shaping"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-contracts",
  "pgx2-font",
@@ -320,11 +320,11 @@ dependencies = [
 
 [[package]]
 name = "pgx2-snappy"
-version = "2.1.0"
+version = "2.1.1"
 
 [[package]]
 name = "pgx2-table"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-calc",
  "pgx2-contracts",
@@ -333,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "pgx2-wasm"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2",
  "pgx2-container",
@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "pgx2-wire"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "pgx2-snappy",
 ]

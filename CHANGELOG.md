@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.1.1] - 2027-01-02
+
+### Fixed
+- **Live Desktop-App 14.5 Visual Parity (`pgx2-model`, `pgx2-layout`, `pgx2-drawable`, `pgx2-raster`, `pgx2-chart`, `pgx2-font`, `pgx2-shaping`, `pgx2-table`)**:
+  - Decoded scientific auto-decimals sentinel (`253`), alternating body-row table shading, exact wrapped table row height expansion, and character-level fallback wrapping for narrow table columns.
+  - Retained non-rotated `drawable_scene` nodes carrying `reflection`, `blend_mode`, `start_line_end`/`end_line_end`, or `caption_meta`; scaled 1D prototype line paths to match actual geometry; enabled interior contour text wrapping inside shapes occluded by higher-z drawables; and calibrated reflection gap, gamma fade, and 0-height line mirroring.
+  - Fixed AAT `kern` Format 1 body-relative subtable offsets, visual-order RTL AAT kerning with `x_placement`, `LucidaGrande` Hebrew sans-serif fallback, RTL fallback line metrics, resume dot-leader tab styling and paragraph bottom-rule centering, and tall display equation fraction scaling.
+  - Fixed consecutive `\u{0005}` intentional blank-page pagination (`sample-content.pages` `4p -> 6p` exact match), `\u{0004}` section-break UTF-16 offset advancement preserving post-break heading styles, and native `TSCH` empty child series fills (explicit transparent) and opaque stacked/line-area rendering.
+- **Clean-Room IWA Archive Reopen & Legacy '09 Footnote Fidelity (`pgx2-model`, `pgx2-container`, `pgx2-legacy09`, `pgx2`, `pgx2-cli`)**:
+  - Emitted canonical 14.5 `Index/Metadata.iwa` (`f5/f6=[2,0,0]`, `f7=[14,4,1]`, stylesheet component ID `100`, `external_references`), `TP.ThemeArchive`, `TSS.StylesheetArchive` `f2` map, `StorageArchive` `f5/f6/f7/f10/f14/f24/f28`, 3 `10143` header/footer fragments with `2043` page-number tokens, `f10` style override counts, sRGB `f12=1` colors, list `f12=1.5` EM indents, and valid footnote storage attribute tables (with `2004` marks), achieving `5/5 PASS` live desktop-app 14.5 reopen (`scripts/verify_pages_reopen_macos.sh`).
+  - Preserved decoded legacy `'09` document footnote paragraph styles on lifted footnote storages instead of overriding them with the generic 11pt Body fallback.
+
+### Changed
+- Maintained `100%` `2.0.0` SemVer public API compatibility (`1,444` documented items in `docs/api/public-api.snapshot.txt`, ABI `0x0200_0000`, `0` external crates, `0` `unsafe`, `0` prod `.unwrap()`).
+- Lifted 4 dedicated v2.1 live-app PDF oracles (`96 DPI`) to `mean_SSIM8 0.9766` (`fgSSIM8 0.8347`, `InkIoU 0.9016`, `FG_Ex 49.24%`), achieved `22/22` (`39/39` pages) exact page-count and visual parity across extended multi-page/clean-room full-resolution live-app PDF oracles, and held `0` regressions on the 39-fixture macOS (`SSIM8 0.9618`) and 38-fixture Linux OFL (`SSIM8 0.9553`) baselines.
+
 ## [2.1.0] - 2027-01-02
 
 ### Added

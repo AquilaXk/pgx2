@@ -25,7 +25,7 @@
   <a href="README.md">English</a> | <b>한국어</b>
 </p>
 
-`pgx2`(`v2.1.0`, `v2.0.0` SemVer 호환, ABI `0x0200_0000`)는 **27개 크레이트**로 구성된 순수 Rust 헤드리스 IWA(`.pages` / `.template`) 문서 엔진과 `wasm32-unknown-unknown` 로컬 브라우저 스튜디오·임베드 브리지(`web/`)입니다. 모든 크레이트는 외부 의존성 없이 Rust `std`만으로 빌드되며 `unsafe` 블록이 `0`개입니다.
+`pgx2`(`v2.1.1`, `v2.0.0` SemVer 호환, ABI `0x0200_0000`)는 **27개 크레이트**로 구성된 순수 Rust 헤드리스 IWA(`.pages` / `.template`) 문서 엔진과 `wasm32-unknown-unknown` 로컬 브라우저 스튜디오·임베드 브리지(`web/`)입니다. 모든 크레이트는 외부 의존성 없이 Rust `std`만으로 빌드되며 `unsafe` 블록이 `0`개입니다.
 
 ## 주요 특징
 
