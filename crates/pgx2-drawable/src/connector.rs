@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use crate::bezier::{BezierPath, PointF32, RectF32};
-use crate::style::DrawableStroke;
+use crate::style::{DrawableStroke, NativeLineEndSpec};
 use pgx2_wire::{decode_reference, encode_reference, ObjectId, RawMessage, WireError};
 use std::collections::BTreeMap;
 
@@ -273,6 +273,21 @@ pub fn solve_connector_route(
     stroke: Option<&DrawableStroke>,
     node_frames: &BTreeMap<ObjectId, RectF32>,
 ) -> RoutedConnectorGeometry {
+    solve_connector_route_with_line_ends(start, end, curve, stroke, None, None, node_frames)
+}
+
+/// Routes a connector between `start` and `end`, honoring optional native `TSD.LineEndArchive`
+/// arrowhead geometry and fill semantics when present.
+#[doc(hidden)]
+pub fn solve_connector_route_with_line_ends(
+    start: ConnectorEndpoint,
+    end: ConnectorEndpoint,
+    curve: ConnectorCurveKind,
+    stroke: Option<&DrawableStroke>,
+    start_line_end: Option<&NativeLineEndSpec>,
+    end_line_end: Option<&NativeLineEndSpec>,
+    node_frames: &BTreeMap<ObjectId, RectF32>,
+) -> RoutedConnectorGeometry {
     let approx_start = match start {
         ConnectorEndpoint::FreePoint(p) => p,
         ConnectorEndpoint::Attached { target_id, .. } => node_frames
@@ -382,21 +397,31 @@ pub fn solve_connector_route(
     let mut trim_end = 0.0f32;
 
     if let Some(st) = stroke {
-        if let Some((mp, filled, trim)) = st.start_arrow.build_oriented_geometry(
-            p_start,
-            start_dir_into_tip,
-            st.width_pt,
-            st.arrow_scale,
-        ) {
+        let start_geom = if let Some(le) = start_line_end {
+            le.build_oriented_geometry(p_start, start_dir_into_tip, st.width_pt, st.arrow_scale)
+        } else {
+            st.start_arrow.build_oriented_geometry(
+                p_start,
+                start_dir_into_tip,
+                st.width_pt,
+                st.arrow_scale,
+            )
+        };
+        if let Some((mp, filled, trim)) = start_geom {
             trim_start = trim;
             start_marker = Some((mp, filled));
         }
-        if let Some((mp, filled, trim)) = st.end_arrow.build_oriented_geometry(
-            p_end,
-            end_dir_into_tip,
-            st.width_pt,
-            st.arrow_scale,
-        ) {
+        let end_geom = if let Some(le) = end_line_end {
+            le.build_oriented_geometry(p_end, end_dir_into_tip, st.width_pt, st.arrow_scale)
+        } else {
+            st.end_arrow.build_oriented_geometry(
+                p_end,
+                end_dir_into_tip,
+                st.width_pt,
+                st.arrow_scale,
+            )
+        };
+        if let Some((mp, filled, trim)) = end_geom {
             trim_end = trim;
             end_marker = Some((mp, filled));
         }

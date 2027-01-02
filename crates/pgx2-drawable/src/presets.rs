@@ -353,7 +353,11 @@ impl ParametricPresetSpec {
         match self.kind {
             PresetShapeKind::Rectangle => BezierPath::rect(frame),
             PresetShapeKind::RoundedRectangle => {
-                BezierPath::rounded_rect(frame, self.scalar_a.max(0.0))
+                if self.scalar_b >= 0.5 {
+                    BezierPath::rounded_rect_continuous(frame, self.scalar_a.max(0.0))
+                } else {
+                    BezierPath::rounded_rect(frame, self.scalar_a.max(0.0))
+                }
             }
             PresetShapeKind::Ellipse => BezierPath::ellipse(frame),
             PresetShapeKind::Triangle => {
@@ -429,8 +433,8 @@ impl ParametricPresetSpec {
                 p
             }
             PresetShapeKind::ArrowDouble => {
-                let head_w = (self.scalar_a.clamp(0.12, 0.42)) * w;
-                let shaft_half = 0.5 * (self.scalar_b.clamp(0.15, 0.85)) * h;
+                let head_w = (self.scalar_a.clamp(0.08, 0.48)) * w;
+                let shaft_half = 0.5 * (self.scalar_b.clamp(0.08, 0.92)) * h;
                 let lx = x0 + head_w;
                 let rx = x1 - head_w;
                 let mut p = BezierPath::with_capacity(11);
@@ -452,6 +456,7 @@ impl ParametricPresetSpec {
                 self.scalar_a.max(0.0),
                 self.tail_tip_norm,
                 self.tail_width_ratio,
+                self.scalar_b >= 0.5,
             ),
             PresetShapeKind::OvalCallout => {
                 build_oval_callout(frame, self.tail_tip_norm, self.tail_width_ratio)
@@ -561,9 +566,14 @@ impl ParametricPresetSpec {
                 p
             }
             PresetShapeKind::PlusCross => {
-                let arm = self.scalar_a.clamp(0.15, 0.70);
-                let dx = 0.5 * (1.0 - arm) * w;
-                let dy = 0.5 * (1.0 - arm) * h;
+                let arm_x = self.scalar_a.clamp(0.04, 0.96);
+                let arm_y = if self.scalar_b > 1.0e-4 {
+                    self.scalar_b.clamp(0.04, 0.96)
+                } else {
+                    arm_x
+                };
+                let dx = 0.5 * (1.0 - arm_x) * w;
+                let dy = 0.5 * (1.0 - arm_y) * h;
                 let mut p = BezierPath::with_capacity(13);
                 p.move_to(x0 + dx, y0)
                     .line_to(x1 - dx, y0)
@@ -731,6 +741,7 @@ fn build_speech_bubble_callout(
     corner_radius_pt: f32,
     tail_tip_norm: PointF32,
     tail_width_ratio: f32,
+    center_tail: bool,
 ) -> BezierPath {
     let x0 = frame.min_x;
     let y0 = frame.min_y;
@@ -738,6 +749,8 @@ fn build_speech_bubble_callout(
     let y1 = frame.max_y;
     let w = frame.width();
     let h = frame.height();
+    let cx = 0.5 * (x0 + x1);
+    let cy = 0.5 * (y0 + y1);
     let r = corner_radius_pt.clamp(0.0, 0.35 * w.min(h));
     let k = r * KAPPA_CIRCLE_CUBIC;
 
@@ -763,7 +776,8 @@ fn build_speech_bubble_callout(
     p.move_to(x0 + r, y0);
 
     if side == 0 && tip.y < y0 {
-        let base_cx = tip.x.clamp(x0 + r + 0.5 * tw, x1 - r - 0.5 * tw);
+        let anchor_x = if center_tail { cx } else { tip.x };
+        let base_cx = anchor_x.clamp(x0 + r + 0.5 * tw, x1 - r - 0.5 * tw);
         p.line_to(base_cx - 0.5 * tw, y0)
             .line_to_pt(tip)
             .line_to(base_cx + 0.5 * tw, y0);
@@ -774,7 +788,8 @@ fn build_speech_bubble_callout(
     }
 
     if side == 1 && tip.x > x1 {
-        let base_cy = tip.y.clamp(y0 + r + 0.5 * th, y1 - r - 0.5 * th);
+        let anchor_y = if center_tail { cy } else { tip.y };
+        let base_cy = anchor_y.clamp(y0 + r + 0.5 * th, y1 - r - 0.5 * th);
         p.line_to(x1, base_cy - 0.5 * th)
             .line_to_pt(tip)
             .line_to(x1, base_cy + 0.5 * th);
@@ -785,7 +800,8 @@ fn build_speech_bubble_callout(
     }
 
     if side == 2 && tip.y > y1 {
-        let base_cx = tip.x.clamp(x0 + r + 0.5 * tw, x1 - r - 0.5 * tw);
+        let anchor_x = if center_tail { cx } else { tip.x };
+        let base_cx = anchor_x.clamp(x0 + r + 0.5 * tw, x1 - r - 0.5 * tw);
         p.line_to(base_cx + 0.5 * tw, y1)
             .line_to_pt(tip)
             .line_to(base_cx - 0.5 * tw, y1);
@@ -796,7 +812,8 @@ fn build_speech_bubble_callout(
     }
 
     if side == 3 && tip.x < x0 {
-        let base_cy = tip.y.clamp(y0 + r + 0.5 * th, y1 - r - 0.5 * th);
+        let anchor_y = if center_tail { cy } else { tip.y };
+        let base_cy = anchor_y.clamp(y0 + r + 0.5 * th, y1 - r - 0.5 * th);
         p.line_to(x0, base_cy + 0.5 * th)
             .line_to_pt(tip)
             .line_to(x0, base_cy - 0.5 * th);

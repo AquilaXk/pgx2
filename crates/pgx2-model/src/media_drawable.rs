@@ -161,23 +161,6 @@ impl PagesDocument {
                 }
             }
         }
-        fn resolve_media_names(nodes: &mut [DrawableNode], data_names: &BTreeMap<u64, String>) {
-            for n in nodes {
-                match &mut n.content {
-                    DrawableContent::RasterMedia(media) => {
-                        if media.asset_name.is_empty() && media.data_id != 0 {
-                            if let Some(name) = data_names.get(&media.data_id) {
-                                media.asset_name = name.clone();
-                            }
-                        }
-                    }
-                    DrawableContent::Group { children } => {
-                        resolve_media_names(children, data_names);
-                    }
-                    _ => {}
-                }
-            }
-        }
         resolve_media_names(&mut scene.nodes, &data_names);
         if !inline_img_ids.is_empty() {
             scene.nodes.retain(|n| !inline_img_ids.contains(&n.id));
@@ -189,7 +172,9 @@ impl PagesDocument {
                 }
                 matches!(
                     n.style.fill,
-                    DrawableFill::LinearGradient { .. } | DrawableFill::RadialGradient { .. }
+                    DrawableFill::LinearGradient { .. }
+                        | DrawableFill::RadialGradient { .. }
+                        | DrawableFill::ImageFill { .. }
                 ) || n.transform.rotation_deg.abs() > 0.1
             });
         }
@@ -351,6 +336,7 @@ impl PagesDocument {
                     Some(
                         pgx2_drawable::MSG_TSD_SHAPE
                             | pgx2_drawable::MSG_TSD_IMAGE
+                            | pgx2_drawable::MSG_TSD_MOVIE
                             | pgx2_drawable::MSG_TSD_GROUP
                             | pgx2_drawable::MSG_TSD_CONNECTION_LINE
                     )
@@ -424,4 +410,110 @@ pub fn floating_shape_to_drawable_node(sh: &FloatingShape) -> DrawableNode {
         text_inset_ltrb_pt: sh.padding_pt,
     })
     .with_wrap(wrap)
+}
+
+fn resolve_media_names(nodes: &mut [DrawableNode], data_names: &BTreeMap<u64, String>) {
+    for n in nodes {
+        if let DrawableFill::ImageFill { asset_name, .. } = &mut n.style.fill {
+            let data_id = n
+                .ext
+                .image_fill_extra
+                .as_ref()
+                .and_then(|e| e.data_id)
+                .or_else(|| DrawableFill::parse_image_data_id(asset_name));
+            if let Some(did) = data_id {
+                if let Some(name) = data_names.get(&did) {
+                    *asset_name = name.clone();
+                }
+            }
+        }
+        match &mut n.content {
+            DrawableContent::RasterMedia(media) => {
+                if media.asset_name.is_empty() && media.data_id != 0 {
+                    if let Some(name) = data_names.get(&media.data_id) {
+                        media.asset_name = name.clone();
+                    }
+                }
+                if media.svg_asset_name().is_none() {
+                    if let Some(svg_id) = media.svg_data_id() {
+                        if let Some(name) = data_names.get(&svg_id) {
+                            media.extra_mut().svg_asset_name = Some(name.clone());
+                        }
+                    }
+                }
+            }
+            DrawableContent::Group { children } => {
+                resolve_media_names(children, data_names);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pgx2_drawable::{ImageFillExtra, ImageFillTechnique, RasterMediaSpec};
+    use pgx2_wire::ObjectId;
+
+    #[test]
+    fn resolve_media_names_populates_image_fill_svg_ref_and_nested_group_media() {
+        let mut shape = DrawableNode::new(
+            ObjectId(1),
+            DrawableTransformSpec::from_xywh(0.0, 0.0, 100.0, 100.0),
+            DrawableContent::VectorShape {
+                path_source: VectorPathSource::default(),
+                text_caption: String::new(),
+            },
+        );
+        shape.style.fill = DrawableFill::ImageFill {
+            asset_name: "__pgx2_data_id:42".to_string(),
+            technique: ImageFillTechnique::Tile,
+            tint: None,
+            scale: 1.0,
+        };
+        shape.ext.image_fill_extra = Some(ImageFillExtra {
+            data_id: Some(42),
+            fill_size_pt: Some((64.0, 64.0)),
+            reference_color: None,
+        });
+
+        let mut svg_media = RasterMediaSpec::new("", 0);
+        svg_media.extra_mut().svg_data_id = Some(88);
+        let svg_node = DrawableNode::new(
+            ObjectId(2),
+            DrawableTransformSpec::from_xywh(0.0, 0.0, 40.0, 40.0),
+            DrawableContent::RasterMedia(svg_media),
+        );
+
+        let group = DrawableNode::new(
+            ObjectId(3),
+            DrawableTransformSpec::from_xywh(0.0, 0.0, 100.0, 100.0),
+            DrawableContent::Group {
+                children: vec![shape, svg_node],
+            },
+        );
+        let mut nodes = vec![group];
+        let mut names = BTreeMap::new();
+        names.insert(42, "tile-pattern.png".to_string());
+        names.insert(88, "icon.svg".to_string());
+
+        resolve_media_names(&mut nodes, &names);
+        if let DrawableContent::Group { children } = &nodes[0].content {
+            match &children[0].style.fill {
+                DrawableFill::ImageFill { asset_name, .. } => {
+                    assert_eq!(asset_name, "tile-pattern.png");
+                }
+                other => panic!("expected ImageFill, got {:?}", other),
+            }
+            match &children[1].content {
+                DrawableContent::RasterMedia(rm) => {
+                    assert_eq!(rm.svg_asset_name(), Some("icon.svg"));
+                }
+                other => panic!("expected RasterMedia, got {:?}", other),
+            }
+        } else {
+            panic!("expected Group");
+        }
+    }
 }

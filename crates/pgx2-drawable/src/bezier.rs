@@ -732,19 +732,42 @@ impl PathArcLengthTable {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BezierPath {
     pub verbs: Vec<PathVerb>,
+    /// Optional author-space `(width, height)` frame used when mapping into a target rect
+    /// without stretching the path's tight bounding box.
+    #[doc(hidden)]
+    pub natural_size: Option<(f32, f32)>,
 }
 
 impl BezierPath {
     #[inline]
     pub fn new() -> Self {
-        Self { verbs: Vec::new() }
+        Self {
+            verbs: Vec::new(),
+            natural_size: None,
+        }
     }
 
     #[inline]
     pub fn with_capacity(cap: usize) -> Self {
         Self {
             verbs: Vec::with_capacity(cap),
+            natural_size: None,
         }
+    }
+
+    /// Attaches an explicit natural coordinate-frame size `(width, height)` to this path.
+    #[doc(hidden)]
+    #[inline]
+    pub fn with_natural_size(mut self, width: f32, height: f32) -> Self {
+        if width.is_finite()
+            && height.is_finite()
+            && width >= 0.0
+            && height >= 0.0
+            && (width > 1.0e-4 || height > 1.0e-4)
+        {
+            self.natural_size = Some((width, height));
+        }
+        self
     }
 
     #[inline]
@@ -1007,6 +1030,42 @@ impl BezierPath {
         p
     }
 
+    /// Builds a continuous-curvature (squircle-style) rounded rectangle matching
+    /// `TSD.ScalarPathSourceArchive.is_curve_continuous`.
+    #[doc(hidden)]
+    pub fn rounded_rect_continuous(r: RectF32, radius_pt: f32) -> Self {
+        if !r.is_valid() {
+            return Self::new();
+        }
+        let w = r.width();
+        let h = r.height();
+        let max_r = 0.5 * w.min(h);
+        let rad = radius_pt.clamp(0.0, max_r);
+        if rad <= 1.0e-4 {
+            return Self::rect(r);
+        }
+        let ext = (rad * 1.28).min(max_r);
+        let c1 = ext * 0.62;
+        let c2 = rad * 0.22;
+        let x0 = r.min_x;
+        let y0 = r.min_y;
+        let x1 = r.max_x;
+        let y1 = r.max_y;
+
+        let mut p = Self::with_capacity(10);
+        p.move_to(x0 + ext, y0)
+            .line_to(x1 - ext, y0)
+            .cubic_to(x1 - c1, y0, x1, y0 + c2, x1, y0 + ext)
+            .line_to(x1, y1 - ext)
+            .cubic_to(x1, y1 - c1, x1 - c2, y1, x1 - ext, y1)
+            .line_to(x0 + ext, y1)
+            .cubic_to(x0 + c1, y1, x0, y1 - c2, x0, y1 - ext)
+            .line_to(x0, y0 + ext)
+            .cubic_to(x0, y0 + c1, x0 + c2, y0, x0 + ext, y0)
+            .close();
+        p
+    }
+
     pub fn ellipse(r: RectF32) -> Self {
         if !r.is_valid() {
             return Self::new();
@@ -1116,8 +1175,24 @@ impl BezierPath {
     }
 
     pub fn fit_into_rect(&self, dst: RectF32) -> Self {
+        if !dst.is_valid() {
+            return self.clone();
+        }
+        if let Some((nw, nh)) = self.natural_size {
+            if nw.is_finite()
+                && nh.is_finite()
+                && nw >= 0.0
+                && nh >= 0.0
+                && (nw > 1.0e-4 || nh > 1.0e-4)
+            {
+                let sx = if nw > 1.0e-4 { dst.width() / nw } else { 1.0 };
+                let sy = if nh > 1.0e-4 { dst.height() / nh } else { 1.0 };
+                return self
+                    .map_points(|p| PointF32::new(dst.min_x + p.x * sx, dst.min_y + p.y * sy));
+            }
+        }
         let src = self.exact_bounds();
-        if !src.is_valid() || !dst.is_valid() {
+        if !src.is_valid() {
             return self.clone();
         }
         let sw = src.width().max(1.0e-6);

@@ -10,6 +10,7 @@ mod path_ops;
 mod presets;
 mod style;
 mod svg_emit;
+mod svg_subset;
 
 #[doc(hidden)]
 pub use bezier::{
@@ -20,8 +21,8 @@ pub use bezier::{
 pub use bezier::{DrawableError, PointF32, RectF32};
 #[doc(hidden)]
 pub use connector::{
-    solve_connector_route, ConnectorCurveKind, ConnectorEndpoint, MagnetAnchor,
-    RoutedConnectorGeometry,
+    solve_connector_route, solve_connector_route_with_line_ends, ConnectorCurveKind,
+    ConnectorEndpoint, MagnetAnchor, RoutedConnectorGeometry,
 };
 #[doc(hidden)]
 pub use contour_wrap::{
@@ -30,10 +31,12 @@ pub use contour_wrap::{
 };
 #[doc(hidden)]
 pub use node::{
-    DrawableContent, DrawableHitResult, DrawableHitZone, DrawableTransformSpec, DrawableWrapSpec,
-    ImageMaskSpec, RasterMediaSpec, VectorPathSource, MSG_TP_DRAWABLES_ZORDER,
+    DrawableCaptionMeta, DrawableContent, DrawableHitResult, DrawableHitZone,
+    DrawableNodeExtensions, DrawableTransformSpec, DrawableWrapSpec, ExtendedImageAdjustments,
+    ImageMaskSpec, RasterMediaExtra, RasterMediaSpec, ShapeRichText, ShapeRichTextParagraph,
+    ShapeRichTextRun, ShapeTextAlignment, VectorPathSource, MSG_TP_DRAWABLES_ZORDER,
     MSG_TSD_CONNECTION_LINE, MSG_TSD_GROUP, MSG_TSD_IMAGE, MSG_TSD_MASK, MSG_TSD_MEDIA_STYLE,
-    MSG_TSD_SHAPE,
+    MSG_TSD_MOVIE, MSG_TSD_SHAPE,
 };
 #[doc(hidden)]
 pub use node::{DrawableNode, DrawableSceneLayer, PagesMaskPreset7};
@@ -53,10 +56,14 @@ pub use style::ColorRgba8;
 #[doc(hidden)]
 pub use style::{
     ArrowheadKind, DashPattern, DrawableFill, DrawableGraphicStyle, DrawableStroke, DropShadowSpec,
-    GradientStop, ImageFillTechnique, LineCap, LineJoin, ReflectionSpec,
+    ExtendedBlendMode, FillDecodeExtra, GradientStop, ImageFillExtra, ImageFillTechnique, LineCap,
+    LineJoin, NativeLineEndSpec, ReflectionSpec, ShadowDetails, ShadowKind,
+    TransformGradientGeometry,
 };
 #[doc(hidden)]
 pub use svg_emit::{preview_style_summary, render_standalone_drawable_svg, DrawableSvgEmitter};
+#[doc(hidden)]
+pub use svg_subset::{parse_svg_subset, InlineSvgDocument, InlineSvgShape};
 
 #[cfg(test)]
 mod tests {
@@ -197,6 +204,7 @@ mod tests {
                 path_source: VectorPathSource::Preset(ParametricPresetSpec::with_star(5, 0.45)),
                 text_caption: "Alpha".to_string(),
             },
+            ext: Box::default(),
         };
 
         let mut media = RasterMediaSpec::new("hero.png", 42);
@@ -217,6 +225,7 @@ mod tests {
             accessibility_description: "Masked Avatar".to_string(),
             locked: false,
             content: DrawableContent::RasterMedia(media),
+            ext: Box::default(),
         };
 
         let conn_node = DrawableNode {
@@ -242,6 +251,7 @@ mod tests {
                     mid_offset_pt: 0.0,
                 },
             },
+            ext: Box::default(),
         };
 
         let mut scene = DrawableSceneLayer::new();

@@ -1,12 +1,16 @@
 #![forbid(unsafe_code)]
 
 use crate::bezier::{PointF32, RectF32};
-use crate::connector::solve_connector_route;
-use crate::node::{DrawableContent, DrawableNode, DrawableSceneLayer, RasterMediaSpec};
+use crate::connector::solve_connector_route_with_line_ends;
+use crate::node::{
+    DrawableCaptionMeta, DrawableContent, DrawableNode, DrawableSceneLayer, RasterMediaSpec,
+};
 use crate::path_ops::FillRule;
 use crate::style::{
     ColorRgba8, DrawableFill, DrawableGraphicStyle, DrawableStroke, DropShadowSpec,
+    ExtendedBlendMode, TransformGradientGeometry,
 };
+use crate::svg_subset::{parse_svg_subset, InlineSvgDocument};
 use pgx2_contracts::{Affine2DQ26, SecurityBudget};
 use pgx2_image::{
     apply_image_adjustments, crop_rgba_image, decode_image, raw_bytes_to_svg_data_uri_fast,
@@ -92,6 +96,15 @@ impl<'a> DrawableSvgEmitter<'a> {
             String::new()
         };
 
+        let blend_attr = if node.ext.blend_mode != ExtendedBlendMode::Normal {
+            format!(
+                " style=\"mix-blend-mode:{}\"",
+                node.ext.blend_mode.svg_mix_blend_mode()
+            )
+        } else {
+            String::new()
+        };
+
         let xf_attr = build_svg_transform_attr(
             &node.transform.frame,
             node.transform.rotation_deg,
@@ -104,13 +117,19 @@ impl<'a> DrawableSvgEmitter<'a> {
             DrawableContent::Group { children } => {
                 let _ = writeln!(
                     body_out,
-                    "  <g data-drawable-id=\"{}\" data-kind=\"group\"{}{}{}>",
-                    node.id.0, xf_attr, opacity_attr, filter_attr
+                    "  <g data-drawable-id=\"{}\" data-kind=\"group\"{}{}{}{}>",
+                    node.id.0, xf_attr, opacity_attr, filter_attr, blend_attr
                 );
                 let world_xf = node.transform.to_world_affine_q26().compose(parent_xf);
                 for child in children {
                     self.emit_node(child, page_index, world_xf, frames, seq, defs_out, body_out);
                 }
+                emit_caption_meta_svg(
+                    node.ext.caption_meta.as_ref(),
+                    node.transform.frame,
+                    scale,
+                    body_out,
+                );
                 body_out.push_str("  </g>\n");
             }
             DrawableContent::VectorShape {
@@ -131,10 +150,12 @@ impl<'a> DrawableSvgEmitter<'a> {
                 let fill_attrs = self.emit_fill_defs_and_attrs(
                     &uid,
                     &node.style.fill,
+                    node.ext.transform_gradient.as_ref(),
                     node.transform.frame,
                     defs_out,
                 );
-                let stroke_attrs = emit_stroke_attrs(node.style.stroke.as_ref(), scale);
+                let stroke_attrs =
+                    emit_stroke_attrs(node.style.stroke.as_ref(), node.ext.dash_phase_pt, scale);
                 let rule_attr = if fill_rule == FillRule::EvenOdd {
                     " fill-rule=\"evenodd\""
                 } else {
@@ -143,8 +164,8 @@ impl<'a> DrawableSvgEmitter<'a> {
 
                 let _ = writeln!(
                     body_out,
-                    "  <g data-drawable-id=\"{}\" data-kind=\"vector-shape\"{}{}{}>",
-                    node.id.0, xf_attr, opacity_attr, filter_attr
+                    "  <g data-drawable-id=\"{}\" data-kind=\"vector-shape\"{}{}{}{}>",
+                    node.id.0, xf_attr, opacity_attr, filter_attr, blend_attr
                 );
                 let _ = writeln!(
                     body_out,
@@ -181,6 +202,12 @@ impl<'a> DrawableSvgEmitter<'a> {
                         fill_attrs
                     );
                 }
+                emit_caption_meta_svg(
+                    node.ext.caption_meta.as_ref(),
+                    node.transform.frame,
+                    scale,
+                    body_out,
+                );
                 body_out.push_str("  </g>\n");
             }
             DrawableContent::RasterMedia(media) => {
@@ -191,13 +218,21 @@ impl<'a> DrawableSvgEmitter<'a> {
                     &xf_attr,
                     &opacity_attr,
                     &filter_attr,
+                    &blend_attr,
                     defs_out,
                     body_out,
                 );
             }
             DrawableContent::ConnectionLine { start, end, curve } => {
-                let routed =
-                    solve_connector_route(*start, *end, *curve, node.style.stroke.as_ref(), frames);
+                let routed = solve_connector_route_with_line_ends(
+                    *start,
+                    *end,
+                    *curve,
+                    node.style.stroke.as_ref(),
+                    node.ext.start_line_end.as_ref(),
+                    node.ext.end_line_end.as_ref(),
+                    frames,
+                );
                 let scaled_stroke_path = routed
                     .stroke_path
                     .map_points(|p| PointF32::new(p.x * scale, p.y * scale));
@@ -206,12 +241,13 @@ impl<'a> DrawableSvgEmitter<'a> {
                     .stroke
                     .clone()
                     .unwrap_or_else(|| DrawableStroke::solid(ColorRgba8::SLATE_600, 1.5));
-                let stroke_attrs = emit_stroke_attrs(Some(&stroke_spec), scale);
+                let stroke_attrs =
+                    emit_stroke_attrs(Some(&stroke_spec), node.ext.dash_phase_pt, scale);
 
                 let _ = writeln!(
                     body_out,
-                    "  <g data-drawable-id=\"{}\" data-kind=\"connection-line\"{}{}>",
-                    node.id.0, opacity_attr, filter_attr
+                    "  <g data-drawable-id=\"{}\" data-kind=\"connection-line\"{}{}{}>",
+                    node.id.0, opacity_attr, filter_attr, blend_attr
                 );
                 let _ = writeln!(
                     body_out,
@@ -257,6 +293,7 @@ impl<'a> DrawableSvgEmitter<'a> {
         xf_attr: &str,
         opacity_attr: &str,
         filter_attr: &str,
+        blend_attr: &str,
         defs_out: &mut String,
         body_out: &mut String,
     ) {
@@ -283,19 +320,56 @@ impl<'a> DrawableSvgEmitter<'a> {
             } else {
                 ""
             };
+            let mask_xf = media
+                .mask_transform()
+                .map(|mt| {
+                    build_svg_transform_attr(
+                        &mask_frame,
+                        mt.rotation_deg,
+                        mt.flip_x,
+                        mt.flip_y,
+                        scale,
+                    )
+                })
+                .unwrap_or_default();
             let _ = writeln!(
                 defs_out,
-                "    <clipPath id=\"{}\"><path d=\"{}\"{}/></clipPath>",
+                "    <clipPath id=\"{}\"><path d=\"{}\"{}{}/></clipPath>",
                 cid,
                 spath.to_svg_d(2),
-                rule_str
+                rule_str,
+                mask_xf
+            );
+            format!(" clip-path=\"url(#{})\"", cid)
+        } else if let Some(ia_path) = media.instant_alpha_path() {
+            let cid = format!("ia-clip-{}", uid);
+            let fitted = ia_path.fit_into_rect(frame);
+            let spath = fitted.map_points(|p| PointF32::new(p.x * scale, p.y * scale));
+            let _ = writeln!(
+                defs_out,
+                "    <clipPath id=\"{}\"><path d=\"{}\"/></clipPath>",
+                cid,
+                spath.to_svg_d(2)
             );
             format!(" clip-path=\"url(#{})\"", cid)
         } else {
             String::new()
         };
 
-        let resolved_uri = self.resolve_media_data_uri(media);
+        let inline_svg_doc: Option<InlineSvgDocument> = media.inline_svg().cloned().or_else(|| {
+            let name = media.svg_asset_name()?;
+            let raw = (self.media_lookup)(name).or_else(|| {
+                let prefixed = format!("Data/{}", name);
+                (self.media_lookup)(&prefixed)
+            })?;
+            parse_svg_subset(raw, self.budget).ok()
+        });
+
+        let resolved_uri = if inline_svg_doc.is_none() {
+            self.resolve_media_data_uri(media)
+        } else {
+            None
+        };
         let par = match media.scale_fit {
             pgx2_image::ImageScaleFit::StretchToFill => "none",
             pgx2_image::ImageScaleFit::ScaleToFit
@@ -305,11 +379,52 @@ impl<'a> DrawableSvgEmitter<'a> {
 
         let _ = writeln!(
             body_out,
-            "  <g data-drawable-id=\"{}\" data-kind=\"raster-media\"{}{}{}{}>",
-            node.id.0, xf_attr, opacity_attr, filter_attr, clip_attr
+            "  <g data-drawable-id=\"{}\" data-kind=\"raster-media\"{}{}{}{}{}>",
+            node.id.0, xf_attr, opacity_attr, filter_attr, blend_attr, clip_attr
         );
 
-        if let Some(uri) = resolved_uri {
+        if let Some(ref svg_doc) = inline_svg_doc {
+            let vec_nodes =
+                svg_doc.to_drawable_nodes(node.id, frame, node.page_index, node.z_order);
+            for (v_idx, vnode) in vec_nodes.iter().enumerate() {
+                if let DrawableContent::VectorShape { path_source, .. } = &vnode.content {
+                    let (lp, fr) = path_source.resolve_local_path(frame);
+                    let sp = lp.map_points(|p| PointF32::new(p.x * scale, p.y * scale));
+                    let v_uid = format!("{}-svg{}", uid, v_idx);
+                    let f_attr = self.emit_fill_defs_and_attrs(
+                        &v_uid,
+                        &vnode.style.fill,
+                        None,
+                        frame,
+                        defs_out,
+                    );
+                    let s_attr = emit_stroke_attrs(
+                        vnode.style.stroke.as_ref(),
+                        vnode.ext.dash_phase_pt,
+                        scale,
+                    );
+                    let r_attr = if fr == FillRule::EvenOdd {
+                        " fill-rule=\"evenodd\""
+                    } else {
+                        ""
+                    };
+                    let op_attr = if vnode.style.opacity < 0.999 {
+                        format!(" opacity=\"{:.3}\"", vnode.style.opacity)
+                    } else {
+                        String::new()
+                    };
+                    let _ = writeln!(
+                        body_out,
+                        "    <path d=\"{}\"{}{}{}{}/>",
+                        sp.to_svg_d(2),
+                        r_attr,
+                        f_attr,
+                        s_attr,
+                        op_attr
+                    );
+                }
+            }
+        } else if let Some(uri) = resolved_uri {
             let _ = writeln!(
                 body_out,
                 "    <image x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" preserveAspectRatio=\"{}\" href=\"{}\"/>",
@@ -338,7 +453,7 @@ impl<'a> DrawableSvgEmitter<'a> {
                 None => crate::bezier::BezierPath::rect(frame),
             };
             let sp = border_path.map_points(|p| PointF32::new(p.x * scale, p.y * scale));
-            let st_attrs = emit_stroke_attrs(Some(st), scale);
+            let st_attrs = emit_stroke_attrs(Some(st), node.ext.dash_phase_pt, scale);
             let _ = writeln!(
                 body_out,
                 "    <path d=\"{}\" fill=\"none\"{}/>",
@@ -346,6 +461,7 @@ impl<'a> DrawableSvgEmitter<'a> {
                 st_attrs
             );
         }
+        emit_caption_meta_svg(node.ext.caption_meta.as_ref(), frame, scale, body_out);
         body_out.push_str("  </g>\n");
     }
 
@@ -359,27 +475,32 @@ impl<'a> DrawableSvgEmitter<'a> {
             let r = m.crop_norm_rect;
             r.min_x > 0.001 || r.min_y > 0.001 || r.max_x < 0.999 || r.max_y < 0.999
         });
+        let apply_adj = !media.uses_prebaked_adjustments && !media.adjustments.is_identity();
 
-        if media.adjustments.is_identity() && !needs_crop {
+        if !apply_adj && !needs_crop {
             if let Ok(fast_uri) = raw_bytes_to_svg_data_uri_fast(raw, self.budget) {
                 return Some(fast_uri);
             }
         }
 
         let mut decoded = decode_image(raw, self.budget).ok()?;
-        if !media.adjustments.is_identity() {
+        if apply_adj {
             decoded = apply_image_adjustments(&decoded, &media.adjustments);
         }
         if let Some(mask) = &media.mask {
             let cr = mask.crop_norm_rect;
             if cr.min_x > 0.001 || cr.min_y > 0.001 || cr.max_x < 0.999 || cr.max_y < 0.999 {
-                let cx = ((cr.min_x * (decoded.width as f32)).round() as u32)
+                let nx0 = cr.min_x.clamp(0.0, 1.0);
+                let ny0 = cr.min_y.clamp(0.0, 1.0);
+                let nx1 = cr.max_x.clamp(nx0, 1.0);
+                let ny1 = cr.max_y.clamp(ny0, 1.0);
+                let cx = ((nx0 * (decoded.width as f32)).round() as u32)
                     .min(decoded.width.saturating_sub(1));
-                let cy = ((cr.min_y * (decoded.height as f32)).round() as u32)
+                let cy = ((ny0 * (decoded.height as f32)).round() as u32)
                     .min(decoded.height.saturating_sub(1));
-                let cw = ((cr.width() * (decoded.width as f32)).round() as u32)
+                let cw = (((nx1 - nx0) * (decoded.width as f32)).round() as u32)
                     .clamp(1, decoded.width - cx);
-                let ch = ((cr.height() * (decoded.height as f32)).round() as u32)
+                let ch = (((ny1 - ny0) * (decoded.height as f32)).round() as u32)
                     .clamp(1, decoded.height - cy);
                 if let Ok(cropped) = crop_rgba_image(&decoded, cx, cy, cw, ch) {
                     decoded = cropped;
@@ -393,6 +514,7 @@ impl<'a> DrawableSvgEmitter<'a> {
         &self,
         uid: &str,
         fill: &DrawableFill,
+        transform_grad: Option<&TransformGradientGeometry>,
         frame: RectF32,
         defs_out: &mut String,
     ) -> String {
@@ -417,12 +539,23 @@ impl<'a> DrawableSvgEmitter<'a> {
                 opacity,
             } => {
                 let gid = format!("lg-{}", uid);
-                let rad = angle_deg.to_radians();
-                let (s, c) = rad.sin_cos();
-                let x1 = 50.0 - 50.0 * c;
-                let y1 = 50.0 - 50.0 * s;
-                let x2 = 50.0 + 50.0 * c;
-                let y2 = 50.0 + 50.0 * s;
+                let (x1, y1, x2, y2) = if let Some(tg) = transform_grad.filter(|g| !g.is_radial) {
+                    (
+                        tg.start_norm.x * 100.0,
+                        tg.start_norm.y * 100.0,
+                        tg.end_norm.x * 100.0,
+                        tg.end_norm.y * 100.0,
+                    )
+                } else {
+                    let rad = angle_deg.to_radians();
+                    let (s, c) = rad.sin_cos();
+                    (
+                        50.0 - 50.0 * c,
+                        50.0 - 50.0 * s,
+                        50.0 + 50.0 * c,
+                        50.0 + 50.0 * s,
+                    )
+                };
                 let _ = writeln!(
                     defs_out,
                     "    <linearGradient id=\"{}\" x1=\"{:.1}%\" y1=\"{:.1}%\" x2=\"{:.1}%\" y2=\"{:.1}%\">",
@@ -538,7 +671,50 @@ fn emit_shadow_filter_def(id: &str, sh: &DropShadowSpec, scale: f32, defs_out: &
     defs_out.push_str("    </filter>\n");
 }
 
-fn emit_stroke_attrs(stroke_opt: Option<&DrawableStroke>, scale: f32) -> String {
+fn emit_caption_meta_svg(
+    meta_opt: Option<&DrawableCaptionMeta>,
+    frame: RectF32,
+    scale: f32,
+    body_out: &mut String,
+) {
+    let Some(meta) = meta_opt else {
+        return;
+    };
+    let cx_px = frame.center().x * scale;
+    let font_px = 10.0 * scale;
+    if let Some(ref title) = meta.title {
+        if !meta.title_hidden && !title.trim().is_empty() {
+            let ty_px = (frame.min_y - 4.0) * scale;
+            let _ = writeln!(
+                body_out,
+                "    <text data-role=\"drawable-title\" x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-size=\"{:.2}\" fill=\"#0F172A\">{}</text>",
+                cx_px,
+                ty_px,
+                font_px,
+                xml_escape_minimal(title.trim())
+            );
+        }
+    }
+    if let Some(ref caption) = meta.caption {
+        if !meta.caption_hidden && !caption.trim().is_empty() {
+            let cy_px = (frame.max_y + 12.0) * scale;
+            let _ = writeln!(
+                body_out,
+                "    <text data-role=\"drawable-caption\" x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-size=\"{:.2}\" fill=\"#334155\">{}</text>",
+                cx_px,
+                cy_px,
+                font_px,
+                xml_escape_minimal(caption.trim())
+            );
+        }
+    }
+}
+
+fn emit_stroke_attrs(
+    stroke_opt: Option<&DrawableStroke>,
+    dash_phase_pt: f32,
+    scale: f32,
+) -> String {
     let st = match stroke_opt {
         Some(s) if s.width_pt > 0.0 && s.color.a > 0 => s,
         _ => return " stroke=\"none\"".to_string(),
@@ -557,6 +733,9 @@ fn emit_stroke_attrs(stroke_opt: Option<&DrawableStroke>, scale: f32) -> String 
     }
     if let Some(da) = st.dash.to_svg_dasharray(st.width_pt * scale) {
         let _ = write!(out, " stroke-dasharray=\"{}\"", da);
+        if dash_phase_pt.is_finite() && dash_phase_pt.abs() > 1.0e-4 {
+            let _ = write!(out, " stroke-dashoffset=\"{:.2}\"", dash_phase_pt * scale);
+        }
     }
     out
 }

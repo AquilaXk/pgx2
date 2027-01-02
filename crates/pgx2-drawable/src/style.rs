@@ -120,7 +120,7 @@ impl ColorRgba8 {
             let gf = msg.get_f32(4).unwrap_or(0.0).clamp(0.0, 1.0);
             let bf = msg.get_f32(5).unwrap_or(0.0).clamp(0.0, 1.0);
             let (sr, sg, sb) = if msg.get_varint(12) == Some(2) {
-                display_p3_to_srgb(rf, gf, bf)
+                pgx2_contracts::display_p3_to_srgb(rf, gf, bf)
             } else {
                 (rf, gf, bf)
             };
@@ -129,31 +129,336 @@ impl ColorRgba8 {
     }
 }
 
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
+/// All 16 standard PDF / CoreGraphics Porter-Duff and blend modes for drawable compositing.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ExtendedBlendMode {
+    #[default]
+    Normal = 0,
+    Multiply = 1,
+    Screen = 2,
+    Overlay = 3,
+    Darken = 4,
+    Lighten = 5,
+    ColorDodge = 6,
+    ColorBurn = 7,
+    HardLight = 8,
+    SoftLight = 9,
+    Difference = 10,
+    Exclusion = 11,
+    Hue = 12,
+    Saturation = 13,
+    Color = 14,
+    Luminosity = 15,
+}
+
+impl ExtendedBlendMode {
+    /// Complete ordered list of all 16 PDF / CoreGraphics blend modes.
+    pub const ALL_16: [Self; 16] = [
+        Self::Normal,
+        Self::Multiply,
+        Self::Screen,
+        Self::Overlay,
+        Self::Darken,
+        Self::Lighten,
+        Self::ColorDodge,
+        Self::ColorBurn,
+        Self::HardLight,
+        Self::SoftLight,
+        Self::Difference,
+        Self::Exclusion,
+        Self::Hue,
+        Self::Saturation,
+        Self::Color,
+        Self::Luminosity,
+    ];
+
+    /// Maps a CoreGraphics / `TSD` blend mode integer to [`ExtendedBlendMode`].
+    pub const fn from_tsd_u64(v: u64) -> Self {
+        match v {
+            1 => Self::Multiply,
+            2 => Self::Screen,
+            3 => Self::Overlay,
+            4 => Self::Darken,
+            5 => Self::Lighten,
+            6 => Self::ColorDodge,
+            7 => Self::ColorBurn,
+            8 => Self::SoftLight,
+            9 => Self::HardLight,
+            10 => Self::Difference,
+            11 => Self::Exclusion,
+            12 => Self::Hue,
+            13 => Self::Saturation,
+            14 => Self::Color,
+            15 => Self::Luminosity,
+            _ => Self::Normal,
+        }
+    }
+
+    /// Returns the PDF `/BM` name for this blend mode (ISO 32000-1 Table 136).
+    pub const fn pdf_name(self) -> &'static str {
+        match self {
+            Self::Normal => "Normal",
+            Self::Multiply => "Multiply",
+            Self::Screen => "Screen",
+            Self::Overlay => "Overlay",
+            Self::Darken => "Darken",
+            Self::Lighten => "Lighten",
+            Self::ColorDodge => "ColorDodge",
+            Self::ColorBurn => "ColorBurn",
+            Self::HardLight => "HardLight",
+            Self::SoftLight => "SoftLight",
+            Self::Difference => "Difference",
+            Self::Exclusion => "Exclusion",
+            Self::Hue => "Hue",
+            Self::Saturation => "Saturation",
+            Self::Color => "Color",
+            Self::Luminosity => "Luminosity",
+        }
+    }
+
+    /// Returns the CSS/SVG `mix-blend-mode` attribute value.
+    pub const fn svg_mix_blend_mode(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Multiply => "multiply",
+            Self::Screen => "screen",
+            Self::Overlay => "overlay",
+            Self::Darken => "darken",
+            Self::Lighten => "lighten",
+            Self::ColorDodge => "color-dodge",
+            Self::ColorBurn => "color-burn",
+            Self::HardLight => "hard-light",
+            Self::SoftLight => "soft-light",
+            Self::Difference => "difference",
+            Self::Exclusion => "exclusion",
+            Self::Hue => "hue",
+            Self::Saturation => "saturation",
+            Self::Color => "color",
+            Self::Luminosity => "luminosity",
+        }
+    }
+
+    /// Composites straight RGBA8 `src` over `dst` using ISO 32000-1 §11.3.5 blend equations.
+    pub fn blend_rgba8_pixel(self, dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
+        let sa = (src[3] as f32) / 255.0;
+        if sa <= 0.0 {
+            return dst;
+        }
+        let da = (dst[3] as f32) / 255.0;
+        let sr = (src[0] as f32) / 255.0;
+        let sg = (src[1] as f32) / 255.0;
+        let sb = (src[2] as f32) / 255.0;
+        if da <= 0.0 {
+            return src;
+        }
+        let dr = (dst[0] as f32) / 255.0;
+        let dg = (dst[1] as f32) / 255.0;
+        let db = (dst[2] as f32) / 255.0;
+
+        let (br, bg, bb) = match self {
+            Self::Normal => (sr, sg, sb),
+            Self::Multiply => (dr * sr, dg * sg, db * sb),
+            Self::Screen => (dr + sr - dr * sr, dg + sg - dg * sg, db + sb - db * sb),
+            Self::Overlay => (
+                blend_hard_light_ch(sr, dr),
+                blend_hard_light_ch(sg, dg),
+                blend_hard_light_ch(sb, db),
+            ),
+            Self::Darken => (dr.min(sr), dg.min(sg), db.min(sb)),
+            Self::Lighten => (dr.max(sr), dg.max(sg), db.max(sb)),
+            Self::ColorDodge => (
+                blend_color_dodge_ch(dr, sr),
+                blend_color_dodge_ch(dg, sg),
+                blend_color_dodge_ch(db, sb),
+            ),
+            Self::ColorBurn => (
+                blend_color_burn_ch(dr, sr),
+                blend_color_burn_ch(dg, sg),
+                blend_color_burn_ch(db, sb),
+            ),
+            Self::HardLight => (
+                blend_hard_light_ch(dr, sr),
+                blend_hard_light_ch(dg, sg),
+                blend_hard_light_ch(db, sb),
+            ),
+            Self::SoftLight => (
+                blend_soft_light_ch(dr, sr),
+                blend_soft_light_ch(dg, sg),
+                blend_soft_light_ch(db, sb),
+            ),
+            Self::Difference => ((dr - sr).abs(), (dg - sg).abs(), (db - sb).abs()),
+            Self::Exclusion => (
+                dr + sr - 2.0 * dr * sr,
+                dg + sg - 2.0 * dg * sg,
+                db + sb - 2.0 * db * sb,
+            ),
+            Self::Hue => {
+                let c = blend_set_sat([sr, sg, sb], blend_sat([dr, dg, db]));
+                let out = blend_set_lum(c, blend_lum([dr, dg, db]));
+                (out[0], out[1], out[2])
+            }
+            Self::Saturation => {
+                let c = blend_set_sat([dr, dg, db], blend_sat([sr, sg, sb]));
+                let out = blend_set_lum(c, blend_lum([dr, dg, db]));
+                (out[0], out[1], out[2])
+            }
+            Self::Color => {
+                let out = blend_set_lum([sr, sg, sb], blend_lum([dr, dg, db]));
+                (out[0], out[1], out[2])
+            }
+            Self::Luminosity => {
+                let out = blend_set_lum([dr, dg, db], blend_lum([sr, sg, sb]));
+                (out[0], out[1], out[2])
+            }
+        };
+
+        let out_a = sa + da * (1.0 - sa);
+        if out_a <= 1.0e-6 {
+            return [0, 0, 0, 0];
+        }
+        let comp = |d: f32, s: f32, b: f32| -> u8 {
+            let num = (1.0 - sa) * da * d + (1.0 - da) * sa * s + sa * da * b;
+            ((num / out_a).clamp(0.0, 1.0) * 255.0).round() as u8
+        };
+        [
+            comp(dr, sr, br),
+            comp(dg, sg, bg),
+            comp(db, sb, bb),
+            (out_a.clamp(0.0, 1.0) * 255.0).round() as u8,
+        ]
     }
 }
 
-fn linear_to_srgb(c: f32) -> f32 {
-    let clamped = c.clamp(0.0, 1.0);
-    if clamped <= 0.0031308 {
-        clamped * 12.92
+#[inline]
+fn blend_color_dodge_ch(b: f32, s: f32) -> f32 {
+    if b <= 0.0 {
+        0.0
+    } else if s >= 1.0 {
+        1.0
     } else {
-        1.055 * clamped.powf(1.0 / 2.4) - 0.055
+        (b / (1.0 - s)).min(1.0)
     }
 }
 
-fn display_p3_to_srgb(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
-    let lr = srgb_to_linear(r);
-    let lg = srgb_to_linear(g);
-    let lb = srgb_to_linear(b);
-    let sr = 1.2249401 * lr - 0.2249402 * lg;
-    let sg = -0.0420569 * lr + 1.0420571 * lg;
-    let sb = -0.0196376 * lr - 0.0786361 * lg + 1.0982737 * lb;
-    (linear_to_srgb(sr), linear_to_srgb(sg), linear_to_srgb(sb))
+#[inline]
+fn blend_color_burn_ch(b: f32, s: f32) -> f32 {
+    if b >= 1.0 {
+        1.0
+    } else if s <= 0.0 {
+        0.0
+    } else {
+        1.0 - ((1.0 - b) / s).min(1.0)
+    }
+}
+
+#[inline]
+fn blend_hard_light_ch(b: f32, s: f32) -> f32 {
+    if s <= 0.5 {
+        b * (2.0 * s)
+    } else {
+        let s2 = 2.0 * s - 1.0;
+        b + s2 - b * s2
+    }
+}
+
+#[inline]
+fn blend_soft_light_ch(b: f32, s: f32) -> f32 {
+    if s <= 0.5 {
+        b - (1.0 - 2.0 * s) * b * (1.0 - b)
+    } else {
+        let d = if b <= 0.25 {
+            ((16.0 * b - 12.0) * b + 4.0) * b
+        } else {
+            b.sqrt()
+        };
+        b + (2.0 * s - 1.0) * (d - b)
+    }
+}
+
+#[inline]
+fn blend_lum(c: [f32; 3]) -> f32 {
+    0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+}
+
+#[inline]
+fn blend_sat(c: [f32; 3]) -> f32 {
+    c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
+}
+
+fn blend_clip_color(mut c: [f32; 3]) -> [f32; 3] {
+    let l = blend_lum(c);
+    let n = c[0].min(c[1]).min(c[2]);
+    let x = c[0].max(c[1]).max(c[2]);
+    if n < 0.0 && (l - n) > 1.0e-6 {
+        for ch in &mut c {
+            *ch = l + ((*ch - l) * l) / (l - n);
+        }
+    }
+    if x > 1.0 && (x - l) > 1.0e-6 {
+        for ch in &mut c {
+            *ch = l + ((*ch - l) * (1.0 - l)) / (x - l);
+        }
+    }
+    [
+        c[0].clamp(0.0, 1.0),
+        c[1].clamp(0.0, 1.0),
+        c[2].clamp(0.0, 1.0),
+    ]
+}
+
+fn blend_set_lum(c: [f32; 3], l: f32) -> [f32; 3] {
+    let d = l - blend_lum(c);
+    blend_clip_color([c[0] + d, c[1] + d, c[2] + d])
+}
+
+fn blend_set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
+    let mut idx = [0usize, 1usize, 2usize];
+    if c[idx[0]] > c[idx[1]] {
+        idx.swap(0, 1);
+    }
+    if c[idx[1]] > c[idx[2]] {
+        idx.swap(1, 2);
+    }
+    if c[idx[0]] > c[idx[1]] {
+        idx.swap(0, 1);
+    }
+    let mut out = [0.0f32; 3];
+    let min_v = c[idx[0]];
+    let mid_v = c[idx[1]];
+    let max_v = c[idx[2]];
+    if max_v > min_v {
+        out[idx[1]] = ((mid_v - min_v) * s) / (max_v - min_v);
+        out[idx[2]] = s;
+    }
+    out
+}
+
+/// Extended metadata decoded from a native `TSD.ImageFillArchive`.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ImageFillExtra {
+    pub data_id: Option<u64>,
+    pub fill_size_pt: Option<(f32, f32)>,
+    pub reference_color: Option<ColorRgba8>,
+}
+
+/// Exact normalized start/end coordinates preserved from `TSD.TransformGradientArchive`.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TransformGradientGeometry {
+    pub start_norm: PointF32,
+    pub end_norm: PointF32,
+    pub base_size: (f32, f32),
+    pub is_radial: bool,
+}
+
+/// Auxiliary wire metadata decoded alongside a [`DrawableFill`].
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FillDecodeExtra {
+    pub image_fill: Option<ImageFillExtra>,
+    pub transform_gradient: Option<TransformGradientGeometry>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -351,13 +656,29 @@ impl DrawableFill {
         msg.encode()
     }
 
+    /// Parses an unresolved `data_id` placeholder written by native `TSD.ImageFillArchive` decoding.
+    #[doc(hidden)]
+    pub fn parse_image_data_id(asset_name: &str) -> Option<u64> {
+        asset_name
+            .strip_prefix("__pgx2_data_id:")
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|&id| id > 0)
+    }
+
     pub fn decode_tsd_fill_bytes(bytes: &[u8]) -> Result<Self, WireError> {
+        Ok(Self::decode_tsd_fill_with_extra(bytes)?.0)
+    }
+
+    /// Decodes a `TSD.FillArchive` message along with native image-fill and transform-gradient metadata.
+    #[doc(hidden)]
+    pub fn decode_tsd_fill_with_extra(bytes: &[u8]) -> Result<(Self, FillDecodeExtra), WireError> {
+        let mut extra = FillDecodeExtra::default();
         if bytes.is_empty() {
-            return Ok(Self::None);
+            return Ok((Self::None, extra));
         }
         let msg = RawMessage::decode(bytes)?;
         if let Some(cb) = msg.get_bytes(1) {
-            return Ok(Self::Solid(ColorRgba8::from_tsp_color_bytes(cb)?));
+            return Ok((Self::Solid(ColorRgba8::from_tsp_color_bytes(cb)?), extra));
         }
         if let Some(gb) = msg.get_bytes(2) {
             let gm = RawMessage::decode(gb)?;
@@ -400,38 +721,52 @@ impl DrawableFill {
                     None
                 }
             });
+            if let Some((sx, sy, ex, ey, bw, bh)) = transform_grad {
+                extra.transform_gradient = Some(TransformGradientGeometry {
+                    start_norm: PointF32::new(sx / bw, sy / bh),
+                    end_norm: PointF32::new(ex / bw, ey / bh),
+                    base_size: (bw, bh),
+                    is_radial: kind == 1,
+                });
+            }
             if kind == 1 {
                 if let Some((sx, sy, ex, ey, bw, bh)) = transform_grad {
                     let center =
                         PointF32::new((sx / bw).clamp(0.0, 1.0), (sy / bh).clamp(0.0, 1.0));
                     let radius_scale = ((ex - sx).hypot(ey - sy) / bw.hypot(bh)).clamp(0.05, 2.0);
-                    return Ok(Self::RadialGradient {
-                        center_norm: center,
-                        focal_norm: center,
-                        radius_scale,
-                        stops,
-                        opacity,
-                    });
+                    return Ok((
+                        Self::RadialGradient {
+                            center_norm: center,
+                            focal_norm: center,
+                            radius_scale,
+                            stops,
+                            opacity,
+                        },
+                        extra,
+                    ));
                 }
                 let is_native_tsd = gm.get_bytes(5).is_some() || gm.get_varint(4).is_some();
-                return Ok(Self::RadialGradient {
-                    center_norm: PointF32::new(
-                        gm.get_f32(6).unwrap_or(0.5),
-                        gm.get_f32(7).unwrap_or(0.5),
-                    ),
-                    focal_norm: PointF32::new(
-                        gm.get_f32(8)
-                            .unwrap_or(if is_native_tsd { 0.5 } else { 0.4 }),
-                        gm.get_f32(9)
-                            .unwrap_or(if is_native_tsd { 0.5 } else { 0.4 }),
-                    ),
-                    radius_scale: gm
-                        .get_f32(10)
-                        .unwrap_or(if is_native_tsd { 0.50 } else { 0.65 })
-                        .max(0.05),
-                    stops,
-                    opacity,
-                });
+                return Ok((
+                    Self::RadialGradient {
+                        center_norm: PointF32::new(
+                            gm.get_f32(6).unwrap_or(0.5),
+                            gm.get_f32(7).unwrap_or(0.5),
+                        ),
+                        focal_norm: PointF32::new(
+                            gm.get_f32(8)
+                                .unwrap_or(if is_native_tsd { 0.5 } else { 0.4 }),
+                            gm.get_f32(9)
+                                .unwrap_or(if is_native_tsd { 0.5 } else { 0.4 }),
+                        ),
+                        radius_scale: gm
+                            .get_f32(10)
+                            .unwrap_or(if is_native_tsd { 0.50 } else { 0.65 })
+                            .max(0.05),
+                        stops,
+                        opacity,
+                    },
+                    extra,
+                ));
             }
             let angle_deg = gm
                 .get_f32(5)
@@ -446,29 +781,92 @@ impl DrawableFill {
                         .map(|(sx, sy, ex, ey, _, _)| (ey - sy).atan2(ex - sx).to_degrees())
                 })
                 .unwrap_or(90.0);
-            return Ok(Self::LinearGradient {
-                angle_deg,
-                stops,
-                opacity,
-            });
+            return Ok((
+                Self::LinearGradient {
+                    angle_deg,
+                    stops,
+                    opacity,
+                },
+                extra,
+            ));
         }
         if let Some(ib) = msg.get_bytes(3) {
             let im = RawMessage::decode(ib)?;
-            let technique = ImageFillTechnique::from_u64(im.get_varint(1).unwrap_or(3));
+            let is_synthetic =
+                im.get_varint(1).is_some() || im.get_f32(4).is_some() || im.get_bytes(2).is_some();
+            if is_synthetic {
+                let technique = ImageFillTechnique::from_u64(im.get_varint(1).unwrap_or(3));
+                let tint = im
+                    .get_bytes(2)
+                    .map(ColorRgba8::from_tsp_color_bytes)
+                    .transpose()?;
+                let scale = im.get_f32(4).unwrap_or(1.0).max(0.05);
+                let asset_name = im.get_str(6).ok().flatten().unwrap_or("").to_string();
+                return Ok((
+                    Self::ImageFill {
+                        asset_name,
+                        technique,
+                        tint,
+                        scale,
+                    },
+                    extra,
+                ));
+            }
+            let read_data_ref = |field_no: u32| -> Option<u64> {
+                let rb = im.get_bytes(field_no)?;
+                let dm = RawMessage::decode(rb).ok()?;
+                dm.get_varint(1).filter(|&id| id > 0)
+            };
+            let f6_str_name = im
+                .get_str(6)
+                .ok()
+                .flatten()
+                .filter(|s| !s.is_empty() && !s.chars().any(|c| c.is_control()));
+            let data_id = if f6_str_name.is_some() {
+                read_data_ref(1)
+            } else {
+                read_data_ref(6).or_else(|| read_data_ref(1))
+            };
+            let technique = ImageFillTechnique::from_u64(im.get_varint(2).unwrap_or(0));
             let tint = im
-                .get_bytes(2)
+                .get_bytes(3)
                 .map(ColorRgba8::from_tsp_color_bytes)
                 .transpose()?;
-            let scale = im.get_f32(4).unwrap_or(1.0).max(0.05);
-            let asset_name = im.get_str(6).ok().flatten().unwrap_or("").to_string();
-            return Ok(Self::ImageFill {
-                asset_name,
-                technique,
-                tint,
-                scale,
+            let fill_size_pt = im
+                .get_bytes(4)
+                .and_then(|sb| RawMessage::decode(sb).ok())
+                .and_then(|sm| {
+                    let w = sm.get_f32(1)?;
+                    let h = sm.get_f32(2)?;
+                    (w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0).then_some((w, h))
+                });
+            let reference_color = im
+                .get_bytes(9)
+                .map(ColorRgba8::from_tsp_color_bytes)
+                .transpose()?;
+            let asset_name = if let Some(s) = f6_str_name {
+                s.to_string()
+            } else if let Some(did) = data_id {
+                format!("__pgx2_data_id:{}", did)
+            } else {
+                String::new()
+            };
+            extra.image_fill = Some(ImageFillExtra {
+                data_id,
+                fill_size_pt,
+                reference_color,
             });
+            return Ok((
+                Self::ImageFill {
+                    asset_name,
+                    technique,
+                    tint,
+                    scale: 1.0,
+                },
+                extra,
+            ));
         }
-        Ok(Self::None)
+        Ok((Self::None, extra))
     }
 }
 
@@ -544,7 +942,17 @@ impl DashPattern {
             Self::Dotted => vec![w, 2.0 * w],
             Self::DashDot => vec![4.5 * w, 2.0 * w, w, 2.0 * w],
             Self::DashDotDot => vec![4.5 * w, 2.0 * w, w, 1.8 * w, w, 2.0 * w],
-            Self::Custom(v) => v.iter().copied().map(|s| (s * w).max(0.25)).collect(),
+            Self::Custom(v) => v
+                .iter()
+                .copied()
+                .map(|s| {
+                    if s.is_finite() && s >= 0.0 {
+                        s * w
+                    } else {
+                        0.0
+                    }
+                })
+                .collect(),
         }
     }
 
@@ -558,7 +966,11 @@ impl DashPattern {
             if i > 0 {
                 s.push(',');
             }
-            let _ = write!(s, "{:.2}", val);
+            if val > 0.0 && val < 0.01 {
+                let _ = write!(s, "{:.3}", val);
+            } else {
+                let _ = write!(s, "{:.2}", val);
+            }
         }
         Some(s)
     }
@@ -685,6 +1097,71 @@ impl ArrowheadKind {
     }
 }
 
+/// Decoded native `TSD.LineEndArchive` preserving vector path, anchor `end_point`, and fill flag.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeLineEndSpec {
+    pub kind: ArrowheadKind,
+    pub path: Option<BezierPath>,
+    pub end_point: PointF32,
+    pub is_filled: bool,
+    pub line_join: LineJoin,
+    pub scale: f32,
+    pub identifier: String,
+}
+
+impl NativeLineEndSpec {
+    /// Orients this line end at `tip` pointing along `dir_into_tip`, returning
+    /// `(path, is_filled, shaft_trim_pt)`.
+    pub fn build_oriented_geometry(
+        &self,
+        tip: PointF32,
+        dir_into_tip: PointF32,
+        stroke_width_pt: f32,
+        arrow_scale: f32,
+    ) -> Option<(BezierPath, bool, f32)> {
+        if self.kind == ArrowheadKind::None && self.path.is_none() {
+            return None;
+        }
+        let fwd = {
+            let n = dir_into_tip.normalized();
+            if n.length_sq() > 0.1 {
+                n
+            } else {
+                PointF32::new(1.0, 0.0)
+            }
+        };
+        let side = fwd.perp_cw();
+        if let Some(ref raw_path) = self.path {
+            if !raw_path.is_empty() {
+                let bounds = raw_path.exact_bounds();
+                if bounds.is_valid() {
+                    let s = stroke_width_pt.max(1.0) * arrow_scale.max(0.25);
+                    let tip_local = PointF32::new(
+                        if self.end_point.x.is_finite() {
+                            self.end_point.x
+                        } else {
+                            bounds.center().x
+                        },
+                        bounds.max_y,
+                    );
+                    let transformed = raw_path.map_points(|p| {
+                        let lx = (p.x - tip_local.x) * s;
+                        let ly = (p.y - tip_local.y) * s;
+                        tip.add(side.scale(lx)).add(fwd.scale(ly))
+                    });
+                    let trim = ((tip_local.y - self.end_point.y).max(0.0)) * s;
+                    return Some((transformed, self.is_filled, trim));
+                }
+            }
+        }
+        let (path, _, trim) =
+            self.kind
+                .build_oriented_geometry(tip, dir_into_tip, stroke_width_pt, arrow_scale)?;
+        Some((path, self.is_filled, trim))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct DrawableStroke {
     pub color: ColorRgba8,
@@ -751,12 +1228,18 @@ impl DrawableStroke {
     }
 
     pub fn decode_tsd_stroke_bytes(bytes: &[u8]) -> Result<Option<Self>, WireError> {
+        Ok(Self::decode_tsd_stroke_with_phase(bytes)?.map(|(st, _)| st))
+    }
+
+    /// Decodes a `TSD.StrokeArchive` message along with its `StrokePatternArchive.phase` (`f2`) in points.
+    #[doc(hidden)]
+    pub fn decode_tsd_stroke_with_phase(bytes: &[u8]) -> Result<Option<(Self, f32)>, WireError> {
         if bytes.is_empty() {
             return Ok(None);
         }
         let msg = RawMessage::decode(bytes)?;
         let width_pt = msg.get_f32(2).unwrap_or(1.0);
-        if width_pt <= 0.0 {
+        if !width_pt.is_finite() || width_pt <= 0.0 {
             return Ok(None);
         }
         let color = msg
@@ -767,22 +1250,28 @@ impl DrawableStroke {
         let cap = LineCap::from_u64(msg.get_varint(3).unwrap_or(0));
         let join = LineJoin::from_u64(msg.get_varint(4).unwrap_or(0));
         let miter_limit = msg.get_f32(5).unwrap_or(4.0).max(1.0);
+        let mut phase_pt = 0.0f32;
         let dash = if let Some(db) = msg.get_bytes(6) {
             let dm = RawMessage::decode(db)?;
+            if let Some(ph) = dm.get_f32(2) {
+                if ph.is_finite() {
+                    phase_pt = ph;
+                }
+            }
             let mut pattern_f4: Vec<f32> = Vec::new();
             for f in &dm.fields {
                 if f.field_number == 4 {
                     match &f.value {
                         pgx2_wire::FieldValue::Fixed32(b) => {
                             let v = f32::from_le_bytes(*b);
-                            if v.is_finite() && v > 0.0 {
+                            if v.is_finite() && v >= 0.0 {
                                 pattern_f4.push(v);
                             }
                         }
                         pgx2_wire::FieldValue::LengthDelimited(packed) => {
                             for ch in packed.as_chunks::<4>().0 {
                                 let v = f32::from_le_bytes(*ch);
-                                if v.is_finite() && v > 0.0 {
+                                if v.is_finite() && v >= 0.0 {
                                     pattern_f4.push(v);
                                 }
                             }
@@ -799,7 +1288,7 @@ impl DrawableStroke {
                 }
                 match pat_kind {
                     0 => {
-                        if dashes.is_empty() {
+                        if dashes.is_empty() || !dashes.iter().any(|&d| d > 0.0) {
                             return Ok(None);
                         }
                         let norm = width_pt.max(0.75);
@@ -811,15 +1300,16 @@ impl DrawableStroke {
                     _ => DashPattern::Solid,
                 }
             } else {
+                phase_pt = 0.0;
                 let mut custom = Vec::new();
                 for idx in 1..=8 {
                     if let Some(v) = dm.get_f32(idx) {
-                        if v.is_finite() && v > 0.0 {
+                        if v.is_finite() && v >= 0.0 {
                             custom.push(v);
                         }
                     }
                 }
-                if custom.is_empty() {
+                if custom.is_empty() || !custom.iter().any(|&d| d > 0.0) {
                     DashPattern::Solid
                 } else {
                     DashPattern::Custom(custom)
@@ -832,17 +1322,64 @@ impl DrawableStroke {
         let end_arrow = ArrowheadKind::from_u64(msg.get_varint(11).unwrap_or(0));
         let arrow_scale = msg.get_f32(12).unwrap_or(1.0).max(0.25);
 
-        Ok(Some(Self {
-            color,
-            width_pt,
-            cap,
-            join,
-            miter_limit,
-            dash,
-            start_arrow,
-            end_arrow,
-            arrow_scale,
-        }))
+        Ok(Some((
+            Self {
+                color,
+                width_pt,
+                cap,
+                join,
+                miter_limit,
+                dash,
+                start_arrow,
+                end_arrow,
+                arrow_scale,
+            },
+            phase_pt,
+        )))
+    }
+}
+
+/// Shadow category decoded from `TSD.ShadowArchive.type` (`f7`).
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShadowKind {
+    #[default]
+    Drop = 0,
+    Contact = 1,
+    Curved = 2,
+}
+
+impl ShadowKind {
+    /// Decodes a `TSD.ShadowType` wire varint.
+    pub const fn from_u64(v: u64) -> Self {
+        match v {
+            1 => Self::Contact,
+            2 => Self::Curved,
+            _ => Self::Drop,
+        }
+    }
+}
+
+/// Extended shadow parameters from `TSD.ShadowArchive` (`f7`, `f9`, `f10`).
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShadowDetails {
+    pub kind: ShadowKind,
+    pub contact_height: f32,
+    pub contact_offset: f32,
+    pub contact_perspective: f32,
+    pub curve: f32,
+}
+
+impl Default for ShadowDetails {
+    fn default() -> Self {
+        Self {
+            kind: ShadowKind::Drop,
+            contact_height: 0.2,
+            contact_offset: 0.0,
+            contact_perspective: 0.0,
+            curve: 0.6,
+        }
     }
 }
 
@@ -887,11 +1424,21 @@ impl DropShadowSpec {
     }
 
     pub fn decode_tsd_shadow_bytes(bytes: &[u8]) -> Result<Option<Self>, WireError> {
+        Ok(Self::decode_tsd_shadow_with_details(bytes)?.map(|(s, _)| s))
+    }
+
+    /// Decodes a `TSD.ShadowArchive` message along with [`ShadowDetails`] (`f7`, `f9`, `f10`).
+    ///
+    /// Per `TSD.ShadowArchive`, `is_enabled` (`f6`) defaults to `true` when omitted.
+    #[doc(hidden)]
+    pub fn decode_tsd_shadow_with_details(
+        bytes: &[u8],
+    ) -> Result<Option<(Self, ShadowDetails)>, WireError> {
         if bytes.is_empty() {
             return Ok(None);
         }
         let msg = RawMessage::decode(bytes)?;
-        if !msg.get_bool(6).unwrap_or(false) {
+        if !msg.get_bool(6).unwrap_or(true) {
             return Ok(None);
         }
         let color = msg
@@ -905,13 +1452,43 @@ impl DropShadowSpec {
         } else {
             raw_angle
         };
-        Ok(Some(Self {
+        let mut details = ShadowDetails {
+            kind: msg
+                .get_varint(7)
+                .map(ShadowKind::from_u64)
+                .unwrap_or(ShadowKind::Drop),
+            ..ShadowDetails::default()
+        };
+        if let Some(cb) = msg.get_bytes(9) {
+            if let Ok(cm) = RawMessage::decode(cb) {
+                details.kind = ShadowKind::Contact;
+                if let Some(h) = cm.get_f32(2).filter(|v| v.is_finite() && *v >= 0.0) {
+                    details.contact_height = h;
+                }
+                if let Some(off) = cm.get_f32(4).filter(|v| v.is_finite()) {
+                    details.contact_offset = off;
+                }
+                if let Some(persp) = cm.get_f32(5).filter(|v| v.is_finite()) {
+                    details.contact_perspective = persp.clamp(0.0, 1.0);
+                }
+            }
+        }
+        if let Some(cvb) = msg.get_bytes(10) {
+            if let Ok(cvm) = RawMessage::decode(cvb) {
+                details.kind = ShadowKind::Curved;
+                if let Some(cv) = cvm.get_f32(1).filter(|v| v.is_finite()) {
+                    details.curve = cv.clamp(-1.0, 1.0);
+                }
+            }
+        }
+        let spec = Self {
             color,
             angle_deg,
             offset_pt: msg.get_f32(3).unwrap_or(4.0).max(0.0),
             blur_radius_pt: (msg.get_varint(4).unwrap_or(6) as f32).max(0.0),
             opacity: msg.get_f32(5).unwrap_or(0.22).clamp(0.0, 1.0),
-        }))
+        };
+        Ok(Some((spec, details)))
     }
 }
 
@@ -933,14 +1510,16 @@ impl Default for ReflectionSpec {
 }
 
 impl ReflectionSpec {
-    /// Decodes a `TSD.ReflectionArchive` message (`f1` = opacity).
+    /// Decodes a `TSD.ReflectionArchive` message (`f1` = opacity, defaulting to `0.5` when omitted
+    /// or when the submessage is empty).
     #[doc(hidden)]
     pub fn decode_tsd_reflection_bytes(bytes: &[u8]) -> Result<Option<Self>, WireError> {
-        if bytes.is_empty() {
-            return Ok(None);
-        }
-        let msg = RawMessage::decode(bytes)?;
-        let opacity = msg.get_f32(1).unwrap_or(0.0);
+        let msg = if bytes.is_empty() {
+            RawMessage::default()
+        } else {
+            RawMessage::decode(bytes)?
+        };
+        let opacity = msg.get_f32(1).unwrap_or(0.5);
         if !opacity.is_finite() || opacity <= 0.0 {
             return Ok(None);
         }
