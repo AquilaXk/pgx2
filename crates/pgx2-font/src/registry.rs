@@ -1,9 +1,12 @@
 #![forbid(unsafe_code)]
 
-use crate::aat::{KernTable, MorxTable};
+use crate::aat::{KernTable, KerxTable, MorxTable};
 use crate::cff::CffFontMeta;
 use crate::cmap::{GlyphMap, UvsLookup};
-use crate::colr_cpal::{ColoredOutlineLayer, ColrTable, CpalTable, SbixGlyphBitmap, SbixTable};
+use crate::colr_cpal::{
+    CbdtCblcTable, CbdtGlyphBitmap, ColoredOutlineLayer, ColrTable, CpalTable, SbixGlyphBitmap,
+    SbixStrikeGlyphMeta, SbixTable,
+};
 use crate::gpos_kern::GposKernTable;
 use crate::gvar_subset::GvarTable;
 use crate::metrics::{
@@ -14,14 +17,21 @@ use crate::outline::{DesignGlyphOutline, GlyphOutline};
 use crate::sfnt::{
     FontError, FontTableBitmask64, SfntDirectory, SfntFlavor, SfntTag, TtcDirectory,
 };
-use crate::truetype::{decode_truetype_glyph, LocaTable};
+use crate::truetype::{
+    compute_varied_horizontal_metrics, decode_truetype_glyph_varied, LocaTable,
+    TrueTypeVariationContext,
+};
 use crate::varfont::{AvarTable, FvarTable, HvarTable};
 use pgx2_contracts::{fnv1a64_fingerprint, PointQ26, Q26Pt, SecurityBudget};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+
+const MAX_USER_FONT_DIR_FILES: usize = 64;
+const MAX_USER_FONT_FILE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_USER_FONT_DIR_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 
 static SHARED_SYSTEM_REGISTRY: OnceLock<Arc<FontRegistry>> = OnceLock::new();
 static SHARED_EMOJI_FACE: OnceLock<Option<FontFace>> = OnceLock::new();
@@ -57,6 +67,8 @@ pub struct FontFace {
     pub sbix: Option<SbixTable>,
     pub kern: Option<KernTable>,
     pub morx: Option<MorxTable>,
+    kerx: Option<KerxTable>,
+    cbdt_cblc: Option<CbdtCblcTable>,
     gpos_kern: Option<GposKernTable>,
     active_norm_coords_q14: Vec<i16>,
 }
@@ -348,10 +360,23 @@ impl FontFace {
 
         let kern = directory
             .table_slice(&backing, SfntTag::KERN)
-            .and_then(|s| KernTable::parse(s).ok());
+            .and_then(|s| KernTable::parse_with_budget(s, budget).ok());
+        let kerx = directory
+            .table_slice(&backing, SfntTag::KERX)
+            .and_then(|s| KerxTable::parse(s, budget).ok())
+            .filter(KerxTable::has_subtables);
         let morx = directory
             .table_slice(&backing, SfntTag::MORX)
-            .and_then(|s| MorxTable::parse(s, maxp.num_glyphs).ok());
+            .and_then(|s| MorxTable::parse_with_budget(s, maxp.num_glyphs, budget).ok());
+        let cbdt_cblc = match (
+            directory.table_slice(&backing, SfntTag::CBLC),
+            directory.table_slice(&backing, SfntTag::CBDT),
+        ) {
+            (Some(cblc_raw), Some(cbdt_raw)) => {
+                CbdtCblcTable::parse(cblc_raw, cbdt_raw, budget).ok()
+            }
+            _ => None,
+        };
         let gpos_kern = directory
             .table_slice(&backing, SfntTag::GPOS)
             .and_then(|s| GposKernTable::parse(s, budget).ok())
@@ -392,6 +417,8 @@ impl FontFace {
             sbix,
             kern,
             morx,
+            kerx,
+            cbdt_cblc,
             gpos_kern,
             active_norm_coords_q14: vec![0i16; axis_cnt],
         })
@@ -522,12 +549,73 @@ impl FontFace {
     #[inline]
     pub fn glyph_advance_units(&self, gid: u16) -> i32 {
         let base = self.hmtx.advance_width(gid) as i32;
-        let delta = self
-            .hvar
-            .as_ref()
-            .map(|hv| hv.advance_width_delta(gid, &self.active_norm_coords_q14))
-            .unwrap_or(0);
-        (base + delta).max(0)
+        if let Some(hv) = &self.hvar {
+            let delta = hv.advance_width_delta(gid, &self.active_norm_coords_q14);
+            return (base + delta).max(0);
+        }
+        if self.has_active_variation_coords() {
+            if let Some(var_ctx) = self.truetype_variation_context() {
+                if let (Some(loca), Some(glyf)) = (&self.loca, self.raw_table(SfntTag::GLYF)) {
+                    if let Some(metrics) = compute_varied_horizontal_metrics(
+                        glyf,
+                        loca,
+                        self.maxp.num_glyphs,
+                        gid,
+                        var_ctx,
+                    ) {
+                        return metrics.advance_width.max(0);
+                    }
+                }
+            }
+        }
+        base.max(0)
+    }
+
+    /// Returns the horizontal left side bearing in design units, applying `HVAR` or `gvar` phantom deltas when varied.
+    #[doc(hidden)]
+    #[inline]
+    pub fn glyph_lsb_units(&self, gid: u16) -> i32 {
+        let base = self.hmtx.left_side_bearing(gid) as i32;
+        if let Some(hv) = &self.hvar {
+            return base.saturating_add(hv.lsb_delta(gid, &self.active_norm_coords_q14));
+        }
+        if self.has_active_variation_coords() {
+            if let Some(var_ctx) = self.truetype_variation_context() {
+                if let (Some(loca), Some(glyf)) = (&self.loca, self.raw_table(SfntTag::GLYF)) {
+                    if let Some(metrics) = compute_varied_horizontal_metrics(
+                        glyf,
+                        loca,
+                        self.maxp.num_glyphs,
+                        gid,
+                        var_ctx,
+                    ) {
+                        return metrics.lsb;
+                    }
+                }
+            }
+        }
+        base
+    }
+
+    #[inline]
+    fn has_active_variation_coords(&self) -> bool {
+        !self.active_norm_coords_q14.is_empty()
+            && self.active_norm_coords_q14.iter().any(|&c| c != 0)
+    }
+
+    #[inline]
+    fn truetype_variation_context(&self) -> Option<TrueTypeVariationContext<'_>> {
+        if !self.has_active_variation_coords() {
+            return None;
+        }
+        let gvar = self.gvar.as_ref()?;
+        let gvar_raw = self.raw_table(SfntTag::GVAR)?;
+        Some(TrueTypeVariationContext {
+            gvar,
+            gvar_raw,
+            norm_coords_q14: &self.active_norm_coords_q14,
+            hmtx: &self.hmtx,
+        })
     }
 
     #[inline]
@@ -594,14 +682,68 @@ impl FontFace {
         self.legacy_pair_kerning_units(left_gid, right_gid)
     }
 
-    /// Queries horizontal kerning exclusively from the legacy `kern` table.
+    /// Queries horizontal kerning scoped to an OpenType `ScriptTag` and optional `LangSysTag`,
+    /// falling back to AAT `kerx`/`kern` when no `GPOS` kerning table is present.
+    #[doc(hidden)]
+    #[inline]
+    pub fn pair_kerning_units_for_script(
+        &self,
+        script_tag: SfntTag,
+        lang_tag: Option<SfntTag>,
+        left_gid: u16,
+        right_gid: u16,
+    ) -> i16 {
+        if let (Some(gpos_kern), Some(gpos_raw)) = (&self.gpos_kern, self.raw_table(SfntTag::GPOS))
+        {
+            return gpos_kern.horizontal_kerning_for_script(
+                gpos_raw, script_tag, lang_tag, left_gid, right_gid,
+            );
+        }
+        self.legacy_pair_kerning_units(left_gid, right_gid)
+    }
+
+    /// Queries horizontal kerning exclusively from AAT `kerx` or legacy `kern` tables.
     #[doc(hidden)]
     #[inline]
     pub fn legacy_pair_kerning_units(&self, left_gid: u16, right_gid: u16) -> i16 {
+        if let Some(kx) = &self.kerx {
+            let v = kx.horizontal_kerning(left_gid, right_gid);
+            if v != 0 || self.kern.is_none() {
+                return v;
+            }
+        }
         self.kern
             .as_ref()
             .map(|k| k.horizontal_kerning(left_gid, right_gid))
             .unwrap_or(0)
+    }
+
+    /// Applies AAT `kerx` (preferred) or legacy `kern` (including Format 1 state tables) across a glyph slice.
+    #[doc(hidden)]
+    pub fn apply_aat_kerning_slice(&self, gids: &[u16], adjustments: &mut [i32]) -> bool {
+        if let Some(kx) = &self.kerx {
+            kx.apply_horizontal_kerning_slice(gids, adjustments);
+            return true;
+        }
+        if let Some(k) = &self.kern {
+            k.apply_horizontal_kerning_slice(gids, adjustments);
+            return true;
+        }
+        false
+    }
+
+    /// Returns the cached `GPOS` `kern` PairPos table when present.
+    #[doc(hidden)]
+    #[inline]
+    pub fn gpos_kern_table(&self) -> Option<&GposKernTable> {
+        self.gpos_kern.as_ref()
+    }
+
+    /// Returns the parsed AAT `kerx` extended kerning table when present.
+    #[doc(hidden)]
+    #[inline]
+    pub fn kerx_table(&self) -> Option<&KerxTable> {
+        self.kerx.as_ref()
     }
 
     /// Returns `true` when this face provides cached OpenType `GPOS` `kern` PairPos lookups.
@@ -636,6 +778,34 @@ impl FontFace {
             effective_ascender: self.typographic_ascender(),
             effective_descender: self.typographic_descender(),
             effective_line_gap: self.typographic_line_gap(),
+        }
+    }
+
+    /// Returns vertical line metrics strictly sourced from the `hhea` table (`ascender`, `descender`,
+    /// `lineGap`) without `OS/2` `sTypo*` override, for incremental CoreText metric alignment.
+    #[doc(hidden)]
+    #[inline]
+    pub fn hhea_vertical_metrics(&self) -> CoreTextVerticalMetrics {
+        let (typo_ascender, typo_descender, typo_line_gap) = match &self.os2 {
+            Some(o) => (
+                Some(o.typo_ascender),
+                Some(o.typo_descender),
+                Some(o.typo_line_gap),
+            ),
+            None => (None, None, None),
+        };
+        CoreTextVerticalMetrics {
+            units_per_em: self.head.units_per_em,
+            hhea_ascender: self.hhea.ascender,
+            hhea_descender: self.hhea.descender,
+            hhea_line_gap: self.hhea.line_gap,
+            typo_ascender,
+            typo_descender,
+            typo_line_gap,
+            use_typo_metrics: false,
+            effective_ascender: self.hhea.ascender,
+            effective_descender: self.hhea.descender,
+            effective_line_gap: self.hhea.line_gap,
         }
     }
 
@@ -675,22 +845,41 @@ impl FontFace {
     }
 
     pub fn extract_design_outline(&self, glyph_id: u16) -> Result<DesignGlyphOutline, FontError> {
+        self.extract_design_outline_inner(glyph_id, None)
+    }
+
+    /// Extracts a design-unit glyph outline while enforcing `SecurityBudget` point/contour limits.
+    #[doc(hidden)]
+    pub fn extract_design_outline_with_budget(
+        &self,
+        glyph_id: u16,
+        budget: &SecurityBudget,
+    ) -> Result<DesignGlyphOutline, FontError> {
+        self.extract_design_outline_inner(glyph_id, Some(budget))
+    }
+
+    fn extract_design_outline_inner(
+        &self,
+        glyph_id: u16,
+        budget: Option<&SecurityBudget>,
+    ) -> Result<DesignGlyphOutline, FontError> {
         if let (Some(loca), Some(glyf)) = (&self.loca, self.raw_table(SfntTag::GLYF)) {
-            let mut outline = decode_truetype_glyph(glyf, loca, self.maxp.num_glyphs, glyph_id)?;
-            if !self.active_norm_coords_q14.is_empty() {
-                if let (Some(gv), Some(gv_raw)) = (&self.gvar, self.raw_table(SfntTag::GVAR)) {
-                    gv.apply_variation_to_outline(
-                        gv_raw,
-                        glyph_id,
-                        &self.active_norm_coords_q14,
-                        &mut outline,
-                    );
-                }
-            }
-            return Ok(outline);
+            let var_ctx = self.truetype_variation_context();
+            return decode_truetype_glyph_varied(
+                glyf,
+                loca,
+                self.maxp.num_glyphs,
+                glyph_id,
+                var_ctx,
+                budget,
+            );
         }
         if let (Some(cff_meta), Some(cff_raw)) = (&self.cff_meta, self.raw_table(SfntTag::CFF)) {
-            return cff_meta.decode_glyph_outline(cff_raw, glyph_id);
+            return cff_meta.decode_glyph_outline_for_upem(
+                cff_raw,
+                glyph_id,
+                self.head.units_per_em,
+            );
         }
         Ok(DesignGlyphOutline::empty(glyph_id))
     }
@@ -768,6 +957,44 @@ impl FontFace {
         sbix.glyph_bitmap(raw, self.maxp.num_glyphs, glyph_id, target_ppem)
     }
 
+    /// Extracts `sbix` strike metadata including `origin_offset_x`, `origin_offset_y`, `ppem`,
+    /// `ppi`, and classified graphic type (`png `, `jpg `, `tiff`, etc.).
+    #[doc(hidden)]
+    pub fn extract_sbix_strike_metadata(
+        &self,
+        glyph_id: u16,
+        target_ppem: u16,
+    ) -> Option<SbixStrikeGlyphMeta<'_>> {
+        let sbix = self.sbix.as_ref()?;
+        let raw = self.raw_table(SfntTag::SBIX)?;
+        sbix.glyph_strike_metadata(raw, self.maxp.num_glyphs, glyph_id, target_ppem)
+    }
+
+    /// Returns `true` when this face contains validated OpenType `CBDT`/`CBLC` bitmap strikes.
+    #[doc(hidden)]
+    #[inline]
+    pub fn has_cbdt_bitmaps(&self) -> bool {
+        self.cbdt_cblc.is_some()
+    }
+
+    /// Extracts a `CBDT`/`CBLC` PNG color bitmap glyph (formats 17/18/19) under `SecurityBudget`.
+    #[doc(hidden)]
+    pub fn extract_cbdt_bitmap(
+        &self,
+        glyph_id: u16,
+        target_ppem: u16,
+        budget: &SecurityBudget,
+    ) -> Result<Option<CbdtGlyphBitmap<'_>>, FontError> {
+        let (Some(table), Some(cblc_raw), Some(cbdt_raw)) = (
+            &self.cbdt_cblc,
+            self.raw_table(SfntTag::CBLC),
+            self.raw_table(SfntTag::CBDT),
+        ) else {
+            return Ok(None);
+        };
+        table.extract_png_glyph(cblc_raw, cbdt_raw, glyph_id, target_ppem, budget)
+    }
+
     #[inline]
     pub fn has_color_glyph(&self, glyph_id: u16) -> bool {
         if let (Some(colr), Some(_)) = (&self.colr, &self.cpal) {
@@ -775,7 +1002,30 @@ impl FontFace {
                 return true;
             }
         }
-        self.sbix.is_some() && self.extract_sbix_bitmap(glyph_id, 64).is_some()
+        if self.sbix.is_some() && self.extract_sbix_bitmap(glyph_id, 64).is_some() {
+            return true;
+        }
+        if self.cbdt_cblc.is_some() {
+            let budget = SecurityBudget::strict_default();
+            if self
+                .extract_cbdt_bitmap(glyph_id, 109, &budget)
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Returns `true` when the font's `fvar` table defines `axis_tag` (e.g. `wght`, `opsz`).
+    #[doc(hidden)]
+    #[inline]
+    pub fn has_variation_axis(&self, axis_tag: SfntTag) -> bool {
+        self.fvar
+            .as_ref()
+            .is_some_and(|fv| fv.axes.iter().any(|a| a.tag == axis_tag))
     }
 
     pub fn with_weight_variation(&self, target_weight: f32) -> Option<Self> {
@@ -785,6 +1035,47 @@ impl FontFace {
             return None;
         }
         Some(self.with_variation_coords(&[(wght_tag, target_weight)]))
+    }
+
+    /// Returns a cloned face instantiated at `optical_size_pt` along the `opsz` axis when present.
+    #[doc(hidden)]
+    pub fn with_optical_size_variation(&self, optical_size_pt: f32) -> Option<Self> {
+        if !optical_size_pt.is_finite() || optical_size_pt <= 0.0 {
+            return None;
+        }
+        let fv = self.fvar.as_ref()?;
+        let opsz_tag = SfntTag::from_bytes(*b"opsz");
+        if !fv.axes.iter().any(|a| a.tag == opsz_tag) {
+            return None;
+        }
+        Some(self.with_variation_coords(&[(opsz_tag, optical_size_pt)]))
+    }
+
+    /// Returns a cloned face instantiated simultaneously along `wght` and `opsz` axes when either exists.
+    #[doc(hidden)]
+    pub fn with_weight_and_optical_size(
+        &self,
+        target_weight: f32,
+        optical_size_pt: f32,
+    ) -> Option<Self> {
+        let fv = self.fvar.as_ref()?;
+        let wght_tag = SfntTag::from_bytes(*b"wght");
+        let opsz_tag = SfntTag::from_bytes(*b"opsz");
+        let has_wght = fv.axes.iter().any(|a| a.tag == wght_tag) && target_weight.is_finite();
+        let has_opsz = fv.axes.iter().any(|a| a.tag == opsz_tag)
+            && optical_size_pt.is_finite()
+            && optical_size_pt > 0.0;
+        if !has_wght && !has_opsz {
+            return None;
+        }
+        let mut coords = Vec::with_capacity(2);
+        if has_wght {
+            coords.push((wght_tag, target_weight));
+        }
+        if has_opsz {
+            coords.push((opsz_tag, optical_size_pt));
+        }
+        Some(self.with_variation_coords(&coords))
     }
 }
 
@@ -950,13 +1241,23 @@ impl FontRegistry {
             return Self::new();
         }
         let mut reg = Self::new();
-        reg.system_emoji_enabled = true;
+        let no_system_fonts = std::env::var("PGX2_NO_SYSTEM_FONTS")
+            .ok()
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        reg.system_emoji_enabled = !no_system_fonts;
         let mut env_dir_loaded = false;
         if let Ok(font_dir) = std::env::var("PGX2_FONT_DIR") {
             let dir_path = Path::new(&font_dir);
             if dir_path.is_dir() && reg.load_font_dir_raw(dir_path, budget) > 0 {
                 env_dir_loaded = true;
             }
+        }
+        if no_system_fonts {
+            reg.load_bundled_fallback_fonts(budget);
+            if env_dir_loaded {
+                reg.register_fallback_style_aliases(0);
+            }
+            return reg;
         }
         let candidates: &[(&str, &[&str])] = &[
             (
@@ -998,8 +1299,62 @@ impl FontRegistry {
                 ],
             ),
             (
+                "/System/Library/Fonts/PingFang.ttc",
+                &[
+                    "PingFangSC-Regular",
+                    "PingFangSC-Semibold",
+                    "PingFangTC-Regular",
+                    "PingFangHK-Regular",
+                ],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/PingFang.ttc",
+                &[
+                    "PingFangSC-Regular",
+                    "PingFangSC-Semibold",
+                    "PingFangTC-Regular",
+                ],
+            ),
+            (
                 "/System/Library/Fonts/Hiragino Sans GB.ttc",
                 &["HiraginoSansGB-W3", "HiraginoSansGB-W6"],
+            ),
+            (
+                "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+                &["HiraginoSans-W3"],
+            ),
+            (
+                "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc",
+                &["HiraginoSans-W6"],
+            ),
+            (
+                "/System/Library/Fonts/ヒラギノ明朝 ProN.ttc",
+                &["HiraMinProN-W3", "HiraMinProN-W6"],
+            ),
+            (
+                "/System/Library/Fonts/STHeiti Light.ttc",
+                &["STHeitiSC-Light", "STHeitiTC-Light"],
+            ),
+            (
+                "/System/Library/Fonts/STHeiti Medium.ttc",
+                &["STHeitiSC-Medium", "STHeitiTC-Medium"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Songti.ttc",
+                &[
+                    "STSongti-SC-Regular",
+                    "STSongti-SC-Bold",
+                    "STSongti-TC-Regular",
+                ],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/AppleMyungjo.ttf",
+                &["AppleMyungjo"],
+            ),
+            ("/System/Library/Fonts/NewYork.ttf", &["NewYork-Regular"]),
+            (
+                "/System/Library/Fonts/NewYorkItalic.ttf",
+                &["NewYork-RegularItalic"],
             ),
             (
                 "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
@@ -1178,7 +1533,22 @@ impl FontRegistry {
             ),
             ("/System/Library/Fonts/Apple Symbols.ttf", &["AppleSymbols"]),
             ("/System/Library/Fonts/SFNS.ttf", &["SFNS"]),
-            ("/System/Library/Fonts/GeezaPro.ttc", &["GeezaPro"]),
+            ("/System/Library/Fonts/SFNSItalic.ttf", &["SFNSItalic"]),
+            ("/System/Library/Fonts/SFNSMono.ttf", &["SFNSMono"]),
+            (
+                "/System/Library/Fonts/GeezaPro.ttc",
+                &["GeezaPro", "GeezaPro-Bold"],
+            ),
+            (
+                "/System/Library/Fonts/Supplemental/Damascus.ttc",
+                &["Damascus", "DamascusBold"],
+            ),
+            (
+                "/System/Library/Fonts/ArialHB.ttc",
+                &["ArialHebrew", "ArialHebrew-Bold"],
+            ),
+            ("/System/Library/Fonts/SFHebrew.ttf", &["SFHebrew"]),
+            ("/System/Library/Fonts/SFArabic.ttf", &["SFArabic"]),
             (
                 "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
                 &["LiberationSans"],
@@ -1249,18 +1619,36 @@ impl FontRegistry {
             ("C:\\Windows\\Fonts\\msyh.ttc", &["MicrosoftYaHei"]),
         ];
 
+        let mut seen_paths: HashSet<PathBuf> = HashSet::new();
         for &(path_str, queries) in candidates {
             let p = Path::new(path_str);
             if !p.exists() {
+                continue;
+            }
+            if let Ok(meta) = fs::metadata(p) {
+                let len = meta.len() as usize;
+                if budget.check_entry_bytes(len).is_err() {
+                    continue;
+                }
+            }
+            let canon = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            if !seen_paths.insert(canon) {
                 continue;
             }
             if let Ok(bytes) = fs::read(p).map(Arc::new) {
                 for &q in queries {
                     if let Ok(face) = FontFace::from_arc_matching(Arc::clone(&bytes), q, budget) {
                         if let Some(var_bold) = face.with_weight_variation(700.0) {
+                            let fam_canon = canonical_font_key(face.names.effective_family());
+                            let ps_canon = canonical_font_key(&face.names.postscript_name);
                             let id_reg = reg.register_face(face);
                             let id_bld = reg.register_face(var_bold);
-                            reg.add_alias("sfnsbold", id_bld);
+                            if ps_canon.contains("sfns") || fam_canon.contains("systemfont") {
+                                reg.add_alias("sfnsbold", id_bld);
+                            }
+                            if !fam_canon.is_empty() {
+                                reg.add_alias(&format!("{}bold", fam_canon), id_bld);
+                            }
                             let _ = id_reg;
                         } else {
                             reg.register_face(face);
@@ -1269,11 +1657,130 @@ impl FontRegistry {
                 }
             }
         }
+        reg.scan_macos_user_font_dirs(budget, &mut seen_paths);
         reg.load_bundled_fallback_fonts(budget);
         if env_dir_loaded {
             reg.register_fallback_style_aliases(0);
         }
         reg
+    }
+
+    fn scan_macos_user_font_dirs(
+        &mut self,
+        budget: &SecurityBudget,
+        seen_paths: &mut HashSet<PathBuf>,
+    ) {
+        let mut user_dirs: Vec<PathBuf> = Vec::with_capacity(2);
+        let sys_lib = PathBuf::from("/Library/Fonts");
+        if sys_lib.is_dir() {
+            user_dirs.push(sys_lib);
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home_fonts = PathBuf::from(home).join("Library").join("Fonts");
+            if home_fonts.is_dir() {
+                user_dirs.push(home_fonts);
+            }
+        }
+        let max_total = budget.max_total_bytes().min(MAX_USER_FONT_DIR_TOTAL_BYTES);
+        let mut files_loaded = 0usize;
+        let mut bytes_loaded = 0usize;
+        for dir in user_dirs {
+            if files_loaded >= MAX_USER_FONT_DIR_FILES || bytes_loaded >= max_total {
+                break;
+            }
+            let (f_inc, b_inc) = self.scan_font_dir_bounded_inner(
+                &dir,
+                budget,
+                MAX_USER_FONT_DIR_FILES - files_loaded,
+                max_total - bytes_loaded,
+                seen_paths,
+            );
+            files_loaded = files_loaded.saturating_add(f_inc);
+            bytes_loaded = bytes_loaded.saturating_add(b_inc);
+        }
+    }
+
+    /// Loads fonts from `dir` under explicit file-count, per-file byte, and total byte caps.
+    #[doc(hidden)]
+    pub fn load_font_dir_bounded(
+        &mut self,
+        dir: &Path,
+        budget: &SecurityBudget,
+        max_files: usize,
+        max_total_bytes: usize,
+    ) -> usize {
+        if budget.validate().is_err() || max_files == 0 || max_total_bytes == 0 {
+            return 0;
+        }
+        let before = self.inner.faces.len();
+        let mut seen = HashSet::new();
+        let cap_bytes = budget.max_total_bytes().min(max_total_bytes);
+        let _ = self.scan_font_dir_bounded_inner(dir, budget, max_files, cap_bytes, &mut seen);
+        let after = self.inner.faces.len();
+        if after > before {
+            self.register_fallback_style_aliases(before);
+        }
+        after.saturating_sub(before)
+    }
+
+    fn scan_font_dir_bounded_inner(
+        &mut self,
+        dir: &Path,
+        budget: &SecurityBudget,
+        max_files: usize,
+        max_total_bytes: usize,
+        seen_paths: &mut HashSet<PathBuf>,
+    ) -> (usize, usize) {
+        let Ok(rd) = fs::read_dir(dir) else {
+            return (0, 0);
+        };
+        let mut paths: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                matches!(
+                    p.extension()
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.to_ascii_lowercase())
+                        .as_deref(),
+                    Some("ttf" | "otf" | "ttc")
+                )
+            })
+            .collect();
+        paths.sort();
+
+        let max_file_bytes = budget.max_entry_bytes().min(MAX_USER_FONT_FILE_BYTES);
+        let mut files_used = 0usize;
+        let mut bytes_used = 0usize;
+
+        for p in paths {
+            if files_used >= max_files || bytes_used >= max_total_bytes {
+                break;
+            }
+            let Ok(meta) = fs::metadata(&p) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let file_len = meta.len() as usize;
+            if file_len == 0
+                || file_len > max_file_bytes
+                || bytes_used.saturating_add(file_len) > max_total_bytes
+            {
+                continue;
+            }
+            let canon = fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+            if !seen_paths.insert(canon) {
+                continue;
+            }
+            if let Ok(bytes) = fs::read(&p) {
+                bytes_used = bytes_used.saturating_add(bytes.len());
+                files_used = files_used.saturating_add(1);
+                let _ = self.register_font_collection_bytes(bytes, budget);
+            }
+        }
+        (files_used, bytes_used)
     }
 
     fn load_bundled_fallback_fonts(&mut self, budget: &SecurityBudget) {
@@ -1849,16 +2356,50 @@ impl FontRegistry {
         inner.faces.first().map(|f| (0, f))
     }
 
+    /// Resolves a styled face and instantiates `wght`/`opsz` variation coordinates when supported.
+    #[doc(hidden)]
+    pub fn resolve_font_style_for_size(
+        &self,
+        pages_font_name: &str,
+        bold: bool,
+        italic: bool,
+        monospace: bool,
+        font_size_pt: f32,
+    ) -> Option<(usize, FontFace)> {
+        let (id, face) = self.resolve_font_style(pages_font_name, bold, italic, monospace)?;
+        let opsz_tag = SfntTag::from_bytes(*b"opsz");
+        if face.has_variation_axis(opsz_tag) && font_size_pt.is_finite() && font_size_pt > 0.0 {
+            let target_weight = if bold { 700.0 } else { 400.0 };
+            if let Some(varied) = face.with_weight_and_optical_size(target_weight, font_size_pt) {
+                return Some((id, varied));
+            }
+        }
+        Some((id, face.clone()))
+    }
+
     pub fn resolve_char_fallback(&self, primary_face_id: usize, ch: char) -> Option<(usize, u16)> {
+        self.resolve_char_fallback_for_locale(primary_face_id, ch, None)
+    }
+
+    /// Resolves a script- and locale-prioritized fallback face for `ch` using `FallbackScriptGroup`
+    /// and `OS/2` `UnicodeRangeMask128` coverage metadata.
+    #[doc(hidden)]
+    pub fn resolve_char_fallback_for_locale(
+        &self,
+        primary_face_id: usize,
+        ch: char,
+        locale: Option<&str>,
+    ) -> Option<(usize, u16)> {
         let inner = &self.inner;
-        let primary_bold = if let Some(primary) = inner.faces.get(primary_face_id) {
+        let (primary_bold, primary_italic) = if let Some(primary) = inner.faces.get(primary_face_id)
+        {
             let gid = primary.glyph_id(ch);
             if gid != 0 {
                 return Some((primary_face_id, gid));
             }
-            primary.is_bold()
+            (primary.is_bold(), primary.is_italic())
         } else {
-            false
+            (false, false)
         };
         if self.system_emoji_enabled
             && is_color_emoji_candidate(ch)
@@ -1866,25 +2407,43 @@ impl FontRegistry {
         {
             return None;
         }
-        let _group = FallbackScriptGroup::classify_char(ch);
-        let _bit_opt = UnicodeRangeMask128::os2_bit_for_codepoint(ch as u32);
-        let mut first_weight_mismatch: Option<(usize, u16)> = None;
+
+        let group = FallbackScriptGroup::classify_char(ch);
+        let bit_opt = UnicodeRangeMask128::os2_bit_for_codepoint(ch as u32);
+        let emoji_cand = is_color_emoji_candidate(ch);
+        let locale_norm = locale.map(|l| l.to_ascii_lowercase());
+
+        let mut best: Option<(i32, usize, u16)> = None;
         for &fid in &inner.fallback_order {
             if fid == primary_face_id {
                 continue;
             }
             let face = &inner.faces[fid];
             let gid = face.glyph_id(ch);
-            if gid != 0 {
-                if face.is_bold() == primary_bold {
-                    return Some((fid, gid));
-                }
-                if first_weight_mismatch.is_none() {
-                    first_weight_mismatch = Some((fid, gid));
-                }
+            if gid == 0 {
+                continue;
+            }
+            let (ps, fam) = inner
+                .face_canon_names
+                .get(fid)
+                .map(|(p, f)| (p.as_str(), f.as_str()))
+                .unwrap_or(("", ""));
+            let score = score_fallback_candidate(
+                face,
+                ps,
+                fam,
+                group,
+                bit_opt,
+                emoji_cand,
+                primary_bold,
+                primary_italic,
+                locale_norm.as_deref(),
+            );
+            if best.is_none_or(|(best_score, _, _)| score > best_score) {
+                best = Some((score, fid, gid));
             }
         }
-        first_weight_mismatch
+        best.map(|(_, fid, gid)| (fid, gid))
     }
 
     pub fn register_font_bytes(
@@ -2030,9 +2589,18 @@ impl FontRegistry {
     pub fn discover_system_font_paths() -> Vec<PathBuf> {
         let candidates = [
             "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+            "/System/Library/Fonts/PingFang.ttc",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+            "/System/Library/Fonts/STHeiti Light.ttc",
+            "/System/Library/Fonts/Supplemental/Songti.ttc",
+            "/System/Library/Fonts/Supplemental/AppleMyungjo.ttf",
+            "/System/Library/Fonts/NewYork.ttf",
             "/System/Library/Fonts/Helvetica.ttc",
             "/System/Library/Fonts/Menlo.ttc",
             "/System/Library/Fonts/GeezaPro.ttc",
+            "/System/Library/Fonts/Supplemental/Damascus.ttc",
+            "/System/Library/Fonts/ArialHB.ttc",
             "/System/Library/Fonts/SFNS.ttf",
             "/System/Library/Fonts/Supplemental/Arial.ttf",
             "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
@@ -2053,6 +2621,243 @@ impl FontRegistry {
             .filter(|p| p.exists())
             .collect()
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn score_fallback_candidate(
+    face: &FontFace,
+    ps: &str,
+    fam: &str,
+    group: FallbackScriptGroup,
+    bit_opt: Option<u32>,
+    emoji_cand: bool,
+    primary_bold: bool,
+    primary_italic: bool,
+    locale: Option<&str>,
+) -> i32 {
+    let mut score = 0i32;
+
+    if ps.contains("lastresort") || fam.contains("lastresort") {
+        score -= 2_000;
+    }
+
+    if face.is_bold() == primary_bold {
+        score += 400;
+    }
+    if face.is_italic() == primary_italic {
+        score += 50;
+    }
+
+    if let Some(bit) = bit_opt {
+        if let Some(os2) = &face.os2 {
+            if os2.unicode_range.has_bit(bit) {
+                score += 120;
+            }
+        }
+    }
+
+    let has = |needle: &str| ps.contains(needle) || fam.contains(needle);
+    let is_cjk_named = has("applesdgothicneo")
+        || has("applemyungjo")
+        || has("pingfang")
+        || has("hiragino")
+        || has("hiramin")
+        || has("stheiti")
+        || has("songti")
+        || has("notosanscjk")
+        || has("notosanskr")
+        || has("notosansjp")
+        || has("notosanssc")
+        || has("notosanstc")
+        || has("malgun")
+        || has("yahei");
+
+    match group {
+        FallbackScriptGroup::KoreanHangul => {
+            if has("applesdgothicneo")
+                || has("notosanskr")
+                || has("notosanscjkkr")
+                || has("malgun")
+                || has("nanum")
+            {
+                score += 550;
+            } else if has("applemyungjo") {
+                score += 480;
+            } else if is_cjk_named {
+                score += 220;
+            } else if has("arialunicode") {
+                score += 140;
+            }
+        }
+        FallbackScriptGroup::JapaneseKana => {
+            if has("hiragino")
+                || has("hiramin")
+                || has("aquakana")
+                || has("notosansjp")
+                || has("notosanscjkjp")
+                || has("yugothic")
+                || has("meiryo")
+            {
+                score += 550;
+            } else if has("pingfang") || has("applesdgothicneo") || has("notosanskr") {
+                score += 260;
+            } else if has("arialunicode") {
+                score += 140;
+            }
+        }
+        FallbackScriptGroup::CjkIdeograph => {
+            let loc = locale.unwrap_or("");
+            if loc.starts_with("ja") {
+                if has("hiragino") || has("hiramin") || has("notosansjp") || has("notosanscjkjp") {
+                    score += 580;
+                } else if has("pingfang") || has("stheiti") || has("songti") {
+                    score += 320;
+                } else if has("applesdgothicneo") || has("notosanskr") {
+                    score += 240;
+                }
+            } else if loc.starts_with("ko") {
+                if has("applesdgothicneo")
+                    || has("applemyungjo")
+                    || has("notosanskr")
+                    || has("notosanscjkkr")
+                    || has("malgun")
+                {
+                    score += 580;
+                } else if has("hiragino") || has("pingfang") || has("songti") {
+                    score += 300;
+                }
+            } else if loc.starts_with("zh-hant")
+                || loc.starts_with("zh_hant")
+                || loc.starts_with("zh-tw")
+                || loc.starts_with("zh-hk")
+            {
+                if has("pingfangtc")
+                    || has("pingfanghk")
+                    || has("songtitc")
+                    || has("stheititc")
+                    || has("notosanstc")
+                {
+                    score += 580;
+                } else if has("pingfang") || has("stheiti") || has("songti") || has("hiragino") {
+                    score += 340;
+                }
+            } else if loc.starts_with("zh") {
+                if has("pingfangsc")
+                    || has("pingfang")
+                    || has("hiraginosansgb")
+                    || has("stheitisc")
+                    || has("songtisc")
+                    || has("notosanssc")
+                    || has("yahei")
+                {
+                    score += 580;
+                } else if is_cjk_named {
+                    score += 320;
+                }
+            } else if has("pingfang")
+                || has("hiragino")
+                || has("applesdgothicneo")
+                || has("stheiti")
+                || has("songti")
+                || has("notosanscjk")
+                || has("notosanskr")
+                || has("notosanssc")
+                || has("notosansjp")
+                || has("malgun")
+                || has("yahei")
+            {
+                score += 520;
+            } else if has("arialunicode") {
+                score += 200;
+            }
+        }
+        FallbackScriptGroup::Arabic => {
+            if has("geezapro")
+                || has("sfarabic")
+                || has("damascus")
+                || has("notonastaliq")
+                || has("notosansarabic")
+            {
+                score += 580;
+            } else if has("dejavusans") {
+                score += 420;
+            } else if has("arialunicode") {
+                score += 200;
+            }
+        }
+        FallbackScriptGroup::Hebrew => {
+            if has("arialhebrew") || has("arialhb") || has("sfhebrew") || has("notosanshebrew") {
+                score += 580;
+            } else if has("lucidagrande") || has("dejavusans") {
+                score += 400;
+            } else if has("arialunicode") {
+                score += 200;
+            }
+        }
+        FallbackScriptGroup::CyrillicGreek => {
+            if has("helveticaneue")
+                || has("helvetica")
+                || has("arial")
+                || has("timesnewroman")
+                || has("liberationsans")
+                || has("liberationserif")
+                || has("dejavusans")
+                || has("carlito")
+                || has("sfns")
+                || has("newyork")
+            {
+                score += 460;
+            } else if is_cjk_named {
+                score -= 180;
+            }
+        }
+        FallbackScriptGroup::IndicThai => {
+            if has("kohinoor")
+                || has("thonburi")
+                || has("mukta")
+                || has("sfindia")
+                || has("notosansdevanagari")
+                || has("notosansthai")
+            {
+                score += 550;
+            } else if has("dejavusans") || has("arialunicode") {
+                score += 260;
+            }
+        }
+        FallbackScriptGroup::SymbolsEmoji => {
+            let is_color = face.sbix.is_some() || face.colr.is_some() || face.cbdt_cblc.is_some();
+            if emoji_cand && is_color {
+                score += 650;
+            } else if has("applesymbols")
+                || has("symbol")
+                || has("zapfdingbats")
+                || has("dejavusans")
+                || has("lucidagrande")
+            {
+                score += 480;
+            } else if has("arialunicode") {
+                score += 220;
+            }
+        }
+        FallbackScriptGroup::Latin => {
+            if has("helveticaneue")
+                || has("helvetica")
+                || has("sfns")
+                || has("newyork")
+                || has("arial")
+                || has("timesnewroman")
+                || has("liberationsans")
+                || has("carlito")
+                || has("dejavusans")
+            {
+                score += 440;
+            } else if is_cjk_named {
+                score -= 140;
+            }
+        }
+    }
+
+    score
 }
 
 pub fn canonical_font_key(name: &str) -> String {
@@ -2345,6 +3150,48 @@ fn map_pages_postscript_alias_styled(
                 "applesdgothicneoregular"
             })
         }
+        "pingfangsc" | "pingfang" => Cow::Borrowed(if bold {
+            "pingfangscsemibold"
+        } else {
+            "pingfangscregular"
+        }),
+        "pingfangtc" => Cow::Borrowed("pingfangtcregular"),
+        "pingfanghk" => Cow::Borrowed("pingfanghkregular"),
+        "hiraginosans" | "hiraginosansgb" => Cow::Borrowed(if bold {
+            "hiraginosansgbw6"
+        } else {
+            "hiraginosansgbw3"
+        }),
+        "hiraginomincho" | "hiraminpron" => Cow::Borrowed(if bold {
+            "hiraminpronw6"
+        } else {
+            "hiraminpronw3"
+        }),
+        "newyork" => Cow::Borrowed(if italic {
+            "newyorkregularitalic"
+        } else if bold {
+            "newyorkbold"
+        } else {
+            "newyorkregular"
+        }),
+        "stheiti" | "stheitisc" => Cow::Borrowed(if bold {
+            "stheitiscmedium"
+        } else {
+            "stheitisclight"
+        }),
+        "songti" | "stsongtisc" => Cow::Borrowed(if bold {
+            "stsongtiscbold"
+        } else {
+            "stsongtiscregular"
+        }),
+        "applemyungjo" => Cow::Borrowed("applemyungjo"),
+        "damascus" => Cow::Borrowed(if bold { "damascusbold" } else { "damascus" }),
+        "arialhebrew" | "arialhb" => Cow::Borrowed(if bold {
+            "arialhebrewbold"
+        } else {
+            "arialhebrew"
+        }),
+        "geezapro" => Cow::Borrowed(if bold { "geezaprobold" } else { "geezapro" }),
         _ => map_pages_postscript_alias(canon, bold),
     }
 }

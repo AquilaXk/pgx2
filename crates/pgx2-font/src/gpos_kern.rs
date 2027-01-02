@@ -1,15 +1,27 @@
 #![forbid(unsafe_code)]
 
-//! Cached, fail-closed OpenType `GPOS` `kern` PairPos (Format 1 & Format 2) kerning lookup.
+//! Cached, fail-closed OpenType `GPOS` `kern` PairPos (Format 1 & Format 2) kerning lookup
+//! with `ScriptList`/`LangSys` and `LookupFlag`/`IgnoreMarks` filtering.
 
 use crate::sfnt::{be_i16_at, be_u16_at, be_u32_at, FontError, SfntTag};
 use pgx2_contracts::SecurityBudget;
 
+const MAX_GPOS_SCRIPTS: usize = 256;
+const MAX_GPOS_LANGSYS_PER_SCRIPT: usize = 64;
+const MAX_GPOS_LANGSYS_FEATURES: usize = 1024;
 const MAX_GPOS_FEATURES: usize = 4096;
 const MAX_GPOS_LOOKUPS: usize = 4096;
 const MAX_KERN_LOOKUPS: usize = 64;
 const MAX_SUBTABLES_PER_LOOKUP: usize = 64;
 const MAX_TOTAL_SUBTABLES: usize = 128;
+
+const LOOKUP_FLAG_IGNORE_BASE_GLYPHS: u16 = 0x0002;
+const LOOKUP_FLAG_IGNORE_LIGATURES: u16 = 0x0004;
+const LOOKUP_FLAG_IGNORE_MARKS: u16 = 0x0008;
+const LOOKUP_FLAG_USE_MARK_FILTERING_SET: u16 = 0x0010;
+
+const SCRIPT_DFLT: SfntTag = SfntTag::from_bytes(*b"DFLT");
+const SCRIPT_LATN: SfntTag = SfntTag::from_bytes(*b"latn");
 
 #[inline]
 const fn gpos_err(detail: &'static str) -> FontError {
@@ -80,26 +92,39 @@ struct GposPairSubtable {
 
 #[derive(Debug, Clone)]
 struct GposPairLookup {
+    lookup_index: u16,
+    lookup_flag: u16,
+    mark_filtering_set: Option<u16>,
     subtables: Vec<GposPairSubtable>,
+}
+
+#[derive(Debug, Clone)]
+struct ScriptLangKernSet {
+    script_tag: SfntTag,
+    lang_tag: Option<SfntTag>,
+    lookup_slots: Vec<usize>,
 }
 
 /// Pre-validated OpenType `GPOS` horizontal `kern` PairPos lookup index.
 ///
 /// Stores only validated offsets into the font's `GPOS` table so lookups execute in
-/// O(log N) / O(1) with zero per-lookup heap allocations and strict bounds safety.
+/// O(log N) / O(1) with zero per-lookup heap allocations, strict bounds safety,
+/// `ScriptList`/`LangSys` scoping, and `LookupFlag`/`IgnoreMarks` support.
 #[doc(hidden)]
 #[derive(Debug, Clone, Default)]
 pub struct GposKernTable {
     lookups: Vec<GposPairLookup>,
+    script_sets: Vec<ScriptLangKernSet>,
 }
 
 impl GposKernTable {
     /// Parses and validates all horizontal `kern` PairPos (Format 1 and Format 2,
-    /// including LookupType 9 Extension Positioning) subtables in `gpos_raw`.
+    /// including LookupType 9 Extension Positioning) subtables in `gpos_raw`, along
+    /// with `ScriptList`/`LangSys` feature bindings and `LookupFlag` metadata.
     ///
     /// Returns `Err(FontError::CorruptTable)` fail-closed if the `GPOS` header,
-    /// feature list, lookup list, coverage, class definition, or pair arrays are
-    /// truncated, overflow offsets, or exceed safety limits.
+    /// script list, feature list, lookup list, coverage, class definition, or pair
+    /// arrays are truncated, overflow offsets, or exceed safety limits.
     pub fn parse(gpos_raw: &[u8], budget: &SecurityBudget) -> Result<Self, FontError> {
         budget.validate()?;
         if gpos_raw.len() < 10 {
@@ -124,10 +149,14 @@ impl GposKernTable {
             return Err(gpos_err("GPOS top-level list offset out of bounds"));
         }
 
-        let kern_lookup_indices = collect_kern_lookup_indices(gpos_raw, feature_list_off)?;
+        let (kern_features, kern_lookup_indices) =
+            collect_kern_features_and_lookups(gpos_raw, feature_list_off)?;
+        let raw_script_bindings =
+            parse_script_list_kern_bindings(gpos_raw, script_list_off, &kern_features)?;
         if kern_lookup_indices.is_empty() {
             return Ok(Self {
                 lookups: Vec::new(),
+                script_sets: Vec::new(),
             });
         }
 
@@ -159,15 +188,40 @@ impl GposKernTable {
                 "truncated GPOS lookup offset",
             )? as usize;
             let l_off = checked_off(lookup_list_off, l_rel, "GPOS lookup offset overflow")?;
-            let parsed_subs = parse_lookup_subtables(gpos_raw, l_off, &mut total_subtables)?;
+            let (lookup_flag, mark_filtering_set, parsed_subs) =
+                parse_lookup_subtables(gpos_raw, l_off, &mut total_subtables)?;
             if !parsed_subs.is_empty() {
                 lookups.push(GposPairLookup {
+                    lookup_index: l_idx,
+                    lookup_flag,
+                    mark_filtering_set,
                     subtables: parsed_subs,
                 });
             }
         }
 
-        Ok(Self { lookups })
+        let mut script_sets = Vec::with_capacity(raw_script_bindings.len());
+        for (script_tag, lang_tag, l_indices) in raw_script_bindings {
+            let mut slots = Vec::new();
+            for l_idx in l_indices {
+                if let Ok(slot) = lookups.binary_search_by_key(&l_idx, |l| l.lookup_index) {
+                    if !slots.contains(&slot) {
+                        slots.push(slot);
+                    }
+                }
+            }
+            slots.sort_unstable();
+            script_sets.push(ScriptLangKernSet {
+                script_tag,
+                lang_tag,
+                lookup_slots: slots,
+            });
+        }
+
+        Ok(Self {
+            lookups,
+            script_sets,
+        })
     }
 
     /// Returns `true` when at least one `GPOS` `kern` PairPos subtable is indexed.
@@ -180,6 +234,16 @@ impl GposKernTable {
     #[inline]
     pub fn subtable_count(&self) -> usize {
         self.lookups.iter().map(|l| l.subtables.len()).sum()
+    }
+
+    /// Returns the `LookupFlag` values of all indexed `kern` PairPos lookups.
+    pub fn lookup_flags(&self) -> Vec<u16> {
+        self.lookups.iter().map(|l| l.lookup_flag).collect()
+    }
+
+    /// Returns `markFilteringSet` indices for lookups that set `USE_MARK_FILTERING_SET`.
+    pub fn mark_filtering_sets(&self) -> Vec<Option<u16>> {
+        self.lookups.iter().map(|l| l.mark_filtering_set).collect()
     }
 
     /// Queries horizontal pair kerning adjustment in font design units for `(left_gid, right_gid)`.
@@ -195,12 +259,148 @@ impl GposKernTable {
         }
         total.clamp(i16::MIN as i32, i16::MAX as i32) as i16
     }
+
+    /// Queries horizontal pair kerning scoped to a specific OpenType `ScriptTag` and optional `LangSysTag`.
+    pub fn horizontal_kerning_for_script(
+        &self,
+        gpos_raw: &[u8],
+        script_tag: SfntTag,
+        lang_tag: Option<SfntTag>,
+        left_gid: u16,
+        right_gid: u16,
+    ) -> i16 {
+        let Some(slots) = self.resolve_slots_for_script(script_tag, lang_tag) else {
+            return 0;
+        };
+        let mut total: i32 = 0;
+        for &slot in slots {
+            if let Some(lookup) = self.lookups.get(slot) {
+                for sub in &lookup.subtables {
+                    if let Some(delta) = sub.query_pair(gpos_raw, left_gid, right_gid) {
+                        total = total.saturating_add(delta);
+                        break;
+                    }
+                }
+            }
+        }
+        total.clamp(i16::MIN as i32, i16::MAX as i32) as i16
+    }
+
+    /// Applies `ScriptList`/`LangSys`-filtered `GPOS` `kern` PairPos lookups to a glyph sequence,
+    /// honoring `LookupFlag` (`IGNORE_MARKS`, `IGNORE_BASE_GLYPHS`, `IGNORE_LIGATURES`).
+    ///
+    /// `glyph_class_fn` maps a glyph ID to its OpenType `GDEF` GlyphClass (`1` Base, `2` Ligature,
+    /// `3` Mark, `4` Component, `0` Unknown).
+    pub fn apply_kerning_to_glyph_slice<F>(
+        &self,
+        gpos_raw: &[u8],
+        script_tag: SfntTag,
+        lang_tag: Option<SfntTag>,
+        gids: &[u16],
+        glyph_class_fn: F,
+        adjustments: &mut [i32],
+    ) where
+        F: Fn(u16) -> u16,
+    {
+        if gids.len() < 2 || adjustments.len() < gids.len() {
+            return;
+        }
+        let Some(slots) = self.resolve_slots_for_script(script_tag, lang_tag) else {
+            return;
+        };
+        let classes: Vec<u16> = gids.iter().map(|&g| glyph_class_fn(g)).collect();
+
+        for &slot in slots {
+            let Some(lookup) = self.lookups.get(slot) else {
+                continue;
+            };
+            let flag = lookup.lookup_flag;
+            for i in 0..gids.len() - 1 {
+                if should_skip_by_lookup_flag(flag, classes[i]) {
+                    continue;
+                }
+                let mut next_j = i + 1;
+                while next_j < gids.len() && should_skip_by_lookup_flag(flag, classes[next_j]) {
+                    next_j += 1;
+                }
+                if next_j >= gids.len() {
+                    break;
+                }
+                for sub in &lookup.subtables {
+                    if let Some(delta) = sub.query_pair(gpos_raw, gids[i], gids[next_j]) {
+                        adjustments[i] = adjustments[i].saturating_add(delta);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    fn resolve_slots_for_script(
+        &self,
+        script_tag: SfntTag,
+        lang_tag: Option<SfntTag>,
+    ) -> Option<&[usize]> {
+        if self.script_sets.is_empty() {
+            return None;
+        }
+        if let Some(lt) = lang_tag {
+            if let Some(found) = self
+                .script_sets
+                .iter()
+                .find(|s| s.script_tag == script_tag && s.lang_tag == Some(lt))
+            {
+                return Some(&found.lookup_slots);
+            }
+        }
+        if let Some(found) = self
+            .script_sets
+            .iter()
+            .find(|s| s.script_tag == script_tag && s.lang_tag.is_none())
+        {
+            return Some(&found.lookup_slots);
+        }
+        if script_tag != SCRIPT_DFLT {
+            if let Some(found) = self
+                .script_sets
+                .iter()
+                .find(|s| s.script_tag == SCRIPT_DFLT && s.lang_tag.is_none())
+            {
+                return Some(&found.lookup_slots);
+            }
+        }
+        if script_tag == SCRIPT_DFLT {
+            if let Some(found) = self
+                .script_sets
+                .iter()
+                .find(|s| s.script_tag == SCRIPT_LATN && s.lang_tag.is_none())
+            {
+                return Some(&found.lookup_slots);
+            }
+        }
+        None
+    }
 }
 
-fn collect_kern_lookup_indices(
+#[inline]
+const fn should_skip_by_lookup_flag(lookup_flag: u16, gdef_class: u16) -> bool {
+    match gdef_class {
+        1 => (lookup_flag & LOOKUP_FLAG_IGNORE_BASE_GLYPHS) != 0,
+        2 => (lookup_flag & LOOKUP_FLAG_IGNORE_LIGATURES) != 0,
+        3 => (lookup_flag & LOOKUP_FLAG_IGNORE_MARKS) != 0,
+        _ => false,
+    }
+}
+
+struct KernFeatureRecord {
+    feature_index: u16,
+    lookup_indices: Vec<u16>,
+}
+
+fn collect_kern_features_and_lookups(
     gpos_raw: &[u8],
     feature_list_off: usize,
-) -> Result<Vec<u16>, FontError> {
+) -> Result<(Vec<KernFeatureRecord>, Vec<u16>), FontError> {
     let feat_cnt = read_u16(
         gpos_raw,
         feature_list_off,
@@ -219,6 +419,7 @@ fn collect_kern_lookup_indices(
         "GPOS FeatureList truncated",
     )?;
 
+    let mut kern_features = Vec::new();
     let mut kern_lookup_indices: Vec<u16> = Vec::new();
     for i in 0..feat_cnt {
         let rec = feature_list_off + 2 + i * 6;
@@ -242,12 +443,16 @@ fn collect_kern_lookup_indices(
             "GPOS Feature lookup list overflow",
             "GPOS Feature lookup indices truncated",
         )?;
+        let mut feat_lookups = Vec::with_capacity(l_cnt);
         for k in 0..l_cnt {
             let idx = read_u16(
                 gpos_raw,
                 f_off + 4 + k * 2,
                 "truncated GPOS Feature lookup index",
             )?;
+            if !feat_lookups.contains(&idx) {
+                feat_lookups.push(idx);
+            }
             if !kern_lookup_indices.contains(&idx) {
                 if kern_lookup_indices.len() >= MAX_KERN_LOOKUPS {
                     return Err(gpos_err("GPOS kern lookup count exceeds safety cap"));
@@ -255,17 +460,150 @@ fn collect_kern_lookup_indices(
                 kern_lookup_indices.push(idx);
             }
         }
+        kern_features.push(KernFeatureRecord {
+            feature_index: i as u16,
+            lookup_indices: feat_lookups,
+        });
     }
     kern_lookup_indices.sort_unstable();
-    Ok(kern_lookup_indices)
+    Ok((kern_features, kern_lookup_indices))
+}
+
+type ScriptKernBinding = (SfntTag, Option<SfntTag>, Vec<u16>);
+
+fn parse_script_list_kern_bindings(
+    gpos_raw: &[u8],
+    script_list_off: usize,
+    kern_features: &[KernFeatureRecord],
+) -> Result<Vec<ScriptKernBinding>, FontError> {
+    let script_cnt =
+        read_u16(gpos_raw, script_list_off, "truncated GPOS ScriptList count")? as usize;
+    if script_cnt > MAX_GPOS_SCRIPTS {
+        return Err(gpos_err("GPOS ScriptList count exceeds safety cap"));
+    }
+    check_array_bounds(
+        gpos_raw,
+        script_list_off,
+        2,
+        script_cnt,
+        6,
+        "GPOS ScriptList offset overflow",
+        "GPOS ScriptList truncated",
+    )?;
+
+    let mut out = Vec::new();
+    for s in 0..script_cnt {
+        let rec = script_list_off + 2 + s * 6;
+        let script_tag = SfntTag(read_u32(gpos_raw, rec, "truncated GPOS ScriptRecord tag")?);
+        let s_rel = read_u16(gpos_raw, rec + 4, "truncated GPOS ScriptRecord offset")? as usize;
+        let s_off = checked_off(script_list_off, s_rel, "GPOS Script table offset overflow")?;
+        let def_lang_rel = read_u16(
+            gpos_raw,
+            s_off,
+            "truncated GPOS Script defaultLangSysOffset",
+        )? as usize;
+        let lang_cnt = read_u16(
+            gpos_raw,
+            s_off.saturating_add(2),
+            "truncated GPOS Script langSysCount",
+        )? as usize;
+        if lang_cnt > MAX_GPOS_LANGSYS_PER_SCRIPT {
+            return Err(gpos_err("GPOS Script langSysCount exceeds safety cap"));
+        }
+        check_array_bounds(
+            gpos_raw,
+            s_off,
+            4,
+            lang_cnt,
+            6,
+            "GPOS LangSysRecord array overflow",
+            "GPOS LangSysRecord array truncated",
+        )?;
+
+        if def_lang_rel != 0 {
+            let ls_off = checked_off(s_off, def_lang_rel, "GPOS default LangSys offset overflow")?;
+            let lookups = parse_lang_sys_kern_lookups(gpos_raw, ls_off, kern_features)?;
+            out.push((script_tag, None, lookups));
+        }
+
+        for l in 0..lang_cnt {
+            let l_rec = s_off + 4 + l * 6;
+            let lang_tag = SfntTag(read_u32(gpos_raw, l_rec, "truncated GPOS LangSys tag")?);
+            let ls_rel = read_u16(gpos_raw, l_rec + 4, "truncated GPOS LangSys offset")? as usize;
+            let ls_off = checked_off(s_off, ls_rel, "GPOS LangSys offset overflow")?;
+            let lookups = parse_lang_sys_kern_lookups(gpos_raw, ls_off, kern_features)?;
+            out.push((script_tag, Some(lang_tag), lookups));
+        }
+    }
+    Ok(out)
+}
+
+fn parse_lang_sys_kern_lookups(
+    gpos_raw: &[u8],
+    ls_off: usize,
+    kern_features: &[KernFeatureRecord],
+) -> Result<Vec<u16>, FontError> {
+    let req_feat = read_u16(
+        gpos_raw,
+        ls_off.saturating_add(2),
+        "truncated GPOS LangSys requiredFeatureIndex",
+    )?;
+    let feat_idx_cnt = read_u16(
+        gpos_raw,
+        ls_off.saturating_add(4),
+        "truncated GPOS LangSys featureIndexCount",
+    )? as usize;
+    if feat_idx_cnt > MAX_GPOS_LANGSYS_FEATURES {
+        return Err(gpos_err(
+            "GPOS LangSys featureIndexCount exceeds safety cap",
+        ));
+    }
+    check_array_bounds(
+        gpos_raw,
+        ls_off,
+        6,
+        feat_idx_cnt,
+        2,
+        "GPOS LangSys featureIndices overflow",
+        "GPOS LangSys featureIndices truncated",
+    )?;
+
+    let mut lookups = Vec::new();
+    let mut record_feat = |f_idx: u16| {
+        if let Some(kf) = kern_features.iter().find(|k| k.feature_index == f_idx) {
+            for &li in &kf.lookup_indices {
+                if !lookups.contains(&li) {
+                    lookups.push(li);
+                }
+            }
+        }
+    };
+    if req_feat != 0xFFFF {
+        record_feat(req_feat);
+    }
+    for i in 0..feat_idx_cnt {
+        let f_idx = read_u16(
+            gpos_raw,
+            ls_off + 6 + i * 2,
+            "truncated GPOS LangSys featureIndex",
+        )?;
+        record_feat(f_idx);
+    }
+    lookups.sort_unstable();
+    Ok(lookups)
 }
 
 fn parse_lookup_subtables(
     gpos_raw: &[u8],
     l_off: usize,
     total_subtables: &mut usize,
-) -> Result<Vec<GposPairSubtable>, FontError> {
+) -> Result<(u16, Option<u16>, Vec<GposPairSubtable>), FontError> {
     let l_type = read_u16(gpos_raw, l_off, "truncated GPOS lookupType")?;
+    let l_flag = read_u16(
+        gpos_raw,
+        l_off.saturating_add(2),
+        "truncated GPOS lookupFlag",
+    )?;
     let sub_cnt = read_u16(
         gpos_raw,
         l_off.saturating_add(4),
@@ -274,7 +612,7 @@ fn parse_lookup_subtables(
     if sub_cnt > MAX_SUBTABLES_PER_LOOKUP {
         return Err(gpos_err("GPOS lookup subtable count exceeds safety cap"));
     }
-    check_array_bounds(
+    let sub_end = check_array_bounds(
         gpos_raw,
         l_off,
         6,
@@ -283,6 +621,15 @@ fn parse_lookup_subtables(
         "GPOS lookup subtable array overflow",
         "GPOS lookup subtable offsets truncated",
     )?;
+    let mark_filtering_set = if (l_flag & LOOKUP_FLAG_USE_MARK_FILTERING_SET) != 0 {
+        Some(read_u16(
+            gpos_raw,
+            sub_end,
+            "truncated GPOS lookup markFilteringSet",
+        )?)
+    } else {
+        None
+    };
 
     let mut parsed_subs = Vec::new();
     for s in 0..sub_cnt {
@@ -311,7 +658,7 @@ fn parse_lookup_subtables(
         }
         parsed_subs.push(parse_pair_pos_subtable(gpos_raw, eff_off)?);
     }
-    Ok(parsed_subs)
+    Ok((l_flag, mark_filtering_set, parsed_subs))
 }
 
 fn resolve_extension_subtable(gpos_raw: &[u8], s_off: usize) -> Result<(u16, usize), FontError> {

@@ -157,6 +157,7 @@ struct FdEntry {
     local_subrs_start: Option<usize>,
     default_width_x_q16: i32,
     nominal_width_x_q16: i32,
+    font_matrix: Option<[f64; 6]>,
 }
 
 #[derive(Debug, Clone)]
@@ -189,6 +190,8 @@ impl FdSelect {
     }
 }
 
+const DEFAULT_CFF_FONT_MATRIX: [f64; 6] = [0.001, 0.0, 0.0, 0.001, 0.0, 0.0];
+
 #[derive(Debug, Clone)]
 pub struct CffFontMeta {
     pub font_name: String,
@@ -196,6 +199,7 @@ pub struct CffFontMeta {
     pub charstrings_offset: usize,
     pub global_subrs_offset: usize,
     pub glyph_count: u16,
+    top_font_matrix: Option<[f64; 6]>,
     fd_select: FdSelect,
     fd_entries: Vec<FdEntry>,
 }
@@ -263,12 +267,13 @@ impl CffFontMeta {
                     local_subrs_start: None,
                     default_width_x_q16: 0,
                     nominal_width_x_q16: 0,
+                    font_matrix: None,
                 });
             }
             let sel = parse_fd_select(cff, fd_sel_off, glyph_count as usize)?;
             (sel, entries)
         } else {
-            let entry = build_fd_entry_from_private(cff, top.private_size_and_offset)?;
+            let entry = build_fd_entry_from_private(cff, top.private_size_and_offset, None)?;
             (FdSelect::SingleFont, vec![entry])
         };
 
@@ -278,15 +283,34 @@ impl CffFontMeta {
             charstrings_offset,
             global_subrs_offset,
             glyph_count,
+            top_font_matrix: top.font_matrix,
             fd_select,
             fd_entries,
         })
+    }
+
+    /// Returns the Top DICT `FontMatrix` (or the CFF default `[0.001, 0, 0, 0.001, 0, 0]`).
+    #[doc(hidden)]
+    pub fn font_matrix(&self) -> [f64; 6] {
+        self.top_font_matrix.unwrap_or(DEFAULT_CFF_FONT_MATRIX)
     }
 
     pub fn decode_glyph_outline(
         &self,
         cff: &[u8],
         glyph_id: u16,
+    ) -> Result<DesignGlyphOutline, FontError> {
+        self.decode_glyph_outline_for_upem(cff, glyph_id, 1000)
+    }
+
+    /// Decodes a CFF glyph outline and scales it from CFF CharString units into `units_per_em`
+    /// font design units using the effective Top DICT and CID Font DICT `FontMatrix`.
+    #[doc(hidden)]
+    pub fn decode_glyph_outline_for_upem(
+        &self,
+        cff: &[u8],
+        glyph_id: u16,
+        units_per_em: u16,
     ) -> Result<DesignGlyphOutline, FontError> {
         if glyph_id >= self.glyph_count {
             return Err(FontError::GlyphOutOfRange {
@@ -319,6 +343,8 @@ impl CffFontMeta {
         );
         vm.execute(charstring, 0)?;
         vm.finish();
+        let eff_matrix = effective_font_matrix(self.top_font_matrix, fd.font_matrix);
+        apply_cff_font_matrix(&mut vm.outline, eff_matrix, units_per_em);
         Ok(vm.outline)
     }
 }
@@ -330,11 +356,88 @@ struct TopDictParsed {
     private_size_and_offset: Option<(usize, usize)>,
     fd_array_offset: Option<usize>,
     fd_select_offset: Option<usize>,
+    font_matrix: Option<[f64; 6]>,
+}
+
+fn effective_font_matrix(top: Option<[f64; 6]>, fd: Option<[f64; 6]>) -> [f64; 6] {
+    match (top, fd) {
+        (Some(m1), Some(m2)) => [
+            m1[0] * m2[0] + m1[2] * m2[1],
+            m1[1] * m2[0] + m1[3] * m2[1],
+            m1[0] * m2[2] + m1[2] * m2[3],
+            m1[1] * m2[2] + m1[3] * m2[3],
+            m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+            m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+        ],
+        (Some(m), None) | (None, Some(m)) => m,
+        (None, None) => DEFAULT_CFF_FONT_MATRIX,
+    }
+}
+
+fn apply_cff_font_matrix(outline: &mut DesignGlyphOutline, matrix: [f64; 6], units_per_em: u16) {
+    let upem = (units_per_em.max(1)) as f64;
+    let a = matrix[0] * upem;
+    let b = matrix[1] * upem;
+    let c = matrix[2] * upem;
+    let d = matrix[3] * upem;
+    let tx = matrix[4] * upem;
+    let ty = matrix[5] * upem;
+
+    if !a.is_finite()
+        || !b.is_finite()
+        || !c.is_finite()
+        || !d.is_finite()
+        || !tx.is_finite()
+        || !ty.is_finite()
+    {
+        return;
+    }
+    if (a - 1.0).abs() <= 1e-6
+        && (d - 1.0).abs() <= 1e-6
+        && b.abs() <= 1e-6
+        && c.abs() <= 1e-6
+        && tx.abs() <= 1e-6
+        && ty.abs() <= 1e-6
+    {
+        return;
+    }
+
+    let map_pt = |p: DesignPoint| -> DesignPoint {
+        let x = p.x as f64;
+        let y = p.y as f64;
+        let nx = (a * x + c * y + tx)
+            .round()
+            .clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+        let ny = (b * x + d * y + ty)
+            .round()
+            .clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+        DesignPoint::new(nx, ny)
+    };
+
+    for cmd in &mut outline.commands {
+        match cmd {
+            DesignOutlineCmd::MoveTo(p) | DesignOutlineCmd::LineTo(p) => {
+                *p = map_pt(*p);
+            }
+            DesignOutlineCmd::QuadTo(cp, p) => {
+                *cp = map_pt(*cp);
+                *p = map_pt(*p);
+            }
+            DesignOutlineCmd::CubicTo(c1, c2, p) => {
+                *c1 = map_pt(*c1);
+                *c2 = map_pt(*c2);
+                *p = map_pt(*p);
+            }
+            DesignOutlineCmd::Close => {}
+        }
+    }
+    outline.recompute_control_bounds();
 }
 
 fn parse_top_dict(raw: &[u8]) -> Result<TopDictParsed, FontError> {
     let mut out = TopDictParsed::default();
     let mut args: Vec<i64> = Vec::with_capacity(16);
+    let mut args_f64: Vec<f64> = Vec::with_capacity(16);
     let mut pos = 0usize;
     while pos < raw.len() {
         let b0 = raw[pos];
@@ -351,6 +454,22 @@ fn parse_top_dict(raw: &[u8]) -> Result<TopDictParsed, FontError> {
                 b0 as u16
             };
             match op {
+                0x0C07 => {
+                    if args_f64.len() >= 6 {
+                        let base = args_f64.len() - 6;
+                        let m = [
+                            args_f64[base],
+                            args_f64[base + 1],
+                            args_f64[base + 2],
+                            args_f64[base + 3],
+                            args_f64[base + 4],
+                            args_f64[base + 5],
+                        ];
+                        if m.iter().all(|v| v.is_finite()) {
+                            out.font_matrix = Some(m);
+                        }
+                    }
+                }
                 17 => {
                     if let Some(&off) = args.last() {
                         if off >= 0 {
@@ -387,9 +506,11 @@ fn parse_top_dict(raw: &[u8]) -> Result<TopDictParsed, FontError> {
                 _ => {}
             }
             args.clear();
+            args_f64.clear();
         } else {
-            let (val_q16, next_pos) = read_dict_number_q16(raw, pos)?;
+            let (val_q16, val_f64, next_pos) = read_dict_number(raw, pos)?;
             args.push(val_q16 >> 16);
+            args_f64.push(val_f64);
             pos = next_pos;
         }
     }
@@ -398,12 +519,13 @@ fn parse_top_dict(raw: &[u8]) -> Result<TopDictParsed, FontError> {
 
 fn parse_font_dict_entry(cff: &[u8], fd_raw: &[u8]) -> Result<FdEntry, FontError> {
     let parsed = parse_top_dict(fd_raw)?;
-    build_fd_entry_from_private(cff, parsed.private_size_and_offset)
+    build_fd_entry_from_private(cff, parsed.private_size_and_offset, parsed.font_matrix)
 }
 
 fn build_fd_entry_from_private(
     cff: &[u8],
     priv_spec: Option<(usize, usize)>,
+    font_matrix: Option<[f64; 6]>,
 ) -> Result<FdEntry, FontError> {
     let (priv_size, priv_off) = match priv_spec {
         Some((s, o)) if s > 0 && o.checked_add(s).is_some_and(|e| e <= cff.len()) => (s, o),
@@ -412,6 +534,7 @@ fn build_fd_entry_from_private(
                 local_subrs_start: None,
                 default_width_x_q16: 0,
                 nominal_width_x_q16: 0,
+                font_matrix,
             })
         }
     };
@@ -424,6 +547,7 @@ fn build_fd_entry_from_private(
         local_subrs_start,
         default_width_x_q16: pinfo.default_width_x_q16,
         nominal_width_x_q16: pinfo.nominal_width_x_q16,
+        font_matrix,
     })
 }
 
@@ -523,24 +647,27 @@ fn parse_fd_select(cff: &[u8], off: usize, num_glyphs: usize) -> Result<FdSelect
     }
 }
 
-fn read_dict_number_q16(raw: &[u8], pos: usize) -> Result<(i64, usize), FontError> {
+fn read_dict_number(raw: &[u8], pos: usize) -> Result<(i64, f64, usize), FontError> {
     let b0 = raw[pos];
     if (32..=246).contains(&b0) {
-        return Ok((((b0 as i64) - 139) << 16, pos + 1));
+        let v = (b0 as i64) - 139;
+        return Ok((v << 16, v as f64, pos + 1));
     }
     if (247..=250).contains(&b0) {
         let b1 = *raw.get(pos + 1).ok_or(FontError::CorruptTable {
             tag: SfntTag::CFF,
             detail: "truncated 2-byte positive CFF integer",
         })? as i64;
-        return Ok(((((b0 as i64) - 247) * 256 + b1 + 108) << 16, pos + 2));
+        let v = ((b0 as i64) - 247) * 256 + b1 + 108;
+        return Ok((v << 16, v as f64, pos + 2));
     }
     if (251..=254).contains(&b0) {
         let b1 = *raw.get(pos + 1).ok_or(FontError::CorruptTable {
             tag: SfntTag::CFF,
             detail: "truncated 2-byte negative CFF integer",
         })? as i64;
-        return Ok(((-((b0 as i64) - 251) * 256 - b1 - 108) << 16, pos + 2));
+        let v = -((b0 as i64) - 251) * 256 - b1 - 108;
+        return Ok((v << 16, v as f64, pos + 2));
     }
     if b0 == 28 {
         let s = raw.get(pos + 1..pos + 3).ok_or(FontError::CorruptTable {
@@ -548,7 +675,7 @@ fn read_dict_number_q16(raw: &[u8], pos: usize) -> Result<(i64, usize), FontErro
             detail: "truncated 3-byte CFF integer",
         })?;
         let v = i16::from_be_bytes([s[0], s[1]]) as i64;
-        return Ok((v << 16, pos + 3));
+        return Ok((v << 16, v as f64, pos + 3));
     }
     if b0 == 29 {
         let s = raw.get(pos + 1..pos + 5).ok_or(FontError::CorruptTable {
@@ -556,7 +683,7 @@ fn read_dict_number_q16(raw: &[u8], pos: usize) -> Result<(i64, usize), FontErro
             detail: "truncated 5-byte CFF integer",
         })?;
         let v = i32::from_be_bytes([s[0], s[1], s[2], s[3]]) as i64;
-        return Ok((v << 16, pos + 5));
+        return Ok((v << 16, v as f64, pos + 5));
     }
     if b0 == 30 {
         let mut p = pos + 1;
@@ -582,12 +709,17 @@ fn read_dict_number_q16(raw: &[u8], pos: usize) -> Result<(i64, usize), FontErro
         }
         let f = buf.parse::<f64>().unwrap_or(0.0);
         let q16 = (f * 65536.0).round() as i64;
-        return Ok((q16, p));
+        return Ok((q16, f, p));
     }
     Err(FontError::CorruptTable {
         tag: SfntTag::CFF,
         detail: "reserved byte in CFF DICT operand",
     })
+}
+
+fn read_dict_number_q16(raw: &[u8], pos: usize) -> Result<(i64, usize), FontError> {
+    let (q16, _, next) = read_dict_number(raw, pos)?;
+    Ok((q16, next))
 }
 
 #[inline]

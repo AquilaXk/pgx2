@@ -131,6 +131,7 @@ impl SfntTag {
     pub const BASE: Self = Self::from_bytes(*b"BASE");
     pub const JSTF: Self = Self::from_bytes(*b"JSTF");
     pub const KERN: Self = Self::from_bytes(*b"kern");
+    pub const KERX: Self = Self::from_bytes(*b"kerx");
     pub const MORX: Self = Self::from_bytes(*b"morx");
     pub const TRAK: Self = Self::from_bytes(*b"trak");
     pub const FEAT: Self = Self::from_bytes(*b"feat");
@@ -253,6 +254,7 @@ impl FontTableBitmask64 {
     pub const BIT_LTSH: u32 = 45;
     pub const BIT_VDMX: u32 = 46;
     pub const BIT_DSIG: u32 = 47;
+    pub const BIT_KERX: u32 = 48;
     pub const BIT_OTHER: u32 = 63;
 
     pub const fn bit_for_tag(tag: SfntTag) -> u32 {
@@ -305,6 +307,7 @@ impl FontTableBitmask64 {
             SfntTag::LTSH => Self::BIT_LTSH,
             SfntTag::VDMX => Self::BIT_VDMX,
             SfntTag::DSIG => Self::BIT_DSIG,
+            SfntTag::KERX => Self::BIT_KERX,
             _ => Self::BIT_OTHER,
         }
     }
@@ -340,7 +343,7 @@ impl FontTableBitmask64 {
 
     #[inline]
     pub const fn has_aat_layout(self) -> bool {
-        self.has(SfntTag::MORX) || self.has(SfntTag::KERN)
+        self.has(SfntTag::MORX) || self.has(SfntTag::KERN) || self.has(SfntTag::KERX)
     }
 
     #[inline]

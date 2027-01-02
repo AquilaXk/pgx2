@@ -17,7 +17,7 @@ mod truetype;
 mod varfont;
 
 #[doc(hidden)]
-pub use aat::{KernPair, KernTable, MorxTable};
+pub use aat::{KernPair, KernTable, KerxTable, MorxTable};
 #[doc(hidden)]
 pub use cff::{CffFontMeta, CffIndex};
 #[doc(hidden)]
@@ -27,7 +27,8 @@ pub use cmap::{
 };
 #[doc(hidden)]
 pub use colr_cpal::{
-    BgraColorRecord, ColoredOutlineLayer, ColrLayerRecord, ColrTable, CpalTable, SbixGlyphBitmap,
+    BgraColorRecord, CbdtCblcTable, CbdtGlyphBitmap, CbdtStrikeInfo, ColoredOutlineLayer,
+    ColrLayerRecord, ColrTable, CpalTable, SbixGlyphBitmap, SbixGraphicFormat, SbixStrikeGlyphMeta,
     SbixStrikeInfo, SbixTable,
 };
 #[doc(hidden)]

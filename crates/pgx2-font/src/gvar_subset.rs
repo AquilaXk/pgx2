@@ -17,6 +17,28 @@ const DELTAS_ARE_ZERO: u8 = 0x80;
 const DELTAS_ARE_WORDS: u8 = 0x40;
 const DELTA_RUN_COUNT_MASK: u8 = 0x3F;
 
+const MAX_GVAR_AXES: usize = 64;
+const MAX_GVAR_SHARED_TUPLES: usize = 4096;
+const MAX_GVAR_TUPLE_VARIATIONS: usize = 512;
+
+/// Rounded `gvar` variation deltas for raw TrueType simple glyph points and 4 phantom points.
+#[derive(Debug, Clone)]
+pub(crate) struct RawGlyphDeltas {
+    pub dx: Vec<i32>,
+    pub dy: Vec<i32>,
+    pub phantom_dx: [i32; 4],
+    pub phantom_dy: [i32; 4],
+}
+
+/// Rounded `gvar` variation deltas for TrueType composite glyph component offsets and 4 phantom points.
+#[derive(Debug, Clone)]
+pub(crate) struct CompoundGlyphDeltas {
+    pub comp_dx: Vec<i32>,
+    pub comp_dy: Vec<i32>,
+    pub phantom_dx: [i32; 4],
+    pub phantom_dy: [i32; 4],
+}
+
 #[derive(Debug, Clone)]
 pub struct GvarTable {
     pub axis_count: u16,
@@ -34,6 +56,14 @@ impl GvarTable {
                 detail: "gvar table under 20 bytes",
             });
         }
+        let major = be_u16_at(raw, 0).unwrap_or(0);
+        if major != 1 {
+            return Err(FontError::UnsupportedTableVersion {
+                tag: SfntTag::GVAR,
+                major,
+                minor: be_u16_at(raw, 2).unwrap_or(0),
+            });
+        }
         let axis_count = be_u16_at(raw, 4).unwrap_or(0);
         let shared_tuple_count = be_u16_at(raw, 6).unwrap_or(0) as usize;
         let shared_tuples_off = be_u32_at(raw, 8).unwrap_or(0) as usize;
@@ -42,18 +72,35 @@ impl GvarTable {
         let data_base = be_u32_at(raw, 16).unwrap_or(0) as usize;
 
         let ac = axis_count as usize;
-        if ac == 0 || glyph_count == 0 || data_base > raw.len() {
+        if ac == 0 || ac > MAX_GVAR_AXES || glyph_count == 0 || data_base > raw.len() {
             return Err(FontError::CorruptTable {
                 tag: SfntTag::GVAR,
                 detail: "invalid gvar header counts",
             });
         }
+        if shared_tuple_count > MAX_GVAR_SHARED_TUPLES {
+            return Err(FontError::CorruptTable {
+                tag: SfntTag::GVAR,
+                detail: "gvar sharedTupleCount exceeds safety cap",
+            });
+        }
 
         let mut shared_tuples = Vec::with_capacity(shared_tuple_count);
-        if shared_tuple_count > 0
-            && shared_tuples_off.saturating_add(shared_tuple_count.saturating_mul(ac * 2))
-                <= raw.len()
-        {
+        if shared_tuple_count > 0 {
+            let shared_bytes = shared_tuple_count
+                .checked_mul(ac)
+                .and_then(|v| v.checked_mul(2))
+                .and_then(|b| shared_tuples_off.checked_add(b))
+                .ok_or(FontError::CorruptTable {
+                    tag: SfntTag::GVAR,
+                    detail: "gvar shared tuples offset overflow",
+                })?;
+            if shared_bytes > raw.len() {
+                return Err(FontError::CorruptTable {
+                    tag: SfntTag::GVAR,
+                    detail: "gvar shared tuples array out of bounds",
+                });
+            }
             for t in 0..shared_tuple_count {
                 let mut coords = Vec::with_capacity(ac);
                 for a in 0..ac {
@@ -66,12 +113,16 @@ impl GvarTable {
 
         let offset_count = (glyph_count as usize) + 1;
         let long_offsets = (flags & 1) != 0;
-        let off_bytes = if long_offsets {
-            offset_count * 4
-        } else {
-            offset_count * 2
-        };
-        if 20 + off_bytes > raw.len() {
+        let off_bytes = offset_count
+            .checked_mul(if long_offsets { 4 } else { 2 })
+            .ok_or(FontError::CorruptTable {
+                tag: SfntTag::GVAR,
+                detail: "gvar offset table overflow",
+            })?;
+        if 20usize
+            .checked_add(off_bytes)
+            .is_none_or(|end| end > raw.len())
+        {
             return Err(FontError::CorruptTable {
                 tag: SfntTag::GVAR,
                 detail: "gvar glyphVariationDataOffsets truncated",
@@ -79,12 +130,20 @@ impl GvarTable {
         }
 
         let mut glyph_data_offsets = Vec::with_capacity(offset_count);
+        let mut prev_rel = 0usize;
         for i in 0..offset_count {
             let rel = if long_offsets {
                 be_u32_at(raw, 20 + i * 4).unwrap_or(0) as usize
             } else {
                 (be_u16_at(raw, 20 + i * 2).unwrap_or(0) as usize) * 2
             };
+            if rel < prev_rel || data_base.checked_add(rel).is_none_or(|abs| abs > raw.len()) {
+                return Err(FontError::CorruptTable {
+                    tag: SfntTag::GVAR,
+                    detail: "gvar glyphVariationDataOffsets invalid or out of bounds",
+                });
+            }
+            prev_rel = rel;
             glyph_data_offsets.push(rel);
         }
 
@@ -95,6 +154,280 @@ impl GvarTable {
             glyph_data_offsets,
             data_base,
         })
+    }
+
+    fn glyph_variation_slice<'a>(&self, gvar_raw: &'a [u8], glyph_id: u16) -> Option<&'a [u8]> {
+        if glyph_id >= self.glyph_count {
+            return None;
+        }
+        let idx = glyph_id as usize;
+        let rel0 = *self.glyph_data_offsets.get(idx)?;
+        let rel1 = *self.glyph_data_offsets.get(idx + 1)?;
+        if rel1 <= rel0 {
+            return None;
+        }
+        let start = self.data_base.checked_add(rel0)?;
+        let end = self.data_base.checked_add(rel1)?;
+        let gdata = gvar_raw.get(start..end)?;
+        if gdata.len() < 4 {
+            return None;
+        }
+        Some(gdata)
+    }
+
+    /// Computes variation deltas on raw pre-expansion TrueType simple glyph points plus 4 phantom points.
+    pub(crate) fn compute_simple_glyph_deltas(
+        &self,
+        gvar_raw: &[u8],
+        glyph_id: u16,
+        norm_coords_q14: &[i16],
+        orig_points: &[DesignPoint],
+        end_pts: &[usize],
+    ) -> Option<RawGlyphDeltas> {
+        if norm_coords_q14.is_empty() || norm_coords_q14.iter().all(|&c| c == 0) {
+            return None;
+        }
+        let gdata = self.glyph_variation_slice(gvar_raw, glyph_id)?;
+        let num_pts = orig_points.len();
+        let total_with_phantoms = num_pts.checked_add(4)?;
+        let (acc_dx_q14, acc_dy_q14) = self.accumulate_glyph_deltas(
+            gdata,
+            norm_coords_q14,
+            num_pts,
+            total_with_phantoms,
+            Some((orig_points, end_pts)),
+        )?;
+
+        let mut dx = Vec::with_capacity(num_pts);
+        let mut dy = Vec::with_capacity(num_pts);
+        for i in 0..num_pts {
+            dx.push(round_q14_to_i32(acc_dx_q14[i]));
+            dy.push(round_q14_to_i32(acc_dy_q14[i]));
+        }
+        let mut phantom_dx = [0i32; 4];
+        let mut phantom_dy = [0i32; 4];
+        for p in 0..4 {
+            phantom_dx[p] = round_q14_to_i32(acc_dx_q14[num_pts + p]);
+            phantom_dy[p] = round_q14_to_i32(acc_dy_q14[num_pts + p]);
+        }
+        Some(RawGlyphDeltas {
+            dx,
+            dy,
+            phantom_dx,
+            phantom_dy,
+        })
+    }
+
+    /// Computes variation deltas for TrueType composite glyph component offsets plus 4 phantom points.
+    pub(crate) fn compute_compound_glyph_deltas(
+        &self,
+        gvar_raw: &[u8],
+        glyph_id: u16,
+        norm_coords_q14: &[i16],
+        component_count: usize,
+    ) -> Option<CompoundGlyphDeltas> {
+        if norm_coords_q14.is_empty() || norm_coords_q14.iter().all(|&c| c == 0) {
+            return None;
+        }
+        let gdata = self.glyph_variation_slice(gvar_raw, glyph_id)?;
+        let total_with_phantoms = component_count.checked_add(4)?;
+        let (acc_dx_q14, acc_dy_q14) = self.accumulate_glyph_deltas(
+            gdata,
+            norm_coords_q14,
+            component_count,
+            total_with_phantoms,
+            None,
+        )?;
+
+        let mut comp_dx = Vec::with_capacity(component_count);
+        let mut comp_dy = Vec::with_capacity(component_count);
+        for i in 0..component_count {
+            comp_dx.push(round_q14_to_i32(acc_dx_q14[i]));
+            comp_dy.push(round_q14_to_i32(acc_dy_q14[i]));
+        }
+        let mut phantom_dx = [0i32; 4];
+        let mut phantom_dy = [0i32; 4];
+        for p in 0..4 {
+            phantom_dx[p] = round_q14_to_i32(acc_dx_q14[component_count + p]);
+            phantom_dy[p] = round_q14_to_i32(acc_dy_q14[component_count + p]);
+        }
+        Some(CompoundGlyphDeltas {
+            comp_dx,
+            comp_dy,
+            phantom_dx,
+            phantom_dy,
+        })
+    }
+
+    fn accumulate_glyph_deltas(
+        &self,
+        gdata: &[u8],
+        norm_coords_q14: &[i16],
+        num_primary: usize,
+        total_with_phantoms: usize,
+        simple_iup: Option<(&[DesignPoint], &[usize])>,
+    ) -> Option<(Vec<i64>, Vec<i64>)> {
+        let tuple_cnt_raw = be_u16_at(gdata, 0)?;
+        let has_shared_pts = (tuple_cnt_raw & 0x8000) != 0;
+        let tuple_cnt = (tuple_cnt_raw & 0x0FFF) as usize;
+        let serialized_off = be_u16_at(gdata, 2)? as usize;
+        if tuple_cnt == 0 || serialized_off >= gdata.len() {
+            return None;
+        }
+
+        let mut ser_cursor = serialized_off;
+        let shared_points = if has_shared_pts {
+            unpack_point_numbers(gdata, &mut ser_cursor, total_with_phantoms)?
+        } else {
+            Vec::new()
+        };
+
+        let ac = self.axis_count as usize;
+        let mut hdr_cursor = 4usize;
+        let mut acc_dx_q14 = vec![0i64; total_with_phantoms];
+        let mut acc_dy_q14 = vec![0i64; total_with_phantoms];
+        let mut any_applied = false;
+
+        for _ in 0..tuple_cnt.min(MAX_GVAR_TUPLE_VARIATIONS) {
+            if hdr_cursor.checked_add(4).is_none_or(|e| e > gdata.len()) {
+                break;
+            }
+            let var_data_size = be_u16_at(gdata, hdr_cursor)? as usize;
+            let tuple_index = be_u16_at(gdata, hdr_cursor + 2)?;
+            hdr_cursor += 4;
+
+            let mut peak: Vec<i16> = Vec::with_capacity(ac);
+            if (tuple_index & EMBEDDED_PEAK_TUPLE) != 0 {
+                let peak_bytes = ac.checked_mul(2)?;
+                if hdr_cursor
+                    .checked_add(peak_bytes)
+                    .is_none_or(|e| e > gdata.len())
+                {
+                    break;
+                }
+                for a in 0..ac {
+                    peak.push(be_i16_at(gdata, hdr_cursor + a * 2).unwrap_or(0));
+                }
+                hdr_cursor += peak_bytes;
+            } else {
+                let st_idx = (tuple_index & TUPLE_INDEX_MASK) as usize;
+                if let Some(st) = self.shared_tuples.get(st_idx) {
+                    peak.extend_from_slice(st);
+                } else {
+                    ser_cursor = ser_cursor.saturating_add(var_data_size).min(gdata.len());
+                    continue;
+                }
+            }
+
+            let mut inter_start: Option<Vec<i16>> = None;
+            let mut inter_end: Option<Vec<i16>> = None;
+            if (tuple_index & INTERMEDIATE_REGION) != 0 {
+                let inter_bytes = ac.checked_mul(4)?;
+                if hdr_cursor
+                    .checked_add(inter_bytes)
+                    .is_none_or(|e| e > gdata.len())
+                {
+                    break;
+                }
+                let mut sv = Vec::with_capacity(ac);
+                let mut ev = Vec::with_capacity(ac);
+                for a in 0..ac {
+                    sv.push(be_i16_at(gdata, hdr_cursor + a * 2).unwrap_or(0));
+                    ev.push(be_i16_at(gdata, hdr_cursor + (ac + a) * 2).unwrap_or(0));
+                }
+                hdr_cursor += inter_bytes;
+                inter_start = Some(sv);
+                inter_end = Some(ev);
+            }
+
+            let tuple_ser_end = ser_cursor.saturating_add(var_data_size).min(gdata.len());
+            let scalar_q14 = compute_tuple_scalar_q14(
+                &peak,
+                inter_start.as_deref(),
+                inter_end.as_deref(),
+                norm_coords_q14,
+            );
+            if scalar_q14 == 0 {
+                ser_cursor = tuple_ser_end;
+                continue;
+            }
+
+            let tuple_slice = &gdata[..tuple_ser_end];
+            let mut local_ser = ser_cursor;
+            let active_pts = if (tuple_index & PRIVATE_POINT_NUMBERS) != 0 {
+                match unpack_point_numbers(tuple_slice, &mut local_ser, total_with_phantoms) {
+                    Some(v) => v,
+                    None => {
+                        ser_cursor = tuple_ser_end;
+                        continue;
+                    }
+                }
+            } else {
+                shared_points.clone()
+            };
+
+            let delta_cnt = if active_pts.is_empty() {
+                total_with_phantoms
+            } else {
+                active_pts.len()
+            };
+            let Some(dx_vals) = unpack_deltas(tuple_slice, &mut local_ser, delta_cnt) else {
+                ser_cursor = tuple_ser_end;
+                continue;
+            };
+            let Some(dy_vals) = unpack_deltas(tuple_slice, &mut local_ser, delta_cnt) else {
+                ser_cursor = tuple_ser_end;
+                continue;
+            };
+
+            any_applied = true;
+            if active_pts.is_empty() {
+                for p_i in 0..total_with_phantoms {
+                    acc_dx_q14[p_i] = acc_dx_q14[p_i]
+                        .saturating_add((dx_vals[p_i] as i64).saturating_mul(scalar_q14 as i64));
+                    acc_dy_q14[p_i] = acc_dy_q14[p_i]
+                        .saturating_add((dy_vals[p_i] as i64).saturating_mul(scalar_q14 as i64));
+                }
+            } else {
+                let mut touched = vec![false; num_primary];
+                let mut local_dx = vec![0i32; total_with_phantoms];
+                let mut local_dy = vec![0i32; total_with_phantoms];
+                for (slot, &pt_idx) in active_pts.iter().enumerate() {
+                    let pi = pt_idx as usize;
+                    if pi < num_primary {
+                        touched[pi] = true;
+                        local_dx[pi] = dx_vals[slot];
+                        local_dy[pi] = dy_vals[slot];
+                    } else if pi < total_with_phantoms {
+                        local_dx[pi] = dx_vals[slot];
+                        local_dy[pi] = dy_vals[slot];
+                    }
+                }
+                if let Some((orig_points, end_pts)) = simple_iup {
+                    interpolate_raw_points_iup(
+                        orig_points,
+                        end_pts,
+                        &touched,
+                        &mut local_dx[..num_primary],
+                        &mut local_dy[..num_primary],
+                    );
+                }
+                for p_i in 0..total_with_phantoms {
+                    acc_dx_q14[p_i] = acc_dx_q14[p_i]
+                        .saturating_add((local_dx[p_i] as i64).saturating_mul(scalar_q14 as i64));
+                    acc_dy_q14[p_i] = acc_dy_q14[p_i]
+                        .saturating_add((local_dy[p_i] as i64).saturating_mul(scalar_q14 as i64));
+                }
+            }
+
+            ser_cursor = tuple_ser_end;
+        }
+
+        if any_applied {
+            Some((acc_dx_q14, acc_dy_q14))
+        } else {
+            None
+        }
     }
 
     pub fn apply_variation_to_outline(
@@ -111,28 +444,9 @@ impl GvarTable {
         {
             return;
         }
-        let idx = glyph_id as usize;
-        let Some(&rel0) = self.glyph_data_offsets.get(idx) else {
+        let Some(gdata) = self.glyph_variation_slice(gvar_raw, glyph_id) else {
             return;
         };
-        let Some(&rel1) = self.glyph_data_offsets.get(idx + 1) else {
-            return;
-        };
-        if rel1 <= rel0 {
-            return;
-        }
-        let Some(start) = self.data_base.checked_add(rel0) else {
-            return;
-        };
-        let Some(end) = self.data_base.checked_add(rel1) else {
-            return;
-        };
-        let Some(gdata) = gvar_raw.get(start..end) else {
-            return;
-        };
-        if gdata.len() < 4 {
-            return;
-        }
 
         let orig_pts = collect_outline_points(&outline.commands);
         let num_pts = orig_pts.len();
@@ -141,141 +455,54 @@ impl GvarTable {
         }
         let total_with_phantoms = num_pts + 4;
 
-        let tuple_cnt_raw = be_u16_at(gdata, 0).unwrap_or(0);
-        let has_shared_pts = (tuple_cnt_raw & 0x8000) != 0;
-        let tuple_cnt = (tuple_cnt_raw & 0x0FFF) as usize;
-        let serialized_off = be_u16_at(gdata, 2).unwrap_or(0) as usize;
-        if tuple_cnt == 0 || serialized_off >= gdata.len() {
-            return;
+        let mut raw_points = Vec::with_capacity(num_pts);
+        let mut end_pts = Vec::new();
+        let mut last_cid: Option<usize> = None;
+        for (idx, &(pt, cid)) in orig_pts.iter().enumerate() {
+            raw_points.push(pt);
+            if let Some(prev) = last_cid {
+                if cid != prev {
+                    end_pts.push(idx - 1);
+                }
+            }
+            last_cid = Some(cid);
+        }
+        if !raw_points.is_empty() {
+            end_pts.push(raw_points.len() - 1);
         }
 
-        let mut ser_cursor = serialized_off;
-        let shared_points = if has_shared_pts {
-            match unpack_point_numbers(gdata, &mut ser_cursor, total_with_phantoms) {
-                Some(v) => v,
-                None => return,
-            }
-        } else {
-            Vec::new()
+        let Some((acc_dx_q14, acc_dy_q14)) = self.accumulate_glyph_deltas(
+            gdata,
+            norm_coords_q14,
+            num_pts,
+            total_with_phantoms,
+            Some((&raw_points, &end_pts)),
+        ) else {
+            return;
         };
 
-        let ac = self.axis_count as usize;
-        let mut hdr_cursor = 4usize;
-        let mut acc_dx_q14 = vec![0i64; num_pts];
-        let mut acc_dy_q14 = vec![0i64; num_pts];
-
-        for _ in 0..tuple_cnt.min(128) {
-            if hdr_cursor + 4 > gdata.len() {
-                break;
-            }
-            let var_data_size = be_u16_at(gdata, hdr_cursor).unwrap_or(0) as usize;
-            let tuple_index = be_u16_at(gdata, hdr_cursor + 2).unwrap_or(0);
-            hdr_cursor += 4;
-
-            let mut peak: Vec<i16> = Vec::with_capacity(ac);
-            if (tuple_index & EMBEDDED_PEAK_TUPLE) != 0 {
-                if hdr_cursor + ac * 2 > gdata.len() {
-                    break;
-                }
-                for a in 0..ac {
-                    peak.push(be_i16_at(gdata, hdr_cursor + a * 2).unwrap_or(0));
-                }
-                hdr_cursor += ac * 2;
-            } else {
-                let st_idx = (tuple_index & TUPLE_INDEX_MASK) as usize;
-                if let Some(st) = self.shared_tuples.get(st_idx) {
-                    peak.extend_from_slice(st);
-                } else {
-                    ser_cursor = ser_cursor.saturating_add(var_data_size);
-                    continue;
-                }
-            }
-
-            let mut inter_start: Option<Vec<i16>> = None;
-            let mut inter_end: Option<Vec<i16>> = None;
-            if (tuple_index & INTERMEDIATE_REGION) != 0 {
-                if hdr_cursor + ac * 4 > gdata.len() {
-                    break;
-                }
-                let mut sv = Vec::with_capacity(ac);
-                let mut ev = Vec::with_capacity(ac);
-                for a in 0..ac {
-                    sv.push(be_i16_at(gdata, hdr_cursor + a * 2).unwrap_or(0));
-                    ev.push(be_i16_at(gdata, hdr_cursor + (ac + a) * 2).unwrap_or(0));
-                }
-                hdr_cursor += ac * 4;
-                inter_start = Some(sv);
-                inter_end = Some(ev);
-            }
-
-            let tuple_ser_end = (ser_cursor + var_data_size).min(gdata.len());
-            let scalar_q14 = compute_tuple_scalar_q14(
-                &peak,
-                inter_start.as_deref(),
-                inter_end.as_deref(),
-                norm_coords_q14,
-            );
-            if scalar_q14 == 0 {
-                ser_cursor = tuple_ser_end;
-                continue;
-            }
-
-            let mut local_ser = ser_cursor;
-            let active_pts = if (tuple_index & PRIVATE_POINT_NUMBERS) != 0 {
-                match unpack_point_numbers(gdata, &mut local_ser, total_with_phantoms) {
-                    Some(v) => v,
-                    None => {
-                        ser_cursor = tuple_ser_end;
-                        continue;
-                    }
-                }
-            } else {
-                shared_points.clone()
-            };
-
-            let delta_cnt = if active_pts.is_empty() {
-                total_with_phantoms
-            } else {
-                active_pts.len()
-            };
-            let Some(dx_vals) = unpack_deltas(gdata, &mut local_ser, delta_cnt) else {
-                ser_cursor = tuple_ser_end;
-                continue;
-            };
-            let Some(dy_vals) = unpack_deltas(gdata, &mut local_ser, delta_cnt) else {
-                ser_cursor = tuple_ser_end;
-                continue;
-            };
-
-            if active_pts.is_empty() {
-                for p_i in 0..num_pts {
-                    acc_dx_q14[p_i] += (dx_vals[p_i] as i64) * (scalar_q14 as i64);
-                    acc_dy_q14[p_i] += (dy_vals[p_i] as i64) * (scalar_q14 as i64);
-                }
-            } else {
-                let mut touched = vec![false; num_pts];
-                let mut local_dx = vec![0i32; num_pts];
-                let mut local_dy = vec![0i32; num_pts];
-                for (slot, &pt_idx) in active_pts.iter().enumerate() {
-                    let pi = pt_idx as usize;
-                    if pi < num_pts {
-                        touched[pi] = true;
-                        local_dx[pi] = dx_vals[slot];
-                        local_dy[pi] = dy_vals[slot];
-                    }
-                }
-                interpolate_untouched_points_iup(&orig_pts, &touched, &mut local_dx, &mut local_dy);
-                for p_i in 0..num_pts {
-                    acc_dx_q14[p_i] += (local_dx[p_i] as i64) * (scalar_q14 as i64);
-                    acc_dy_q14[p_i] += (local_dy[p_i] as i64) * (scalar_q14 as i64);
-                }
-            }
-
-            ser_cursor = tuple_ser_end;
-        }
-
-        apply_deltas_to_outline_commands(&mut outline.commands, &acc_dx_q14, &acc_dy_q14);
+        apply_deltas_to_outline_commands(
+            &mut outline.commands,
+            &acc_dx_q14[..num_pts],
+            &acc_dy_q14[..num_pts],
+        );
         outline.recompute_control_bounds();
+    }
+}
+
+#[inline]
+const fn round_q14_to_i32(v: i64) -> i32 {
+    let q = if v >= 0 {
+        (v + 8_192) / 16_384
+    } else {
+        (v - 8_192) / 16_384
+    };
+    if q > i32::MAX as i64 {
+        i32::MAX
+    } else if q < i32::MIN as i64 {
+        i32::MIN
+    } else {
+        q as i32
     }
 }
 
@@ -335,7 +562,7 @@ fn unpack_point_numbers(raw: &[u8], pos: &mut usize, max_pts: usize) -> Option<V
         *pos += 1;
         (((b0 & 0x7F) as usize) << 8) | b1
     };
-    if total > max_pts + 64 {
+    if total > max_pts.saturating_add(64) {
         return None;
     }
     let mut out = Vec::with_capacity(total);
@@ -366,6 +593,9 @@ fn unpack_point_numbers(raw: &[u8], pos: &mut usize, max_pts: usize) -> Option<V
 }
 
 fn unpack_deltas(raw: &[u8], pos: &mut usize, count: usize) -> Option<Vec<i32>> {
+    if count > 65_536 {
+        return None;
+    }
     let mut out = Vec::with_capacity(count);
     while out.len() < count {
         let ctrl = *raw.get(*pos)?;
@@ -419,27 +649,30 @@ fn collect_outline_points(cmds: &[DesignOutlineCmd]) -> Vec<(DesignPoint, usize)
     pts
 }
 
-fn interpolate_untouched_points_iup(
-    pts: &[(DesignPoint, usize)],
+fn interpolate_raw_points_iup(
+    pts: &[DesignPoint],
+    end_pts: &[usize],
     touched: &[bool],
     dx: &mut [i32],
     dy: &mut [i32],
 ) {
+    let n = pts.len();
     let mut start = 0usize;
-    while start < pts.len() {
-        let cid = pts[start].1;
-        let mut end = start + 1;
-        while end < pts.len() && pts[end].1 == cid {
-            end += 1;
+    for &end_inclusive in end_pts {
+        let end = end_inclusive.saturating_add(1).min(n);
+        if end > start {
+            iup_raw_contour_axis(pts, touched, dx, start, end, true);
+            iup_raw_contour_axis(pts, touched, dy, start, end, false);
         }
-        iup_contour_axis(pts, touched, dx, start, end, true);
-        iup_contour_axis(pts, touched, dy, start, end, false);
         start = end;
+        if start >= n {
+            break;
+        }
     }
 }
 
-fn iup_contour_axis(
-    pts: &[(DesignPoint, usize)],
+fn iup_raw_contour_axis(
+    pts: &[DesignPoint],
     touched: &[bool],
     deltas: &mut [i32],
     start: usize,
@@ -459,9 +692,9 @@ fn iup_contour_axis(
     }
     let coord = |idx: usize| -> i32 {
         if is_x {
-            pts[idx].0.x
+            pts[idx].x
         } else {
-            pts[idx].0.y
+            pts[idx].y
         }
     };
     let k_len = touched_in_contour.len();
@@ -487,9 +720,15 @@ fn iup_contour_axis(
                 } else if c >= max_c {
                     max_d
                 } else {
-                    let span = (max_c - min_c).max(1) as i64;
-                    let num = (c - min_c) as i64;
-                    (min_d as i64 + (((max_d - min_d) as i64 * num + span / 2) / span)) as i32
+                    let span = (max_c as i64 - min_c as i64).max(1);
+                    let num = c as i64 - min_c as i64;
+                    let diff = max_d as i64 - min_d as i64;
+                    let interp = if diff * num >= 0 {
+                        (diff * num + span / 2) / span
+                    } else {
+                        (diff * num - span / 2) / span
+                    };
+                    (min_d as i64 + interp) as i32
                 };
             }
             cur = if cur + 1 < end { cur + 1 } else { start };
@@ -500,16 +739,8 @@ fn iup_contour_axis(
 fn apply_deltas_to_outline_commands(cmds: &mut [DesignOutlineCmd], dx_q14: &[i64], dy_q14: &[i64]) {
     let mut k = 0usize;
     let shift = |p: &mut DesignPoint, idx: usize| {
-        let sx = if dx_q14[idx] >= 0 {
-            (dx_q14[idx] + 8_192) >> 14
-        } else {
-            (dx_q14[idx] - 8_192) >> 14
-        } as i32;
-        let sy = if dy_q14[idx] >= 0 {
-            (dy_q14[idx] + 8_192) >> 14
-        } else {
-            (dy_q14[idx] - 8_192) >> 14
-        } as i32;
+        let sx = round_q14_to_i32(dx_q14[idx]);
+        let sy = round_q14_to_i32(dy_q14[idx]);
         p.x = p.x.saturating_add(sx);
         p.y = p.y.saturating_add(sy);
     };
