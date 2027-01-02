@@ -450,6 +450,54 @@ def compute_fixture_content_digest(pages_path: pathlib.Path) -> str:
     return h.hexdigest()[:16]
 
 
+TILE_GRID_ROWS = 4
+TILE_GRID_COLS = 4
+
+_SRGB_TO_LIN: Tuple[float, ...] = tuple(
+    (c / 255.0) / 12.92
+    if (c / 255.0) <= 0.04045
+    else (((c / 255.0) + 0.055) / 1.055) ** 2.4
+    for c in range(256)
+)
+_XYZ_XR: Tuple[float, ...] = tuple(0.4124564 * v / 0.95047 for v in _SRGB_TO_LIN)
+_XYZ_XG: Tuple[float, ...] = tuple(0.3575761 * v / 0.95047 for v in _SRGB_TO_LIN)
+_XYZ_XB: Tuple[float, ...] = tuple(0.1804375 * v / 0.95047 for v in _SRGB_TO_LIN)
+_XYZ_YR: Tuple[float, ...] = tuple(0.2126729 * v for v in _SRGB_TO_LIN)
+_XYZ_YG: Tuple[float, ...] = tuple(0.7151522 * v for v in _SRGB_TO_LIN)
+_XYZ_YB: Tuple[float, ...] = tuple(0.0721750 * v for v in _SRGB_TO_LIN)
+_XYZ_ZR: Tuple[float, ...] = tuple(0.0193339 * v / 1.08883 for v in _SRGB_TO_LIN)
+_XYZ_ZG: Tuple[float, ...] = tuple(0.1191920 * v / 1.08883 for v in _SRGB_TO_LIN)
+_XYZ_ZB: Tuple[float, ...] = tuple(0.9503041 * v / 1.08883 for v in _SRGB_TO_LIN)
+_LAB_EPSILON = 216.0 / 24389.0
+_LAB_KAPPA_SCALE = 841.0 / 108.0
+_LAB_OFFSET = 4.0 / 29.0
+_ONE_THIRD = 1.0 / 3.0
+
+
+def rgb_to_cielab_d65(r: int, g: int, b: int) -> Tuple[float, float, float]:
+    """Convert 8-bit sRGB to CIE L*a*b* (D65 2-degree observer, IEC 61966-2-1)."""
+    xr = _XYZ_XR[r] + _XYZ_XG[g] + _XYZ_XB[b]
+    yr = _XYZ_YR[r] + _XYZ_YG[g] + _XYZ_YB[b]
+    zr = _XYZ_ZR[r] + _XYZ_ZG[g] + _XYZ_ZB[b]
+    fx = xr ** _ONE_THIRD if xr > _LAB_EPSILON else _LAB_KAPPA_SCALE * xr + _LAB_OFFSET
+    fy = yr ** _ONE_THIRD if yr > _LAB_EPSILON else _LAB_KAPPA_SCALE * yr + _LAB_OFFSET
+    fz = zr ** _ONE_THIRD if zr > _LAB_EPSILON else _LAB_KAPPA_SCALE * zr + _LAB_OFFSET
+    return (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+
+
+def is_pastel_foreground(r: int, g: int, b: int) -> bool:
+    """Extended foreground mask capturing faint pastel fills (#F8F9FB, #F1F5F9) and gridlines."""
+    hi = r if r >= g else g
+    if b > hi:
+        hi = b
+    if hi < 252:
+        return True
+    lo = r if r <= g else g
+    if b < lo:
+        lo = b
+    return (hi - lo) > 4
+
+
 def compute_metrics(
     w: int, h: int, gen: bytearray, ref: bytearray
 ) -> Dict[str, Any]:
@@ -465,42 +513,173 @@ def compute_metrics(
     fg_abs_sum = 0.0
     ref_ink = 0
     gen_ink = 0
+    de_sum = 0.0
+    fg_de_sum = 0.0
+    pastel_fg_union = 0
+    pastel_fg_inter = 0
+    pastel_fg_within16 = 0
+    pastel_fg_de_sum = 0.0
+    pastel_ref_ink = 0
+    pastel_gen_ink = 0
+    tile_count = TILE_GRID_ROWS * TILE_GRID_COLS
+    tile_px = [0] * tile_count
+    tile_de_sum = [0.0] * tile_count
+    tile_win_sum = [0.0] * tile_count
+    tile_win_cnt = [0] * tile_count
+    tx_by_x = [
+        min(TILE_GRID_COLS - 1, (x * TILE_GRID_COLS) // max(1, w)) for x in range(w)
+    ]
+    ty_by_y = [
+        min(TILE_GRID_ROWS - 1, (y * TILE_GRID_ROWS) // max(1, h)) for y in range(h)
+    ]
+    lab_cache: Dict[int, Tuple[float, float, float]] = {}
+    xr_t, xg_t, xb_t = _XYZ_XR, _XYZ_XG, _XYZ_XB
+    yr_t, yg_t, yb_t = _XYZ_YR, _XYZ_YG, _XYZ_YB
+    zr_t, zg_t, zb_t = _XYZ_ZR, _XYZ_ZG, _XYZ_ZB
+    eps = _LAB_EPSILON
+    kscale = _LAB_KAPPA_SCALE
+    loff = _LAB_OFFSET
+    ot = _ONE_THIRD
     lg = [0.0] * n
     lr = [0.0] * n
-    for i in range(n):
-        o = i * 3
-        gr, gg, gb = gen[o], gen[o + 1], gen[o + 2]
-        rr, rg, rb = ref[o], ref[o + 1], ref[o + 2]
-        dr = abs(gr - rr)
-        dg = abs(gg - rg)
-        db = abs(gb - rb)
-        md = max(dr, dg, db)
-        mean_d = (dr + dg + db) / 3.0
-        abs_sum += mean_d
-        sq_sum += (dr * dr + dg * dg + db * db) / 3.0
-        if md == 0:
-            exact += 1
-        if md <= 16:
-            within16 += 1
-        y_g = 0.299 * gr + 0.587 * gg + 0.114 * gb
-        y_r = 0.299 * rr + 0.587 * rg + 0.114 * rb
-        lg[i] = y_g
-        lr[i] = y_r
-        gi = y_g < 240.0
-        ri = y_r < 240.0
-        if ri:
-            ref_ink += 1
-        if gi:
-            gen_ink += 1
-        if gi or ri:
-            fg_union += 1
-            fg_abs_sum += mean_d
-            if md == 0:
-                fg_exact += 1
+    for y in range(h):
+        ty_base = ty_by_y[y] * TILE_GRID_COLS
+        row_i = y * w
+        for x in range(w):
+            i = row_i + x
+            o = i * 3
+            gr, gg, gb = gen[o], gen[o + 1], gen[o + 2]
+            rr, rg, rb = ref[o], ref[o + 1], ref[o + 2]
+            tid = ty_base + tx_by_x[x]
+            tile_px[tid] += 1
+            if gr == rr and gg == rg and gb == rb:
+                exact += 1
+                within16 += 1
+                if gr == 255 and gg == 255 and gb == 255:
+                    lg[i] = 255.0
+                    lr[i] = 255.0
+                    continue
+                y_g = 0.299 * gr + 0.587 * gg + 0.114 * gb
+                lg[i] = y_g
+                lr[i] = y_g
+                if y_g < 240.0:
+                    ref_ink += 1
+                    gen_ink += 1
+                    fg_union += 1
+                    fg_inter += 1
+                    fg_exact += 1
+                    fg_within16 += 1
+                g_hi = gr if gr >= gg else gg
+                if gb > g_hi:
+                    g_hi = gb
+                if g_hi < 252:
+                    pgi = True
+                else:
+                    g_lo = gr if gr <= gg else gg
+                    if gb < g_lo:
+                        g_lo = gb
+                    pgi = (g_hi - g_lo) > 4
+                if pgi:
+                    pastel_ref_ink += 1
+                    pastel_gen_ink += 1
+                    pastel_fg_union += 1
+                    pastel_fg_inter += 1
+                    pastel_fg_within16 += 1
+                continue
+
+            dr = abs(gr - rr)
+            dg = abs(gg - rg)
+            db = abs(gb - rb)
+            md = dr if dr >= dg else dg
+            if db > md:
+                md = db
+            mean_d = (dr + dg + db) / 3.0
+            abs_sum += mean_d
+            sq_sum += (dr * dr + dg * dg + db * db) / 3.0
+            gk = (gr << 16) | (gg << 8) | gb
+            glab = lab_cache.get(gk)
+            if glab is None:
+                xr = xr_t[gr] + xg_t[gg] + xb_t[gb]
+                yr = yr_t[gr] + yg_t[gg] + yb_t[gb]
+                zr = zr_t[gr] + zg_t[gg] + zb_t[gb]
+                fx = xr ** ot if xr > eps else kscale * xr + loff
+                fy = yr ** ot if yr > eps else kscale * yr + loff
+                fz = zr ** ot if zr > eps else kscale * zr + loff
+                glab = (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+                if len(lab_cache) < 8192:
+                    lab_cache[gk] = glab
+            rk = (rr << 16) | (rg << 8) | rb
+            rlab = lab_cache.get(rk)
+            if rlab is None:
+                xr = xr_t[rr] + xg_t[rg] + xb_t[rb]
+                yr = yr_t[rr] + yg_t[rg] + yb_t[rb]
+                zr = zr_t[rr] + zg_t[rg] + zb_t[rb]
+                fx = xr ** ot if xr > eps else kscale * xr + loff
+                fy = yr ** ot if yr > eps else kscale * yr + loff
+                fz = zr ** ot if zr > eps else kscale * zr + loff
+                rlab = (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+                if len(lab_cache) < 8192:
+                    lab_cache[rk] = rlab
+            dl = glab[0] - rlab[0]
+            da = glab[1] - rlab[1]
+            db_lab = glab[2] - rlab[2]
+            de = math.sqrt(dl * dl + da * da + db_lab * db_lab)
+            de_sum += de
+            tile_de_sum[tid] += de
             if md <= 16:
-                fg_within16 += 1
-        if gi and ri:
-            fg_inter += 1
+                within16 += 1
+            y_g = 0.299 * gr + 0.587 * gg + 0.114 * gb
+            y_r = 0.299 * rr + 0.587 * rg + 0.114 * rb
+            lg[i] = y_g
+            lr[i] = y_r
+            gi = y_g < 240.0
+            ri = y_r < 240.0
+            if ri:
+                ref_ink += 1
+            if gi:
+                gen_ink += 1
+            if gi or ri:
+                fg_union += 1
+                fg_abs_sum += mean_d
+                fg_de_sum += de
+                if md <= 16:
+                    fg_within16 += 1
+            if gi and ri:
+                fg_inter += 1
+
+            g_hi = gr if gr >= gg else gg
+            if gb > g_hi:
+                g_hi = gb
+            if g_hi < 252:
+                pgi = True
+            else:
+                g_lo = gr if gr <= gg else gg
+                if gb < g_lo:
+                    g_lo = gb
+                pgi = (g_hi - g_lo) > 4
+
+            r_hi = rr if rr >= rg else rg
+            if rb > r_hi:
+                r_hi = rb
+            if r_hi < 252:
+                pri = True
+            else:
+                r_lo = rr if rr <= rg else rg
+                if rb < r_lo:
+                    r_lo = rb
+                pri = (r_hi - r_lo) > 4
+
+            if pri:
+                pastel_ref_ink += 1
+            if pgi:
+                pastel_gen_ink += 1
+            if pgi or pri:
+                pastel_fg_union += 1
+                pastel_fg_de_sum += de
+                if md <= 16:
+                    pastel_fg_within16 += 1
+            if pgi and pri:
+                pastel_fg_inter += 1
 
     c1 = (0.01 * 255.0) ** 2
     c2 = (0.03 * 255.0) ** 2
@@ -509,6 +688,8 @@ def compute_metrics(
     fg_win_sum = 0.0
     fg_win_cnt = 0
     for wy in range(0, h - 7, 8):
+        wty = min(TILE_GRID_ROWS - 1, ((wy + 4) * TILE_GRID_ROWS) // max(1, h))
+        wty_base = wty * TILE_GRID_COLS
         for wx in range(0, w - 7, 8):
             sx = sy = 0.0
             has_fg = False
@@ -543,9 +724,36 @@ def compute_metrics(
             )
             win_sum += ssim
             win_cnt += 1
+            wtid = wty_base + min(
+                TILE_GRID_COLS - 1, ((wx + 4) * TILE_GRID_COLS) // max(1, w)
+            )
+            tile_win_sum[wtid] += ssim
+            tile_win_cnt[wtid] += 1
             if has_fg:
                 fg_win_sum += ssim
                 fg_win_cnt += 1
+
+    worst_tile_ssim = 1.0
+    worst_tile_ssim_rc = [0, 0]
+    has_any_tile_win = False
+    for tid in range(tile_count):
+        cnt = tile_win_cnt[tid]
+        if cnt > 0:
+            t_ssim = tile_win_sum[tid] / cnt
+            if not has_any_tile_win or t_ssim < worst_tile_ssim:
+                has_any_tile_win = True
+                worst_tile_ssim = t_ssim
+                worst_tile_ssim_rc = [tid // TILE_GRID_COLS, tid % TILE_GRID_COLS]
+
+    worst_tile_de = 0.0
+    worst_tile_de_rc = [0, 0]
+    for tid in range(tile_count):
+        px = tile_px[tid]
+        if px > 0:
+            t_de = tile_de_sum[tid] / px
+            if t_de > worst_tile_de:
+                worst_tile_de = t_de
+                worst_tile_de_rc = [tid // TILE_GRID_COLS, tid % TILE_GRID_COLS]
 
     return {
         "width": w,
@@ -568,6 +776,27 @@ def compute_metrics(
         "fg_window_ssim_8x8": round(fg_win_sum / max(1, fg_win_cnt), 4)
         if fg_win_cnt
         else 1.0,
+        "delta_e_76": round(de_sum / max(1, n), 3),
+        "fg_delta_e": round(fg_de_sum / max(1, fg_union), 3) if fg_union else 0.0,
+        "pastel_fg_iou": round(pastel_fg_inter / float(pastel_fg_union), 4)
+        if pastel_fg_union
+        else 1.0,
+        "pastel_fg_w16": round(
+            pastel_fg_within16 * 100.0 / max(1, pastel_fg_union), 3
+        )
+        if pastel_fg_union
+        else 100.0,
+        "pastel_fg_delta_e": round(
+            pastel_fg_de_sum / max(1, pastel_fg_union), 3
+        )
+        if pastel_fg_union
+        else 0.0,
+        "pastel_ref_ink_px": pastel_ref_ink,
+        "pastel_gen_ink_px": pastel_gen_ink,
+        "worst_tile_ssim8": round(worst_tile_ssim, 4),
+        "worst_tile_ssim8_rc": worst_tile_ssim_rc,
+        "worst_tile_delta_e": round(worst_tile_de, 3),
+        "worst_tile_delta_e_rc": worst_tile_de_rc,
     }
 
 
@@ -938,15 +1167,187 @@ def enforce_monotonic_baseline_guard(
     return violations
 
 
+def _paint_rect(
+    buf: bytearray,
+    w: int,
+    h: int,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    rgb: Tuple[int, int, int],
+) -> None:
+    r, g, b = rgb
+    for y in range(max(0, y0), min(h, y1)):
+        row = y * w * 3
+        for x in range(max(0, x0), min(w, x1)):
+            o = row + x * 3
+            buf[o] = r
+            buf[o + 1] = g
+            buf[o + 2] = b
+
+
+def run_self_test() -> int:
+    """Verify CIELAB Delta-E76, pastel foreground mask, worst-tile ROI, and baseline guard."""
+    l_blk, a_blk, b_blk = rgb_to_cielab_d65(0, 0, 0)
+    l_wht, a_wht, b_wht = rgb_to_cielab_d65(255, 255, 255)
+    bw_de = math.sqrt(
+        (l_wht - l_blk) ** 2 + (a_wht - a_blk) ** 2 + (b_wht - b_blk) ** 2
+    )
+    assert abs(bw_de - 100.0) < 0.05, f"expected black-white Delta-E ~100, got {bw_de}"
+
+    w, h = 64, 64
+    white_a = bytearray([255] * (w * h * 3))
+    white_b = bytearray(white_a)
+    _paint_rect(white_a, w, h, 8, 8, 24, 24, (30, 60, 120))
+    _paint_rect(white_b, w, h, 8, 8, 24, 24, (30, 60, 120))
+    m_same = compute_metrics(w, h, white_a, white_b)
+    assert m_same["delta_e_76"] == 0.0, f"identical delta_e_76 != 0: {m_same}"
+    assert m_same["fg_delta_e"] == 0.0, f"identical fg_delta_e != 0: {m_same}"
+    assert m_same["pastel_fg_iou"] == 1.0, f"identical pastel_fg_iou != 1: {m_same}"
+    assert m_same["pastel_fg_w16"] == 100.0, f"identical pastel_fg_w16 != 100: {m_same}"
+    assert m_same["worst_tile_ssim8"] == 1.0, f"identical worst_tile_ssim8 != 1: {m_same}"
+    assert m_same["worst_tile_delta_e"] == 0.0, f"identical worst_tile_delta_e != 0: {m_same}"
+
+    red_eq = (222, 20, 36)
+    grn_eq = (20, 126, 20)
+    y_red = 0.299 * red_eq[0] + 0.587 * red_eq[1] + 0.114 * red_eq[2]
+    y_grn = 0.299 * grn_eq[0] + 0.587 * grn_eq[1] + 0.114 * grn_eq[2]
+    assert abs(y_red - y_grn) < 1e-9, f"expected exact equal Rec.601 luma: {y_red} vs {y_grn}"
+
+    ref_iso = bytearray([255] * (w * h * 3))
+    gen_iso = bytearray([255] * (w * h * 3))
+    _paint_rect(ref_iso, w, h, 16, 16, 48, 48, red_eq)
+    _paint_rect(gen_iso, w, h, 16, 16, 48, 48, grn_eq)
+    m_iso = compute_metrics(w, h, gen_iso, ref_iso)
+    assert m_iso["window_ssim_8x8"] == 1.0, f"equal-luma SSIM8 expected 1.0: {m_iso}"
+    assert m_iso["fg_window_ssim_8x8"] == 1.0, f"equal-luma fgSSIM8 expected 1.0: {m_iso}"
+    assert m_iso["ink_iou"] == 1.0, f"equal-luma InkIoU expected 1.0: {m_iso}"
+    assert m_iso["fg_delta_e"] > 50.0, f"equal-luma fg_delta_e must exceed 50: {m_iso}"
+    assert m_iso["delta_e_76"] > 12.0, f"equal-luma delta_e_76 too low: {m_iso}"
+    assert m_iso["worst_tile_delta_e"] > 50.0, f"equal-luma worst_tile_delta_e too low: {m_iso}"
+
+    assert not is_pastel_foreground(255, 255, 255)
+    assert is_pastel_foreground(248, 249, 251)
+    assert is_pastel_foreground(241, 245, 249)
+    assert is_pastel_foreground(226, 232, 240)
+    assert is_pastel_foreground(255, 253, 245)
+
+    ref_pastel = bytearray([255] * (w * h * 3))
+    gen_white = bytearray([255] * (w * h * 3))
+    _paint_rect(ref_pastel, w, h, 4, 8, 60, 24, (248, 249, 251))
+    _paint_rect(ref_pastel, w, h, 4, 32, 60, 48, (241, 245, 249))
+    m_pastel_miss = compute_metrics(w, h, gen_white, ref_pastel)
+    assert m_pastel_miss["ref_ink_px"] == 0, f"luma<240 should be blind to #F8F9FB/#F1F5F9: {m_pastel_miss}"
+    assert m_pastel_miss["pastel_ref_ink_px"] == 56 * 32, f"unexpected pastel_ref_ink_px: {m_pastel_miss}"
+    assert m_pastel_miss["pastel_gen_ink_px"] == 0, f"unexpected pastel_gen_ink_px: {m_pastel_miss}"
+    assert m_pastel_miss["pastel_fg_iou"] == 0.0, f"missing pastel fills must yield pastel_fg_iou=0: {m_pastel_miss}"
+    assert m_pastel_miss["pastel_fg_delta_e"] > 1.0, f"missing pastel fills must yield delta_e > 1: {m_pastel_miss}"
+
+    gen_pastel_match = bytearray(ref_pastel)
+    _paint_rect(ref_pastel, w, h, 4, 52, 60, 54, (226, 232, 240))
+    _paint_rect(gen_pastel_match, w, h, 4, 52, 60, 54, (226, 232, 240))
+    m_pastel_ok = compute_metrics(w, h, gen_pastel_match, ref_pastel)
+    assert m_pastel_ok["pastel_fg_iou"] == 1.0, f"matching pastel fills should give IoU=1: {m_pastel_ok}"
+    assert m_pastel_ok["pastel_fg_w16"] == 100.0, f"matching pastel fills should give w16=100: {m_pastel_ok}"
+
+    tw, th = 128, 128
+    ref_roi = bytearray([255] * (tw * th * 3))
+    gen_roi = bytearray([255] * (tw * th * 3))
+    _paint_rect(ref_roi, tw, th, 100, 100, 124, 124, (20, 20, 20))
+    m_roi = compute_metrics(tw, th, gen_roi, ref_roi)
+    assert m_roi["window_ssim_8x8"] > 0.94, f"localized defect expected high whole-page SSIM8: {m_roi}"
+    assert m_roi["worst_tile_ssim8"] < 0.60, f"localized defect must drop worst_tile_ssim8: {m_roi}"
+    assert m_roi["worst_tile_ssim8_rc"] == [3, 3], f"expected worst SSIM tile [3, 3], got {m_roi}"
+    assert m_roi["worst_tile_delta_e_rc"] == [3, 3], f"expected worst Delta-E tile [3, 3], got {m_roi}"
+    assert m_roi["worst_tile_delta_e"] > m_roi["delta_e_76"] * 10.0, (
+        f"localized worst_tile_delta_e should amplify page mean by >10x: {m_roi}"
+    )
+
+    legacy_profile = {
+        "fixtures": {
+            "sample.pages": {
+                "window_ssim_8x8": 0.95,
+                "fg_window_ssim_8x8": 0.80,
+                "ink_iou": 0.82,
+                "pages": [
+                    {
+                        "page": 1,
+                        "window_ssim_8x8": 0.95,
+                        "fg_window_ssim_8x8": 0.80,
+                        "ink_iou": 0.82,
+                    }
+                ],
+            }
+        }
+    }
+    upgraded_fixtures = {
+        "sample.pages": {
+            "window_ssim_8x8": 0.951,
+            "fg_window_ssim_8x8": 0.802,
+            "ink_iou": 0.825,
+            "delta_e_76": 1.2,
+            "fg_delta_e": 8.4,
+            "pastel_fg_iou": 0.81,
+            "pastel_fg_w16": 64.0,
+            "worst_tile_ssim8": 0.88,
+            "worst_tile_delta_e": 4.5,
+            "pages": [
+                {
+                    "page": 1,
+                    "window_ssim_8x8": 0.951,
+                    "fg_window_ssim_8x8": 0.802,
+                    "ink_iou": 0.825,
+                    "delta_e_76": 1.2,
+                    "fg_delta_e": 8.4,
+                    "pastel_fg_iou": 0.81,
+                    "pastel_fg_w16": 64.0,
+                    "worst_tile_ssim8": 0.88,
+                    "worst_tile_delta_e": 4.5,
+                }
+            ],
+        }
+    }
+    assert not enforce_monotonic_baseline_guard(
+        legacy_profile, upgraded_fixtures, False, ""
+    )
+    regressed_fixtures = {
+        "sample.pages": {
+            **upgraded_fixtures["sample.pages"],
+            "ink_iou": 0.70,
+        }
+    }
+    assert enforce_monotonic_baseline_guard(
+        legacy_profile, regressed_fixtures, False, ""
+    )
+
+    print(
+        f"VISUAL_PARITY_SELF_TEST_OK bw_dE={bw_de:.2f} "
+        f"iso_luma=(SSIM8={m_iso['window_ssim_8x8']:.4f}, fgDE={m_iso['fg_delta_e']:.2f}) "
+        f"pastel_miss=(luma_ink={m_pastel_miss['ref_ink_px']}, "
+        f"pastel_ink={m_pastel_miss['pastel_ref_ink_px']}, pIoU={m_pastel_miss['pastel_fg_iou']:.4f}) "
+        f"roi_4x4=(pageSSIM8={m_roi['window_ssim_8x8']:.4f}, "
+        f"worstSSIM8={m_roi['worst_tile_ssim8']:.4f}@{m_roi['worst_tile_ssim8_rc']}, "
+        f"worstDE={m_roi['worst_tile_delta_e']:.2f}@{m_roi['worst_tile_delta_e_rc']}) "
+        f"baseline_compat=OK"
+    )
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="External multi-page reference viewer visual parity verifier"
     )
-    parser.add_argument("--cli", required=True, help="Path to pgx2-cli binary")
-    parser.add_argument("--fixtures", required=True, help="Directory of .pages fixtures")
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="Run built-in parity metric self-tests (CIELAB Delta-E, pastel mask, 4x4 ROI) and exit",
+    )
+    parser.add_argument("--cli", default=None, help="Path to pgx2-cli binary")
+    parser.add_argument("--fixtures", default=None, help="Directory of .pages fixtures")
     parser.add_argument(
         "--out-dir",
-        required=True,
+        default=None,
         help="Output directory for renders, triptychs, and JSON report",
     )
     parser.add_argument("--dpi", type=int, default=96, help="Global fixed render DPI (default: 96)")
@@ -1091,6 +1492,12 @@ def main() -> int:
         help="PDF rasterizer engine for QuickLook/Preview.pdf oracles (default: poppler)",
     )
     args = parser.parse_args()
+
+    if args.self_test:
+        return run_self_test()
+
+    if not args.cli or not args.fixtures or not args.out_dir:
+        parser.error("--cli, --fixtures, and --out-dir are required unless --self-test is passed")
 
     platform = detect_platform(args.platform)
     cli = pathlib.Path(args.cli)
@@ -1463,6 +1870,27 @@ def main() -> int:
             doc_mean_iou = round(
                 sum(p["ink_iou"] for p in page_metrics_list) / compared_count, 4
             )
+            doc_mean_de = round(
+                sum(p["delta_e_76"] for p in page_metrics_list) / compared_count, 3
+            )
+            doc_mean_fg_de = round(
+                sum(p["fg_delta_e"] for p in page_metrics_list) / compared_count, 3
+            )
+            doc_mean_pastel_iou = round(
+                sum(p["pastel_fg_iou"] for p in page_metrics_list) / compared_count, 4
+            )
+            doc_mean_pastel_w16 = round(
+                sum(p["pastel_fg_w16"] for p in page_metrics_list) / compared_count, 3
+            )
+            doc_mean_pastel_de = round(
+                sum(p["pastel_fg_delta_e"] for p in page_metrics_list) / compared_count, 3
+            )
+            doc_worst_tile_ssim = min(
+                p["worst_tile_ssim8"] for p in page_metrics_list
+            )
+            doc_worst_tile_de = max(
+                p["worst_tile_delta_e"] for p in page_metrics_list
+            )
             doc_exact_dim_pages = sum(
                 1 for p in page_metrics_list if p["dim_delta_px"] == 0
             )
@@ -1519,6 +1947,13 @@ def main() -> int:
                 "window_ssim_8x8": doc_mean_ssim,
                 "min_page_ssim_8x8": doc_min_ssim,
                 "fg_window_ssim_8x8": doc_mean_fg_ssim,
+                "delta_e_76": doc_mean_de,
+                "fg_delta_e": doc_mean_fg_de,
+                "pastel_fg_iou": doc_mean_pastel_iou,
+                "pastel_fg_w16": doc_mean_pastel_w16,
+                "pastel_fg_delta_e": doc_mean_pastel_de,
+                "worst_tile_ssim8": doc_worst_tile_ssim,
+                "worst_tile_delta_e": doc_worst_tile_de,
                 "doc_sha256_16": hashlib.sha256(
                     "|".join(p["gen_sha256_16"] for p in page_metrics_list).encode("utf-8")
                 ).hexdigest()[:16],
@@ -1533,7 +1968,10 @@ def main() -> int:
                 f"exact={entry['exact_pct']:6.2f}% fgEx={entry['fg_exact_pct']:5.2f}% "
                 f"SSIM8={entry['window_ssim_8x8']:.4f} (minP={entry['min_page_ssim_8x8']:.4f}) "
                 f"fgSSIM8={entry['fg_window_ssim_8x8']:.4f} "
-                f"w16={entry['within16_pct']:6.2f}% InkIoU={entry['ink_iou']:.4f}{dup_tag}"
+                f"w16={entry['within16_pct']:6.2f}% InkIoU={entry['ink_iou']:.4f} "
+                f"dE={entry['delta_e_76']:.2f} fgDE={entry['fg_delta_e']:.2f} "
+                f"pIoU={entry['pastel_fg_iou']:.4f} "
+                f"wTile=({entry['worst_tile_ssim8']:.4f},{entry['worst_tile_delta_e']:.2f}){dup_tag}"
             )
 
     ok_items = [r for r in results if r.get("status") == "OK"]
@@ -1544,6 +1982,12 @@ def main() -> int:
     min_doc_fg_ssim = min((r["fg_window_ssim_8x8"] for r in ok_items), default=0.0)
     min_doc_ink_iou = min((r["ink_iou"] for r in ok_items), default=0.0)
     min_page_ssim = min((p["window_ssim_8x8"] for p in all_page_entries), default=0.0)
+    worst_tile_ssim = min(
+        (p["worst_tile_ssim8"] for p in all_page_entries), default=1.0
+    )
+    worst_tile_de = max(
+        (p["worst_tile_delta_e"] for p in all_page_entries), default=0.0
+    )
 
     multipage_items = [r for r in ok_items if r.get("oracle_multipage")]
     single_image_items = [r for r in ok_items if not r.get("oracle_multipage")]
@@ -1620,6 +2064,18 @@ def main() -> int:
         "mean_ink_iou": round(
             sum(r["ink_iou"] for r in ok_items) / max(1, len(ok_items)), 4
         ),
+        "mean_delta_e_76": round(
+            sum(r["delta_e_76"] for r in ok_items) / max(1, len(ok_items)), 3
+        ),
+        "mean_fg_delta_e": round(
+            sum(r["fg_delta_e"] for r in ok_items) / max(1, len(ok_items)), 3
+        ),
+        "mean_pastel_fg_iou": round(
+            sum(r["pastel_fg_iou"] for r in ok_items) / max(1, len(ok_items)), 4
+        ),
+        "mean_pastel_fg_w16": round(
+            sum(r["pastel_fg_w16"] for r in ok_items) / max(1, len(ok_items)), 3
+        ),
         "unique_mean_exact_pct": round(
             sum(r["exact_pct"] for r in unique_items) / max(1, len(unique_items)), 3
         ),
@@ -1648,10 +2104,24 @@ def main() -> int:
         "unique_mean_ink_iou": round(
             sum(r["ink_iou"] for r in unique_items) / max(1, len(unique_items)), 4
         ),
+        "unique_mean_delta_e_76": round(
+            sum(r["delta_e_76"] for r in unique_items) / max(1, len(unique_items)), 3
+        ),
+        "unique_mean_fg_delta_e": round(
+            sum(r["fg_delta_e"] for r in unique_items) / max(1, len(unique_items)), 3
+        ),
+        "unique_mean_pastel_fg_iou": round(
+            sum(r["pastel_fg_iou"] for r in unique_items) / max(1, len(unique_items)), 4
+        ),
+        "unique_mean_pastel_fg_w16": round(
+            sum(r["pastel_fg_w16"] for r in unique_items) / max(1, len(unique_items)), 3
+        ),
         "min_doc_ssim_8x8": min_doc_ssim,
         "min_doc_fg_ssim_8x8": min_doc_fg_ssim,
         "min_doc_ink_iou": min_doc_ink_iou,
         "min_page_ssim_8x8": min_page_ssim,
+        "worst_tile_ssim8": worst_tile_ssim,
+        "worst_tile_delta_e": worst_tile_de,
         "results": results,
     }
     report_path = out_dir / "visual_parity_report.json"
@@ -1673,8 +2143,11 @@ def main() -> int:
         f"mean_fg_w16={summary['mean_fg_within16_pct']:.2f}% "
         f"mean_MAE={summary['mean_mae_rgb']:.2f} "
         f"mean_InkIoU={summary['mean_ink_iou']:.4f} (uniq={summary['unique_mean_ink_iou']:.4f}) "
+        f"mean_dE={summary['mean_delta_e_76']:.2f} mean_fgDE={summary['mean_fg_delta_e']:.2f} "
+        f"mean_pIoU={summary['mean_pastel_fg_iou']:.4f} mean_pW16={summary['mean_pastel_fg_w16']:.2f}% "
         f"FLOORS(doc_SSIM={min_doc_ssim:.4f}, doc_fgSSIM={min_doc_fg_ssim:.4f}, "
-        f"doc_InkIoU={min_doc_ink_iou:.4f}, page_SSIM={min_page_ssim:.4f})"
+        f"doc_InkIoU={min_doc_ink_iou:.4f}, page_SSIM={min_page_ssim:.4f}, "
+        f"worst_tile_SSIM8={worst_tile_ssim:.4f}, worst_tile_dE={worst_tile_de:.2f})"
     )
 
     failed = False
@@ -1701,6 +2174,12 @@ def main() -> int:
                 "fg_within16_pct": r["fg_within16_pct"],
                 "mae_rgb": r["mae_rgb"],
                 "ink_iou": r["ink_iou"],
+                "delta_e_76": r["delta_e_76"],
+                "fg_delta_e": r["fg_delta_e"],
+                "pastel_fg_iou": r["pastel_fg_iou"],
+                "pastel_fg_w16": r["pastel_fg_w16"],
+                "worst_tile_ssim8": r["worst_tile_ssim8"],
+                "worst_tile_delta_e": r["worst_tile_delta_e"],
                 "pages": [
                     {
                         "page": pg["page"],
@@ -1712,6 +2191,12 @@ def main() -> int:
                         "ink_iou": pg["ink_iou"],
                         "within16_pct": pg["within16_pct"],
                         "fg_within16_pct": pg["fg_within16_pct"],
+                        "delta_e_76": pg["delta_e_76"],
+                        "fg_delta_e": pg["fg_delta_e"],
+                        "pastel_fg_iou": pg["pastel_fg_iou"],
+                        "pastel_fg_w16": pg["pastel_fg_w16"],
+                        "worst_tile_ssim8": pg["worst_tile_ssim8"],
+                        "worst_tile_delta_e": pg["worst_tile_delta_e"],
                         "gen_dims": pg["gen_dims"],
                         "ref_dims": pg["ref_dims"],
                     }
@@ -1758,6 +2243,16 @@ def main() -> int:
                 "min_doc_fg_ssim_8x8": summary["min_doc_fg_ssim_8x8"],
                 "min_doc_ink_iou": summary["min_doc_ink_iou"],
                 "min_page_ssim_8x8": summary["min_page_ssim_8x8"],
+                "mean_delta_e_76": summary["mean_delta_e_76"],
+                "mean_fg_delta_e": summary["mean_fg_delta_e"],
+                "mean_pastel_fg_iou": summary["mean_pastel_fg_iou"],
+                "mean_pastel_fg_w16": summary["mean_pastel_fg_w16"],
+                "unique_mean_delta_e_76": summary["unique_mean_delta_e_76"],
+                "unique_mean_fg_delta_e": summary["unique_mean_fg_delta_e"],
+                "unique_mean_pastel_fg_iou": summary["unique_mean_pastel_fg_iou"],
+                "unique_mean_pastel_fg_w16": summary["unique_mean_pastel_fg_w16"],
+                "worst_tile_ssim8": summary["worst_tile_ssim8"],
+                "worst_tile_delta_e": summary["worst_tile_delta_e"],
             },
             "fixtures": new_fixtures,
         }
