@@ -2300,3 +2300,19 @@ fn test_native_tsce_formula_decompiler_full_op_matrix() {
         Err(NativeTableWireError::UnsupportedAstToken(999))
     ));
 }
+
+#[test]
+fn test_scientific_format_handles_auto_decimals_253_sentinel() {
+    let fmt = CellDataFormat::Scientific { decimals: 253 };
+    assert_eq!(
+        fmt.format_value(&CalcValue::Number(64_200.0)).text,
+        "6.42E+04"
+    );
+    assert_eq!(fmt.format_value(&CalcValue::Number(1_000.0)).text, "1E+03");
+    assert_eq!(fmt.format_value(&CalcValue::Number(0.0)).text, "0E+00");
+    let fixed = CellDataFormat::Scientific { decimals: 2 };
+    assert_eq!(
+        fixed.format_value(&CalcValue::Number(64_200.0)).text,
+        "6.42E+04"
+    );
+}

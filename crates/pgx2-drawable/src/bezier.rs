@@ -1185,8 +1185,37 @@ impl BezierPath {
                 && nh >= 0.0
                 && (nw > 1.0e-4 || nh > 1.0e-4)
             {
-                let sx = if nw > 1.0e-4 { dst.width() / nw } else { 1.0 };
-                let sy = if nh > 1.0e-4 { dst.height() / nh } else { 1.0 };
+                let src = self.exact_bounds();
+                let eff_nw = if nh <= 1.0e-4
+                    && src.is_valid()
+                    && src.height() <= 1.0e-4
+                    && src.width() > 1.0e-4
+                    && (src.width() - nw).abs() > 0.5
+                {
+                    src.width()
+                } else {
+                    nw
+                };
+                let eff_nh = if nw <= 1.0e-4
+                    && src.is_valid()
+                    && src.width() <= 1.0e-4
+                    && src.height() > 1.0e-4
+                    && (src.height() - nh).abs() > 0.5
+                {
+                    src.height()
+                } else {
+                    nh
+                };
+                let sx = if eff_nw > 1.0e-4 {
+                    dst.width() / eff_nw
+                } else {
+                    1.0
+                };
+                let sy = if eff_nh > 1.0e-4 {
+                    dst.height() / eff_nh
+                } else {
+                    1.0
+                };
                 return self
                     .map_points(|p| PointF32::new(dst.min_x + p.x * sx, dst.min_y + p.y * sy));
             }
@@ -1834,5 +1863,22 @@ impl BezierPath {
         }
         let _ = PI;
         Ok(path)
+    }
+}
+
+#[cfg(test)]
+mod line_fit_tests {
+    use super::*;
+
+    #[test]
+    fn fit_into_rect_scales_1d_prototype_line_when_bounds_differ_from_natural_size() {
+        let mut p = BezierPath::new().with_natural_size(421.9005, 0.0);
+        p.move_to(0.0, 0.0).line_to(141.4214, 0.0);
+        let dst = RectF32::from_xywh(69.0498, 520.0, 421.9005, 0.0);
+        let fitted = p.fit_into_rect(dst);
+        let bounds = fitted.exact_bounds();
+        assert!((bounds.min_x - 69.0498).abs() < 1.0e-2);
+        assert!((bounds.max_x - (69.0498 + 421.9005)).abs() < 1.0e-2);
+        assert!((bounds.min_y - 520.0).abs() < 1.0e-2);
     }
 }

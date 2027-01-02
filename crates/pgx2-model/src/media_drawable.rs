@@ -176,6 +176,11 @@ impl PagesDocument {
                         | DrawableFill::RadialGradient { .. }
                         | DrawableFill::ImageFill { .. }
                 ) || n.transform.rotation_deg.abs() > 0.1
+                    || n.style.reflection.is_some()
+                    || n.ext.blend_mode != pgx2_drawable::ExtendedBlendMode::Normal
+                    || n.ext.start_line_end.is_some()
+                    || n.ext.end_line_end.is_some()
+                    || n.ext.caption_meta.is_some()
             });
         }
         Ok(scene)

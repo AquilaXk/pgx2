@@ -672,16 +672,27 @@ fn format_numeric_core(
 }
 
 fn format_scientific_upper(val: f64, decimals: usize) -> String {
+    let auto_decimals = decimals == 253;
+    let eff_dec = if auto_decimals {
+        6usize
+    } else {
+        decimals.min(12)
+    };
     if val == 0.0 {
-        if decimals == 0 {
+        if auto_decimals || eff_dec == 0 {
             return "0E+00".to_string();
         }
-        return format!("0.{}E+00", "0".repeat(decimals));
+        return format!("0.{}E+00", "0".repeat(eff_dec));
     }
     let exp = val.abs().log10().floor() as i32;
     let mant = val / 10.0f64.powi(exp);
     let sign_e = if exp >= 0 { '+' } else { '-' };
-    format!("{:.* }E{}{:02}", decimals, mant, sign_e, exp.abs()).replace(' ', "")
+    let mut mant_str = format!("{:.*}", eff_dec, mant);
+    if auto_decimals && mant_str.contains('.') {
+        let trimmed = mant_str.trim_end_matches('0').trim_end_matches('.');
+        mant_str = trimmed.to_string();
+    }
+    format!("{}E{}{:02}", mant_str, sign_e, exp.abs())
 }
 
 fn format_rational_fraction(val: f64, max_denom: u32) -> String {

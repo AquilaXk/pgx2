@@ -2555,10 +2555,55 @@ fn is_effectively_white_rgba(rgba: u32) -> bool {
     a < 8 || (r >= 252 && g >= 252 && b >= 252)
 }
 
+fn estimate_wrapped_cell_lines(text: &str, max_w_pt: f32, fsz_pt: f32) -> usize {
+    if text.is_empty() || max_w_pt <= 1.0 || fsz_pt <= 0.5 {
+        return 1;
+    }
+    let char_w = |ch: char| -> f32 {
+        match ch {
+            'i' | 'l' | 'I' | 'j' | 't' | 'f' | '.' | ',' | ':' | ';' | '\'' | '!' | '|' => {
+                0.28 * fsz_pt
+            }
+            ' ' => 0.28 * fsz_pt,
+            'm' | 'w' | 'M' | 'W' => 0.78 * fsz_pt,
+            c if c.is_ascii_uppercase() => 0.64 * fsz_pt,
+            c if c.is_ascii() => 0.52 * fsz_pt,
+            _ => 0.96 * fsz_pt,
+        }
+    };
+    let mut total_lines = 0usize;
+    for raw_line in text.split(['\n', '\r']) {
+        if raw_line.trim().is_empty() {
+            total_lines += 1;
+            continue;
+        }
+        let mut cur_w = 0.0f32;
+        let mut line_count = 1usize;
+        let sp_w = 0.28 * fsz_pt;
+        for word in raw_line.split_whitespace() {
+            let ww: f32 = word.chars().map(char_w).sum();
+            if cur_w > 0.0 && cur_w + sp_w + ww > max_w_pt {
+                line_count += 1;
+                cur_w = ww;
+            } else {
+                cur_w = if cur_w > 0.0 { cur_w + sp_w + ww } else { ww };
+            }
+            if cur_w > max_w_pt && ww > max_w_pt {
+                let extra = ((ww / max_w_pt).ceil() as usize).saturating_sub(1);
+                line_count += extra;
+                cur_w = ww % max_w_pt;
+            }
+        }
+        total_lines += line_count;
+    }
+    total_lines.clamp(1, 32)
+}
+
 pub(crate) fn build_rendered_table_row(tbl: &PagesTable, r: u32, row_h: FpPt) -> RenderedTableRow {
     let is_hdr = r < tbl.header_rows;
     let mut cells = Vec::with_capacity(tbl.cols as usize);
     let mut cell_visuals = Vec::with_capacity(tbl.cols as usize);
+    let mut eff_row_h_pt = row_h.to_f32();
     for c in 0..tbl.cols {
         let tc = tbl.get_cell(r, c);
         let mut vis = tbl.resolved_cell_visual(r, c);
@@ -2635,6 +2680,23 @@ pub(crate) fn build_rendered_table_row(tbl: &PagesTable, r: u32, row_h: FpPt) ->
                         .unwrap_or(tbl.ext.header_cols == 0 && tbl.ext.footer_rows == 0))
         };
         let bold_cell = tc.bold || vis.is_header_row || vis.is_footer_row;
+        if !tbl.ext.legacy_style
+            && vis.text_wrap
+            && vis.row_span <= 1
+            && vis.rich_paragraphs.is_empty()
+            && !display.trim().is_empty()
+        {
+            let avail_w = (cw - vis.padding_pt[0] - vis.padding_pt[2]).max(12.0);
+            let fsz = vis.font_size_pt.clamp(6.0, 72.0);
+            let n_lines = estimate_wrapped_cell_lines(&display, avail_w, fsz);
+            if n_lines >= 2 {
+                let needed_h =
+                    vis.padding_pt[1] + vis.padding_pt[3] + (n_lines as f32) * (fsz * 1.24);
+                if needed_h > eff_row_h_pt {
+                    eff_row_h_pt = needed_h;
+                }
+            }
+        }
         cell_visuals.push(TableCellVisualStyle::from_resolved(vis));
         cells.push(RenderedTableCell {
             display,
@@ -2646,7 +2708,7 @@ pub(crate) fn build_rendered_table_row(tbl: &PagesTable, r: u32, row_h: FpPt) ->
         });
     }
     RenderedTableRow {
-        height: row_h,
+        height: FpPt::from_f32(eff_row_h_pt),
         cells,
         cell_visuals,
     }
@@ -3958,5 +4020,43 @@ mod r15_security_tests {
         assert!(capped_min <= FpPt::SCALE);
         let clamped_lh = scale_q26_x64_clamped(i32::MAX, 79);
         assert_eq!(clamped_lh, i32::MAX);
+    }
+
+    #[test]
+    fn wrapped_table_cell_auto_expands_row_height() {
+        assert_eq!(estimate_wrapped_cell_lines("Short", 160.0, 10.0), 1);
+        assert!(
+            estimate_wrapped_cell_lines(
+                "Approved budget line item with wrapping text",
+                160.0,
+                10.0
+            ) >= 2
+        );
+        let mut tbl = PagesTable::new(
+            pgx2_wire::ObjectId(9001),
+            pgx2_wire::ObjectId(9002),
+            pgx2_wire::ObjectId(9003),
+            pgx2_wire::ObjectId(9004),
+            pgx2_wire::ObjectId(9005),
+            0,
+            "WrapTable",
+            2,
+            2,
+        );
+        tbl.col_widths_pt = vec![80.0, 140.0];
+        tbl.default_row_height_pt = 22.0;
+        tbl.set_cell(
+            1,
+            1,
+            pgx2_model::TableCell::text(
+                "Approved budget line item with wrapping text that spans multiple lines",
+            ),
+        );
+        let row = build_rendered_table_row(&tbl, 1, FpPt::from_f32(22.0));
+        assert!(
+            row.height.to_f32() > 30.0,
+            "wrapped cell row should expand above 22pt, got {}",
+            row.height.to_f32()
+        );
     }
 }
