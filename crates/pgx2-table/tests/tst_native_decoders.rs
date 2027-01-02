@@ -2138,3 +2138,165 @@ fn p2_5_datastore_f21_cell_spec_controls_and_popup_6206_bounds() {
         ))
     ));
 }
+
+#[test]
+fn test_native_tsce_formula_decompiler_full_op_matrix() {
+    use pgx2_table::{
+        decompile_tsce_native_formula_archive, tsce_native_ast_op, tsce_native_function_name,
+    };
+
+    let budget = SecurityBudget::strict_default();
+    let ctx = FormulaDecompileContext::at(3, 2);
+
+    let make_op = |op: u32| -> Vec<u8> {
+        let mut m = RawMessage::default();
+        m.set_varint(1, op as u64);
+        m.encode()
+    };
+    let make_num = |val: f64| -> Vec<u8> {
+        let mut m = RawMessage::default();
+        m.set_varint(1, tsce_native_ast_op::NUMBER as u64);
+        m.set_f64(4, val);
+        m.encode()
+    };
+    let make_bool = |val: bool| -> Vec<u8> {
+        let mut m = RawMessage::default();
+        m.set_varint(1, tsce_native_ast_op::BOOLEAN as u64);
+        m.set_bool(5, val);
+        m.encode()
+    };
+    let make_str = |s: &str| -> Vec<u8> {
+        let mut m = RawMessage::default();
+        m.set_varint(1, tsce_native_ast_op::STRING as u64);
+        m.set_str(6, s);
+        m.encode()
+    };
+
+    let arith = wrap_formula(vec![
+        make_op(tsce_native_ast_op::BEGIN_THUNK),
+        make_op(tsce_native_ast_op::PREPEND_WHITESPACE),
+        make_num(10.0),
+        make_num(2.0),
+        make_op(tsce_native_ast_op::ADDITION),
+        make_num(3.0),
+        make_op(tsce_native_ast_op::SUBTRACTION),
+        make_num(4.0),
+        make_op(tsce_native_ast_op::MULTIPLICATION),
+        make_num(2.0),
+        make_op(tsce_native_ast_op::DIVISION),
+        make_num(3.0),
+        make_op(tsce_native_ast_op::POWER),
+        make_op(tsce_native_ast_op::NEGATION),
+        make_op(tsce_native_ast_op::UNARY_PLUS),
+        make_op(tsce_native_ast_op::PERCENT),
+        make_op(tsce_native_ast_op::APPEND_WHITESPACE),
+        make_op(tsce_native_ast_op::END_THUNK),
+    ]);
+    let arith_str = decompile_tsce_native_formula_archive(&arith, &ctx, &budget).unwrap();
+    assert!(
+        arith_str.starts_with("=(+-") && arith_str.ends_with(")%"),
+        "unexpected arith_str: {}",
+        arith_str
+    );
+
+    for (op, expected) in [
+        (tsce_native_ast_op::EQUAL_TO, "=1=2"),
+        (tsce_native_ast_op::NOT_EQUAL_TO, "=1<>2"),
+        (tsce_native_ast_op::LESS_THAN, "=1<2"),
+        (tsce_native_ast_op::LESS_THAN_OR_EQUAL, "=1<=2"),
+        (tsce_native_ast_op::GREATER_THAN, "=1>2"),
+        (tsce_native_ast_op::GREATER_THAN_OR_EQUAL, "=1>=2"),
+        (tsce_native_ast_op::CONCATENATION, "=1&2"),
+        (tsce_native_ast_op::COLON, "=1:2"),
+        (tsce_native_ast_op::INTERSECT, "=1 2"),
+        (tsce_native_ast_op::UNION, "=(1,2)"),
+    ] {
+        let f = wrap_formula(vec![make_num(1.0), make_num(2.0), make_op(op)]);
+        assert_eq!(
+            decompile_tsce_native_formula_archive(&f, &ctx, &budget).unwrap(),
+            expected
+        );
+    }
+
+    let mut paren = RawMessage::default();
+    paren.set_varint(1, tsce_native_ast_op::LIST_OR_PAREN as u64);
+    paren.set_varint(13, 2);
+    let paren_f = wrap_formula(vec![make_bool(true), make_str("hi"), paren.encode()]);
+    assert_eq!(
+        decompile_tsce_native_formula_archive(&paren_f, &ctx, &budget).unwrap(),
+        "=(TRUE, \"hi\")"
+    );
+
+    let mut unk_fn = RawMessage::default();
+    unk_fn.set_varint(1, tsce_native_ast_op::UNKNOWN_FUNCTION as u64);
+    unk_fn.set_str(16, "my_custom");
+    unk_fn.set_varint(17, 2);
+    let unk_f = wrap_formula(vec![
+        make_num(5.0),
+        make_op(tsce_native_ast_op::EMPTY_ARG),
+        unk_fn.encode(),
+    ]);
+    assert_eq!(
+        decompile_tsce_native_formula_archive(&unk_f, &ctx, &budget).unwrap(),
+        "=MY_CUSTOM(5, )"
+    );
+
+    let mut date_node = RawMessage::default();
+    date_node.set_varint(1, tsce_native_ast_op::DATE as u64);
+    date_node.set_f64(7, 0.0);
+    let date_f = wrap_formula(vec![date_node.encode()]);
+    assert_eq!(
+        decompile_tsce_native_formula_archive(&date_f, &ctx, &budget).unwrap(),
+        "=DATE(2001, 1, 1)"
+    );
+
+    for (unit, expected) in [
+        (0u64, "=DURATION(0, 0, 0, 0, 604800)"),
+        (1, "=DURATION(0, 0, 0, 0, 86400)"),
+        (2, "=DURATION(0, 0, 0, 0, 3600)"),
+        (3, "=DURATION(0, 0, 0, 0, 60)"),
+        (4, "=DURATION(0, 0, 0, 0, 1)"),
+        (5, "=DURATION(0, 0, 0, 0, 0.001)"),
+    ] {
+        let mut dur = RawMessage::default();
+        dur.set_varint(1, tsce_native_ast_op::DURATION as u64);
+        dur.set_f64(20, 1.0);
+        dur.set_varint(21, unit);
+        let dur_f = wrap_formula(vec![dur.encode()]);
+        assert_eq!(
+            decompile_tsce_native_formula_archive(&dur_f, &ctx, &budget).unwrap(),
+            expected
+        );
+    }
+
+    let mut arr = RawMessage::default();
+    arr.set_varint(1, tsce_native_ast_op::ARRAY as u64);
+    arr.set_varint(17, 2);
+    arr.set_varint(18, 2);
+    let arr_f = wrap_formula(vec![
+        make_num(1.0),
+        make_num(2.0),
+        make_num(3.0),
+        make_num(4.0),
+        arr.encode(),
+    ]);
+    assert_eq!(
+        decompile_tsce_native_formula_archive(&arr_f, &ctx, &budget).unwrap(),
+        "={1,2;3,4}"
+    );
+
+    let ref_err_f = wrap_formula(vec![make_op(tsce_native_ast_op::REFERENCE_ERROR)]);
+    assert_eq!(
+        decompile_tsce_native_formula_archive(&ref_err_f, &ctx, &budget).unwrap(),
+        "=#REF!"
+    );
+
+    assert!(tsce_native_function_name(1).is_some());
+    assert!(tsce_native_function_name(999_999).is_none());
+
+    let bad_op_f = wrap_formula(vec![make_op(999)]);
+    assert!(matches!(
+        decompile_tsce_native_formula_archive(&bad_op_f, &ctx, &budget),
+        Err(NativeTableWireError::UnsupportedAstToken(999))
+    ));
+}

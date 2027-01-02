@@ -200,15 +200,15 @@ impl GvarTable {
 
         let mut dx = Vec::with_capacity(num_pts);
         let mut dy = Vec::with_capacity(num_pts);
-        for i in 0..num_pts {
-            dx.push(round_q14_to_i32(acc_dx_q14[i]));
-            dy.push(round_q14_to_i32(acc_dy_q14[i]));
+        for (&ax, &ay) in acc_dx_q14.iter().zip(acc_dy_q14.iter()).take(num_pts) {
+            dx.push(round_q14_to_i32(ax));
+            dy.push(round_q14_to_i32(ay));
         }
         let mut phantom_dx = [0i32; 4];
         let mut phantom_dy = [0i32; 4];
-        for p in 0..4 {
-            phantom_dx[p] = round_q14_to_i32(acc_dx_q14[num_pts + p]);
-            phantom_dy[p] = round_q14_to_i32(acc_dy_q14[num_pts + p]);
+        for (p, (pdx, pdy)) in phantom_dx.iter_mut().zip(phantom_dy.iter_mut()).enumerate() {
+            *pdx = round_q14_to_i32(acc_dx_q14[num_pts + p]);
+            *pdy = round_q14_to_i32(acc_dy_q14[num_pts + p]);
         }
         Some(RawGlyphDeltas {
             dx,
@@ -241,15 +241,19 @@ impl GvarTable {
 
         let mut comp_dx = Vec::with_capacity(component_count);
         let mut comp_dy = Vec::with_capacity(component_count);
-        for i in 0..component_count {
-            comp_dx.push(round_q14_to_i32(acc_dx_q14[i]));
-            comp_dy.push(round_q14_to_i32(acc_dy_q14[i]));
+        for (&ax, &ay) in acc_dx_q14
+            .iter()
+            .zip(acc_dy_q14.iter())
+            .take(component_count)
+        {
+            comp_dx.push(round_q14_to_i32(ax));
+            comp_dy.push(round_q14_to_i32(ay));
         }
         let mut phantom_dx = [0i32; 4];
         let mut phantom_dy = [0i32; 4];
-        for p in 0..4 {
-            phantom_dx[p] = round_q14_to_i32(acc_dx_q14[component_count + p]);
-            phantom_dy[p] = round_q14_to_i32(acc_dy_q14[component_count + p]);
+        for (p, (pdx, pdy)) in phantom_dx.iter_mut().zip(phantom_dy.iter_mut()).enumerate() {
+            *pdx = round_q14_to_i32(acc_dx_q14[component_count + p]);
+            *pdy = round_q14_to_i32(acc_dy_q14[component_count + p]);
         }
         Some(CompoundGlyphDeltas {
             comp_dx,

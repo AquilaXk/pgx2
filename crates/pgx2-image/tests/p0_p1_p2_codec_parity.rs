@@ -312,11 +312,11 @@ fn icc_and_png_color_chunks_convert_display_p3_and_skip_noop_srgb() {
 
     let png_p3_cicp = inject_png_chunks_after_ihdr(&base_png, &[(b"cICP", &[12, 13, 0, 1])]);
     let dec_p3_cicp = decode_png(&png_p3_cicp, &budget).unwrap();
-    for ch in 0..4 {
+    let p3_cicp_px = dec_p3_cicp.pixel_rgba(0, 0);
+    let p3_icc_px = dec_p3_icc.pixel_rgba(0, 0);
+    for (ch, (&a, &b)) in p3_cicp_px.iter().zip(p3_icc_px.iter()).enumerate() {
         assert!(
-            (dec_p3_cicp.pixel_rgba(0, 0)[ch] as i32 - dec_p3_icc.pixel_rgba(0, 0)[ch] as i32)
-                .abs()
-                <= 1,
+            (a as i32 - b as i32).abs() <= 1,
             "cICP vs iCCP P3 mismatch ch={ch}"
         );
     }

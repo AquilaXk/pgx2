@@ -111,13 +111,12 @@ impl RgbToSrgbTransform {
         matrix_f64: [[f64; 3]; 3],
     ) -> Option<Self> {
         let mut matrix = [[0.0f32; 3]; 3];
-        for r in 0..3 {
-            for c in 0..3 {
-                let v = matrix_f64[r][c];
+        for (dst_row, src_row) in matrix.iter_mut().zip(matrix_f64.iter()) {
+            for (dst, &v) in dst_row.iter_mut().zip(src_row.iter()) {
                 if !v.is_finite() {
                     return None;
                 }
-                matrix[r][c] = v as f32;
+                *dst = v as f32;
             }
         }
         let candidate = Self {
@@ -135,19 +134,25 @@ impl RgbToSrgbTransform {
 
     /// Returns `true` when the matrix is identity within tolerance and all three TRCs match sRGB.
     fn is_identity_srgb(&self) -> bool {
-        for r in 0..3 {
-            for c in 0..3 {
+        for (r, row) in self.matrix.iter().enumerate() {
+            for (c, &val) in row.iter().enumerate() {
                 let expected = if r == c { 1.0f32 } else { 0.0f32 };
-                if (self.matrix[r][c] - expected).abs() > 0.004 {
+                if (val - expected).abs() > 0.004 {
                     return false;
                 }
             }
         }
-        for i in 0..256usize {
+        for (i, ((&r, &g), &b)) in self
+            .r_lut
+            .iter()
+            .zip(self.g_lut.iter())
+            .zip(self.b_lut.iter())
+            .enumerate()
+        {
             let expected = srgb_u8_to_linear(i as u8) as f32;
-            if (self.r_lut[i] - expected).abs() > 0.003
-                || (self.g_lut[i] - expected).abs() > 0.003
-                || (self.b_lut[i] - expected).abs() > 0.003
+            if (r - expected).abs() > 0.003
+                || (g - expected).abs() > 0.003
+                || (b - expected).abs() > 0.003
             {
                 return false;
             }
@@ -235,9 +240,9 @@ impl PngChrm {
 
 fn mat3_mul(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
     let mut out = [[0.0f64; 3]; 3];
-    for r in 0..3 {
-        for c in 0..3 {
-            out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c];
+    for (out_row, a_row) in out.iter_mut().zip(a.iter()) {
+        for (c, cell) in out_row.iter_mut().enumerate() {
+            *cell = a_row[0] * b[0][c] + a_row[1] * b[1][c] + a_row[2] * b[2][c];
         }
     }
     out

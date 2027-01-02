@@ -1052,3 +1052,231 @@ fn p0_11_isolated_group_recursion_enforces_security_budget_group_depth() {
         err
     );
 }
+
+#[test]
+fn drawable_ext_auto_enhance_rich_text_wrap_captions_arrowheads_and_transform_gradient() {
+    let budget = SecurityBudget::strict_default();
+    let cfg = RasterConfig::with_dpi(72).with_force_procedural_glyphs(true);
+
+    let mut low_contrast = vec![0u8; 16 * 16 * 4];
+    for (idx, chunk) in low_contrast.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let v = 90u8 + ((idx % 16) as u8) * 3;
+        chunk.copy_from_slice(&[v, v.saturating_add(5), v.saturating_sub(5), 255]);
+    }
+    let lc_png = RasterImage::new_rgba(16, 16, low_contrast)
+        .unwrap()
+        .to_png_bytes()
+        .unwrap();
+    let mut assets = BTreeMap::new();
+    assets.insert("lc.png".to_string(), lc_png);
+
+    let mut page = make_blank_page(260.0, 260.0);
+    page.raw_media_assets = Arc::new(assets);
+
+    let mut enh_media = RasterMediaSpec::new("lc.png", 1);
+    enh_media.uses_prebaked_adjustments = false;
+    enh_media.extra_mut().extra_adjustments = ExtendedImageAdjustments {
+        highlights: 0.25,
+        shadows: 0.25,
+        denoise: 0.4,
+        enhance: true,
+    };
+    page.drawable_scene.push_node(
+        DrawableNode::new(
+            ObjectId(701),
+            DrawableTransformSpec::from_xywh(10.0, 10.0, 64.0, 64.0),
+            DrawableContent::RasterMedia(enh_media),
+        )
+        .with_style(DrawableGraphicStyle::pages_image_frame()),
+    );
+
+    let mut rich_shape = DrawableNode::new(
+        ObjectId(702),
+        DrawableTransformSpec::from_xywh(90.0, 30.0, 130.0, 90.0).with_rotation(5.0),
+        DrawableContent::VectorShape {
+            path_source: VectorPathSource::Preset(ParametricPresetSpec::for_kind(
+                PresetShapeKind::Rectangle,
+            )),
+            text_caption: String::new(),
+        },
+    )
+    .with_style(DrawableGraphicStyle {
+        fill: DrawableFill::LinearGradient {
+            angle_deg: 0.0,
+            stops: vec![
+                GradientStop::new(0.0, ColorRgba8::rgb(255, 240, 200)),
+                GradientStop::new(1.0, ColorRgba8::rgb(200, 220, 255)),
+            ],
+            opacity: 1.0,
+        },
+        stroke: Some(DrawableStroke::solid(ColorRgba8::SLATE_900, 1.5)),
+        ..DrawableGraphicStyle::default()
+    });
+    rich_shape.ext.transform_gradient = Some(pgx2_drawable::TransformGradientGeometry {
+        start_norm: PointF32::new(0.0, 0.0),
+        end_norm: PointF32::new(1.0, 1.0),
+        base_size: (130.0, 90.0),
+        is_radial: false,
+    });
+    rich_shape.ext.rich_text = Some(ShapeRichText {
+        paragraphs: vec![
+            ShapeRichTextParagraph {
+                alignment: ShapeTextAlignment::Center,
+                space_before_pt: 2.0,
+                space_after_pt: 3.0,
+                line_spacing_multiple: 1.15,
+                runs: vec![
+                    ShapeRichTextRun {
+                        text: "SuperLongUnbreakableTokenForWrapCheck ".to_string(),
+                        font_family: Some("HelveticaNeue".to_string()),
+                        font_size_pt: Some(11.0),
+                        bold: true,
+                        italic: true,
+                        underline: true,
+                        strikethrough: true,
+                        color: Some(ColorRgba8::rgb(20, 40, 120)),
+                        background_color: Some(ColorRgba8::rgba(255, 245, 150, 200)),
+                        baseline_shift_pt: 1.5,
+                    },
+                    ShapeRichTextRun {
+                        text: "SecondRun".to_string(),
+                        font_family: None,
+                        font_size_pt: Some(10.0),
+                        bold: false,
+                        italic: false,
+                        underline: false,
+                        strikethrough: false,
+                        color: None,
+                        background_color: None,
+                        baseline_shift_pt: 0.0,
+                    },
+                ],
+            },
+            ShapeRichTextParagraph {
+                alignment: ShapeTextAlignment::Left,
+                space_before_pt: 0.0,
+                space_after_pt: 0.0,
+                line_spacing_multiple: 1.0,
+                runs: vec![ShapeRichTextRun {
+                    text: "Inherited continuation line".to_string(),
+                    font_family: None,
+                    font_size_pt: None,
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    strikethrough: false,
+                    color: None,
+                    background_color: None,
+                    baseline_shift_pt: 0.0,
+                }],
+            },
+            ShapeRichTextParagraph {
+                alignment: ShapeTextAlignment::Right,
+                space_before_pt: 1.0,
+                space_after_pt: 0.0,
+                line_spacing_multiple: 1.0,
+                runs: vec![ShapeRichTextRun {
+                    text: "Right Aligned".to_string(),
+                    font_family: None,
+                    font_size_pt: Some(9.5),
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    strikethrough: false,
+                    color: Some(ColorRgba8::SLATE_900),
+                    background_color: None,
+                    baseline_shift_pt: 0.0,
+                }],
+            },
+        ],
+    });
+    rich_shape.ext.caption_meta = Some(DrawableCaptionMeta {
+        title: Some("Fallback Title".to_string()),
+        caption: Some("Fallback Caption".to_string()),
+        title_rich: Some(ShapeRichText {
+            paragraphs: vec![ShapeRichTextParagraph {
+                alignment: ShapeTextAlignment::Center,
+                space_before_pt: 0.0,
+                space_after_pt: 0.0,
+                line_spacing_multiple: 1.0,
+                runs: vec![ShapeRichTextRun {
+                    text: "Rich Title".to_string(),
+                    font_family: None,
+                    font_size_pt: Some(10.0),
+                    bold: true,
+                    italic: false,
+                    underline: false,
+                    strikethrough: false,
+                    color: Some(ColorRgba8::SLATE_900),
+                    background_color: None,
+                    baseline_shift_pt: 0.0,
+                }],
+            }],
+        }),
+        caption_rich: Some(ShapeRichText {
+            paragraphs: vec![ShapeRichTextParagraph {
+                alignment: ShapeTextAlignment::Center,
+                space_before_pt: 0.0,
+                space_after_pt: 0.0,
+                line_spacing_multiple: 1.0,
+                runs: vec![ShapeRichTextRun {
+                    text: "Rich Caption".to_string(),
+                    font_family: None,
+                    font_size_pt: Some(9.0),
+                    bold: false,
+                    italic: true,
+                    underline: false,
+                    strikethrough: false,
+                    color: Some(ColorRgba8::SLATE_600),
+                    background_color: None,
+                    baseline_shift_pt: 0.0,
+                }],
+            }],
+        }),
+        ..DrawableCaptionMeta::default()
+    });
+    page.drawable_scene.push_node(rich_shape);
+
+    let mut open_curve = BezierPath::new();
+    open_curve.move_to(0.0, 20.0);
+    open_curve.quad_to(30.0, 0.0, 60.0, 20.0);
+    open_curve.cubic_to(80.0, 40.0, 100.0, 0.0, 120.0, 20.0);
+    let mut arrow_node = DrawableNode::new(
+        ObjectId(703),
+        DrawableTransformSpec::from_xywh(20.0, 170.0, 120.0, 40.0),
+        DrawableContent::VectorShape {
+            path_source: VectorPathSource::CustomBezier {
+                path: open_curve,
+                fill_rule: FillRule::NonZero,
+            },
+            text_caption: String::new(),
+        },
+    )
+    .with_style(DrawableGraphicStyle {
+        fill: DrawableFill::None,
+        stroke: Some(DrawableStroke::solid(ColorRgba8::rgb(180, 20, 40), 2.5)),
+        ..DrawableGraphicStyle::default()
+    });
+    arrow_node.ext.start_line_end = Some(NativeLineEndSpec {
+        kind: ArrowheadKind::Circle,
+        path: None,
+        end_point: PointF32::ZERO,
+        is_filled: false,
+        line_join: LineJoin::Round,
+        scale: 1.2,
+        identifier: "OpenCircle".to_string(),
+    });
+    arrow_node.ext.end_line_end = Some(NativeLineEndSpec {
+        kind: ArrowheadKind::Diamond,
+        path: None,
+        end_point: PointF32::ZERO,
+        is_filled: true,
+        line_join: LineJoin::Miter,
+        scale: 1.0,
+        identifier: "Diamond".to_string(),
+    });
+    page.drawable_scene.push_node(arrow_node);
+
+    let (rendered, _) = render_page_scene_rgba(&page, &cfg, &budget).unwrap();
+    assert!(count_non_background_pixels(&rendered, ColorRgba8::WHITE, 8) > 1_000);
+}

@@ -565,13 +565,9 @@ pub fn solve_knuth_plass_breaks_with_soft_hyphens(
     let hyphen_w = hyphen_width_q26.max(0) as i64;
     let mut prefix_w = Vec::with_capacity(n + 1);
     prefix_w.push(0i64);
-    for i in 0..n {
+    for (&ch, &adv) in chars.iter().zip(char_advances_q26.iter()).take(n) {
         let last = prefix_w.last().copied().unwrap_or(0);
-        let eff_adv = if chars[i] == '\u{00AD}' {
-            0i64
-        } else {
-            char_advances_q26[i] as i64
-        };
+        let eff_adv = if ch == '\u{00AD}' { 0i64 } else { adv as i64 };
         prefix_w.push(last + eff_adv);
     }
 

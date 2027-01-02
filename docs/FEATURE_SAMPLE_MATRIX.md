@@ -8,21 +8,21 @@ Generated deterministically by `scripts/feature_sample_matrix.py` from `fixtures
 - **Unencrypted validated**: `40/40`
 - **Encrypted fail-closed fixtures**: `2`
 - **Multi-page real fixtures (>=2 pages)**: `19`
-- **Total IWA objects audited across real corpus**: `20773` (`20773` handled = `100.00%`, `0` unhandled preserved losslessly)
+- **Total IWA objects audited across real corpus**: `20782` (`20782` handled = `100.00%`, `0` unhandled preserved losslessly)
 
 ## Per-Document Feature Matrix
 
 | Document | Kind | Container | Mode | Pages | Tables | Drawables | Footnotes | H/F | Comments | IWA Coverage | Valid |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: | :---: | :---: | ---: | :---: |
-| `apache_tika/testPages.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 1 | 1 | 0 | - | - | 100.0% (104/104) | PASS |
+| `apache_tika/testPages.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 1 | 1 | 0 | - | - | 100.0% (109/109) | PASS |
 | `apache_tika/testPages2013.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 1 | 1 | 0 | - | - | 100.0% (338/338) | PASS |
-| `apache_tika/testPagesComments.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 0 | - | Y | 100.0% (99/99) | PASS |
-| `apache_tika/testPagesHeadersFootersAlphaLower.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 3 | Y | - | 100.0% (102/102) | PASS |
-| `apache_tika/testPagesHeadersFootersAlphaUpper.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 3 | Y | - | 100.0% (103/103) | PASS |
-| `apache_tika/testPagesHeadersFootersFootnotes.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 3 | Y | - | 100.0% (102/102) | PASS |
-| `apache_tika/testPagesHeadersFootersRomanLower.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 3 | Y | - | 100.0% (102/102) | PASS |
-| `apache_tika/testPagesHeadersFootersRomanUpper.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 3 | Y | - | 100.0% (102/102) | PASS |
-| `apache_tika/testPagesLayout.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 1 | 1 | 5 | 0 | - | - | 100.0% (104/104) | PASS |
+| `apache_tika/testPagesComments.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 0 | - | Y | 100.0% (104/104) | PASS |
+| `apache_tika/testPagesHeadersFootersAlphaLower.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 3 | Y | - | 100.0% (107/107) | PASS |
+| `apache_tika/testPagesHeadersFootersAlphaUpper.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 3 | Y | - | 100.0% (108/108) | PASS |
+| `apache_tika/testPagesHeadersFootersFootnotes.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 3 | Y | - | 100.0% (107/107) | PASS |
+| `apache_tika/testPagesHeadersFootersRomanLower.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 3 | Y | - | 100.0% (107/107) | PASS |
+| `apache_tika/testPagesHeadersFootersRomanUpper.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 2 | 0 | 0 | 3 | Y | - | 100.0% (107/107) | PASS |
+| `apache_tika/testPagesLayout.pages` | `real-doc` | `pages09-xml-zip` | `WordProcessing` | 1 | 1 | 5 | 0 | - | - | 100.0% (110/110) | PASS |
 | `apache_tika/testPagesPwdProtected.pages` | `real-doc` | `legacy09-encrypted-zip` | `encrypted` | 0 | 0 | 0 | 0 | - | - | N/A | ENC |
 | `emoji.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 100.0% (573/573) | PASS |
 | `formatting.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 0 | 0 | 1 | - | - | 100.0% (589/589) | PASS |
@@ -33,7 +33,7 @@ Generated deterministically by `scripts/feature_sample_matrix.py` from `fixtures
 | `native_pages/native_advanced_dropcap.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 100.0% (682/682) | PASS |
 | `native_pages/native_advanced_equation.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 100.0% (694/694) | PASS |
 | `native_pages/native_advanced_image_mask_rotate.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 3 | 0 | - | - | 100.0% (701/701) | PASS |
-| `native_pages/native_advanced_merged_table.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 1 | 0 | 0 | - | - | 100.0% (670/670) | PASS |
+| `native_pages/native_advanced_merged_table.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 1 | 0 | 0 | - | - | 100.0% (653/653) | PASS |
 | `native_pages/native_advanced_multicolumn.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 0 | 0 | 0 | - | - | 100.0% (699/699) | PASS |
 | `native_pages/native_advanced_toc.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 0 | 0 | 0 | - | - | 100.0% (698/698) | PASS |
 | `native_pages/native_chart_suite_multitype.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 2 | 0 | 0 | 0 | - | - | 100.0% (648/648) | PASS |
@@ -42,7 +42,7 @@ Generated deterministically by `scripts/feature_sample_matrix.py` from `fixtures
 | `native_pages/native_dtp_brochure_pagelayout.pages` | `real-doc` | `iwa13-flat-zip` | `PageLayout` | 2 | 0 | 15 | 0 | - | - | 100.0% (673/673) | PASS |
 | `native_pages/native_encrypted_pwd.pages` | `real-doc` | `iwpv2-aes128-zip` | `encrypted` | 0 | 0 | 0 | 0 | - | - | N/A | ENC |
 | `native_pages/native_grouped_shapes_arrows_shadows.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 2 | 0 | - | - | 100.0% (685/685) | PASS |
-| `native_pages/native_invoice_live_formulas_table.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 1 | 0 | 0 | - | - | 100.0% (668/668) | PASS |
+| `native_pages/native_invoice_live_formulas_table.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 1 | 0 | 0 | - | - | 100.0% (653/653) | PASS |
 | `native_pages/native_korean_typography.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | - | 100.0% (573/573) | PASS |
 | `native_pages/native_mixed_portrait_landscape_sections.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 3 | 1 | 0 | 0 | - | - | 100.0% (772/772) | PASS |
 | `native_pages/native_modern_comments_tracked_changes.pages` | `real-doc` | `iwa13-flat-zip` | `WordProcessing` | 1 | 0 | 0 | 0 | - | Y | 100.0% (592/592) | PASS |

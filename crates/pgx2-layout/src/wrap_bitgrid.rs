@@ -29,6 +29,18 @@ pub(crate) enum BandSpansPlacement {
     },
 }
 
+enum BandIntervalsResult {
+    Unobstructed,
+    Spans {
+        intervals: [(i32, i32); 12],
+        iv_len: usize,
+        earliest_jump_y: i32,
+    },
+    BlockedJump {
+        next_y_q26: i32,
+    },
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct WrapObstacle {
     pub shape_id: ObjectId,
@@ -416,135 +428,23 @@ impl FloatingWrapBitGrid {
         }
 
         let y_bot_q26 = y_top_q26 + line_h_q26;
-        let col_r_q26 = col_x_q26 + col_width_q26;
-
-        let mut intervals: [(i32, i32); 12] = [(0, 0); 12];
-        let mut iv_len = 0usize;
-        let mut touched = false;
-        let mut earliest_jump_y = i32::MAX;
-
-        if let Some(cg) = &self.contour_grid {
-            match cg.resolve_band(col_x_q26, col_width_q26, y_top_q26, line_h_q26, 64) {
-                ContourBandPlacement::Unobstructed => {
-                    intervals[0] = (col_x_q26, col_r_q26);
-                    iv_len = 1;
-                }
-                ContourBandPlacement::Available {
-                    all_spans,
-                    span_count,
-                    ..
-                } => {
-                    touched = true;
-                    for sp in &all_spans[..span_count.min(12)] {
-                        intervals[iv_len] = (sp.x_left_q26, sp.x_right_q26);
-                        iv_len += 1;
-                    }
-                }
-                ContourBandPlacement::BlockedJump { next_y_q26 } => {
-                    return BandPlacement::BlockedJump { next_y_q26 };
-                }
+        let (intervals, iv_len, earliest_jump_y) = match self.compute_band_intervals(
+            col_x_q26,
+            col_width_q26,
+            y_top_q26,
+            line_h_q26,
+            64,
+        ) {
+            BandIntervalsResult::Unobstructed => return BandPlacement::Unobstructed,
+            BandIntervalsResult::BlockedJump { next_y_q26 } => {
+                return BandPlacement::BlockedJump { next_y_q26 };
             }
-        } else {
-            intervals[0] = (col_x_q26, col_r_q26);
-            iv_len = 1;
-        }
-
-        for (obs_idx, obs) in self.obstacles.iter().enumerate() {
-            if obs.y_bottom_q26 <= y_top_q26 || obs.y_top_q26 >= y_bot_q26 {
-                continue;
-            }
-            if obs.full_width_barrier {
-                touched = true;
-                earliest_jump_y = earliest_jump_y.min(obs.y_bottom_q26);
-                iv_len = 0;
-                break;
-            }
-            if obs.x_right_q26 <= col_x_q26 || obs.x_left_q26 >= col_r_q26 {
-                continue;
-            }
-            touched = true;
-            earliest_jump_y = earliest_jump_y.min(obs.y_bottom_q26);
-            let policy = self
-                .side_policies
-                .get(obs_idx)
-                .copied()
-                .unwrap_or(WrapSidePolicy::BothSides);
-
-            let mut next_ivs: [(i32, i32); 12] = [(0, 0); 12];
-            let mut next_len = 0usize;
-            for &(a, b) in &intervals[..iv_len] {
-                if obs.x_right_q26 <= a || obs.x_left_q26 >= b {
-                    if next_len < 12 {
-                        next_ivs[next_len] = (a, b);
-                        next_len += 1;
-                    }
-                } else {
-                    let left_span = (obs.x_left_q26 > a).then_some((a, obs.x_left_q26));
-                    let right_span = (obs.x_right_q26 < b).then_some((obs.x_right_q26, b));
-                    match policy {
-                        WrapSidePolicy::LeftOnly => {
-                            if let Some(sp) = left_span {
-                                if next_len < 12 {
-                                    next_ivs[next_len] = sp;
-                                    next_len += 1;
-                                }
-                            }
-                        }
-                        WrapSidePolicy::RightOnly => {
-                            if let Some(sp) = right_span {
-                                if next_len < 12 {
-                                    next_ivs[next_len] = sp;
-                                    next_len += 1;
-                                }
-                            }
-                        }
-                        WrapSidePolicy::LargestArea => {
-                            let chosen = match (left_span, right_span) {
-                                (Some(ls), Some(rs)) => {
-                                    if (ls.1 - ls.0) >= (rs.1 - rs.0) {
-                                        Some(ls)
-                                    } else {
-                                        Some(rs)
-                                    }
-                                }
-                                (Some(ls), None) => Some(ls),
-                                (None, Some(rs)) => Some(rs),
-                                (None, None) => None,
-                            };
-                            if let Some(sp) = chosen {
-                                if next_len < 12 {
-                                    next_ivs[next_len] = sp;
-                                    next_len += 1;
-                                }
-                            }
-                        }
-                        _ => {
-                            if let Some(sp) = left_span {
-                                if next_len < 12 {
-                                    next_ivs[next_len] = sp;
-                                    next_len += 1;
-                                }
-                            }
-                            if let Some(sp) = right_span {
-                                if next_len < 12 {
-                                    next_ivs[next_len] = sp;
-                                    next_len += 1;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            intervals = next_ivs;
-            iv_len = next_len;
-            if iv_len == 0 {
-                break;
-            }
-        }
-
-        if !touched {
-            return BandPlacement::Unobstructed;
-        }
+            BandIntervalsResult::Spans {
+                intervals,
+                iv_len,
+                earliest_jump_y,
+            } => (intervals, iv_len, earliest_jump_y),
+        };
 
         let mut best: Option<(i32, i32)> = None;
         for &(a, b) in &intervals[..iv_len] {
@@ -574,18 +474,14 @@ impl FloatingWrapBitGrid {
         }
     }
 
-    pub(crate) fn resolve_band_spans(
+    fn compute_band_intervals(
         &self,
         col_x_q26: i32,
         col_width_q26: i32,
         y_top_q26: i32,
         line_h_q26: i32,
-        min_span_width_q26: i32,
-    ) -> BandSpansPlacement {
-        if !self.intersects_vertical_span(y_top_q26, line_h_q26) {
-            return BandSpansPlacement::Unobstructed;
-        }
-
+        contour_min_width_q26: i32,
+    ) -> BandIntervalsResult {
         let y_bot_q26 = y_top_q26 + line_h_q26;
         let col_r_q26 = col_x_q26 + col_width_q26;
         let mut intervals: [(i32, i32); 12] = [(0, 0); 12];
@@ -599,7 +495,7 @@ impl FloatingWrapBitGrid {
                 col_width_q26,
                 y_top_q26,
                 line_h_q26,
-                min_span_width_q26,
+                contour_min_width_q26,
             ) {
                 ContourBandPlacement::Unobstructed => {
                     intervals[0] = (col_x_q26, col_r_q26);
@@ -617,7 +513,7 @@ impl FloatingWrapBitGrid {
                     }
                 }
                 ContourBandPlacement::BlockedJump { next_y_q26 } => {
-                    return BandSpansPlacement::BlockedJump { next_y_q26 };
+                    return BandIntervalsResult::BlockedJump { next_y_q26 };
                 }
             }
         } else {
@@ -648,30 +544,27 @@ impl FloatingWrapBitGrid {
 
             let mut next_ivs: [(i32, i32); 12] = [(0, 0); 12];
             let mut next_len = 0usize;
+            let mut push_iv = |sp: (i32, i32)| {
+                if next_len < 12 {
+                    next_ivs[next_len] = sp;
+                    next_len += 1;
+                }
+            };
             for &(a, b) in &intervals[..iv_len] {
                 if obs.x_right_q26 <= a || obs.x_left_q26 >= b {
-                    if next_len < 12 {
-                        next_ivs[next_len] = (a, b);
-                        next_len += 1;
-                    }
+                    push_iv((a, b));
                 } else {
                     let left_span = (obs.x_left_q26 > a).then_some((a, obs.x_left_q26));
                     let right_span = (obs.x_right_q26 < b).then_some((obs.x_right_q26, b));
                     match policy {
                         WrapSidePolicy::LeftOnly => {
                             if let Some(sp) = left_span {
-                                if next_len < 12 {
-                                    next_ivs[next_len] = sp;
-                                    next_len += 1;
-                                }
+                                push_iv(sp);
                             }
                         }
                         WrapSidePolicy::RightOnly => {
                             if let Some(sp) = right_span {
-                                if next_len < 12 {
-                                    next_ivs[next_len] = sp;
-                                    next_len += 1;
-                                }
+                                push_iv(sp);
                             }
                         }
                         WrapSidePolicy::LargestArea => {
@@ -688,24 +581,15 @@ impl FloatingWrapBitGrid {
                                 (None, None) => None,
                             };
                             if let Some(sp) = chosen {
-                                if next_len < 12 {
-                                    next_ivs[next_len] = sp;
-                                    next_len += 1;
-                                }
+                                push_iv(sp);
                             }
                         }
                         _ => {
                             if let Some(sp) = left_span {
-                                if next_len < 12 {
-                                    next_ivs[next_len] = sp;
-                                    next_len += 1;
-                                }
+                                push_iv(sp);
                             }
                             if let Some(sp) = right_span {
-                                if next_len < 12 {
-                                    next_ivs[next_len] = sp;
-                                    next_len += 1;
-                                }
+                                push_iv(sp);
                             }
                         }
                     }
@@ -719,8 +603,45 @@ impl FloatingWrapBitGrid {
         }
 
         if !touched {
+            return BandIntervalsResult::Unobstructed;
+        }
+        BandIntervalsResult::Spans {
+            intervals,
+            iv_len,
+            earliest_jump_y,
+        }
+    }
+
+    pub(crate) fn resolve_band_spans(
+        &self,
+        col_x_q26: i32,
+        col_width_q26: i32,
+        y_top_q26: i32,
+        line_h_q26: i32,
+        min_span_width_q26: i32,
+    ) -> BandSpansPlacement {
+        if !self.intersects_vertical_span(y_top_q26, line_h_q26) {
             return BandSpansPlacement::Unobstructed;
         }
+
+        let y_bot_q26 = y_top_q26 + line_h_q26;
+        let (intervals, iv_len, earliest_jump_y) = match self.compute_band_intervals(
+            col_x_q26,
+            col_width_q26,
+            y_top_q26,
+            line_h_q26,
+            min_span_width_q26,
+        ) {
+            BandIntervalsResult::Unobstructed => return BandSpansPlacement::Unobstructed,
+            BandIntervalsResult::BlockedJump { next_y_q26 } => {
+                return BandSpansPlacement::BlockedJump { next_y_q26 };
+            }
+            BandIntervalsResult::Spans {
+                intervals,
+                iv_len,
+                earliest_jump_y,
+            } => (intervals, iv_len, earliest_jump_y),
+        };
 
         let mut out_spans: [(i32, i32); 12] = [(0, 0); 12];
         let mut count = 0usize;

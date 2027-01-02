@@ -830,12 +830,229 @@ impl StackExpr {
     }
 }
 
-/// Decompiles a native `TSCE.FormulaArchive` binary RPN AST message into a canonical `=...` formula string.
-pub fn decompile_tsce_formula_archive(
+#[derive(Debug, Clone, Copy)]
+enum BinaryOpKind {
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    Concat,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Pow,
+}
+
+impl BinaryOpKind {
+    fn spec(self) -> (&'static str, u8, bool, bool) {
+        match self {
+            Self::Equal => ("=", 10, false, false),
+            Self::NotEqual => ("<>", 10, false, false),
+            Self::Less => ("<", 10, false, false),
+            Self::LessEqual => ("<=", 10, false, false),
+            Self::Greater => (">", 10, false, false),
+            Self::GreaterEqual => (">=", 10, false, false),
+            Self::Concat => ("&", 20, false, false),
+            Self::Add => ("+", 30, false, false),
+            Self::Sub => ("-", 30, false, true),
+            Self::Mul => ("*", 40, false, false),
+            Self::Div => ("/", 40, false, true),
+            Self::Pow => ("^", 50, true, false),
+        }
+    }
+}
+
+fn check_formula_depth(depth: usize, max_depth: usize) -> Result<(), NativeTableWireError> {
+    if depth > max_depth {
+        return Err(NativeTableWireError::FormulaDepthExceeded {
+            depth,
+            limit: max_depth,
+        });
+    }
+    Ok(())
+}
+
+fn pop_two_exprs(
+    stack: &mut Vec<StackExpr>,
+) -> Result<(StackExpr, StackExpr), NativeTableWireError> {
+    let rhs = stack
+        .pop()
+        .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+    let lhs = stack
+        .pop()
+        .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+    Ok((lhs, rhs))
+}
+
+fn push_binary_expr(
+    stack: &mut Vec<StackExpr>,
+    kind: BinaryOpKind,
+    max_depth: usize,
+) -> Result<(), NativeTableWireError> {
+    let (lhs, rhs) = pop_two_exprs(stack)?;
+    let (sym, prec, left_strict, right_strict) = kind.spec();
+    let left_min = if left_strict { prec + 1 } else { prec };
+    let right_min = if right_strict { prec + 1 } else { prec };
+    let depth = lhs.depth.max(rhs.depth) + 1;
+    check_formula_depth(depth, max_depth)?;
+    stack.push(StackExpr {
+        text: format!(
+            "{}{}{}",
+            lhs.wrap_if_lower(left_min),
+            sym,
+            rhs.wrap_if_lower(right_min)
+        ),
+        prec,
+        depth,
+    });
+    Ok(())
+}
+
+fn push_unary_prefix_expr(
+    stack: &mut Vec<StackExpr>,
+    sym: &str,
+    max_depth: usize,
+) -> Result<(), NativeTableWireError> {
+    let operand = stack
+        .pop()
+        .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+    let depth = operand.depth + 1;
+    check_formula_depth(depth, max_depth)?;
+    stack.push(StackExpr {
+        text: format!("{}{}", sym, operand.wrap_if_lower(60)),
+        prec: 60,
+        depth,
+    });
+    Ok(())
+}
+
+fn push_percent_expr(
+    stack: &mut Vec<StackExpr>,
+    max_depth: usize,
+) -> Result<(), NativeTableWireError> {
+    let operand = stack
+        .pop()
+        .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+    let depth = operand.depth + 1;
+    check_formula_depth(depth, max_depth)?;
+    stack.push(StackExpr {
+        text: format!("{}%", operand.wrap_if_lower(70)),
+        prec: 70,
+        depth,
+    });
+    Ok(())
+}
+
+fn drain_stack_args(
+    stack: &mut Vec<StackExpr>,
+    count: usize,
+    max_depth: usize,
+) -> Result<(Vec<String>, usize), NativeTableWireError> {
+    if count > stack.len() {
+        return Err(NativeTableWireError::FormulaStackUnderflow);
+    }
+    let start = stack.len() - count;
+    let items: Vec<StackExpr> = stack.drain(start..).collect();
+    let depth = items.iter().map(|e| e.depth).max().unwrap_or(0) + 1;
+    check_formula_depth(depth, max_depth)?;
+    Ok((items.into_iter().map(|e| e.text).collect(), depth))
+}
+
+fn push_function_expr(
+    stack: &mut Vec<StackExpr>,
+    fn_name: &str,
+    num_args: usize,
+    max_depth: usize,
+) -> Result<(), NativeTableWireError> {
+    let (arg_texts, depth) = drain_stack_args(stack, num_args, max_depth)?;
+    stack.push(StackExpr {
+        text: format!("{}({})", fn_name, arg_texts.join(", ")),
+        prec: 100,
+        depth,
+    });
+    Ok(())
+}
+
+fn push_array_expr(
+    stack: &mut Vec<StackExpr>,
+    rows: usize,
+    cols: usize,
+    max_depth: usize,
+) -> Result<(), NativeTableWireError> {
+    let total = rows
+        .checked_mul(cols)
+        .ok_or(NativeTableWireError::MalformedPayload("TSCE.Array.dims"))?;
+    if total == 0 {
+        return Err(NativeTableWireError::FormulaStackUnderflow);
+    }
+    let (elems, depth) = drain_stack_args(stack, total, max_depth)?;
+    let row_strs: Vec<String> = elems.chunks(cols).map(|row| row.join(",")).collect();
+    stack.push(StackExpr {
+        text: format!("{{{}}}", row_strs.join(";")),
+        prec: 100,
+        depth,
+    });
+    Ok(())
+}
+
+fn push_range_pair_expr(
+    stack: &mut Vec<StackExpr>,
+    fmt_fn: impl FnOnce(&str, &str) -> String,
+    prec: u8,
+    max_depth: usize,
+) -> Result<(), NativeTableWireError> {
+    let (lhs, rhs) = pop_two_exprs(stack)?;
+    let depth = lhs.depth.max(rhs.depth) + 1;
+    check_formula_depth(depth, max_depth)?;
+    stack.push(StackExpr {
+        text: fmt_fn(&lhs.text, &rhs.text),
+        prec,
+        depth,
+    });
+    Ok(())
+}
+
+fn push_common_literal(
+    stack: &mut Vec<StackExpr>,
+    node: &RawMessage,
+    kind: u8,
+) -> Result<(), NativeTableWireError> {
+    match kind {
+        0 => {
+            let b = node.get_bool(5).unwrap_or(false);
+            stack.push(StackExpr::atom(
+                if b { "TRUE" } else { "FALSE" }.to_string(),
+            ));
+        }
+        1 => {
+            let s = node.get_str(6)?.unwrap_or("");
+            let escaped = s.replace('"', "\"\"");
+            stack.push(StackExpr::atom(format!("\"{}\"", escaped)));
+        }
+        _ => {
+            let apple_sec = node.get_f64(7).unwrap_or(0.0);
+            if !apple_sec.is_finite() {
+                return Err(NativeTableWireError::MalformedPayload("TSCE.Date.NaN"));
+            }
+            let serial = apple_2001_seconds_to_serial_days(apple_sec);
+            let (y, m, d, _, _, _) = serial_days_to_ymdhms(serial);
+            stack.push(StackExpr::atom(format!("DATE({}, {}, {})", y, m, d)));
+        }
+    }
+    Ok(())
+}
+
+fn decompile_tsce_formula_driver<F>(
     bytes: &[u8],
-    ctx: &FormulaDecompileContext<'_>,
     budget: &SecurityBudget,
-) -> Result<String, NativeTableWireError> {
+    mut handle_node: F,
+) -> Result<String, NativeTableWireError>
+where
+    F: FnMut(&RawMessage, u32, &mut Vec<StackExpr>, usize) -> Result<(), NativeTableWireError>,
+{
     let formula_msg = decode_wire_msg_bounded(bytes, budget)?;
     let node_array_bytes =
         formula_msg
@@ -869,116 +1086,78 @@ pub fn decompile_tsce_formula_archive(
             .ok_or(NativeTableWireError::MalformedPayload(
                 "TSCE.ASTNodeArchive.node_type",
             ))? as u32;
+        handle_node(&node, op, &mut stack, max_depth)?;
+        check_formula_depth(stack.len(), max_depth)?;
+    }
 
+    if stack.len() != 1 {
+        return Err(NativeTableWireError::MalformedPayload(
+            "TSCE.FormulaArchive.stack_residual",
+        ));
+    }
+    let root = stack
+        .pop()
+        .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
+    Ok(format!("={}", root.text))
+}
+
+fn legacy_binary_op(op: u32) -> Option<BinaryOpKind> {
+    match op {
+        tsce_ast_op::EQUAL_TO => Some(BinaryOpKind::Equal),
+        tsce_ast_op::NOT_EQUAL_TO => Some(BinaryOpKind::NotEqual),
+        tsce_ast_op::LESS_THAN => Some(BinaryOpKind::Less),
+        tsce_ast_op::LESS_THAN_OR_EQUAL => Some(BinaryOpKind::LessEqual),
+        tsce_ast_op::GREATER_THAN => Some(BinaryOpKind::Greater),
+        tsce_ast_op::GREATER_THAN_OR_EQUAL => Some(BinaryOpKind::GreaterEqual),
+        tsce_ast_op::CONCATENATION => Some(BinaryOpKind::Concat),
+        tsce_ast_op::ADDITION => Some(BinaryOpKind::Add),
+        tsce_ast_op::SUBTRACTION => Some(BinaryOpKind::Sub),
+        tsce_ast_op::MULTIPLICATION => Some(BinaryOpKind::Mul),
+        tsce_ast_op::DIVISION => Some(BinaryOpKind::Div),
+        tsce_ast_op::POWER => Some(BinaryOpKind::Pow),
+        _ => None,
+    }
+}
+
+fn native_binary_op(op: u32) -> Option<BinaryOpKind> {
+    match op {
+        tsce_native_ast_op::EQUAL_TO => Some(BinaryOpKind::Equal),
+        tsce_native_ast_op::NOT_EQUAL_TO => Some(BinaryOpKind::NotEqual),
+        tsce_native_ast_op::LESS_THAN => Some(BinaryOpKind::Less),
+        tsce_native_ast_op::LESS_THAN_OR_EQUAL => Some(BinaryOpKind::LessEqual),
+        tsce_native_ast_op::GREATER_THAN => Some(BinaryOpKind::Greater),
+        tsce_native_ast_op::GREATER_THAN_OR_EQUAL => Some(BinaryOpKind::GreaterEqual),
+        tsce_native_ast_op::CONCATENATION => Some(BinaryOpKind::Concat),
+        tsce_native_ast_op::ADDITION => Some(BinaryOpKind::Add),
+        tsce_native_ast_op::SUBTRACTION => Some(BinaryOpKind::Sub),
+        tsce_native_ast_op::MULTIPLICATION => Some(BinaryOpKind::Mul),
+        tsce_native_ast_op::DIVISION => Some(BinaryOpKind::Div),
+        tsce_native_ast_op::POWER => Some(BinaryOpKind::Pow),
+        _ => None,
+    }
+}
+
+/// Decompiles a native `TSCE.FormulaArchive` binary RPN AST message into a canonical `=...` formula string.
+pub fn decompile_tsce_formula_archive(
+    bytes: &[u8],
+    ctx: &FormulaDecompileContext<'_>,
+    budget: &SecurityBudget,
+) -> Result<String, NativeTableWireError> {
+    decompile_tsce_formula_driver(bytes, budget, |node, op, stack, max_depth| {
+        if let Some(bin) = legacy_binary_op(op) {
+            return push_binary_expr(stack, bin, max_depth);
+        }
         match op {
             tsce_ast_op::BEGIN_THUNK | tsce_ast_op::END_THUNK => {}
-            tsce_ast_op::ADDITION
-            | tsce_ast_op::SUBTRACTION
-            | tsce_ast_op::MULTIPLICATION
-            | tsce_ast_op::DIVISION
-            | tsce_ast_op::POWER
-            | tsce_ast_op::CONCATENATION
-            | tsce_ast_op::GREATER_THAN
-            | tsce_ast_op::GREATER_THAN_OR_EQUAL
-            | tsce_ast_op::LESS_THAN
-            | tsce_ast_op::LESS_THAN_OR_EQUAL
-            | tsce_ast_op::EQUAL_TO
-            | tsce_ast_op::NOT_EQUAL_TO => {
-                let rhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let lhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let (sym, prec, right_strict) = match op {
-                    tsce_ast_op::EQUAL_TO => ("=", 10u8, false),
-                    tsce_ast_op::NOT_EQUAL_TO => ("<>", 10, false),
-                    tsce_ast_op::LESS_THAN => ("<", 10, false),
-                    tsce_ast_op::LESS_THAN_OR_EQUAL => ("<=", 10, false),
-                    tsce_ast_op::GREATER_THAN => (">", 10, false),
-                    tsce_ast_op::GREATER_THAN_OR_EQUAL => (">=", 10, false),
-                    tsce_ast_op::CONCATENATION => ("&", 20, false),
-                    tsce_ast_op::ADDITION => ("+", 30, false),
-                    tsce_ast_op::SUBTRACTION => ("-", 30, true),
-                    tsce_ast_op::MULTIPLICATION => ("*", 40, false),
-                    tsce_ast_op::DIVISION => ("/", 40, true),
-                    tsce_ast_op::POWER => ("^", 50, false),
-                    _ => ("+", 30, false),
-                };
-                let left_min = if op == tsce_ast_op::POWER {
-                    prec + 1
-                } else {
-                    prec
-                };
-                let right_min = if right_strict { prec + 1 } else { prec };
-                let depth = lhs.depth.max(rhs.depth) + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                stack.push(StackExpr {
-                    text: format!(
-                        "{}{}{}",
-                        lhs.wrap_if_lower(left_min),
-                        sym,
-                        rhs.wrap_if_lower(right_min)
-                    ),
-                    prec,
-                    depth,
-                });
-            }
-            tsce_ast_op::UNARY_PLUS | tsce_ast_op::UNARY_MINUS => {
-                let operand = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let depth = operand.depth + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                let sym = if op == tsce_ast_op::UNARY_MINUS {
-                    "-"
-                } else {
-                    "+"
-                };
-                stack.push(StackExpr {
-                    text: format!("{}{}", sym, operand.wrap_if_lower(60)),
-                    prec: 60,
-                    depth,
-                });
-            }
-            tsce_ast_op::PERCENT => {
-                let operand = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let depth = operand.depth + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                stack.push(StackExpr {
-                    text: format!("{}%", operand.wrap_if_lower(70)),
-                    prec: 70,
-                    depth,
-                });
-            }
+            tsce_ast_op::UNARY_PLUS => push_unary_prefix_expr(stack, "+", max_depth)?,
+            tsce_ast_op::UNARY_MINUS => push_unary_prefix_expr(stack, "-", max_depth)?,
+            tsce_ast_op::PERCENT => push_percent_expr(stack, max_depth)?,
             tsce_ast_op::PARENTHESIS => {
                 let inner = stack
                     .pop()
                     .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
                 let depth = inner.depth + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
+                check_formula_depth(depth, max_depth)?;
                 stack.push(StackExpr {
                     text: format!("({})", inner.text),
                     prec: 100,
@@ -988,20 +1167,7 @@ pub fn decompile_tsce_formula_archive(
             tsce_ast_op::LIST => {
                 let count = usize::try_from(node.get_varint(3).unwrap_or(0))
                     .map_err(|_| NativeTableWireError::FormulaStackUnderflow)?;
-                if count > stack.len() {
-                    return Err(NativeTableWireError::FormulaStackUnderflow);
-                }
-                let start = stack.len() - count;
-                let items: Vec<StackExpr> = stack.drain(start..).collect();
-                let max_child = items.iter().map(|e| e.depth).max().unwrap_or(0);
-                let depth = max_child + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                let joined: Vec<String> = items.into_iter().map(|e| e.text).collect();
+                let (joined, depth) = drain_stack_args(stack, count, max_depth)?;
                 stack.push(StackExpr {
                     text: joined.join(", "),
                     prec: 5,
@@ -1012,9 +1178,6 @@ pub fn decompile_tsce_formula_archive(
                 let func_id = node.get_varint(2).unwrap_or(0) as u32;
                 let num_args = usize::try_from(node.get_varint(3).unwrap_or(0))
                     .map_err(|_| NativeTableWireError::FormulaStackUnderflow)?;
-                if num_args > stack.len() {
-                    return Err(NativeTableWireError::FormulaStackUnderflow);
-                }
                 let custom_name = node.get_str(10)?;
                 let fn_name = if let Some(cn) = custom_name.filter(|s| !s.trim().is_empty()) {
                     cn.to_ascii_uppercase()
@@ -1023,22 +1186,7 @@ pub fn decompile_tsce_formula_archive(
                 } else {
                     format!("FN_{}", func_id)
                 };
-                let start = stack.len() - num_args;
-                let args: Vec<StackExpr> = stack.drain(start..).collect();
-                let max_child = args.iter().map(|e| e.depth).max().unwrap_or(0);
-                let depth = max_child + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                let arg_texts: Vec<String> = args.into_iter().map(|a| a.text).collect();
-                stack.push(StackExpr {
-                    text: format!("{}({})", fn_name, arg_texts.join(", ")),
-                    prec: 100,
-                    depth,
-                });
+                push_function_expr(stack, &fn_name, num_args, max_depth)?;
             }
             tsce_ast_op::NUMBER => {
                 let num = if let Some(dec_bytes) = node.get_bytes(19) {
@@ -1068,26 +1216,9 @@ pub fn decompile_tsce_formula_archive(
                 };
                 stack.push(StackExpr::atom(format_clean_f64(num)));
             }
-            tsce_ast_op::BOOLEAN => {
-                let b = node.get_bool(5).unwrap_or(false);
-                stack.push(StackExpr::atom(
-                    if b { "TRUE" } else { "FALSE" }.to_string(),
-                ));
-            }
-            tsce_ast_op::STRING => {
-                let s = node.get_str(6)?.unwrap_or("");
-                let escaped = s.replace('"', "\"\"");
-                stack.push(StackExpr::atom(format!("\"{}\"", escaped)));
-            }
-            tsce_ast_op::DATE => {
-                let apple_sec = node.get_f64(7).unwrap_or(0.0);
-                if !apple_sec.is_finite() {
-                    return Err(NativeTableWireError::MalformedPayload("TSCE.Date.NaN"));
-                }
-                let serial = apple_2001_seconds_to_serial_days(apple_sec);
-                let (y, m, d, _, _, _) = serial_days_to_ymdhms(serial);
-                stack.push(StackExpr::atom(format!("DATE({}, {}, {})", y, m, d)));
-            }
+            tsce_ast_op::BOOLEAN => push_common_literal(stack, node, 0)?,
+            tsce_ast_op::STRING => push_common_literal(stack, node, 1)?,
+            tsce_ast_op::DATE => push_common_literal(stack, node, 2)?,
             tsce_ast_op::DURATION => {
                 let sec = node.get_f64(8).unwrap_or(0.0);
                 if !sec.is_finite() {
@@ -1098,107 +1229,25 @@ pub fn decompile_tsce_formula_archive(
                     format_clean_f64(sec)
                 )));
             }
-            tsce_ast_op::EMPTY_ARG => {
-                stack.push(StackExpr::atom(String::new()));
-            }
+            tsce_ast_op::EMPTY_ARG => stack.push(StackExpr::atom(String::new())),
             tsce_ast_op::ARRAY => {
                 let rows = usize::try_from(node.get_varint(3).unwrap_or(1))
                     .map_err(|_| NativeTableWireError::MalformedPayload("TSCE.Array.dims"))?;
                 let cols = usize::try_from(node.get_varint(9).unwrap_or(1))
                     .map_err(|_| NativeTableWireError::MalformedPayload("TSCE.Array.dims"))?;
-                let total = rows
-                    .checked_mul(cols)
-                    .ok_or(NativeTableWireError::MalformedPayload("TSCE.Array.dims"))?;
-                if total == 0 || total > stack.len() {
-                    return Err(NativeTableWireError::FormulaStackUnderflow);
-                }
-                let start = stack.len() - total;
-                let elems: Vec<StackExpr> = stack.drain(start..).collect();
-                let max_child = elems.iter().map(|e| e.depth).max().unwrap_or(0);
-                let depth = max_child + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                let mut row_strs = Vec::with_capacity(rows);
-                for r in 0..rows {
-                    let mut col_strs = Vec::with_capacity(cols);
-                    for c in 0..cols {
-                        col_strs.push(elems[r * cols + c].text.clone());
-                    }
-                    row_strs.push(col_strs.join(","));
-                }
-                stack.push(StackExpr {
-                    text: format!("{{{}}}", row_strs.join(";")),
-                    prec: 100,
-                    depth,
-                });
+                push_array_expr(stack, rows, cols, max_depth)?;
             }
             tsce_ast_op::CELL_REF => {
-                let formatted = format_cell_ref_node(&node, ctx)?;
-                stack.push(StackExpr::atom(formatted));
+                stack.push(StackExpr::atom(format_cell_ref_node(node, ctx)?));
             }
             tsce_ast_op::COLON => {
-                let rhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let lhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let depth = lhs.depth.max(rhs.depth) + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                stack.push(StackExpr {
-                    text: format!("{}:{}", lhs.text, rhs.text),
-                    prec: 90,
-                    depth,
-                });
+                push_range_pair_expr(stack, |l, r| format!("{}:{}", l, r), 90, max_depth)?;
             }
             tsce_ast_op::INTERSECT => {
-                let rhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let lhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let depth = lhs.depth.max(rhs.depth) + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                stack.push(StackExpr {
-                    text: format!("{} {}", lhs.text, rhs.text),
-                    prec: 85,
-                    depth,
-                });
+                push_range_pair_expr(stack, |l, r| format!("{} {}", l, r), 85, max_depth)?;
             }
             tsce_ast_op::UNION => {
-                let rhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let lhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let depth = lhs.depth.max(rhs.depth) + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                stack.push(StackExpr {
-                    text: format!("({},{})", lhs.text, rhs.text),
-                    prec: 80,
-                    depth,
-                });
+                push_range_pair_expr(stack, |l, r| format!("({},{})", l, r), 80, max_depth)?;
             }
             tsce_ast_op::HEADER_NAME_REF => {
                 let raw_name = node.get_str(6)?.unwrap_or("");
@@ -1231,24 +1280,8 @@ pub fn decompile_tsce_formula_archive(
             }
             other => return Err(NativeTableWireError::UnsupportedAstToken(other)),
         }
-
-        if stack.len() > max_depth {
-            return Err(NativeTableWireError::FormulaDepthExceeded {
-                depth: stack.len(),
-                limit: max_depth,
-            });
-        }
-    }
-
-    if stack.len() != 1 {
-        return Err(NativeTableWireError::MalformedPayload(
-            "TSCE.FormulaArchive.stack_residual",
-        ));
-    }
-    let root = stack
-        .pop()
-        .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-    Ok(format!("={}", root.text))
+        Ok(())
+    })
 }
 
 fn format_cell_ref_node(
@@ -1368,159 +1401,26 @@ pub fn decompile_tsce_native_formula_archive(
     ctx: &FormulaDecompileContext<'_>,
     budget: &SecurityBudget,
 ) -> Result<String, NativeTableWireError> {
-    let formula_msg = decode_wire_msg_bounded(bytes, budget)?;
-    let node_array_bytes =
-        formula_msg
-            .get_bytes(1)
-            .ok_or(NativeTableWireError::MalformedPayload(
-                "TSCE.FormulaArchive.AST_node_array",
-            ))?;
-    let node_array = decode_wire_msg_bounded(node_array_bytes, budget)?;
-    let raw_nodes = node_array.get_all_bytes(1);
-    if raw_nodes.is_empty() {
-        return Err(NativeTableWireError::MalformedPayload(
-            "TSCE.ASTNodeArrayArchive.empty",
-        ));
-    }
-    let max_steps = budget.max_formula_eval_steps();
-    if raw_nodes.len() > max_steps {
-        return Err(NativeTableWireError::Budget(
-            BudgetViolation::FormulaEvalStepsExceeded {
-                actual: raw_nodes.len(),
-                limit: max_steps,
-            },
-        ));
-    }
-    let max_depth = budget.max_formula_ast_depth();
-    let mut stack: Vec<StackExpr> = Vec::with_capacity(raw_nodes.len().min(64));
-
-    for node_bytes in raw_nodes {
-        let node = RawMessage::decode(node_bytes)?;
-        let op = node
-            .get_varint(1)
-            .ok_or(NativeTableWireError::MalformedPayload(
-                "TSCE.ASTNodeArchive.node_type",
-            ))? as u32;
-
+    decompile_tsce_formula_driver(bytes, budget, |node, op, stack, max_depth| {
+        if let Some(bin) = native_binary_op(op) {
+            return push_binary_expr(stack, bin, max_depth);
+        }
         match op {
             tsce_native_ast_op::BEGIN_THUNK
             | tsce_native_ast_op::END_THUNK
             | tsce_native_ast_op::APPEND_WHITESPACE
             | tsce_native_ast_op::PREPEND_WHITESPACE
             | tsce_native_ast_op::TOKEN_ATTACHMENT => {}
-            tsce_native_ast_op::ADDITION
-            | tsce_native_ast_op::SUBTRACTION
-            | tsce_native_ast_op::MULTIPLICATION
-            | tsce_native_ast_op::DIVISION
-            | tsce_native_ast_op::POWER
-            | tsce_native_ast_op::CONCATENATION
-            | tsce_native_ast_op::GREATER_THAN
-            | tsce_native_ast_op::GREATER_THAN_OR_EQUAL
-            | tsce_native_ast_op::LESS_THAN
-            | tsce_native_ast_op::LESS_THAN_OR_EQUAL
-            | tsce_native_ast_op::EQUAL_TO
-            | tsce_native_ast_op::NOT_EQUAL_TO => {
-                let rhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let lhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let (sym, prec, right_strict) = match op {
-                    tsce_native_ast_op::EQUAL_TO => ("=", 10u8, false),
-                    tsce_native_ast_op::NOT_EQUAL_TO => ("<>", 10, false),
-                    tsce_native_ast_op::LESS_THAN => ("<", 10, false),
-                    tsce_native_ast_op::LESS_THAN_OR_EQUAL => ("<=", 10, false),
-                    tsce_native_ast_op::GREATER_THAN => (">", 10, false),
-                    tsce_native_ast_op::GREATER_THAN_OR_EQUAL => (">=", 10, false),
-                    tsce_native_ast_op::CONCATENATION => ("&", 20, false),
-                    tsce_native_ast_op::ADDITION => ("+", 30, false),
-                    tsce_native_ast_op::SUBTRACTION => ("-", 30, true),
-                    tsce_native_ast_op::MULTIPLICATION => ("*", 40, false),
-                    tsce_native_ast_op::DIVISION => ("/", 40, true),
-                    tsce_native_ast_op::POWER => ("^", 50, false),
-                    _ => ("+", 30, false),
-                };
-                let left_min = if op == tsce_native_ast_op::POWER {
-                    prec + 1
-                } else {
-                    prec
-                };
-                let right_min = if right_strict { prec + 1 } else { prec };
-                let depth = lhs.depth.max(rhs.depth) + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                stack.push(StackExpr {
-                    text: format!(
-                        "{}{}{}",
-                        lhs.wrap_if_lower(left_min),
-                        sym,
-                        rhs.wrap_if_lower(right_min)
-                    ),
-                    prec,
-                    depth,
-                });
-            }
-            tsce_native_ast_op::NEGATION | tsce_native_ast_op::UNARY_PLUS => {
-                let operand = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let depth = operand.depth + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                let sym = if op == tsce_native_ast_op::NEGATION {
-                    "-"
-                } else {
-                    "+"
-                };
-                stack.push(StackExpr {
-                    text: format!("{}{}", sym, operand.wrap_if_lower(60)),
-                    prec: 60,
-                    depth,
-                });
-            }
-            tsce_native_ast_op::PERCENT => {
-                let operand = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let depth = operand.depth + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                stack.push(StackExpr {
-                    text: format!("{}%", operand.wrap_if_lower(70)),
-                    prec: 70,
-                    depth,
-                });
-            }
+            tsce_native_ast_op::NEGATION => push_unary_prefix_expr(stack, "-", max_depth)?,
+            tsce_native_ast_op::UNARY_PLUS => push_unary_prefix_expr(stack, "+", max_depth)?,
+            tsce_native_ast_op::PERCENT => push_percent_expr(stack, max_depth)?,
             tsce_native_ast_op::LIST_OR_PAREN => {
                 let count = usize::try_from(node.get_varint(13).unwrap_or(1))
                     .map_err(|_| NativeTableWireError::FormulaStackUnderflow)?;
-                if count == 0 || count > stack.len() {
+                if count == 0 {
                     return Err(NativeTableWireError::FormulaStackUnderflow);
                 }
-                let start = stack.len() - count;
-                let items: Vec<StackExpr> = stack.drain(start..).collect();
-                let max_child = items.iter().map(|e| e.depth).max().unwrap_or(0);
-                let depth = max_child + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                let joined: Vec<String> = items.into_iter().map(|e| e.text).collect();
+                let (joined, depth) = drain_stack_args(stack, count, max_depth)?;
                 stack.push(StackExpr {
                     text: format!("({})", joined.join(", ")),
                     prec: 100,
@@ -1531,9 +1431,6 @@ pub fn decompile_tsce_native_formula_archive(
                 let func_id = node.get_varint(2).unwrap_or(0) as u32;
                 let num_args = usize::try_from(node.get_varint(3).unwrap_or(0))
                     .map_err(|_| NativeTableWireError::FormulaStackUnderflow)?;
-                if num_args > stack.len() {
-                    return Err(NativeTableWireError::FormulaStackUnderflow);
-                }
                 let custom_name = node.get_str(16)?.or(node.get_str(10)?);
                 let fn_name = if let Some(cn) = custom_name.filter(|s| !s.trim().is_empty()) {
                     cn.to_ascii_uppercase()
@@ -1542,22 +1439,7 @@ pub fn decompile_tsce_native_formula_archive(
                 } else {
                     format!("FN_{}", func_id)
                 };
-                let start = stack.len() - num_args;
-                let args: Vec<StackExpr> = stack.drain(start..).collect();
-                let max_child = args.iter().map(|e| e.depth).max().unwrap_or(0);
-                let depth = max_child + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                let arg_texts: Vec<String> = args.into_iter().map(|a| a.text).collect();
-                stack.push(StackExpr {
-                    text: format!("{}({})", fn_name, arg_texts.join(", ")),
-                    prec: 100,
-                    depth,
-                });
+                push_function_expr(stack, &fn_name, num_args, max_depth)?;
             }
             tsce_native_ast_op::UNKNOWN_FUNCTION => {
                 let fn_name = node
@@ -1567,25 +1449,7 @@ pub fn decompile_tsce_native_formula_archive(
                     .unwrap_or_else(|| "UNKNOWN".to_string());
                 let num_args = usize::try_from(node.get_varint(17).unwrap_or(0))
                     .map_err(|_| NativeTableWireError::FormulaStackUnderflow)?;
-                if num_args > stack.len() {
-                    return Err(NativeTableWireError::FormulaStackUnderflow);
-                }
-                let start = stack.len() - num_args;
-                let args: Vec<StackExpr> = stack.drain(start..).collect();
-                let max_child = args.iter().map(|e| e.depth).max().unwrap_or(0);
-                let depth = max_child + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                let arg_texts: Vec<String> = args.into_iter().map(|a| a.text).collect();
-                stack.push(StackExpr {
-                    text: format!("{}({})", fn_name, arg_texts.join(", ")),
-                    prec: 100,
-                    depth,
-                });
+                push_function_expr(stack, &fn_name, num_args, max_depth)?;
             }
             tsce_native_ast_op::NUMBER => {
                 let num = if let (Some(lo), Some(hi)) = (node.get_varint(42), node.get_varint(43)) {
@@ -1608,26 +1472,9 @@ pub fn decompile_tsce_native_formula_archive(
                 };
                 stack.push(StackExpr::atom(format_clean_f64(num)));
             }
-            tsce_native_ast_op::BOOLEAN => {
-                let b = node.get_bool(5).unwrap_or(false);
-                stack.push(StackExpr::atom(
-                    if b { "TRUE" } else { "FALSE" }.to_string(),
-                ));
-            }
-            tsce_native_ast_op::STRING => {
-                let s = node.get_str(6)?.unwrap_or("");
-                let escaped = s.replace('"', "\"\"");
-                stack.push(StackExpr::atom(format!("\"{}\"", escaped)));
-            }
-            tsce_native_ast_op::DATE => {
-                let epoch_sec = node.get_f64(7).unwrap_or(0.0);
-                if !epoch_sec.is_finite() {
-                    return Err(NativeTableWireError::MalformedPayload("TSCE.Date.NaN"));
-                }
-                let serial = apple_2001_seconds_to_serial_days(epoch_sec);
-                let (y, m, d, _, _, _) = serial_days_to_ymdhms(serial);
-                stack.push(StackExpr::atom(format!("DATE({}, {}, {})", y, m, d)));
-            }
+            tsce_native_ast_op::BOOLEAN => push_common_literal(stack, node, 0)?,
+            tsce_native_ast_op::STRING => push_common_literal(stack, node, 1)?,
+            tsce_native_ast_op::DATE => push_common_literal(stack, node, 2)?,
             tsce_native_ast_op::DURATION => {
                 let unit_num = node.get_f64(20).or_else(|| node.get_f64(8)).unwrap_or(0.0);
                 if !unit_num.is_finite() {
@@ -1651,137 +1498,38 @@ pub fn decompile_tsce_native_formula_archive(
                     format_clean_f64(sec)
                 )));
             }
-            tsce_native_ast_op::EMPTY_ARG => {
-                stack.push(StackExpr::atom(String::new()));
-            }
+            tsce_native_ast_op::EMPTY_ARG => stack.push(StackExpr::atom(String::new())),
             tsce_native_ast_op::ARRAY => {
                 let cols = usize::try_from(node.get_varint(17).unwrap_or(1))
                     .map_err(|_| NativeTableWireError::MalformedPayload("TSCE.Array.dims"))?;
                 let rows = usize::try_from(node.get_varint(18).unwrap_or(1))
                     .map_err(|_| NativeTableWireError::MalformedPayload("TSCE.Array.dims"))?;
-                let total = rows
-                    .checked_mul(cols)
-                    .ok_or(NativeTableWireError::MalformedPayload("TSCE.Array.dims"))?;
-                if total == 0 || total > stack.len() {
-                    return Err(NativeTableWireError::FormulaStackUnderflow);
-                }
-                let start = stack.len() - total;
-                let elems: Vec<StackExpr> = stack.drain(start..).collect();
-                let max_child = elems.iter().map(|e| e.depth).max().unwrap_or(0);
-                let depth = max_child + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                let mut row_strs = Vec::with_capacity(rows);
-                for r in 0..rows {
-                    let mut col_strs = Vec::with_capacity(cols);
-                    for c in 0..cols {
-                        col_strs.push(elems[r * cols + c].text.clone());
-                    }
-                    row_strs.push(col_strs.join(","));
-                }
-                stack.push(StackExpr {
-                    text: format!("{{{}}}", row_strs.join(";")),
-                    prec: 100,
-                    depth,
-                });
+                push_array_expr(stack, rows, cols, max_depth)?;
             }
             tsce_native_ast_op::CELL_REF
             | tsce_native_ast_op::CELL_REF_CROSS_TABLE
             | tsce_native_ast_op::CELL_REF_LEGACY => {
-                let formatted = format_native_cell_ref_node(&node, ctx)?;
-                stack.push(StackExpr::atom(formatted));
+                stack.push(StackExpr::atom(format_native_cell_ref_node(node, ctx)?));
             }
             tsce_native_ast_op::AST_COLON_TRACT_NODE => {
-                let formatted = format_native_colon_tract_node(&node, ctx)?;
-                stack.push(StackExpr::atom(formatted));
+                stack.push(StackExpr::atom(format_native_colon_tract_node(node, ctx)?));
             }
             tsce_native_ast_op::COLON | tsce_native_ast_op::COLON_RANGE => {
-                let rhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let lhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let depth = lhs.depth.max(rhs.depth) + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                stack.push(StackExpr {
-                    text: format!("{}:{}", lhs.text, rhs.text),
-                    prec: 90,
-                    depth,
-                });
+                push_range_pair_expr(stack, |l, r| format!("{}:{}", l, r), 90, max_depth)?;
             }
             tsce_native_ast_op::INTERSECT => {
-                let rhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let lhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let depth = lhs.depth.max(rhs.depth) + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                stack.push(StackExpr {
-                    text: format!("{} {}", lhs.text, rhs.text),
-                    prec: 85,
-                    depth,
-                });
+                push_range_pair_expr(stack, |l, r| format!("{} {}", l, r), 85, max_depth)?;
             }
             tsce_native_ast_op::UNION => {
-                let rhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let lhs = stack
-                    .pop()
-                    .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-                let depth = lhs.depth.max(rhs.depth) + 1;
-                if depth > max_depth {
-                    return Err(NativeTableWireError::FormulaDepthExceeded {
-                        depth,
-                        limit: max_depth,
-                    });
-                }
-                stack.push(StackExpr {
-                    text: format!("({},{})", lhs.text, rhs.text),
-                    prec: 80,
-                    depth,
-                });
+                push_range_pair_expr(stack, |l, r| format!("({},{})", l, r), 80, max_depth)?;
             }
             tsce_native_ast_op::REFERENCE_ERROR => {
                 stack.push(StackExpr::atom("#REF!".to_string()));
             }
             other => return Err(NativeTableWireError::UnsupportedAstToken(other)),
         }
-
-        if stack.len() > max_depth {
-            return Err(NativeTableWireError::FormulaDepthExceeded {
-                depth: stack.len(),
-                limit: max_depth,
-            });
-        }
-    }
-
-    if stack.len() != 1 {
-        return Err(NativeTableWireError::MalformedPayload(
-            "TSCE.FormulaArchive.stack_residual",
-        ));
-    }
-    let root = stack
-        .pop()
-        .ok_or(NativeTableWireError::FormulaStackUnderflow)?;
-    Ok(format!("={}", root.text))
+        Ok(())
+    })
 }
 
 fn decode_cross_table_prefix(

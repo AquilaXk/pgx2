@@ -469,9 +469,9 @@ impl VisibleTableProjection {
                         .get(oc_idx)
                         .cloned()
                         .unwrap_or_else(|| base_vis.clone());
-                    for side in 0..4 {
-                        if base_vis.borders[side].is_some() {
-                            src_vis.borders[side] = base_vis.borders[side];
+                    for (dst, src) in src_vis.borders.iter_mut().zip(base_vis.borders.iter()) {
+                        if src.is_some() {
+                            *dst = *src;
                         }
                     }
                     src_vis.row_span = new_rs;
