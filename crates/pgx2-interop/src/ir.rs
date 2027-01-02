@@ -224,12 +224,23 @@ impl InteropDocumentIr {
         let list_styles = doc.list_styles()?;
         let hyperlinks = doc.hyperlinks()?;
         let footnotes = doc.footnotes()?;
-        let (eval_tables, _) = doc
-            .evaluate_all_tables(budget)
-            .unwrap_or_else(|_| (doc.tables().unwrap_or_default(), Default::default()));
-        let (charts, _) = doc
-            .evaluate_all_charts(budget)
-            .unwrap_or_else(|_| (doc.charts().unwrap_or_default(), Default::default()));
+        let eval_tables = doc
+            .tables_with_cached_values(budget)
+            .unwrap_or_else(|_| doc.tables().unwrap_or_default());
+        let mut charts = doc.charts().unwrap_or_default();
+        if charts.iter().any(|ch| ch.spec.has_table_bindings()) {
+            let mut sheets = Vec::with_capacity(eval_tables.len());
+            for tbl in &eval_tables {
+                if let Ok(sh) = tbl.to_sheet_model(budget) {
+                    sheets.push(sh);
+                }
+            }
+            for ch in &mut charts {
+                if ch.spec.has_table_bindings() {
+                    let _ = ch.spec.bind_from_table_sheets(&sheets, budget);
+                }
+            }
+        }
         let equations = doc.equations()?;
         let inline_imgs = doc.inline_images().unwrap_or_default();
 

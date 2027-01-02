@@ -835,13 +835,60 @@ impl PagesDocument {
         Ok(())
     }
 
+    /// Reads all tables while preserving unmodified native cached cell values and evaluating only
+    /// uncached formula cells in memory without re-encoding native IWA table archives.
+    #[doc(hidden)]
+    pub fn tables_with_cached_values(
+        &mut self,
+        budget: &pgx2_contracts::SecurityBudget,
+    ) -> Result<Vec<PagesTable>, ModelError> {
+        budget.validate()?;
+        let mut tables = self.tables()?;
+        if tables.is_empty() || !tables.iter().any(|t| t.has_uncached_formulas()) {
+            return Ok(tables);
+        }
+        let mut sheet_models = Vec::with_capacity(tables.len());
+        for t in &tables {
+            sheet_models.push(t.to_sheet_model(budget)?);
+        }
+        let _ = pgx2_table::evaluate_tables_with_calc_dag(&mut sheet_models, budget)?;
+        for (tbl, sh) in tables.iter_mut().zip(&sheet_models) {
+            if tbl.has_uncached_formulas() {
+                let coords: Vec<(u32, u32)> = tbl.ext.formulas.keys().copied().collect();
+                for (r, c) in coords {
+                    let already_cached = tbl
+                        .ext
+                        .typed_values
+                        .get(&(r, c))
+                        .is_some_and(|v| !matches!(v, pgx2_calc::CalcValue::Empty))
+                        || tbl
+                            .cells
+                            .get(&(r, c))
+                            .is_some_and(|cell| !matches!(cell.value, CellValue::Empty));
+                    if !already_cached {
+                        let val = sh.get_value(pgx2_calc::CellCoord::new(r, c));
+                        if !matches!(val, pgx2_calc::CalcValue::Empty) {
+                            tbl.ext.typed_values.insert((r, c), val.clone());
+                            let entry = tbl.cells.entry((r, c)).or_default();
+                            entry.value = CellValue::from_calc_value(&val);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(tables)
+    }
+
     pub fn evaluate_all_tables(
         &mut self,
         budget: &pgx2_contracts::SecurityBudget,
     ) -> Result<(Vec<PagesTable>, pgx2_calc::RecalcStats), ModelError> {
         budget.validate()?;
         let mut tables = self.tables()?;
-        if tables.is_empty() || tables.iter().all(|t| t.ext.formulas.is_empty()) {
+        let any_needs_eval = tables.iter().any(|t| {
+            !t.ext.formulas.is_empty() && (!t.is_native_archive() || t.has_uncached_formulas())
+        });
+        if tables.is_empty() || !any_needs_eval {
             return Ok((tables, pgx2_calc::RecalcStats::default()));
         }
         let mut sheet_models = Vec::with_capacity(tables.len());
@@ -850,9 +897,33 @@ impl PagesDocument {
         }
         let stats = pgx2_table::evaluate_tables_with_calc_dag(&mut sheet_models, budget)?;
         for (tbl, sh) in tables.iter_mut().zip(&sheet_models) {
-            if !tbl.ext.formulas.is_empty() {
+            if tbl.ext.formulas.is_empty() {
+                continue;
+            }
+            if !tbl.is_native_archive() {
                 tbl.sync_from_sheet_model(sh);
                 self.upsert_table(tbl)?;
+            } else if tbl.has_uncached_formulas() {
+                let coords: Vec<(u32, u32)> = tbl.ext.formulas.keys().copied().collect();
+                for (r, c) in coords {
+                    let already_cached = tbl
+                        .ext
+                        .typed_values
+                        .get(&(r, c))
+                        .is_some_and(|v| !matches!(v, pgx2_calc::CalcValue::Empty))
+                        || tbl
+                            .cells
+                            .get(&(r, c))
+                            .is_some_and(|cell| !matches!(cell.value, CellValue::Empty));
+                    if !already_cached {
+                        let val = sh.get_value(pgx2_calc::CellCoord::new(r, c));
+                        if !matches!(val, pgx2_calc::CalcValue::Empty) {
+                            tbl.ext.typed_values.insert((r, c), val.clone());
+                            let entry = tbl.cells.entry((r, c)).or_default();
+                            entry.value = CellValue::from_calc_value(&val);
+                        }
+                    }
+                }
             }
         }
         Ok((tables, stats))
@@ -917,14 +988,22 @@ impl PagesDocument {
     ) -> Result<(Vec<PagesChart>, pgx2_calc::RecalcStats), ModelError> {
         budget.validate()?;
         let mut charts = self.charts()?;
-        if charts.is_empty() {
+        if charts.is_empty() || !charts.iter().any(|ch| ch.spec.has_table_bindings()) {
             return Ok((charts, pgx2_calc::RecalcStats::default()));
         }
-        let (tables, stats) = self.evaluate_all_tables(budget)?;
+        let tables = self.tables()?;
         let mut sheets = Vec::with_capacity(tables.len());
         for tbl in &tables {
             sheets.push(tbl.to_sheet_model(budget)?);
         }
+        let any_needs_eval = tables.iter().any(|t| {
+            !t.ext.formulas.is_empty() && (!t.is_native_archive() || t.has_uncached_formulas())
+        });
+        let stats = if any_needs_eval {
+            pgx2_table::evaluate_tables_with_calc_dag(&mut sheets, budget)?
+        } else {
+            pgx2_calc::RecalcStats::default()
+        };
         for ch in &mut charts {
             if ch.spec.has_table_bindings() {
                 ch.spec.bind_from_table_sheets(&sheets, budget)?;

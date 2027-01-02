@@ -4,8 +4,9 @@
 //! decoder and reference-app compatible display formatter.
 
 use crate::format_cond::{
-    CellDataFormat, DateDisplayPattern, DurationDisplayUnit, FormattedCellDisplay,
-    NegativeNumberStyle, COLOR_NEGATIVE_RED_RGBA,
+    format_accounting_with_neg_style, CellDataFormat, DateDisplayPattern, DurationDisplayUnit,
+    FormattedCellDisplay, NegativeNumberStyle, COLOR_FORMULA_ERROR_BADGE_RGBA,
+    COLOR_NEGATIVE_RED_RGBA,
 };
 use crate::tst_wire_common::{decode_wire_msg_bounded, NativeTableWireError, Uuid128};
 use pgx2_calc::{serial_days_to_ymdhms, CalcValue};
@@ -492,10 +493,25 @@ impl NativeFormatSpec {
             return FormattedCellDisplay {
                 text: e.code_str().to_string(),
                 override_fg_rgba: Some(COLOR_NEGATIVE_RED_RGBA),
+                is_formula_error: true,
+                error_badge_rgba: Some(COLOR_FORMULA_ERROR_BADGE_RGBA),
+                error_badge_glyph: Some('!'),
                 ..FormattedCellDisplay::default()
             };
         }
         match self.kind {
+            NativeFormatKind::Currency if self.accounting_style => match scalar.coerce_f64() {
+                Ok(n) => format_accounting_with_neg_style(
+                    n,
+                    &self.currency_symbol,
+                    self.decimals,
+                    self.negative_style,
+                ),
+                Err(_) => FormattedCellDisplay {
+                    text: scalar.display_text(),
+                    ..FormattedCellDisplay::default()
+                },
+            },
             NativeFormatKind::Text | NativeFormatKind::PopUp => FormattedCellDisplay {
                 text: scalar.display_text(),
                 ..FormattedCellDisplay::default()

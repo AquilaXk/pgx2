@@ -276,3 +276,28 @@ fn corrupt_docx_and_epub_inputs_fail_closed() {
     assert!(import_epub3_to_pages(b"not an epub", &budget).is_err());
     assert!(!verify_ocf_uncompressed_mimetype(b"invalid"));
 }
+
+#[test]
+fn interop_export_preserves_unmodified_native_table_cached_values() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/samples/native_pages/native_invoice_live_formulas_table.pages");
+    let Ok(bytes) = std::fs::read(&fixture) else {
+        return;
+    };
+    let budget = SecurityBudget::strict_default();
+    let mut doc = PagesDocument::open_zip_bytes(&bytes).unwrap();
+    let before = doc.tables().unwrap();
+    assert!(!before.is_empty());
+    assert!(before.iter().all(|t| t.is_native_archive()));
+
+    let _ir = InteropDocumentIr::extract_from_pages(&mut doc, None, &budget).unwrap();
+    let _ext = pgx2_interop::extract_ir_with_extensions(&mut doc, None, &budget).unwrap();
+
+    let after = doc.tables().unwrap();
+    assert_eq!(before.len(), after.len());
+    for (b, a) in before.iter().zip(&after) {
+        assert!(a.is_native_archive());
+        assert_eq!(b.cells, a.cells);
+        assert_eq!(b.ext.typed_values, a.ext.typed_values);
+    }
+}

@@ -4,9 +4,92 @@ use pgx2_calc::{
     format_clean_f64, format_duration_human, serial_days_to_ymdhms, CalcValue, CmpOp,
     SECONDS_PER_DAY,
 };
+use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use std::cmp::Ordering;
 
 pub const COLOR_NEGATIVE_RED_RGBA: u32 = 0xC628_28FF;
+pub const COLOR_FORMULA_ERROR_BADGE_RGBA: u32 = 0xD32F_2FFF;
+
+const MAX_COND_EVAL_RULES: usize = 256;
+
+/// Single color stop inside a decoded table cell gradient fill.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CellGradientStop {
+    /// Stop position in `[0.0, 1.0]`.
+    pub fraction: f32,
+    /// Packed `0xRRGGBBAA` stop color.
+    pub rgba: u32,
+    /// Midpoint inflection in `[0.05, 0.95]`.
+    pub inflection: f32,
+}
+
+impl CellGradientStop {
+    /// Constructs a new gradient stop with clamped fraction and inflection.
+    pub fn new(fraction: f32, rgba: u32, inflection: f32) -> Self {
+        Self {
+            fraction: fraction.clamp(0.0, 1.0),
+            rgba,
+            inflection: inflection.clamp(0.05, 0.95),
+        }
+    }
+}
+
+/// Decoded `TSD.FillArchive` metadata for a table cell (solid, gradient, or image fill).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub enum CellFillSpec {
+    /// Solid `0xRRGGBBAA` fill color.
+    Solid(u32),
+    /// Linear gradient fill with angle in degrees, sorted stops, and opacity.
+    LinearGradient {
+        /// Gradient angle in degrees.
+        angle_deg: f32,
+        /// Color stops sorted by `fraction`.
+        stops: Vec<CellGradientStop>,
+        /// Overall gradient opacity in `[0.0, 1.0]`.
+        opacity: f32,
+    },
+    /// Radial gradient fill with normalized center, radius scale, stops, and opacity.
+    RadialGradient {
+        /// Normalized center X coordinate in `[0.0, 1.0]`.
+        center_x: f32,
+        /// Normalized center Y coordinate in `[0.0, 1.0]`.
+        center_y: f32,
+        /// Normalized radius scale (`>= 0.05`).
+        radius_scale: f32,
+        /// Color stops sorted by `fraction`.
+        stops: Vec<CellGradientStop>,
+        /// Overall gradient opacity in `[0.0, 1.0]`.
+        opacity: f32,
+    },
+    /// Image fill referencing embedded media data ID or asset name.
+    ImageFill {
+        /// Referenced `TSP.DataReference` identifier when present.
+        data_id: Option<u64>,
+        /// Resolved asset filename or synthetic asset name when available.
+        asset_name: String,
+        /// Native `TSD.ImageFillArchive` technique (`0`=Natural, `1`=Stretch, `2`=Tile, `3`=ScaleToFill, `4`=ScaleToFit).
+        technique: u8,
+        /// Optional tint overlay color (`0xRRGGBBAA`).
+        tint_rgba: Option<u32>,
+        /// Optional explicit fill size `(width_pt, height_pt)`.
+        fill_size_pt: Option<(f32, f32)>,
+    },
+}
+
+impl CellFillSpec {
+    /// Returns a representative flat `0xRRGGBBAA` color for solid or fallback rendering.
+    pub fn representative_rgba(&self) -> Option<u32> {
+        match self {
+            Self::Solid(c) => Some(*c),
+            Self::LinearGradient { stops, .. } | Self::RadialGradient { stops, .. } => {
+                stops.first().map(|s| s.rgba)
+            }
+            Self::ImageFill { tint_rgba, .. } => *tint_rgba,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NegativeNumberStyle {
@@ -88,6 +171,52 @@ pub struct FormattedCellDisplay {
     pub override_bg_rgba: Option<u32>,
     pub override_bold: Option<bool>,
     pub override_italic: Option<bool>,
+    /// `true` when the cell value is a formula evaluation error (`#DIV/0!`, `#REF!`, etc.).
+    #[doc(hidden)]
+    pub is_formula_error: bool,
+    /// Optional red `!` badge fill color (`0xRRGGBBAA`) emitted for formula error cells.
+    #[doc(hidden)]
+    pub error_badge_rgba: Option<u32>,
+    /// Optional badge glyph (`'!'`) emitted for formula error cells.
+    #[doc(hidden)]
+    pub error_badge_glyph: Option<char>,
+    /// Split `(currency_symbol_left, amount_right)` parts for accounting currency alignment.
+    #[doc(hidden)]
+    pub accounting_parts: Option<(String, String)>,
+}
+
+/// Formats an accounting currency cell with explicit negative-number styling and split
+/// `(symbol, amount)` alignment parts.
+#[doc(hidden)]
+pub fn format_accounting_with_neg_style(
+    val: f64,
+    symbol: &str,
+    decimals: u8,
+    neg_style: NegativeNumberStyle,
+) -> FormattedCellDisplay {
+    let eff_dec = if decimals == 253 {
+        2i32
+    } else {
+        decimals.min(12) as i32
+    };
+    if val.abs() < 0.5 * 10.0f64.powi(-eff_dec) {
+        let accounting_parts = if symbol.is_empty() {
+            None
+        } else {
+            Some((symbol.to_string(), "-".to_string()))
+        };
+        FormattedCellDisplay {
+            text: if symbol.is_empty() {
+                "-".to_string()
+            } else {
+                format!("{} -", symbol)
+            },
+            accounting_parts,
+            ..FormattedCellDisplay::default()
+        }
+    } else {
+        format_numeric_core(val, symbol, decimals, true, neg_style, true)
+    }
 }
 
 impl CellDataFormat {
@@ -196,6 +325,9 @@ impl CellDataFormat {
             return FormattedCellDisplay {
                 text: e.code_str().to_string(),
                 override_fg_rgba: Some(COLOR_NEGATIVE_RED_RGBA),
+                is_formula_error: true,
+                error_badge_rgba: Some(COLOR_FORMULA_ERROR_BADGE_RGBA),
+                error_badge_glyph: Some('!'),
                 ..FormattedCellDisplay::default()
             };
         }
@@ -254,23 +386,12 @@ impl CellDataFormat {
                 },
             },
             CellDataFormat::Accounting { symbol, decimals } => match scalar.coerce_f64() {
-                Ok(n) => {
-                    if n.abs() < 0.5 * 10.0f64.powi(-(*decimals as i32)) {
-                        FormattedCellDisplay {
-                            text: format!("{} -", symbol),
-                            ..FormattedCellDisplay::default()
-                        }
-                    } else {
-                        format_numeric_core(
-                            n,
-                            symbol,
-                            *decimals,
-                            true,
-                            NegativeNumberStyle::Parentheses,
-                            true,
-                        )
-                    }
-                }
+                Ok(n) => format_accounting_with_neg_style(
+                    n,
+                    symbol,
+                    *decimals,
+                    NegativeNumberStyle::Parentheses,
+                ),
                 Err(_) => FormattedCellDisplay {
                     text: scalar.display_text(),
                     ..FormattedCellDisplay::default()
@@ -495,32 +616,57 @@ fn format_numeric_core(
         ""
     };
     let mut fg = None;
-    let text = if !is_neg {
-        format!("{}{}{}", symbol, sp, mag)
+    let (text, amount_right) = if !is_neg {
+        (format!("{}{}{}", symbol, sp, mag), mag)
     } else {
         match neg_style {
-            NegativeNumberStyle::MinusSign => format!("-{}{}{}", symbol, sp, mag),
+            NegativeNumberStyle::MinusSign => {
+                if accounting_space && !symbol.is_empty() {
+                    let amt = format!("-{}", mag);
+                    (format!("{} {}", symbol, amt), amt)
+                } else {
+                    let t = format!("-{}{}{}", symbol, sp, mag);
+                    (t, format!("-{}", mag))
+                }
+            }
             NegativeNumberStyle::Parentheses => {
                 if accounting_space && !symbol.is_empty() {
-                    format!("{} ({})", symbol, mag)
+                    let amt = format!("({})", mag);
+                    (format!("{} {}", symbol, amt), amt)
                 } else {
-                    format!("({}{})", symbol, mag)
+                    (format!("({}{})", symbol, mag), format!("({})", mag))
                 }
             }
             NegativeNumberStyle::RedText => {
                 fg = Some(COLOR_NEGATIVE_RED_RGBA);
-                format!("-{}{}{}", symbol, sp, mag)
+                if accounting_space && !symbol.is_empty() {
+                    let amt = format!("-{}", mag);
+                    (format!("{} {}", symbol, amt), amt)
+                } else {
+                    (format!("-{}{}{}", symbol, sp, mag), format!("-{}", mag))
+                }
             }
             NegativeNumberStyle::RedParentheses => {
                 fg = Some(COLOR_NEGATIVE_RED_RGBA);
-                format!("({}{})", symbol, mag)
+                if accounting_space && !symbol.is_empty() {
+                    let amt = format!("({})", mag);
+                    (format!("{} {}", symbol, amt), amt)
+                } else {
+                    (format!("({}{})", symbol, mag), format!("({})", mag))
+                }
             }
         }
+    };
+    let accounting_parts = if accounting_space && !symbol.is_empty() {
+        Some((symbol.to_string(), amount_right))
+    } else {
+        None
     };
 
     FormattedCellDisplay {
         text,
         override_fg_rgba: fg,
+        accounting_parts,
         ..FormattedCellDisplay::default()
     }
 }
@@ -704,9 +850,11 @@ pub enum ConditionalRulePredicate {
     NumberNotBetween(f64, f64),
     NumberCompare(CmpOp, f64),
     TextContains(String),
+    TextDoesNotContain(String),
     TextStartsWith(String),
     TextEndsWith(String),
     TextEquals(String),
+    TextNotEquals(String),
     AboveAverage,
     BelowAverage,
     TopN(usize),
@@ -771,6 +919,52 @@ impl ConditionalFormatRuleSet {
         }
     }
 
+    /// Evaluates conditional rules under `SecurityBudget` bounds, rejecting oversized rule sets.
+    #[doc(hidden)]
+    pub fn evaluate_bounded(
+        &self,
+        val: &CalcValue,
+        col_summary: Option<&ColumnNumericSummary>,
+        budget: &SecurityBudget,
+    ) -> Result<Option<ConditionalStylePatch>, BudgetViolation> {
+        budget.validate()?;
+        let limit = budget.max_table_cells().min(MAX_COND_EVAL_RULES);
+        if self.rules.len() > limit {
+            return Err(BudgetViolation::TableCellBudgetExceeded {
+                rows: self.rules.len() as u32,
+                cols: 1,
+                limit,
+            });
+        }
+        Ok(self.evaluate(val, col_summary))
+    }
+
+    /// Applies the first matching conditional rule to `display` under `SecurityBudget` bounds.
+    #[doc(hidden)]
+    pub fn apply_to_display_bounded(
+        &self,
+        val: &CalcValue,
+        col_summary: Option<&ColumnNumericSummary>,
+        display: &mut FormattedCellDisplay,
+        budget: &SecurityBudget,
+    ) -> Result<(), BudgetViolation> {
+        if let Some(patch) = self.evaluate_bounded(val, col_summary, budget)? {
+            if let Some(bg) = patch.bg_rgba {
+                display.override_bg_rgba = Some(bg);
+            }
+            if let Some(fg) = patch.fg_rgba {
+                display.override_fg_rgba = Some(fg);
+            }
+            if let Some(b) = patch.bold {
+                display.override_bold = Some(b);
+            }
+            if let Some(it) = patch.italic {
+                display.override_italic = Some(it);
+            }
+        }
+        Ok(())
+    }
+
     pub fn encode_spec_string(&self) -> String {
         let mut parts = Vec::with_capacity(self.rules.len());
         for r in &self.rules {
@@ -793,9 +987,11 @@ impl ConditionalFormatRuleSet {
                     format!("CMP:{}:{}", op_s, format_clean_f64(*t))
                 }
                 ConditionalRulePredicate::TextContains(s) => format!("TCONT:{}", s),
+                ConditionalRulePredicate::TextDoesNotContain(s) => format!("TNCONT:{}", s),
                 ConditionalRulePredicate::TextStartsWith(s) => format!("TSTART:{}", s),
                 ConditionalRulePredicate::TextEndsWith(s) => format!("TEND:{}", s),
                 ConditionalRulePredicate::TextEquals(s) => format!("TEQ:{}", s),
+                ConditionalRulePredicate::TextNotEquals(s) => format!("TNEQ:{}", s),
                 ConditionalRulePredicate::AboveAverage => "ABVAVG".to_string(),
                 ConditionalRulePredicate::BelowAverage => "BLWAVG".to_string(),
                 ConditionalRulePredicate::TopN(n) => format!("TOPN:{}", n),
@@ -896,6 +1092,9 @@ fn decode_cond_predicate(raw: &str) -> Option<ConditionalRulePredicate> {
     if let Some(s) = raw.strip_prefix("TCONT:") {
         return Some(ConditionalRulePredicate::TextContains(s.to_string()));
     }
+    if let Some(s) = raw.strip_prefix("TNCONT:") {
+        return Some(ConditionalRulePredicate::TextDoesNotContain(s.to_string()));
+    }
     if let Some(s) = raw.strip_prefix("TSTART:") {
         return Some(ConditionalRulePredicate::TextStartsWith(s.to_string()));
     }
@@ -904,6 +1103,9 @@ fn decode_cond_predicate(raw: &str) -> Option<ConditionalRulePredicate> {
     }
     if let Some(s) = raw.strip_prefix("TEQ:") {
         return Some(ConditionalRulePredicate::TextEquals(s.to_string()));
+    }
+    if let Some(s) = raw.strip_prefix("TNEQ:") {
+        return Some(ConditionalRulePredicate::TextNotEquals(s.to_string()));
     }
     let parts: Vec<&str> = raw.split(':').collect();
     match parts.first().copied()? {
@@ -980,6 +1182,10 @@ fn predicate_matches(
             .coerce_string()
             .map(|t| t.to_lowercase().contains(&needle.to_lowercase()))
             .unwrap_or(false),
+        ConditionalRulePredicate::TextDoesNotContain(needle) => s
+            .coerce_string()
+            .map(|t| !t.to_lowercase().contains(&needle.to_lowercase()))
+            .unwrap_or(false),
         ConditionalRulePredicate::TextStartsWith(prefix) => s
             .coerce_string()
             .map(|t| t.to_lowercase().starts_with(&prefix.to_lowercase()))
@@ -991,6 +1197,10 @@ fn predicate_matches(
         ConditionalRulePredicate::TextEquals(target) => s
             .coerce_string()
             .map(|t| t.eq_ignore_ascii_case(target))
+            .unwrap_or(false),
+        ConditionalRulePredicate::TextNotEquals(target) => s
+            .coerce_string()
+            .map(|t| !t.eq_ignore_ascii_case(target))
             .unwrap_or(false),
         ConditionalRulePredicate::AboveAverage => match (numeric_scalar_opt(&s), col_summary) {
             (Some(n), Some(sum)) if sum.count > 0 => n > sum.mean + 1e-11,

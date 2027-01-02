@@ -1769,3 +1769,372 @@ fn p0_6_native_tsce_ast_colon_tract_bid128_and_function_ids() {
         Err(NativeTableWireError::UnsupportedAstToken(999))
     ));
 }
+
+#[test]
+fn p1_6_native_conditional_style_set_f3_rules_refs_and_accounting_error_badge() {
+    use pgx2_calc::CalcError;
+    use pgx2_table::{
+        decode_conditional_style_datalist_f12_with_resolver,
+        decode_conditional_style_set_f12_entry_with_resolver, format_accounting_with_neg_style,
+        NativeConditionalStyle, NegativeNumberStyle, COLOR_FORMULA_ERROR_BADGE_RGBA,
+    };
+    use pgx2_wire::{encode_reference, ObjectId};
+
+    let budget = SecurityBudget::strict_default();
+
+    let make_ast_num = |val: f64| -> Vec<u8> {
+        let mut n = RawMessage::default();
+        n.set_varint(1, 17);
+        n.set_f64(4, val);
+        n.encode()
+    };
+    let make_ast_str = |s: &str| -> Vec<u8> {
+        let mut n = RawMessage::default();
+        n.set_varint(1, 19);
+        n.set_str(6, s);
+        n.encode()
+    };
+    let make_formula = |nodes: Vec<Vec<u8>>| -> Vec<u8> {
+        let mut arr = RawMessage::default();
+        arr.replace_repeated_bytes(1, nodes);
+        let mut fm = RawMessage::default();
+        fm.set_bytes(1, arr.encode());
+        fm.encode()
+    };
+
+    let mut pred_gt = RawMessage::default();
+    pred_gt.set_bytes(1, make_formula(vec![make_ast_num(500.0)]));
+    pred_gt.set_varint(2, 3);
+    pred_gt.set_varint(5, 1);
+
+    let mut rule1 = RawMessage::default();
+    rule1.set_bytes(1, pred_gt.encode());
+    rule1.set_bytes(2, encode_reference(ObjectId(9001)));
+    rule1.set_bytes(3, encode_reference(ObjectId(9002)));
+
+    let mut pred_btw = RawMessage::default();
+    pred_btw.set_bytes(
+        1,
+        make_formula(vec![make_ast_num(10.0), make_ast_num(50.0)]),
+    );
+    pred_btw.set_varint(2, 7);
+    pred_btw.set_varint(5, 1);
+    pred_btw.set_varint(6, 2);
+    let mut rule2 = RawMessage::default();
+    rule2.set_bytes(1, pred_btw.encode());
+    rule2.set_bytes(2, encode_reference(ObjectId(9003)));
+
+    let mut pred_txt = RawMessage::default();
+    pred_txt.set_bytes(1, make_formula(vec![make_ast_str("PAID")]));
+    pred_txt.set_varint(2, 11);
+    let mut rule3 = RawMessage::default();
+    rule3.set_bytes(1, pred_txt.encode());
+    rule3.set_bytes(3, encode_reference(ObjectId(9004)));
+
+    let mut cond_set = RawMessage::default();
+    cond_set.set_varint(1, 3);
+    cond_set.replace_repeated_bytes(3, vec![rule1.encode(), rule2.encode(), rule3.encode()]);
+    let set_bytes = cond_set.encode();
+
+    let decoded = decode_conditional_style_set_f12_entry_with_resolver(
+        &set_bytes,
+        &budget,
+        |oid| match oid {
+            9001 => Some(0xDCFCE7FF),
+            9003 => Some(0xFEF3C7FF),
+            _ => None,
+        },
+        |oid| match oid {
+            9002 => {
+                let mut st = NativeConditionalStyle::default();
+                st.fg_rgba = Some(0x1665_34FF);
+                st.bold = Some(true);
+                Some(st)
+            }
+            9004 => {
+                let mut st = NativeConditionalStyle::default();
+                st.fg_rgba = Some(0x991B_1BFF);
+                st.italic = Some(true);
+                Some(st)
+            }
+            _ => None,
+        },
+    )
+    .unwrap();
+    assert_eq!(decoded.rules.len(), 3);
+    assert_eq!(decoded.rules[0].style.cell_style_ref_id, Some(9001));
+    assert_eq!(decoded.rules[0].style.text_style_ref_id, Some(9002));
+
+    let hit_gt = decoded
+        .evaluate_bounded(&CalcValue::Number(750.0), None, &budget)
+        .unwrap()
+        .unwrap();
+    assert_eq!(hit_gt.bg_rgba, Some(0xDCFCE7FF));
+    assert_eq!(hit_gt.fg_rgba, Some(0x1665_34FF));
+    assert_eq!(hit_gt.bold, Some(true));
+
+    let hit_btw = decoded
+        .evaluate_bounded(&CalcValue::Number(25.0), None, &budget)
+        .unwrap()
+        .unwrap();
+    assert_eq!(hit_btw.bg_rgba, Some(0xFEF3C7FF));
+
+    let rule_set = decoded.to_conditional_format_rule_set();
+    assert_eq!(rule_set.rules.len(), 3);
+    let mut disp = CellDataFormat::Currency {
+        symbol: "$".to_string(),
+        decimals: 2,
+        thousands_sep: true,
+        neg_style: NegativeNumberStyle::RedParentheses,
+    }
+    .format_value(&CalcValue::Number(-1250.5));
+    assert_eq!(disp.text, "($1,250.50)");
+    assert_eq!(disp.override_fg_rgba, Some(COLOR_NEGATIVE_RED_RGBA));
+    rule_set
+        .apply_to_display_bounded(&CalcValue::Number(750.0), None, &mut disp, &budget)
+        .unwrap();
+    assert_eq!(disp.override_bg_rgba, Some(0xDCFCE7FF));
+    assert_eq!(disp.override_fg_rgba, Some(0x1665_34FF));
+    assert_eq!(disp.override_bold, Some(true));
+
+    let mut dl_entry = RawMessage::default();
+    dl_entry.set_varint(1, 7);
+    dl_entry.set_bytes(8, encode_reference(ObjectId(8800)));
+    let mut dl = RawMessage::default();
+    dl.replace_repeated_bytes(3, vec![dl_entry.encode()]);
+    let resolved_map = decode_conditional_style_datalist_f12_with_resolver(
+        &dl.encode(),
+        &budget,
+        |oid| (oid == 8800).then(|| set_bytes.clone()),
+        |oid| (oid == 9001).then_some(0xDCFCE7FF),
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(resolved_map.get(&7).unwrap().rules.len(), 3);
+
+    let acct_neg =
+        format_accounting_with_neg_style(-1250.5, "$", 2, NegativeNumberStyle::RedParentheses);
+    assert_eq!(acct_neg.text, "$ (1,250.50)");
+    assert_eq!(acct_neg.override_fg_rgba, Some(COLOR_NEGATIVE_RED_RGBA));
+    assert_eq!(
+        acct_neg.accounting_parts,
+        Some(("$".to_string(), "(1,250.50)".to_string()))
+    );
+    let acct_zero =
+        format_accounting_with_neg_style(0.0, "₩", 0, NegativeNumberStyle::RedParentheses);
+    assert_eq!(acct_zero.text, "₩ -");
+    assert_eq!(
+        acct_zero.accounting_parts,
+        Some(("₩".to_string(), "-".to_string()))
+    );
+
+    let err_disp = CellDataFormat::Automatic.format_value(&CalcValue::Error(CalcError::DivZero));
+    assert_eq!(err_disp.text, "#DIV/0!");
+    assert!(err_disp.is_formula_error);
+    assert_eq!(err_disp.override_fg_rgba, Some(COLOR_NEGATIVE_RED_RGBA));
+    assert_eq!(
+        err_disp.error_badge_rgba,
+        Some(COLOR_FORMULA_ERROR_BADGE_RGBA)
+    );
+    assert_eq!(err_disp.error_badge_glyph, Some('!'));
+
+    let mut deep_nodes = Vec::new();
+    for _ in 0..70 {
+        deep_nodes.push(make_ast_num(1.0));
+    }
+    let mut bad_pred = RawMessage::default();
+    bad_pred.set_bytes(1, make_formula(deep_nodes));
+    bad_pred.set_varint(2, 3);
+    let mut bad_rule = RawMessage::default();
+    bad_rule.set_bytes(1, bad_pred.encode());
+    let mut bad_set = RawMessage::default();
+    bad_set.replace_repeated_bytes(3, vec![bad_rule.encode()]);
+    assert!(matches!(
+        decode_conditional_style_set_f12_entry(&bad_set.encode(), &budget),
+        Err(NativeTableWireError::FormulaDepthExceeded { .. })
+    ));
+}
+
+#[test]
+fn p2_5_datastore_f21_cell_spec_controls_and_popup_6206_bounds() {
+    use pgx2_table::{
+        decode_cell_spec_archive, decode_control_datalist_f21_with_resolver,
+        decode_popup_menu_model_6206, CellControlKind, PopUpMenuItem,
+        CELL_SPEC_INTERACTION_CHECKBOX, CELL_SPEC_INTERACTION_POPUP_MENU,
+        CELL_SPEC_INTERACTION_SLIDER, CELL_SPEC_INTERACTION_STAR_RATING,
+        CELL_SPEC_INTERACTION_STEPPER,
+    };
+    use pgx2_wire::{encode_reference, ObjectId};
+
+    let budget = SecurityBudget::strict_default();
+
+    let make_popup_item_nil = || -> Vec<u8> {
+        let mut m = RawMessage::default();
+        m.set_varint(1, 0);
+        m.encode()
+    };
+    let make_popup_item_str = |s: &str| -> Vec<u8> {
+        let mut sv = RawMessage::default();
+        sv.set_str(1, s);
+        let mut m = RawMessage::default();
+        m.set_varint(1, 4);
+        m.set_bytes(5, sv.encode());
+        m.encode()
+    };
+    let make_popup_item_num = |v: f64| -> Vec<u8> {
+        let mut nv = RawMessage::default();
+        nv.set_f64(1, v);
+        let mut m = RawMessage::default();
+        m.set_varint(1, 3);
+        m.set_bytes(4, nv.encode());
+        m.encode()
+    };
+    let make_popup_item_bool = |b: bool| -> Vec<u8> {
+        let mut bv = RawMessage::default();
+        bv.set_bool(1, b);
+        let mut m = RawMessage::default();
+        m.set_varint(1, 1);
+        m.set_bytes(2, bv.encode());
+        m.encode()
+    };
+
+    let mut popup_msg = RawMessage::default();
+    popup_msg.replace_repeated_bytes(
+        1,
+        vec![
+            make_popup_item_nil(),
+            make_popup_item_str("High"),
+            make_popup_item_str("Medium"),
+            make_popup_item_num(42.0),
+            make_popup_item_bool(true),
+        ],
+    );
+    let popup_bytes = popup_msg.encode();
+
+    let model = decode_popup_menu_model_6206(&popup_bytes, true, &budget).unwrap();
+    assert_eq!(model.items.len(), 5);
+    assert_eq!(model.items[0], PopUpMenuItem::Nil);
+    assert_eq!(model.display_text_for_index(0), None);
+    assert_eq!(model.display_text_for_index(1), Some("High".to_string()));
+    assert_eq!(model.display_text_for_index(3), Some("42".to_string()));
+    assert_eq!(model.display_text_for_index(4), Some("TRUE".to_string()));
+    assert_eq!(model.non_nil_count(), 4);
+
+    let mut stepper = RawMessage::default();
+    stepper.set_varint(1, u64::from(CELL_SPEC_INTERACTION_STEPPER));
+    stepper.set_f64(3, 0.0);
+    stepper.set_f64(4, 20.0);
+    stepper.set_f64(5, 2.0);
+
+    let mut slider = RawMessage::default();
+    slider.set_varint(1, u64::from(CELL_SPEC_INTERACTION_SLIDER));
+    slider.set_f64(3, 10.0);
+    slider.set_f64(4, 110.0);
+    slider.set_f64(5, 5.0);
+
+    let mut star = RawMessage::default();
+    star.set_varint(1, u64::from(CELL_SPEC_INTERACTION_STAR_RATING));
+    star.set_f64(4, 5.0);
+
+    let mut popup_spec = RawMessage::default();
+    popup_spec.set_varint(1, u64::from(CELL_SPEC_INTERACTION_POPUP_MENU));
+    popup_spec.set_bytes(6, encode_reference(ObjectId(62061)));
+    popup_spec.set_bool(7, true);
+
+    let mut checkbox = RawMessage::default();
+    checkbox.set_varint(1, u64::from(CELL_SPEC_INTERACTION_CHECKBOX));
+
+    let make_dl_entry = |key: u64, spec_b: Vec<u8>| -> Vec<u8> {
+        let mut e = RawMessage::default();
+        e.set_varint(1, key);
+        e.set_bytes(10, spec_b);
+        e.encode()
+    };
+    let mut dl = RawMessage::default();
+    dl.replace_repeated_bytes(
+        3,
+        vec![
+            make_dl_entry(1, stepper.encode()),
+            make_dl_entry(2, slider.encode()),
+            make_dl_entry(3, star.encode()),
+            make_dl_entry(4, popup_spec.encode()),
+            make_dl_entry(5, checkbox.encode()),
+        ],
+    );
+
+    let decoded = decode_control_datalist_f21_with_resolver(&dl.encode(), &budget, |oid| {
+        (oid == 62061).then(|| popup_bytes.clone())
+    })
+    .unwrap();
+    assert_eq!(decoded.len(), 5);
+    assert_eq!(
+        decoded[&1].kind,
+        CellControlKind::Stepper {
+            min: 0.0,
+            max: 20.0,
+            increment: 2.0
+        }
+    );
+    assert_eq!(decoded[&2].normalized_fraction(60.0), Some(0.5));
+    assert_eq!(decoded[&3].star_count(3.6), Some((4, 5)));
+    assert_eq!(decoded[&4].popup_model_ref_id, Some(62061));
+    assert_eq!(
+        decoded[&4].popup_display_text(&CalcValue::Number(0.0)),
+        None
+    );
+    assert_eq!(
+        decoded[&4].popup_display_text(&CalcValue::Number(2.0)),
+        Some("Medium".to_string())
+    );
+    assert_eq!(decoded[&5].kind, CellControlKind::Checkbox);
+
+    let mut inverted = RawMessage::default();
+    inverted.set_varint(1, u64::from(CELL_SPEC_INTERACTION_SLIDER));
+    inverted.set_f64(3, 50.0);
+    inverted.set_f64(4, 10.0);
+    assert!(matches!(
+        decode_cell_spec_archive(&inverted.encode(), &budget),
+        Err(NativeTableWireError::MalformedPayload(
+            "CellSpec.inverted_bounds"
+        ))
+    ));
+
+    let mut bad_inc = RawMessage::default();
+    bad_inc.set_varint(1, u64::from(CELL_SPEC_INTERACTION_STEPPER));
+    bad_inc.set_f64(3, 0.0);
+    bad_inc.set_f64(4, 10.0);
+    bad_inc.set_f64(5, 0.0);
+    assert!(matches!(
+        decode_cell_spec_archive(&bad_inc.encode(), &budget),
+        Err(NativeTableWireError::MalformedPayload(
+            "CellSpec.invalid_increment"
+        ))
+    ));
+
+    let mut nan_bound = RawMessage::default();
+    nan_bound.set_varint(1, u64::from(CELL_SPEC_INTERACTION_SLIDER));
+    nan_bound.set_f64(3, f64::NAN);
+    assert!(matches!(
+        decode_cell_spec_archive(&nan_bound.encode(), &budget),
+        Err(NativeTableWireError::MalformedPayload(
+            "CellSpec.non_finite_bound"
+        ))
+    ));
+
+    let mut huge_popup = RawMessage::default();
+    let too_many: Vec<Vec<u8>> = (0..1_030).map(|_| make_popup_item_nil()).collect();
+    huge_popup.replace_repeated_bytes(1, too_many);
+    assert!(matches!(
+        decode_popup_menu_model_6206(&huge_popup.encode(), false, &budget),
+        Err(NativeTableWireError::Budget(_))
+    ));
+
+    let mut huge_item_popup = RawMessage::default();
+    huge_item_popup.replace_repeated_bytes(1, vec![make_popup_item_str(&"x".repeat(2_048))]);
+    assert!(matches!(
+        decode_popup_menu_model_6206(&huge_item_popup.encode(), false, &budget),
+        Err(NativeTableWireError::MalformedPayload(
+            "PopUpMenuModel.item_too_long"
+        ))
+    ));
+}

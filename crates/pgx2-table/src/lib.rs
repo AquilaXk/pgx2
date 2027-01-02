@@ -11,6 +11,8 @@ mod sort_filter;
 #[doc(hidden)]
 pub mod tst_cond;
 #[doc(hidden)]
+pub mod tst_control;
+#[doc(hidden)]
 pub mod tst_format;
 #[doc(hidden)]
 pub mod tst_formula;
@@ -42,9 +44,10 @@ pub use bnc_v5::{BncHorizAlign, BncVertAlign};
 pub use format_cond::CellDataFormat;
 #[doc(hidden)]
 pub use format_cond::{
-    ColumnNumericSummary, ConditionalFormatRule, ConditionalFormatRuleSet,
-    ConditionalRulePredicate, ConditionalStylePatch, DateDisplayPattern, DurationDisplayUnit,
-    FormattedCellDisplay, NegativeNumberStyle, COLOR_NEGATIVE_RED_RGBA,
+    format_accounting_with_neg_style, CellFillSpec, CellGradientStop, ColumnNumericSummary,
+    ConditionalFormatRule, ConditionalFormatRuleSet, ConditionalRulePredicate,
+    ConditionalStylePatch, DateDisplayPattern, DurationDisplayUnit, FormattedCellDisplay,
+    NegativeNumberStyle, COLOR_FORMULA_ERROR_BADGE_RGBA, COLOR_NEGATIVE_RED_RGBA,
 };
 #[doc(hidden)]
 pub use merge_border::{
@@ -67,9 +70,18 @@ pub use sort_filter::{
 };
 #[doc(hidden)]
 pub use tst_cond::{
-    decode_conditional_style_datalist_f12, decode_conditional_style_set_f12_entry,
+    decode_conditional_style_datalist_f12, decode_conditional_style_datalist_f12_with_resolver,
+    decode_conditional_style_set_f12_entry, decode_conditional_style_set_f12_entry_with_resolver,
     NativeConditionalPredicate, NativeConditionalRule, NativeConditionalStyle,
     NativeConditionalStyleSet,
+};
+#[doc(hidden)]
+pub use tst_control::{
+    decode_cell_spec_archive, decode_cell_spec_archive_with_resolver, decode_control_datalist_f21,
+    decode_control_datalist_f21_with_resolver, decode_popup_menu_model_6206, CellControlKind,
+    NativeCellControlSpec, PopUpMenuItem, PopUpMenuModel, CELL_SPEC_INTERACTION_CHECKBOX,
+    CELL_SPEC_INTERACTION_POPUP_MENU, CELL_SPEC_INTERACTION_SLIDER,
+    CELL_SPEC_INTERACTION_STAR_RATING, CELL_SPEC_INTERACTION_STEPPER, MSG_TST_POPUP_MENU_MODEL,
 };
 #[doc(hidden)]
 pub use tst_format::{

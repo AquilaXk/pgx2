@@ -8,17 +8,21 @@ use pgx2_calc::{CalcValue, CellCoord};
 use pgx2_contracts::{BudgetViolation, SecurityBudget};
 use pgx2_table::bnc_v5::decode_bnc_v1_cell_record;
 use pgx2_table::{
-    combine_row_visibility, decode_conditional_style_datalist_f12, decode_custom_format_list_601,
+    combine_row_visibility, decode_conditional_style_datalist_f12_with_resolver,
+    decode_control_datalist_f21_with_resolver, decode_custom_format_list_601,
     decode_format_datalist_f11, decode_formula_datalist_f6, decode_formula_datalist_f6_raw,
     decode_header_name_mgr_6366, decode_hidden_state_6204, decode_merge_region_map_f13,
     decode_table_filter_set_6220, decode_table_uid_map_6267, decompile_tsce_native_formula_archive,
     resolve_tile_row_byte_offset, BncHorizAlign, BncV5Cursor, BncVertAlign, BorderLineStyle,
-    BorderStroke, CellBorderBox, CellDataFormat, ConditionalFormatRuleSet, CustomFormatList,
-    FormulaDecompileContext, HeaderNameLookup, MergeCellRole, MergeRegion, PackedTableBncArchive,
+    BorderStroke, CellBorderBox, CellControlKind, CellDataFormat, CellFillSpec, CellGradientStop,
+    ColumnNumericSummary, ConditionalFormatRuleSet, ConditionalStylePatch, CustomFormatList,
+    FormattedCellDisplay, FormulaDecompileContext, HeaderNameLookup, MergeCellRole, MergeRegion,
+    NativeCellControlSpec, NativeConditionalStyle, NativeFormatSpec, PackedTableBncArchive,
     RowVisibilityBitset, TableDataInterner, TableSheetModel, TableUidMap, BNC_EMPTY_SLOT_SENTINEL,
-    BNC_TILE_MAX_ROWS, BNC_TILE_OFFSET_BYTES, MSG_TSK_CUSTOM_FORMAT_LIST, MSG_TST_HEADER_NAME_MGR,
-    MSG_TST_HEADER_NAME_MGR_TILE, MSG_TST_HIDDEN_STATE_FORMULA_OWNER, MSG_TST_TABLE_FILTER_SET,
-    MSG_TST_TABLE_UID_MAP,
+    BNC_TILE_MAX_ROWS, BNC_TILE_OFFSET_BYTES, COLOR_FORMULA_ERROR_BADGE_RGBA,
+    COLOR_NEGATIVE_RED_RGBA, MSG_TSK_CUSTOM_FORMAT_LIST, MSG_TST_HEADER_NAME_MGR,
+    MSG_TST_HEADER_NAME_MGR_TILE, MSG_TST_HIDDEN_STATE_FORMULA_OWNER, MSG_TST_POPUP_MENU_MODEL,
+    MSG_TST_TABLE_FILTER_SET, MSG_TST_TABLE_UID_MAP,
 };
 use pgx2_wire::{
     decode_reference, encode_reference, ArchiveObject, ObjectId, RawMessage, WireError,
@@ -236,6 +240,297 @@ const MAX_CELL_STYLE_INHERITANCE_DEPTH: usize = 8;
 const MAX_CELL_STYLE_TABLE_ENTRIES: usize = 4_096;
 const MAX_RICH_CELL_TABLE_ENTRIES: usize = MAX_CELL_STYLE_TABLE_ENTRIES;
 const MAX_CELL_IMAGE_ENTRIES: usize = 256;
+const MAX_CELL_GRADIENT_STOPS: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Default)]
+struct CellStyleExtra {
+    text_wrap: Option<bool>,
+    padding_pt: Option<[f32; 4]>,
+    fill_spec: Option<CellFillSpec>,
+}
+
+impl CellStyleExtra {
+    fn is_empty(&self) -> bool {
+        self.text_wrap.is_none() && self.padding_pt.is_none() && self.fill_spec.is_none()
+    }
+
+    fn merge_override(&mut self, child: &Self) {
+        if child.text_wrap.is_some() {
+            self.text_wrap = child.text_wrap;
+        }
+        if child.padding_pt.is_some() {
+            self.padding_pt = child.padding_pt;
+        }
+        if child.fill_spec.is_some() {
+            self.fill_spec = child.fill_spec.clone();
+        }
+    }
+}
+
+fn decode_cell_fill_spec_from_tsd_fill(fill_bytes: &[u8]) -> Option<CellFillSpec> {
+    if fill_bytes.is_empty() {
+        return None;
+    }
+    let msg = RawMessage::decode(fill_bytes).ok()?;
+    if let Some(cb) = msg.get_bytes(1) {
+        let c = crate::RgbaColor::from_tsp_color_bytes(cb).ok()?;
+        if c.a > 0 {
+            return Some(CellFillSpec::Solid(pack_rgba_u32(c)));
+        }
+        return None;
+    }
+    if let Some(gb) = msg.get_bytes(2) {
+        let gm = RawMessage::decode(gb).ok()?;
+        let kind = gm.get_varint(1).unwrap_or(0);
+        let opacity = gm
+            .get_f32(3)
+            .filter(|v| v.is_finite())
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
+        let mut stops = Vec::new();
+        for sb in gm
+            .get_all_bytes(2)
+            .into_iter()
+            .take(MAX_CELL_GRADIENT_STOPS)
+        {
+            let Ok(sm) = RawMessage::decode(sb) else {
+                continue;
+            };
+            let rgba = sm
+                .get_bytes(1)
+                .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(cb).ok())
+                .map(pack_rgba_u32)
+                .unwrap_or(0x0000_00FF);
+            let fraction = sm.get_f32(2).filter(|v| v.is_finite()).unwrap_or(0.0);
+            let inflection = sm.get_f32(3).filter(|v| v.is_finite()).unwrap_or(0.5);
+            stops.push(CellGradientStop::new(fraction, rgba, inflection));
+        }
+        stops.sort_by(|a, b| a.fraction.total_cmp(&b.fraction));
+        if stops.is_empty() {
+            return None;
+        }
+        let transform_grad = gm.get_bytes(6).and_then(|tb| {
+            let tm = RawMessage::decode(tb).ok()?;
+            let sp = tm.get_bytes(1).and_then(|b| RawMessage::decode(b).ok())?;
+            let ep = tm.get_bytes(2).and_then(|b| RawMessage::decode(b).ok())?;
+            let sx = sp.get_f32(1)?;
+            let sy = sp.get_f32(2)?;
+            let ex = ep.get_f32(1)?;
+            let ey = ep.get_f32(2)?;
+            let (bw, bh) = tm
+                .get_bytes(3)
+                .and_then(|b| RawMessage::decode(b).ok())
+                .and_then(|sz| Some((sz.get_f32(1)?, sz.get_f32(2)?)))
+                .filter(|&(w, h)| w.is_finite() && h.is_finite() && w > 0.5 && h > 0.5)
+                .unwrap_or((100.0, 100.0));
+            if sx.is_finite() && sy.is_finite() && ex.is_finite() && ey.is_finite() {
+                Some((sx, sy, ex, ey, bw, bh))
+            } else {
+                None
+            }
+        });
+        if kind == 1 {
+            let (center_x, center_y, radius_scale) =
+                if let Some((sx, sy, ex, ey, bw, bh)) = transform_grad {
+                    (
+                        (sx / bw).clamp(0.0, 1.0),
+                        (sy / bh).clamp(0.0, 1.0),
+                        ((ex - sx).hypot(ey - sy) / bw.hypot(bh)).clamp(0.05, 2.0),
+                    )
+                } else {
+                    (
+                        gm.get_f32(6)
+                            .filter(|v| v.is_finite())
+                            .unwrap_or(0.5)
+                            .clamp(0.0, 1.0),
+                        gm.get_f32(7)
+                            .filter(|v| v.is_finite())
+                            .unwrap_or(0.5)
+                            .clamp(0.0, 1.0),
+                        gm.get_f32(10)
+                            .filter(|v| v.is_finite())
+                            .unwrap_or(0.5)
+                            .clamp(0.05, 2.0),
+                    )
+                };
+            return Some(CellFillSpec::RadialGradient {
+                center_x,
+                center_y,
+                radius_scale,
+                stops,
+                opacity,
+            });
+        }
+        let angle_deg = gm
+            .get_f32(5)
+            .filter(|v| v.is_finite())
+            .or_else(|| {
+                gm.get_bytes(5)
+                    .and_then(|b| RawMessage::decode(b).ok())
+                    .and_then(|am| am.get_f32(2))
+                    .filter(|v| v.is_finite())
+                    .map(|rad| -rad.to_degrees())
+            })
+            .or_else(|| {
+                transform_grad.map(|(sx, sy, ex, ey, _, _)| (ey - sy).atan2(ex - sx).to_degrees())
+            })
+            .unwrap_or(90.0);
+        return Some(CellFillSpec::LinearGradient {
+            angle_deg,
+            stops,
+            opacity,
+        });
+    }
+    if let Some(ib) = msg.get_bytes(3) {
+        let im = RawMessage::decode(ib).ok()?;
+        let data_ref_f6 = im
+            .get_bytes(6)
+            .and_then(|b| RawMessage::decode(b).ok())
+            .and_then(|dm| dm.get_varint(1));
+        let data_ref_f1 = im
+            .get_bytes(1)
+            .and_then(|b| RawMessage::decode(b).ok())
+            .and_then(|dm| dm.get_varint(1));
+        let data_id = data_ref_f6.or(data_ref_f1);
+        let technique = im
+            .get_varint(2)
+            .or_else(|| im.get_varint(1))
+            .unwrap_or(0)
+            .min(4) as u8;
+        let tint_rgba = im
+            .get_bytes(3)
+            .or_else(|| im.get_bytes(2))
+            .and_then(|cb| crate::RgbaColor::from_tsp_color_bytes(cb).ok())
+            .filter(|c| c.a > 0)
+            .map(pack_rgba_u32);
+        let fill_size_pt = im
+            .get_bytes(4)
+            .and_then(|sb| RawMessage::decode(sb).ok())
+            .and_then(|sz| {
+                let w = sz.get_f32(1)?;
+                let h = sz.get_f32(2)?;
+                if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
+                    Some((w.min(4096.0), h.min(4096.0)))
+                } else {
+                    None
+                }
+            });
+        let asset_name = if data_ref_f6.is_none() {
+            im.get_str(6).ok().flatten().unwrap_or("").to_string()
+        } else {
+            String::new()
+        };
+        if data_id.is_some() || !asset_name.is_empty() || tint_rgba.is_some() {
+            return Some(CellFillSpec::ImageFill {
+                data_id,
+                asset_name,
+                technique,
+                tint_rgba,
+                fill_size_pt,
+            });
+        }
+    }
+    None
+}
+
+fn decode_cell_style_extra_message(props: &RawMessage) -> CellStyleExtra {
+    let text_wrap = props.get_bool(2);
+    let padding_pt = props.get_bytes(9).and_then(|pad_bytes| {
+        let pm = RawMessage::decode(pad_bytes).ok()?;
+        let l = pm.get_f32(1).filter(|v| v.is_finite() && *v >= 0.0);
+        let t = pm.get_f32(2).filter(|v| v.is_finite() && *v >= 0.0);
+        let r = pm.get_f32(3).filter(|v| v.is_finite() && *v >= 0.0);
+        let b = pm.get_f32(4).filter(|v| v.is_finite() && *v >= 0.0);
+        if l.is_some() || t.is_some() || r.is_some() || b.is_some() {
+            Some([
+                l.unwrap_or(4.0).min(36.0),
+                t.unwrap_or(4.0).min(36.0),
+                r.unwrap_or(4.0).min(36.0),
+                b.unwrap_or(4.0).min(36.0),
+            ])
+        } else {
+            None
+        }
+    });
+    let fill_spec = props
+        .get_bytes(1)
+        .and_then(decode_cell_fill_spec_from_tsd_fill);
+    CellStyleExtra {
+        text_wrap,
+        padding_pt,
+        fill_spec,
+    }
+}
+
+fn decode_cell_style_extra_archive(
+    style_id: ObjectId,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> Option<CellStyleExtra> {
+    let mut chain: Vec<CellStyleExtra> = Vec::new();
+    let mut visited: Vec<ObjectId> = Vec::new();
+    let mut cur_id = style_id;
+
+    for _ in 0..MAX_CELL_STYLE_INHERITANCE_DEPTH {
+        if visited.contains(&cur_id) {
+            break;
+        }
+        visited.push(cur_id);
+        let Some(msg) = all_objs.get(&cur_id).and_then(|o| o.primary_message()) else {
+            break;
+        };
+        if let Some(props_bytes) = msg.get_bytes(11) {
+            if let Ok(props_msg) = RawMessage::decode(props_bytes) {
+                chain.push(decode_cell_style_extra_message(&props_msg));
+            }
+        }
+        let next_parent = msg
+            .get_bytes(1)
+            .and_then(|b| RawMessage::decode(b).ok())
+            .and_then(|sup| sup.get_bytes(3).map(|x| x.to_vec()))
+            .and_then(|pb| decode_reference(&pb).ok());
+        match next_parent {
+            Some(pid) => cur_id = pid,
+            None => break,
+        }
+    }
+
+    if chain.is_empty() {
+        return None;
+    }
+    let mut resolved = CellStyleExtra::default();
+    for layer in chain.iter().rev() {
+        resolved.merge_override(layer);
+    }
+    if resolved.is_empty() {
+        None
+    } else {
+        Some(resolved)
+    }
+}
+
+fn decode_shape_style_fill_and_stroke(
+    style_id: ObjectId,
+    all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
+) -> (Option<u32>, Option<BorderStroke>) {
+    let Some(obj) = all_objs.get(&style_id) else {
+        return (None, None);
+    };
+    if obj.primary_type() != Some(crate::MSG_SHAPE_STYLE) {
+        return (None, None);
+    }
+    let Some(props_bytes) = obj.primary_message().and_then(|m| m.get_bytes(11)) else {
+        return (None, None);
+    };
+    let Ok(props) = RawMessage::decode(props_bytes) else {
+        return (None, None);
+    };
+    let fill = props
+        .get_bytes(1)
+        .and_then(decode_cell_fill_spec_from_tsd_fill)
+        .and_then(|f| f.representative_rgba());
+    let stroke = props.get_bytes(2).and_then(decode_tsd_stroke_archive);
+    (fill, stroke)
+}
 
 #[inline]
 fn pack_rgba_u32(c: crate::RgbaColor) -> u32 {
@@ -619,16 +914,20 @@ pub fn decode_cell_style_properties_archive(
 fn decode_style_table_cell_props(
     ds_msg: &RawMessage,
     all_objs: &BTreeMap<ObjectId, &ArchiveObject>,
-) -> BTreeMap<u32, CellStyleProperties> {
+) -> (
+    BTreeMap<u32, CellStyleProperties>,
+    BTreeMap<u32, CellStyleExtra>,
+) {
     let mut out = BTreeMap::new();
+    let mut extras = BTreeMap::new();
     let Some(style_list_id) = ds_msg.get_bytes(5).and_then(|b| decode_reference(b).ok()) else {
-        return out;
+        return (out, extras);
     };
     let Some(list_msg) = all_objs
         .get(&style_list_id)
         .and_then(|o| o.primary_message())
     else {
-        return out;
+        return (out, extras);
     };
     for ent_b in list_msg
         .get_all_bytes(3)
@@ -647,8 +946,11 @@ fn decode_style_table_cell_props(
         if let Some(props) = decode_cell_style_properties_archive(style_id, all_objs) {
             out.insert(key, props);
         }
+        if let Some(extra) = decode_cell_style_extra_archive(style_id, all_objs) {
+            extras.insert(key, extra);
+        }
     }
-    out
+    (out, extras)
 }
 
 fn merge_border_box_missing(dst: &mut CellBorderBox, fallback: &CellBorderBox) {
@@ -849,6 +1151,20 @@ pub struct TableStyleNetwork {
     pub header_row_cell_padding: Option<[f32; 4]>,
     pub header_col_cell_padding: Option<[f32; 4]>,
     pub footer_row_cell_padding: Option<[f32; 4]>,
+    pub body_cell_text_wrap: Option<bool>,
+    pub header_row_cell_text_wrap: Option<bool>,
+    pub header_col_cell_text_wrap: Option<bool>,
+    pub footer_row_cell_text_wrap: Option<bool>,
+    pub body_cell_fill_spec: Option<CellFillSpec>,
+    pub header_row_cell_fill_spec: Option<CellFillSpec>,
+    pub header_col_cell_fill_spec: Option<CellFillSpec>,
+    pub footer_row_cell_fill_spec: Option<CellFillSpec>,
+    pub cell_text_wraps: BTreeMap<(u32, u32), bool>,
+    pub cell_paddings: BTreeMap<(u32, u32), [f32; 4]>,
+    pub cell_fill_specs: BTreeMap<(u32, u32), CellFillSpec>,
+    pub table_name_text_style: Option<TableTextStyleSpec>,
+    pub table_name_fill_rgba: Option<u32>,
+    pub table_name_stroke: Option<BorderStroke>,
     pub rich_paragraphs: BTreeMap<(u32, u32), Vec<TableCellRichParagraph>>,
     pub cell_images: BTreeMap<(u32, u32), TableCellInlineImage>,
 }
@@ -918,6 +1234,11 @@ pub struct ResolvedTableCellVisual {
     pub row_span: u16,
     pub col_span: u16,
     pub padding_pt: [f32; 4],
+    pub text_wrap: bool,
+    pub fill_spec: Option<CellFillSpec>,
+    pub cell_control: Option<NativeCellControlSpec>,
+    pub has_formula_error_badge: bool,
+    pub formula_error_message: Option<String>,
     pub is_header_row: bool,
     pub is_header_col: bool,
     pub is_footer_row: bool,
@@ -1146,10 +1467,25 @@ pub fn decode_table_style_network(
             .and_then(|b| decode_reference(b).ok())?;
         decode_cell_style_padding_archive(sid, all_objs)
     };
+    let read_cell_extra = |f: u32| -> Option<CellStyleExtra> {
+        let sid = net_msg
+            .get_bytes(f)
+            .and_then(|b| decode_reference(b).ok())?;
+        decode_cell_style_extra_archive(sid, all_objs)
+    };
     let table_style = net_msg
         .get_bytes(9)
         .and_then(|b| decode_reference(b).ok())
         .and_then(|tid| decode_table_style_props_6003(tid, all_objs));
+    let body_extra = read_cell_extra(5);
+    let hr_extra = read_cell_extra(6);
+    let hc_extra = read_cell_extra(7);
+    let ft_extra = read_cell_extra(8);
+    let (title_fill, title_stroke) = net_msg
+        .get_bytes(11)
+        .and_then(|b| decode_reference(b).ok())
+        .map(|sid| decode_shape_style_fill_and_stroke(sid, all_objs))
+        .unwrap_or((None, None));
     Some(TableStyleNetwork {
         body_text: read_text(1),
         header_row_text: read_text(2),
@@ -1160,10 +1496,36 @@ pub fn decode_table_style_network(
         header_col_cell: read_cell(7),
         footer_row_cell: read_cell(8),
         table_style,
-        body_cell_padding: read_cell_pad(5),
-        header_row_cell_padding: read_cell_pad(6),
-        header_col_cell_padding: read_cell_pad(7),
-        footer_row_cell_padding: read_cell_pad(8),
+        body_cell_padding: body_extra
+            .as_ref()
+            .and_then(|e| e.padding_pt)
+            .or_else(|| read_cell_pad(5)),
+        header_row_cell_padding: hr_extra
+            .as_ref()
+            .and_then(|e| e.padding_pt)
+            .or_else(|| read_cell_pad(6)),
+        header_col_cell_padding: hc_extra
+            .as_ref()
+            .and_then(|e| e.padding_pt)
+            .or_else(|| read_cell_pad(7)),
+        footer_row_cell_padding: ft_extra
+            .as_ref()
+            .and_then(|e| e.padding_pt)
+            .or_else(|| read_cell_pad(8)),
+        body_cell_text_wrap: body_extra.as_ref().and_then(|e| e.text_wrap),
+        header_row_cell_text_wrap: hr_extra.as_ref().and_then(|e| e.text_wrap),
+        header_col_cell_text_wrap: hc_extra.as_ref().and_then(|e| e.text_wrap),
+        footer_row_cell_text_wrap: ft_extra.as_ref().and_then(|e| e.text_wrap),
+        body_cell_fill_spec: body_extra.and_then(|e| e.fill_spec),
+        header_row_cell_fill_spec: hr_extra.and_then(|e| e.fill_spec),
+        header_col_cell_fill_spec: hc_extra.and_then(|e| e.fill_spec),
+        footer_row_cell_fill_spec: ft_extra.and_then(|e| e.fill_spec),
+        cell_text_wraps: BTreeMap::new(),
+        cell_paddings: BTreeMap::new(),
+        cell_fill_specs: BTreeMap::new(),
+        table_name_text_style: read_text(10),
+        table_name_fill_rgba: title_fill,
+        table_name_stroke: title_stroke,
         rich_paragraphs: BTreeMap::new(),
         cell_images: BTreeMap::new(),
     })
@@ -1559,6 +1921,30 @@ pub struct TableRichMetadata {
     pub style_network: Option<Box<TableStyleNetwork>>,
     #[doc(hidden)]
     pub cell_text_styles: BTreeMap<(u32, u32), TableTextStyleSpec>,
+    /// Whether the table title caption (`TST.TableModelArchive.f22`) is enabled.
+    #[doc(hidden)]
+    pub title_enabled: bool,
+    /// Whether the table title border (`TST.TableModelArchive.f30`) is enabled.
+    #[doc(hidden)]
+    pub title_border_enabled: bool,
+    /// Explicit table title height in points (`TST.TableModelArchive.f33`).
+    #[doc(hidden)]
+    pub title_height_pt: f32,
+    /// Decoded paragraph/character style for the table title (`f37`/`f23`/`6247.f10`).
+    #[doc(hidden)]
+    pub title_text_style: Option<TableTextStyleSpec>,
+    /// Decoded `DataStore.f21` cell control widgets (`TST.CellSpecArchive` + `6206`).
+    #[doc(hidden)]
+    pub cell_controls: BTreeMap<(u32, u32), NativeCellControlSpec>,
+    /// Cells carrying a formula evaluation error (`BNC_NATIVE_FLAG_FORMULA_ERROR` or `CalcValue::Error`).
+    #[doc(hidden)]
+    pub formula_error_cells: BTreeMap<(u32, u32), String>,
+    /// Native `TSK.FormatStructArchive` specs preserving negative-red accounting and custom rules.
+    #[doc(hidden)]
+    pub native_formats: BTreeMap<(u32, u32), NativeFormatSpec>,
+    /// `true` when decoded from an unmodified native archive rather than a synthetic `pgx2-table-*` archive.
+    #[doc(hidden)]
+    pub is_native_archive: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1947,6 +2333,52 @@ impl PagesTable {
         } else {
             [4.0, 4.0, 4.0, 4.0]
         });
+        let padding_pt = net
+            .and_then(|n| n.cell_paddings.get(&(row, col)).copied())
+            .unwrap_or(region_padding);
+
+        let region_wrap = if is_header_row {
+            net.and_then(|n| n.header_row_cell_text_wrap)
+        } else if is_footer_row {
+            net.and_then(|n| n.footer_row_cell_text_wrap)
+        } else if is_header_col {
+            net.and_then(|n| n.header_col_cell_text_wrap)
+        } else {
+            net.and_then(|n| n.body_cell_text_wrap)
+        };
+        let text_wrap = net
+            .and_then(|n| n.cell_text_wraps.get(&(row, col)).copied())
+            .or(region_wrap)
+            .unwrap_or(true);
+
+        let region_fill_spec = if is_header_row {
+            net.and_then(|n| n.header_row_cell_fill_spec.as_ref())
+        } else if is_footer_row {
+            net.and_then(|n| n.footer_row_cell_fill_spec.as_ref())
+        } else if is_header_col {
+            net.and_then(|n| n.header_col_cell_fill_spec.as_ref())
+        } else {
+            net.and_then(|n| n.body_cell_fill_spec.as_ref())
+        };
+        let fill_spec = net
+            .and_then(|n| n.cell_fill_specs.get(&(row, col)).cloned())
+            .or_else(|| region_fill_spec.cloned())
+            .or_else(|| bg_rgba.map(CellFillSpec::Solid));
+        if bg_rgba.is_none() {
+            bg_rgba = fill_spec.as_ref().and_then(|fs| fs.representative_rgba());
+        }
+
+        let cell_control = self.ext.cell_controls.get(&(row, col)).cloned();
+        let formula_error_message = self
+            .ext
+            .formula_error_cells
+            .get(&(row, col))
+            .cloned()
+            .or_else(|| match self.ext.typed_values.get(&(row, col)) {
+                Some(CalcValue::Error(e)) => Some(e.code_str().to_string()),
+                _ => None,
+            });
+        let has_formula_error_badge = formula_error_message.is_some();
 
         ResolvedTableCellVisual {
             bg_rgba,
@@ -1961,7 +2393,12 @@ impl PagesTable {
             borders,
             row_span: cell.row_span.max(1),
             col_span: cell.col_span.max(1),
-            padding_pt: region_padding,
+            padding_pt,
+            text_wrap,
+            fill_spec,
+            cell_control,
+            has_formula_error_badge,
+            formula_error_message,
             is_header_row,
             is_header_col,
             is_footer_row,
@@ -1972,6 +2409,104 @@ impl PagesTable {
                 .unwrap_or_default(),
             cell_image: net.and_then(|n| n.cell_images.get(&(row, col))).cloned(),
         }
+    }
+
+    /// Returns `true` when this table was decoded from an unmodified native archive.
+    #[doc(hidden)]
+    pub fn is_native_archive(&self) -> bool {
+        self.ext.is_native_archive
+    }
+
+    /// Returns `true` when any formula cell lacks a non-empty cached value.
+    #[doc(hidden)]
+    pub fn has_uncached_formulas(&self) -> bool {
+        self.ext.formulas.keys().any(|coord| {
+            let has_typed = self
+                .ext
+                .typed_values
+                .get(coord)
+                .is_some_and(|v| !matches!(v, CalcValue::Empty));
+            let has_cell = self
+                .cells
+                .get(coord)
+                .is_some_and(|c| !matches!(c.value, CellValue::Empty));
+            !has_typed && !has_cell
+        })
+    }
+
+    /// Returns the decoded `DataStore.f21` control widget spec for `(row, col)` when present.
+    #[doc(hidden)]
+    pub fn cell_control(&self, row: u32, col: u32) -> Option<&NativeCellControlSpec> {
+        self.ext.cell_controls.get(&(row, col))
+    }
+
+    /// Evaluates conditional highlight rules for cell `(row, col)` under `SecurityBudget` bounds.
+    #[doc(hidden)]
+    pub fn evaluate_cell_conditional_style(
+        &self,
+        row: u32,
+        col: u32,
+        col_summary: Option<&ColumnNumericSummary>,
+        budget: &SecurityBudget,
+    ) -> Result<Option<ConditionalStylePatch>, BudgetViolation> {
+        budget.validate()?;
+        let Some(rules) = self.ext.cond_rules.get(&(row, col)) else {
+            return Ok(None);
+        };
+        let cv = self
+            .ext
+            .typed_values
+            .get(&(row, col))
+            .cloned()
+            .unwrap_or_else(|| self.get_cell(row, col).value.to_calc_value());
+        rules.evaluate_bounded(&cv, col_summary, budget)
+    }
+
+    /// Formats cell `(row, col)` with native number/currency/accounting/error formatting and
+    /// applies bounded conditional style overrides (fill, text color, bold, italic).
+    #[doc(hidden)]
+    pub fn format_and_evaluate_cell(
+        &self,
+        row: u32,
+        col: u32,
+        col_summary: Option<&ColumnNumericSummary>,
+        budget: &SecurityBudget,
+    ) -> Result<FormattedCellDisplay, BudgetViolation> {
+        budget.validate()?;
+        let tc = self.get_cell(row, col);
+        let cv = self
+            .ext
+            .typed_values
+            .get(&(row, col))
+            .cloned()
+            .unwrap_or_else(|| tc.value.to_calc_value());
+        let mut disp = if let Some(native_fmt) = self.ext.native_formats.get(&(row, col)) {
+            native_fmt.format_value(&cv)
+        } else if let Some(fmt) = self.ext.formats.get(&(row, col)) {
+            fmt.format_value(&cv)
+        } else {
+            CellDataFormat::Automatic.format_value(&cv)
+        };
+        if let Some(ctrl) = self.ext.cell_controls.get(&(row, col)) {
+            if matches!(ctrl.kind, CellControlKind::PopUpMenu(_)) {
+                if let Some(label) = ctrl.popup_display_text(&cv) {
+                    disp.text = label;
+                }
+            }
+        }
+        if let Some(err_msg) = self.ext.formula_error_cells.get(&(row, col)) {
+            disp.is_formula_error = true;
+            if disp.text.is_empty() {
+                disp.text = err_msg.clone();
+            }
+            disp.override_fg_rgba = Some(COLOR_NEGATIVE_RED_RGBA);
+            disp.error_badge_rgba = Some(COLOR_FORMULA_ERROR_BADGE_RGBA);
+            disp.error_badge_glyph = Some('!');
+        }
+        if let Some(rules) = self.ext.cond_rules.get(&(row, col)) {
+            rules.apply_to_display_bounded(&cv, col_summary, &mut disp, budget)?;
+        }
+        Ok(disp)
     }
 
     pub fn to_sheet_model(
@@ -2605,13 +3140,22 @@ pub fn encode_table_archive_objects(table: &PagesTable) -> Vec<ArchiveObject> {
     if table.ext.footer_rows > 0 {
         model_msg.set_varint(11, table.ext.footer_rows as u64);
     }
-    model_msg.set_bool(12, table.repeat_header_rows);
     if table.ext.freeze_header_cols {
-        model_msg.set_bool(14, true);
+        model_msg.set_bool(13, true);
     }
     model_msg.set_f64(16, table.default_row_height_pt as f64);
     model_msg.set_f64(17, avg_col_w);
     model_msg.set_bytes(18, encode_reference(cell_style_id));
+    if table.ext.title_enabled {
+        model_msg.set_bool(22, true);
+    }
+    model_msg.set_bool(29, table.repeat_header_rows);
+    if table.ext.title_border_enabled {
+        model_msg.set_bool(30, true);
+    }
+    if table.ext.title_height_pt.is_finite() && table.ext.title_height_pt > 0.0 {
+        model_msg.set_f64(33, table.ext.title_height_pt as f64);
+    }
     if table.ext.legacy_style {
         model_msg.set_bool(95, true);
     }
@@ -2785,10 +3329,13 @@ fn apply_decoded_bnc_record(
     native_budget: &SecurityBudget,
     format_map: &BTreeMap<u32, String>,
     native_format_map: &BTreeMap<u32, CellDataFormat>,
+    native_format_spec_map: &BTreeMap<u32, NativeFormatSpec>,
     cond_map: &BTreeMap<u32, String>,
     native_cond_map: &BTreeMap<u32, ConditionalFormatRuleSet>,
+    control_map: &BTreeMap<u32, NativeCellControlSpec>,
     border_map: &BTreeMap<u32, String>,
     cell_style_map: &BTreeMap<u32, CellStyleProperties>,
+    cell_style_extra_map: &BTreeMap<u32, CellStyleExtra>,
     text_style_map_f7: &BTreeMap<u32, TableTextStyleSpec>,
     out_cells: &mut BTreeMap<(u32, u32), TableCell>,
     out_ext: &mut TableRichMetadata,
@@ -2798,6 +3345,16 @@ fn apply_decoded_bnc_record(
         out_ext
             .typed_values
             .insert((row_idx, col_u32), rec.value.clone());
+    }
+    if let CalcValue::Error(err) = rec.value {
+        out_ext
+            .formula_error_cells
+            .insert((row_idx, col_u32), err.code_str().to_string());
+    } else if rec.formula_error_key.is_some() {
+        out_ext
+            .formula_error_cells
+            .entry((row_idx, col_u32))
+            .or_insert_with(|| "#VALUE!".to_string());
     }
     if let Some(fk) = rec.formula_key {
         let mut resolved_formula = None;
@@ -2812,14 +3369,14 @@ fn apply_decoded_bnc_record(
             }
         }
         if resolved_formula.is_none() {
-            resolved_formula = formula_map.get(&fk).cloned();
+            resolved_formula = formula_map.get(&fk).filter(|s| !s.is_empty()).cloned();
         }
         if let Some(f_str) = resolved_formula {
             out_ext.formulas.insert((row_idx, col_u32), f_str);
         }
     }
     if let Some(fmk) = rec.format_key {
-        if let Some(spec) = format_map.get(&fmk) {
+        if let Some(spec) = format_map.get(&fmk).filter(|s| !s.is_empty()) {
             out_ext
                 .formats
                 .insert((row_idx, col_u32), CellDataFormat::decode_spec_string(spec));
@@ -2828,9 +3385,14 @@ fn apply_decoded_bnc_record(
                 .formats
                 .insert((row_idx, col_u32), native_fmt.clone());
         }
+        if let Some(native_spec) = native_format_spec_map.get(&fmk) {
+            out_ext
+                .native_formats
+                .insert((row_idx, col_u32), native_spec.clone());
+        }
     }
     if let Some(ck) = rec.cond_rule_key {
-        if let Some(spec) = cond_map.get(&ck) {
+        if let Some(spec) = cond_map.get(&ck).filter(|s| !s.is_empty()) {
             out_ext.cond_rules.insert(
                 (row_idx, col_u32),
                 ConditionalFormatRuleSet::decode_spec_string(spec),
@@ -2841,7 +3403,28 @@ fn apply_decoded_bnc_record(
                 .insert((row_idx, col_u32), native_rules.clone());
         }
     }
+    if let Some(ctrl_k) = rec.control_key {
+        if let Some(ctrl) = control_map.get(&ctrl_k) {
+            out_ext
+                .cell_controls
+                .insert((row_idx, col_u32), ctrl.clone());
+        }
+    }
     let style_props = rec.style_key.and_then(|sk| cell_style_map.get(&sk));
+    let style_extra = rec.style_key.and_then(|sk| cell_style_extra_map.get(&sk));
+    if let Some(ex) = style_extra {
+        if let Some(ref mut net) = out_ext.style_network {
+            if let Some(wrap) = ex.text_wrap {
+                net.cell_text_wraps.insert((row_idx, col_u32), wrap);
+            }
+            if let Some(pad) = ex.padding_pt {
+                net.cell_paddings.insert((row_idx, col_u32), pad);
+            }
+            if let Some(ref fs) = ex.fill_spec {
+                net.cell_fill_specs.insert((row_idx, col_u32), fs.clone());
+            }
+        }
+    }
     let cell_text_spec = rec
         .text_style_key
         .and_then(|tk| text_style_map_f7.get(&tk))
@@ -2879,7 +3462,12 @@ fn apply_decoded_bnc_record(
     }
     let bg_rgba = rec
         .bg_rgba
-        .or_else(|| style_props.and_then(|s| s.fill_rgba));
+        .or_else(|| style_props.and_then(|s| s.fill_rgba))
+        .or_else(|| {
+            style_extra
+                .and_then(|e| e.fill_spec.as_ref())
+                .and_then(|fs| fs.representative_rgba())
+        });
     let style_va = style_props.and_then(|s| s.vert_align);
     let has_explicit_va = rec.vert_align != BncVertAlign::Middle || style_va.is_some();
     let vert_align = if rec.vert_align != BncVertAlign::Middle {
@@ -2930,10 +3518,13 @@ fn decode_tile_row_into_table(
     native_budget: &SecurityBudget,
     format_map: &BTreeMap<u32, String>,
     native_format_map: &BTreeMap<u32, CellDataFormat>,
+    native_format_spec_map: &BTreeMap<u32, NativeFormatSpec>,
     cond_map: &BTreeMap<u32, String>,
     native_cond_map: &BTreeMap<u32, ConditionalFormatRuleSet>,
+    control_map: &BTreeMap<u32, NativeCellControlSpec>,
     border_map: &BTreeMap<u32, String>,
     cell_style_map: &BTreeMap<u32, CellStyleProperties>,
+    cell_style_extra_map: &BTreeMap<u32, CellStyleExtra>,
     text_style_map_f7: &BTreeMap<u32, TableTextStyleSpec>,
     out_cells: &mut BTreeMap<(u32, u32), TableCell>,
     out_ext: &mut TableRichMetadata,
@@ -2999,10 +3590,13 @@ fn decode_tile_row_into_table(
                     native_budget,
                     format_map,
                     native_format_map,
+                    native_format_spec_map,
                     cond_map,
                     native_cond_map,
+                    control_map,
                     border_map,
                     cell_style_map,
+                    cell_style_extra_map,
                     text_style_map_f7,
                     out_cells,
                     out_ext,
@@ -3037,10 +3631,13 @@ fn decode_tile_row_into_table(
                     native_budget,
                     format_map,
                     native_format_map,
+                    native_format_spec_map,
                     cond_map,
                     native_cond_map,
+                    control_map,
                     border_map,
                     cell_style_map,
+                    cell_style_extra_map,
                     text_style_map_f7,
                     out_cells,
                     out_ext,
@@ -3837,17 +4434,40 @@ pub fn decode_table_from_info_object(
     native_budget
         .check_table_cells(rows.max(1), cols.max(1))
         .map_err(ModelError::Budget)?;
+    let is_native_archive = !model_msg
+        .get_str(1)?
+        .is_some_and(|s| s.starts_with("pgx2-table-"));
     let name = model_msg.get_str(8)?.unwrap_or("").to_string();
     let explicit_hdr = model_msg.get_varint(9).map(|v| v as u32);
     let header_cols = model_msg.get_varint(10).unwrap_or(0) as u32;
     let footer_rows = model_msg.get_varint(11).unwrap_or(0) as u32;
-    let repeat_header_rows = model_msg.get_bool(12).unwrap_or(true);
+    let repeat_header_rows = model_msg.get_bool(29).unwrap_or_else(|| {
+        if is_native_archive {
+            false
+        } else {
+            model_msg.get_bool(12).unwrap_or(true)
+        }
+    });
     let default_row_height_pt = model_msg.get_f64(16).unwrap_or(22.0).max(18.0) as f32;
     let default_col_w = model_msg.get_f64(17).unwrap_or(140.0) as f32;
     let freeze_header_cols = model_msg
-        .get_bool(14)
-        .or_else(|| model_msg.get_bool(92))
+        .get_bool(13)
+        .or_else(|| {
+            if is_native_archive {
+                None
+            } else {
+                model_msg.get_bool(14).or_else(|| model_msg.get_bool(92))
+            }
+        })
         .unwrap_or(false);
+    let title_enabled = model_msg.get_bool(22).unwrap_or(false);
+    let title_border_enabled = model_msg.get_bool(30).unwrap_or(false);
+    let title_height_pt = model_msg
+        .get_f64(33)
+        .or_else(|| model_msg.get_f32(33).map(f64::from))
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| (v as f32).min(200.0))
+        .unwrap_or(0.0);
 
     let ds_msg = RawMessage::decode(
         model_msg
@@ -3942,6 +4562,7 @@ pub fn decode_table_from_info_object(
 
     let format_map = decode_referenced_or_inline_datalist(&ds_msg, 11, 92, all_objs)?;
     let mut native_format_map: BTreeMap<u32, CellDataFormat> = BTreeMap::new();
+    let mut native_format_spec_map: BTreeMap<u32, NativeFormatSpec> = BTreeMap::new();
     for fmt_field in [11u32, 22u32] {
         if let Some(fb) = resolve_referenced_or_inline_payload(
             &ds_msg,
@@ -3954,6 +4575,7 @@ pub fn decode_table_from_info_object(
             {
                 for (k, spec) in decoded_fmts {
                     native_format_map.insert(k, spec.to_cell_data_format());
+                    native_format_spec_map.insert(k, spec);
                 }
             }
         }
@@ -3964,16 +4586,69 @@ pub fn decode_table_from_info_object(
     if let Some(f12_bytes) =
         resolve_referenced_or_inline_payload(&ds_msg, 12, &[MSG_TABLE_DATA_LIST], all_objs)
     {
-        if let Ok(decoded_conds) = decode_conditional_style_datalist_f12(&f12_bytes, &native_budget)
-        {
+        if let Ok(decoded_conds) = decode_conditional_style_datalist_f12_with_resolver(
+            &f12_bytes,
+            &native_budget,
+            |oid| {
+                all_objs
+                    .get(&ObjectId(oid))
+                    .and_then(|o| o.primary_message())
+                    .map(|m| m.encode())
+            },
+            |oid| {
+                decode_cell_style_properties_archive(ObjectId(oid), all_objs)
+                    .and_then(|p| p.fill_rgba)
+                    .or_else(|| {
+                        decode_cell_style_extra_archive(ObjectId(oid), all_objs)
+                            .and_then(|e| e.fill_spec)
+                            .and_then(|fs| fs.representative_rgba())
+                    })
+            },
+            |oid| {
+                if let Some(ts) = decode_para_text_style_chain(ObjectId(oid), all_objs) {
+                    let mut st = NativeConditionalStyle::default();
+                    st.fg_rgba = ts.fg_rgba;
+                    st.bold = ts.bold;
+                    st.italic = ts.italic;
+                    return Some(st);
+                }
+                resolve_rich_cell_char_style(ObjectId(oid), all_objs).map(|cp| {
+                    let mut st = NativeConditionalStyle::default();
+                    st.fg_rgba = cp.fg_rgba;
+                    st.bold = cp.bold;
+                    st.italic = cp.italic;
+                    st
+                })
+            },
+        ) {
             for (k, set) in decoded_conds {
                 native_cond_map.insert(k, set.to_conditional_format_rule_set());
             }
         }
     }
 
+    let mut control_map: BTreeMap<u32, NativeCellControlSpec> = BTreeMap::new();
+    if let Some(f21_bytes) =
+        resolve_referenced_or_inline_payload(&ds_msg, 21, &[MSG_TABLE_DATA_LIST], all_objs)
+    {
+        if let Ok(decoded_controls) =
+            decode_control_datalist_f21_with_resolver(&f21_bytes, &native_budget, |oid| {
+                all_objs
+                    .get(&ObjectId(oid))
+                    .filter(|o| {
+                        o.primary_type().is_none()
+                            || o.primary_type() == Some(MSG_TST_POPUP_MENU_MODEL)
+                    })
+                    .and_then(|o| o.primary_message())
+                    .map(|m| m.encode())
+            })
+        {
+            control_map = decoded_controls;
+        }
+    }
+
     let border_map = decode_referenced_or_inline_datalist(&ds_msg, 16, 94, all_objs)?;
-    let cell_style_map = decode_style_table_cell_props(&ds_msg, all_objs);
+    let (cell_style_map, cell_style_extra_map) = decode_style_table_cell_props(&ds_msg, all_objs);
     let text_style_map_f7 = decode_text_style_table_f7(&ds_msg, all_objs);
 
     let tile_storage_msg =
@@ -4081,36 +4756,148 @@ pub fn decode_table_from_info_object(
             .and_then(|b| decode_reference(b).ok())
             .and_then(|sid| decode_cell_style_padding_archive(sid, all_objs))
     };
-    let style_network = TableStyleNetwork {
-        body_text: body_text_style,
-        header_row_text: header_row_text_style,
-        header_col_text: header_col_text_style,
-        footer_row_text: footer_row_text_style,
-        body_cell: body_cell_style.clone(),
-        header_row_cell: header_row_cell_style.clone(),
-        header_col_cell: header_col_cell_style.clone(),
-        footer_row_cell: footer_row_cell_style.clone(),
-        table_style: table_style_props.clone(),
-        body_cell_padding: decode_region_cell_padding(18)
-            .or_else(|| fallback_network.as_ref().and_then(|n| n.body_cell_padding)),
-        header_row_cell_padding: decode_region_cell_padding(19).or_else(|| {
-            fallback_network
-                .as_ref()
-                .and_then(|n| n.header_row_cell_padding)
-        }),
-        header_col_cell_padding: decode_region_cell_padding(20).or_else(|| {
-            fallback_network
-                .as_ref()
-                .and_then(|n| n.header_col_cell_padding)
-        }),
-        footer_row_cell_padding: decode_region_cell_padding(21).or_else(|| {
-            fallback_network
-                .as_ref()
-                .and_then(|n| n.footer_row_cell_padding)
-        }),
-        rich_paragraphs: BTreeMap::new(),
-        cell_images: BTreeMap::new(),
+    let decode_region_cell_extra = |field_no: u32| -> Option<CellStyleExtra> {
+        model_msg
+            .get_bytes(field_no)
+            .and_then(|b| decode_reference(b).ok())
+            .and_then(|sid| decode_cell_style_extra_archive(sid, all_objs))
     };
+    let body_cell_extra = decode_region_cell_extra(18);
+    let hr_cell_extra = decode_region_cell_extra(19);
+    let hc_cell_extra = decode_region_cell_extra(20);
+    let ft_cell_extra = decode_region_cell_extra(21);
+    let title_text_style = model_msg
+        .get_bytes(37)
+        .and_then(|b| decode_reference(b).ok())
+        .filter(|sid| {
+            all_objs.get(sid).and_then(|o| o.primary_type()) == Some(crate::MSG_PARA_STYLE)
+        })
+        .and_then(|sid| decode_para_text_style_chain(sid, all_objs))
+        .or_else(|| decode_region_text_style(23))
+        .or_else(|| {
+            fallback_network
+                .as_ref()
+                .and_then(|n| n.table_name_text_style.clone())
+        });
+    let (title_shape_fill, title_shape_stroke) = model_msg
+        .get_bytes(37)
+        .and_then(|b| decode_reference(b).ok())
+        .filter(|sid| {
+            all_objs.get(sid).and_then(|o| o.primary_type()) == Some(crate::MSG_SHAPE_STYLE)
+        })
+        .or_else(|| {
+            model_msg
+                .get_bytes(28)
+                .and_then(|b| decode_reference(b).ok())
+        })
+        .map(|sid| decode_shape_style_fill_and_stroke(sid, all_objs))
+        .unwrap_or((
+            fallback_network
+                .as_ref()
+                .and_then(|n| n.table_name_fill_rgba),
+            fallback_network.as_ref().and_then(|n| n.table_name_stroke),
+        ));
+    let style_network =
+        TableStyleNetwork {
+            body_text: body_text_style,
+            header_row_text: header_row_text_style,
+            header_col_text: header_col_text_style,
+            footer_row_text: footer_row_text_style,
+            body_cell: body_cell_style.clone(),
+            header_row_cell: header_row_cell_style.clone(),
+            header_col_cell: header_col_cell_style.clone(),
+            footer_row_cell: footer_row_cell_style.clone(),
+            table_style: table_style_props.clone(),
+            body_cell_padding: body_cell_extra
+                .as_ref()
+                .and_then(|e| e.padding_pt)
+                .or_else(|| decode_region_cell_padding(18))
+                .or_else(|| fallback_network.as_ref().and_then(|n| n.body_cell_padding)),
+            header_row_cell_padding: hr_cell_extra
+                .as_ref()
+                .and_then(|e| e.padding_pt)
+                .or_else(|| decode_region_cell_padding(19))
+                .or_else(|| {
+                    fallback_network
+                        .as_ref()
+                        .and_then(|n| n.header_row_cell_padding)
+                }),
+            header_col_cell_padding: hc_cell_extra
+                .as_ref()
+                .and_then(|e| e.padding_pt)
+                .or_else(|| decode_region_cell_padding(20))
+                .or_else(|| {
+                    fallback_network
+                        .as_ref()
+                        .and_then(|n| n.header_col_cell_padding)
+                }),
+            footer_row_cell_padding: ft_cell_extra
+                .as_ref()
+                .and_then(|e| e.padding_pt)
+                .or_else(|| decode_region_cell_padding(21))
+                .or_else(|| {
+                    fallback_network
+                        .as_ref()
+                        .and_then(|n| n.footer_row_cell_padding)
+                }),
+            body_cell_text_wrap: body_cell_extra
+                .as_ref()
+                .and_then(|e| e.text_wrap)
+                .or_else(|| {
+                    fallback_network
+                        .as_ref()
+                        .and_then(|n| n.body_cell_text_wrap)
+                }),
+            header_row_cell_text_wrap: hr_cell_extra.as_ref().and_then(|e| e.text_wrap).or_else(
+                || {
+                    fallback_network
+                        .as_ref()
+                        .and_then(|n| n.header_row_cell_text_wrap)
+                },
+            ),
+            header_col_cell_text_wrap: hc_cell_extra.as_ref().and_then(|e| e.text_wrap).or_else(
+                || {
+                    fallback_network
+                        .as_ref()
+                        .and_then(|n| n.header_col_cell_text_wrap)
+                },
+            ),
+            footer_row_cell_text_wrap: ft_cell_extra.as_ref().and_then(|e| e.text_wrap).or_else(
+                || {
+                    fallback_network
+                        .as_ref()
+                        .and_then(|n| n.footer_row_cell_text_wrap)
+                },
+            ),
+            body_cell_fill_spec: body_cell_extra.and_then(|e| e.fill_spec).or_else(|| {
+                fallback_network
+                    .as_ref()
+                    .and_then(|n| n.body_cell_fill_spec.clone())
+            }),
+            header_row_cell_fill_spec: hr_cell_extra.and_then(|e| e.fill_spec).or_else(|| {
+                fallback_network
+                    .as_ref()
+                    .and_then(|n| n.header_row_cell_fill_spec.clone())
+            }),
+            header_col_cell_fill_spec: hc_cell_extra.and_then(|e| e.fill_spec).or_else(|| {
+                fallback_network
+                    .as_ref()
+                    .and_then(|n| n.header_col_cell_fill_spec.clone())
+            }),
+            footer_row_cell_fill_spec: ft_cell_extra.and_then(|e| e.fill_spec).or_else(|| {
+                fallback_network
+                    .as_ref()
+                    .and_then(|n| n.footer_row_cell_fill_spec.clone())
+            }),
+            cell_text_wraps: BTreeMap::new(),
+            cell_paddings: BTreeMap::new(),
+            cell_fill_specs: BTreeMap::new(),
+            table_name_text_style: title_text_style.clone(),
+            table_name_fill_rgba: title_shape_fill,
+            table_name_stroke: title_shape_stroke,
+            rich_paragraphs: BTreeMap::new(),
+            cell_images: BTreeMap::new(),
+        };
     let table_style_grid_stroke: Option<(u32, f32)> = model_msg
         .get_bytes(3)
         .and_then(|b| decode_reference(b).ok())
@@ -4162,6 +4949,14 @@ pub fn decode_table_from_info_object(
         legacy_style: model_msg.get_bool(95).unwrap_or(false),
         style_network: Some(Box::new(style_network)),
         cell_text_styles: BTreeMap::new(),
+        title_enabled,
+        title_border_enabled,
+        title_height_pt,
+        title_text_style,
+        cell_controls: BTreeMap::new(),
+        formula_error_cells: BTreeMap::new(),
+        native_formats: BTreeMap::new(),
+        is_native_archive,
     };
     decode_stroke_layers_into_borders(
         model_msg,
@@ -4200,10 +4995,13 @@ pub fn decode_table_from_info_object(
                         &native_budget,
                         &format_map,
                         &native_format_map,
+                        &native_format_spec_map,
                         &cond_map,
                         &native_cond_map,
+                        &control_map,
                         &border_map,
                         &cell_style_map,
+                        &cell_style_extra_map,
                         &text_style_map_f7,
                         &mut cells,
                         &mut ext,
@@ -4745,5 +5543,424 @@ mod rich_cell_cap_tests {
         assert!(vis.is_visible(2));
         assert!(!vis.is_visible(3));
         assert!(vis.is_visible(4));
+    }
+
+    #[test]
+    fn p1_6_and_p2_5_headers_title_cell_props_controls_cond_and_native_cache_preservation() {
+        let mut title_char = RawMessage::default();
+        title_char.set_bool(1, true);
+        title_char.set_f32(3, 16.0);
+        let mut title_para_msg = RawMessage::default();
+        title_para_msg.set_bytes(11, title_char.encode());
+        let title_para_obj = ArchiveObject::new_single(
+            ObjectId(910),
+            crate::MSG_PARA_STYLE,
+            vec![1, 0, 5],
+            title_para_msg,
+        );
+
+        let mut cond_cell_fill = RawMessage::default();
+        cond_cell_fill.set_bytes(
+            1,
+            crate::RgbaColor {
+                r: 220,
+                g: 252,
+                b: 231,
+                a: 255,
+            }
+            .to_tsp_color_bytes(),
+        );
+        let mut cond_cell_props = RawMessage::default();
+        cond_cell_props.set_bytes(1, cond_cell_fill.encode());
+        let mut cond_cell_style_msg = RawMessage::default();
+        cond_cell_style_msg.set_bytes(11, cond_cell_props.encode());
+        let cond_cell_style_obj = ArchiveObject::new_single(
+            ObjectId(911),
+            MSG_TABLE_CELL_STYLE,
+            vec![1, 0, 5],
+            cond_cell_style_msg,
+        );
+
+        let mut cond_text_char = RawMessage::default();
+        cond_text_char.set_bool(1, true);
+        cond_text_char.set_bytes(
+            7,
+            crate::RgbaColor {
+                r: 22,
+                g: 101,
+                b: 52,
+                a: 255,
+            }
+            .to_tsp_color_bytes(),
+        );
+        let mut cond_text_style_msg = RawMessage::default();
+        cond_text_style_msg.set_bytes(11, cond_text_char.encode());
+        let cond_text_style_obj = ArchiveObject::new_single(
+            ObjectId(912),
+            crate::MSG_PARA_STYLE,
+            vec![1, 0, 5],
+            cond_text_style_msg,
+        );
+
+        let mut cell0_pad = RawMessage::default();
+        cell0_pad.set_f32(1, 6.0);
+        cell0_pad.set_f32(2, 2.0);
+        cell0_pad.set_f32(3, 8.0);
+        cell0_pad.set_f32(4, 3.0);
+        let mut stop0 = RawMessage::default();
+        stop0.set_bytes(
+            1,
+            crate::RgbaColor {
+                r: 255,
+                g: 0,
+                b: 0,
+                a: 255,
+            }
+            .to_tsp_color_bytes(),
+        );
+        stop0.set_f32(2, 0.0);
+        stop0.set_f32(3, 0.5);
+        let mut stop1 = RawMessage::default();
+        stop1.set_bytes(
+            1,
+            crate::RgbaColor {
+                r: 0,
+                g: 0,
+                b: 255,
+                a: 255,
+            }
+            .to_tsp_color_bytes(),
+        );
+        stop1.set_f32(2, 1.0);
+        stop1.set_f32(3, 0.5);
+        let mut grad = RawMessage::default();
+        grad.set_varint(1, 0);
+        grad.replace_repeated_bytes(2, vec![stop0.encode(), stop1.encode()]);
+        grad.set_f32(3, 0.9);
+        grad.set_f32(5, 45.0);
+        let mut grad_fill = RawMessage::default();
+        grad_fill.set_bytes(2, grad.encode());
+        let mut cell0_props = RawMessage::default();
+        cell0_props.set_bytes(1, grad_fill.encode());
+        cell0_props.set_bool(2, false);
+        cell0_props.set_bytes(9, cell0_pad.encode());
+        let mut cell0_style_msg = RawMessage::default();
+        cell0_style_msg.set_bytes(11, cell0_props.encode());
+        let cell0_style_obj = ArchiveObject::new_single(
+            ObjectId(913),
+            MSG_TABLE_CELL_STYLE,
+            vec![1, 0, 5],
+            cell0_style_msg,
+        );
+
+        let mut img_ref = RawMessage::default();
+        img_ref.set_varint(1, 42);
+        let mut img_sz = RawMessage::default();
+        img_sz.set_f32(1, 64.0);
+        img_sz.set_f32(2, 64.0);
+        let mut img_fill_inner = RawMessage::default();
+        img_fill_inner.set_varint(2, 2);
+        img_fill_inner.set_bytes(4, img_sz.encode());
+        img_fill_inner.set_bytes(6, img_ref.encode());
+        let mut img_fill = RawMessage::default();
+        img_fill.set_bytes(3, img_fill_inner.encode());
+        let mut cell1_props = RawMessage::default();
+        cell1_props.set_bytes(1, img_fill.encode());
+        let mut cell1_style_msg = RawMessage::default();
+        cell1_style_msg.set_bytes(11, cell1_props.encode());
+        let cell1_style_obj = ArchiveObject::new_single(
+            ObjectId(914),
+            MSG_TABLE_CELL_STYLE,
+            vec![1, 0, 5],
+            cell1_style_msg,
+        );
+
+        let mut style_e1 = RawMessage::default();
+        style_e1.set_varint(1, 1);
+        style_e1.set_bytes(4, encode_reference(ObjectId(913)));
+        let mut style_e2 = RawMessage::default();
+        style_e2.set_varint(1, 2);
+        style_e2.set_bytes(4, encode_reference(ObjectId(914)));
+        let mut style_dl_msg = RawMessage::default();
+        style_dl_msg.replace_repeated_bytes(3, vec![style_e1.encode(), style_e2.encode()]);
+        let style_dl_obj = ArchiveObject::new_single(
+            ObjectId(915),
+            MSG_TABLE_DATA_LIST,
+            vec![1, 0, 5],
+            style_dl_msg,
+        );
+
+        let mut ast_num = RawMessage::default();
+        ast_num.set_varint(1, 17);
+        ast_num.set_f64(4, 100.0);
+        let mut ast_arr = RawMessage::default();
+        ast_arr.replace_repeated_bytes(1, vec![ast_num.encode()]);
+        let mut ast_formula = RawMessage::default();
+        ast_formula.set_bytes(1, ast_arr.encode());
+        let mut cond_pred = RawMessage::default();
+        cond_pred.set_bytes(1, ast_formula.encode());
+        cond_pred.set_varint(2, 3);
+        let mut cond_rule = RawMessage::default();
+        cond_rule.set_bytes(1, cond_pred.encode());
+        cond_rule.set_bytes(2, encode_reference(ObjectId(911)));
+        cond_rule.set_bytes(3, encode_reference(ObjectId(912)));
+        let mut cond_set_msg = RawMessage::default();
+        cond_set_msg.set_varint(1, 1);
+        cond_set_msg.replace_repeated_bytes(3, vec![cond_rule.encode()]);
+        let cond_set_obj =
+            ArchiveObject::new_single(ObjectId(916), 6014, vec![1, 0, 5], cond_set_msg);
+
+        let mut cond_dl_e = RawMessage::default();
+        cond_dl_e.set_varint(1, 1);
+        cond_dl_e.set_bytes(8, encode_reference(ObjectId(916)));
+        let mut cond_dl_msg = RawMessage::default();
+        cond_dl_msg.replace_repeated_bytes(3, vec![cond_dl_e.encode()]);
+        let cond_dl_obj = ArchiveObject::new_single(
+            ObjectId(917),
+            MSG_TABLE_DATA_LIST,
+            vec![1, 0, 5],
+            cond_dl_msg,
+        );
+
+        let mut nil_item = RawMessage::default();
+        nil_item.set_varint(1, 0);
+        let mut str_v = RawMessage::default();
+        str_v.set_str(1, "Approved");
+        let mut str_item = RawMessage::default();
+        str_item.set_varint(1, 4);
+        str_item.set_bytes(5, str_v.encode());
+        let mut popup_msg = RawMessage::default();
+        popup_msg.replace_repeated_bytes(1, vec![nil_item.encode(), str_item.encode()]);
+        let popup_obj = ArchiveObject::new_single(
+            ObjectId(918),
+            MSG_TST_POPUP_MENU_MODEL,
+            vec![1, 0, 5],
+            popup_msg,
+        );
+
+        let mut ctrl_popup_spec = RawMessage::default();
+        ctrl_popup_spec.set_varint(1, 7);
+        ctrl_popup_spec.set_bytes(6, encode_reference(ObjectId(918)));
+        ctrl_popup_spec.set_bool(7, true);
+        let mut ctrl_dl_e = RawMessage::default();
+        ctrl_dl_e.set_varint(1, 1);
+        ctrl_dl_e.set_bytes(10, ctrl_popup_spec.encode());
+        let mut ctrl_dl_msg = RawMessage::default();
+        ctrl_dl_msg.replace_repeated_bytes(3, vec![ctrl_dl_e.encode()]);
+        let ctrl_dl_obj = ArchiveObject::new_single(
+            ObjectId(919),
+            MSG_TABLE_DATA_LIST,
+            vec![1, 0, 5],
+            ctrl_dl_msg,
+        );
+
+        let make_native_cell = |kind: u8, flags: u32, payload: &[u8]| -> Vec<u8> {
+            let mut out = Vec::with_capacity(12 + payload.len());
+            out.push(5);
+            out.push(kind);
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&flags.to_le_bytes());
+            out.extend_from_slice(payload);
+            out
+        };
+
+        let mut p0 = Vec::new();
+        p0.extend_from_slice(&250.0f64.to_le_bytes());
+        p0.extend_from_slice(&1u32.to_le_bytes());
+        p0.extend_from_slice(&1u32.to_le_bytes());
+        let c0 = make_native_cell(
+            2,
+            pgx2_table::BNC_FLAG_NUMBER_F64
+                | pgx2_table::BNC_FLAG_STYLE_KEY
+                | pgx2_table::BNC_NATIVE_FLAG_COND_STYLE,
+            &p0,
+        );
+
+        let mut p1 = Vec::new();
+        p1.extend_from_slice(&1.0f64.to_le_bytes());
+        p1.extend_from_slice(&2u32.to_le_bytes());
+        p1.extend_from_slice(&1u32.to_le_bytes());
+        let c1 = make_native_cell(
+            2,
+            pgx2_table::BNC_FLAG_NUMBER_F64
+                | pgx2_table::BNC_FLAG_STYLE_KEY
+                | pgx2_table::BNC_NATIVE_FLAG_CONTROL,
+            &p1,
+        );
+
+        let mut p2 = Vec::new();
+        p2.extend_from_slice(&2.0f64.to_le_bytes());
+        p2.extend_from_slice(&9u32.to_le_bytes());
+        let c2 = make_native_cell(
+            8,
+            pgx2_table::BNC_FLAG_NUMBER_F64 | pgx2_table::BNC_NATIVE_FLAG_FORMULA_ERROR,
+            &p2,
+        );
+
+        let mut row_buf = Vec::new();
+        let off0 = row_buf.len() as u16;
+        row_buf.extend_from_slice(&c0);
+        let off1 = row_buf.len() as u16;
+        row_buf.extend_from_slice(&c1);
+        let off2 = row_buf.len() as u16;
+        row_buf.extend_from_slice(&c2);
+        let mut offsets = Vec::new();
+        offsets.extend_from_slice(&off0.to_le_bytes());
+        offsets.extend_from_slice(&off1.to_le_bytes());
+        offsets.extend_from_slice(&off2.to_le_bytes());
+
+        let mut row_msg = RawMessage::default();
+        row_msg.set_varint(1, 0);
+        row_msg.set_bytes(6, row_buf);
+        row_msg.set_bytes(7, offsets);
+        let mut tile_msg = RawMessage::default();
+        tile_msg.replace_repeated_bytes(5, vec![row_msg.encode()]);
+        let tile_obj =
+            ArchiveObject::new_single(ObjectId(920), MSG_TABLE_TILE, vec![1, 0, 5], tile_msg);
+
+        let str_obj = ArchiveObject::new_single(
+            ObjectId(921),
+            MSG_TABLE_DATA_LIST,
+            vec![1, 0, 5],
+            RawMessage::default(),
+        );
+
+        let mut te = RawMessage::default();
+        te.set_varint(1, 0);
+        te.set_bytes(2, encode_reference(ObjectId(920)));
+        let mut ts = RawMessage::default();
+        ts.replace_repeated_bytes(1, vec![te.encode()]);
+        ts.set_varint(2, 256);
+
+        let mut ds = RawMessage::default();
+        ds.set_bytes(3, ts.encode());
+        ds.set_bytes(4, encode_reference(ObjectId(921)));
+        ds.set_bytes(5, encode_reference(ObjectId(915)));
+        ds.set_bytes(12, encode_reference(ObjectId(917)));
+        ds.set_bytes(21, encode_reference(ObjectId(919)));
+
+        let mut model_msg = RawMessage::default();
+        model_msg.set_str(1, "AABBCCDD-1122-3344-5566-77889900AABB");
+        model_msg.set_bytes(4, ds.encode());
+        model_msg.set_varint(6, 1);
+        model_msg.set_varint(7, 3);
+        model_msg.set_str(8, "Native Budget Table");
+        model_msg.set_varint(9, 1);
+        model_msg.set_bool(12, true);
+        model_msg.set_bool(13, true);
+        model_msg.set_varint(14, 4);
+        model_msg.set_bool(22, true);
+        model_msg.set_bool(29, false);
+        model_msg.set_bool(30, true);
+        model_msg.set_f64(33, 28.0);
+        model_msg.set_bytes(37, encode_reference(ObjectId(910)));
+        let model_obj =
+            ArchiveObject::new_single(ObjectId(922), MSG_TABLE_MODEL, vec![1, 0, 5], model_msg);
+
+        let mut info_msg = RawMessage::default();
+        info_msg.set_bytes(2, encode_reference(ObjectId(922)));
+        let info_obj =
+            ArchiveObject::new_single(ObjectId(923), MSG_TABLE_INFO, vec![1, 0, 5], info_msg);
+
+        let mut all_objs: BTreeMap<ObjectId, &ArchiveObject> = BTreeMap::new();
+        for o in [
+            &title_para_obj,
+            &cond_cell_style_obj,
+            &cond_text_style_obj,
+            &cell0_style_obj,
+            &cell1_style_obj,
+            &style_dl_obj,
+            &cond_set_obj,
+            &cond_dl_obj,
+            &popup_obj,
+            &ctrl_dl_obj,
+            &tile_obj,
+            &str_obj,
+            &model_obj,
+            &info_obj,
+        ] {
+            all_objs.insert(o.id, o);
+        }
+
+        let tbl = decode_table_from_info_object(ObjectId(924), ObjectId(923), 0, None, &all_objs)
+            .unwrap()
+            .unwrap();
+        assert!(tbl.is_native_archive());
+        assert!(!tbl.repeat_header_rows);
+        assert!(tbl.ext.freeze_header_cols);
+        assert!(tbl.ext.title_enabled);
+        assert!(tbl.ext.title_border_enabled);
+        assert!((tbl.ext.title_height_pt - 28.0).abs() < 1e-4);
+        assert_eq!(
+            tbl.ext
+                .title_text_style
+                .as_ref()
+                .and_then(|s| s.font_size_pt),
+            Some(16.0)
+        );
+        assert_eq!(
+            tbl.ext.title_text_style.as_ref().and_then(|s| s.bold),
+            Some(true)
+        );
+
+        let v0 = tbl.resolved_cell_visual(0, 0);
+        assert!(!v0.text_wrap);
+        assert_eq!(v0.padding_pt, [6.0, 2.0, 8.0, 3.0]);
+        assert!(matches!(
+            v0.fill_spec,
+            Some(CellFillSpec::LinearGradient { .. })
+        ));
+
+        let v1 = tbl.resolved_cell_visual(0, 1);
+        assert!(v1.text_wrap);
+        assert!(matches!(
+            v1.fill_spec,
+            Some(CellFillSpec::ImageFill {
+                data_id: Some(42),
+                technique: 2,
+                ..
+            })
+        ));
+        assert!(matches!(
+            v1.cell_control.as_ref().map(|c| &c.kind),
+            Some(CellControlKind::PopUpMenu(_))
+        ));
+
+        let v2 = tbl.resolved_cell_visual(0, 2);
+        assert!(v2.has_formula_error_badge);
+        assert_eq!(v2.formula_error_message.as_deref(), Some("#DIV/0!"));
+
+        let budget = SecurityBudget::strict_default();
+        let d0 = tbl.format_and_evaluate_cell(0, 0, None, &budget).unwrap();
+        assert_eq!(d0.override_bg_rgba, Some(0xDCFC_E7FF));
+        assert_eq!(d0.override_fg_rgba, Some(0x1665_34FF));
+        assert_eq!(d0.override_bold, Some(true));
+
+        let d1 = tbl.format_and_evaluate_cell(0, 1, None, &budget).unwrap();
+        assert_eq!(d1.text, "Approved");
+
+        let d2 = tbl.format_and_evaluate_cell(0, 2, None, &budget).unwrap();
+        assert!(d2.is_formula_error);
+        assert_eq!(d2.error_badge_rgba, Some(COLOR_FORMULA_ERROR_BADGE_RGBA));
+        assert_eq!(d2.error_badge_glyph, Some('!'));
+
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/samples/native_pages/native_invoice_live_formulas_table.pages");
+        if let Ok(bytes) = std::fs::read(&fixture) {
+            let mut doc = crate::PagesDocument::open_zip_bytes(&bytes).unwrap();
+            let before = doc.tables().unwrap();
+            assert!(!before.is_empty());
+            assert!(before.iter().all(|t| t.is_native_archive()));
+            let _ = doc.evaluate_all_tables(&budget).unwrap();
+            let _ = doc.evaluate_all_charts(&budget).unwrap();
+            let after = doc.tables().unwrap();
+            assert_eq!(before.len(), after.len());
+            for (b, a) in before.iter().zip(&after) {
+                assert!(a.is_native_archive());
+                assert_eq!(b.cells, a.cells);
+                assert_eq!(b.ext.typed_values, a.ext.typed_values);
+            }
+        }
     }
 }
