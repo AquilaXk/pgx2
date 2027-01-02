@@ -707,3 +707,124 @@ fn p0_2_versioned_stylesheet_and_theme_parent_chain_with_cycle_guard() {
         "exceeding max_idref_hops must fail closed with Budget error: {hop_err:?}"
     );
 }
+
+#[test]
+fn clean_room_blank_archive_and_footnote_satisfy_pages_14_5_wire_invariants() {
+    let mut doc = PagesDocument::new_blank_korean_a4("한글 및 English 문단").unwrap();
+    let var_id = doc
+        .synthesize_alignment_variation(ObjectId(101), TextAlignment::Justified)
+        .unwrap();
+    let (fn_att, fn_st) = build_footnote_objects(
+        ObjectId(1500),
+        ObjectId(1501),
+        doc.stylesheet_id,
+        "Footnote body",
+    );
+    assert_eq!(fn_att.primary_type(), Some(MSG_FOOTNOTE_ATTACHMENT));
+    let fn_msg = fn_st.primary_message().expect("footnote storage message");
+    assert_eq!(fn_msg.get_varint(1), Some(2));
+    assert!(fn_msg.get_bytes(5).is_some());
+    assert!(fn_msg.get_bytes(6).is_some());
+    assert!(fn_msg.get_bytes(7).is_some());
+    assert_eq!(fn_msg.get_bool(10), Some(true));
+    assert!(fn_msg.get_bytes(14).is_some());
+    assert!(fn_msg.get_bytes(24).is_some());
+
+    let zip_bytes = doc.package.to_zip_bytes().unwrap();
+    let mut pkg = pgx2_container::PagesPackage::from_zip_bytes(&zip_bytes).unwrap();
+
+    let ss_objs = pkg
+        .iwa_components
+        .get_mut("Index/DocumentStylesheet.iwa")
+        .unwrap()
+        .ensure_decoded()
+        .unwrap();
+    let ss_root = ss_objs
+        .iter()
+        .find(|o| o.primary_type() == Some(MSG_STYLESHEET))
+        .expect("stylesheet root");
+    let ss_msg = ss_root.primary_message().expect("stylesheet msg");
+    assert_eq!(ss_msg.get_bool(4), Some(false));
+    assert_eq!(ss_msg.get_bool(6), Some(true));
+    let idents: Vec<String> = ss_msg
+        .get_all_bytes(2)
+        .into_iter()
+        .filter_map(|b| RawMessage::decode(b).ok())
+        .filter_map(|m| m.get_str(1).ok().flatten().map(str::to_string))
+        .collect();
+    for req in [
+        "paragraph-style-default",
+        "column-style-default",
+        "text-0-liststyle-None",
+        "character-style-null",
+        "drawingline-0-drawinglineStyle",
+        "svgimport-0-shapestyle",
+    ] {
+        assert!(
+            idents.iter().any(|s| s == req),
+            "missing required Pages 14.5 stylesheet identifier: {req}"
+        );
+    }
+
+    let doc_objs = pkg
+        .iwa_components
+        .get_mut("Index/Document.iwa")
+        .unwrap()
+        .ensure_decoded()
+        .unwrap();
+    let root_msg = doc_objs
+        .iter()
+        .find(|o| o.primary_type() == Some(MSG_TP_DOCUMENT))
+        .and_then(|o| o.primary_message())
+        .expect("TP.DocumentArchive");
+    let theme_id =
+        pgx2_wire::decode_reference(root_msg.get_bytes(6).expect("theme ref f6")).unwrap();
+    assert!(
+        doc_objs
+            .iter()
+            .any(|o| o.id == theme_id && o.primary_type() == Some(10_001)),
+        "TP.ThemeArchive (10001) must exist"
+    );
+    let body_msg = doc_objs
+        .iter()
+        .find(|o| o.id == ObjectId(200) && o.primary_type() == Some(MSG_STORAGE))
+        .and_then(|o| o.primary_message())
+        .expect("body storage");
+    assert_eq!(body_msg.get_varint(1), Some(0));
+    assert_eq!(body_msg.get_bool(10), Some(true));
+
+    let meta_objs = pkg
+        .iwa_components
+        .get_mut("Index/Metadata.iwa")
+        .unwrap()
+        .ensure_decoded()
+        .unwrap();
+    let meta_msg = meta_objs
+        .iter()
+        .find(|o| o.primary_type() == Some(MSG_PACKAGE_METADATA))
+        .and_then(|o| o.primary_message())
+        .expect("TSP.PackageMetadata");
+    assert_eq!(meta_msg.decode_packed_varints(5).unwrap(), vec![2, 0, 0]);
+    assert_eq!(meta_msg.decode_packed_varints(6).unwrap(), vec![2, 0, 0]);
+    assert_eq!(meta_msg.decode_packed_varints(7).unwrap(), vec![14, 4, 1]);
+    assert!(meta_msg.get_varint(1).unwrap_or(0) >= var_id.0);
+
+    let mut found_var_ext_ref = false;
+    for comp_b in meta_msg.get_all_bytes(3) {
+        let ci = RawMessage::decode(comp_b).unwrap();
+        assert_eq!(ci.decode_packed_varints(4).unwrap(), vec![2, 0, 0]);
+        assert_eq!(ci.decode_packed_varints(5).unwrap(), vec![2, 0, 0]);
+        if ci.get_str(2).unwrap() == Some("Document") {
+            for ext_b in ci.get_all_bytes(6) {
+                let em = RawMessage::decode(ext_b).unwrap();
+                if em.get_varint(1) == Some(100) && em.get_varint(2) == Some(var_id.0) {
+                    found_var_ext_ref = true;
+                }
+            }
+        }
+    }
+    assert!(
+        found_var_ext_ref,
+        "newly synthesized style variation must be synced into Metadata.iwa Document external_references"
+    );
+}

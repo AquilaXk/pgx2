@@ -1757,7 +1757,178 @@ impl PagesPackage {
             .map(|v| v.as_slice())
     }
 
+    /// Encodes all dirty IWA components and, when `Document.iwa` or `DocumentStylesheet.iwa` is
+    /// dirty, synchronizes `Index/Metadata.iwa` (`last_object_identifier` and `Document`
+    /// `external_references` to stylesheet styles) and `DocumentStylesheet.iwa` root references so
+    /// Apple Pages 14.5 accepts newly synthesized styles on reopen.
+    fn build_dirty_encoded_overrides<'a>(
+        &'a self,
+        override_iwa: Option<(&str, &[u8])>,
+    ) -> Vec<(&'a str, Vec<u8>)> {
+        let is_overridden = |name: &str| -> bool {
+            override_iwa
+                .map(|(ov_name, _)| ov_name == name)
+                .unwrap_or(false)
+        };
+
+        let mut encoded_dirty: Vec<(&'a str, Vec<u8>)> = Vec::new();
+        let mut ss_dirty = false;
+        let mut max_oid = 0u64;
+        let mut ss_root_id: Option<pgx2_wire::ObjectId> = None;
+        let mut ss_all_ids: Vec<pgx2_wire::ObjectId> = Vec::new();
+
+        for (name, slot) in &self.iwa_components {
+            if let ComponentSlot::Decoded { objects, dirty, .. } = slot {
+                for obj in objects {
+                    if obj.id.0 > max_oid {
+                        max_oid = obj.id.0;
+                    }
+                }
+                if name == "Index/DocumentStylesheet.iwa" {
+                    for obj in objects {
+                        if obj.primary_type() == Some(401) && ss_root_id.is_none() {
+                            ss_root_id = Some(obj.id);
+                        }
+                        ss_all_ids.push(obj.id);
+                    }
+                }
+                if *dirty {
+                    if name == "Index/DocumentStylesheet.iwa" {
+                        ss_dirty = true;
+                    }
+                    if is_overridden(name.as_str()) {
+                        continue;
+                    }
+                    if name == "Index/DocumentStylesheet.iwa" {
+                        let mut synced = objects.clone();
+                        if let Some(root_obj) =
+                            synced.iter_mut().find(|o| o.primary_type() == Some(401))
+                        {
+                            let root_id = root_obj.id;
+                            let refs: Vec<pgx2_wire::ObjectId> = ss_all_ids
+                                .iter()
+                                .copied()
+                                .filter(|&id| id != root_id)
+                                .collect();
+                            root_obj.set_object_references(refs);
+                        }
+                        encoded_dirty.push((name.as_str(), encode_iwa_objects(&synced)));
+                    } else {
+                        encoded_dirty.push((name.as_str(), encode_iwa_objects(objects)));
+                    }
+                }
+            }
+        }
+
+        if ss_dirty && !is_overridden("Index/Metadata.iwa") {
+            if let Some((meta_key, meta_slot)) =
+                self.iwa_components.get_key_value("Index/Metadata.iwa")
+            {
+                let mut meta_objs_opt = match meta_slot {
+                    ComponentSlot::Decoded { objects, .. } => Some(objects.clone()),
+                    ComponentSlot::Clean(raw) => pgx2_wire::decode_iwa_objects(raw).ok(),
+                };
+                if let Some(ref mut meta_objs) = meta_objs_opt {
+                    let mut meta_changed = false;
+                    if let Some(pkg_meta) = meta_objs
+                        .iter_mut()
+                        .find(|o| o.primary_type() == Some(11_006))
+                    {
+                        if let Some(msg) = pkg_meta.primary_message_mut() {
+                            if max_oid > 0 && msg.get_varint(1).unwrap_or(0) < max_oid {
+                                msg.set_varint(1, max_oid);
+                                meta_changed = true;
+                            }
+                            if let Some(ss_cid) = ss_root_id {
+                                let raw_comps: Vec<Vec<u8>> = msg
+                                    .get_all_bytes(3)
+                                    .into_iter()
+                                    .map(|b| b.to_vec())
+                                    .collect();
+                                let mut updated_comps: Vec<Vec<u8>> =
+                                    Vec::with_capacity(raw_comps.len());
+                                let mut comps_changed = false;
+                                for comp_bytes in raw_comps {
+                                    if let Ok(mut ci) = pgx2_wire::RawMessage::decode(&comp_bytes) {
+                                        let is_doc = ci
+                                            .get_str(2)
+                                            .ok()
+                                            .flatten()
+                                            .map(|s| s == "Document")
+                                            .unwrap_or(false)
+                                            || ci.get_varint(1) == Some(1);
+                                        if is_doc {
+                                            let mut ext_entries: Vec<Vec<u8>> = ci
+                                                .get_all_bytes(6)
+                                                .into_iter()
+                                                .map(|b| b.to_vec())
+                                                .collect();
+                                            let mut existing_pairs: std::collections::BTreeSet<(
+                                                u64,
+                                                u64,
+                                            )> = std::collections::BTreeSet::new();
+                                            for eb in &ext_entries {
+                                                if let Ok(em) = pgx2_wire::RawMessage::decode(eb) {
+                                                    if let (Some(c), Some(o)) =
+                                                        (em.get_varint(1), em.get_varint(2))
+                                                    {
+                                                        existing_pairs.insert((c, o));
+                                                    }
+                                                }
+                                            }
+                                            let mut added_any = false;
+                                            for &oid in &ss_all_ids {
+                                                if existing_pairs.insert((ss_cid.0, oid.0)) {
+                                                    let mut em = pgx2_wire::RawMessage::default();
+                                                    em.set_varint(1, ss_cid.0);
+                                                    em.set_varint(2, oid.0);
+                                                    ext_entries.push(em.encode());
+                                                    added_any = true;
+                                                }
+                                            }
+                                            if added_any {
+                                                ci.replace_repeated_bytes(6, ext_entries);
+                                                updated_comps.push(ci.encode());
+                                                comps_changed = true;
+                                                continue;
+                                            }
+                                        }
+                                    }
+                                    updated_comps.push(comp_bytes);
+                                }
+                                if comps_changed {
+                                    msg.replace_repeated_bytes(3, updated_comps);
+                                    meta_changed = true;
+                                }
+                            }
+                        }
+                    }
+                    if meta_changed {
+                        let new_meta_bytes = encode_iwa_objects(meta_objs);
+                        if let Some(pos) = encoded_dirty
+                            .iter()
+                            .position(|(k, _)| *k == "Index/Metadata.iwa")
+                        {
+                            encoded_dirty[pos].1 = new_meta_bytes;
+                        } else {
+                            encoded_dirty.push((meta_key.as_str(), new_meta_bytes));
+                        }
+                    }
+                }
+            }
+        }
+
+        encoded_dirty
+    }
+
     pub fn to_zip_entries(&self) -> Result<Vec<(String, Vec<u8>)>, ContainerError> {
+        let encoded_dirty = self.build_dirty_encoded_overrides(None);
+        let entry_bytes_for = |name: &str, slot: &ComponentSlot| -> Vec<u8> {
+            if let Some((_, bytes)) = encoded_dirty.iter().find(|(k, _)| *k == name) {
+                return bytes.clone();
+            }
+            slot.to_iwa_bytes()
+        };
         match self.topology {
             ContainerTopology::FlatZip | ContainerTopology::PackageDirectory => {
                 let mut entries = Vec::with_capacity(
@@ -1766,7 +1937,7 @@ impl PagesPackage {
                         .saturating_add(self.raw_assets.len()),
                 );
                 for (name, slot) in &self.iwa_components {
-                    entries.push((name.clone(), slot.to_iwa_bytes()));
+                    entries.push((name.clone(), entry_bytes_for(name.as_str(), slot)));
                 }
                 for (name, data) in &self.raw_assets {
                     entries.push((name.clone(), data.clone()));
@@ -1776,7 +1947,7 @@ impl PagesPackage {
             ContainerTopology::NestedIndexZip => {
                 let mut inner_entries = Vec::with_capacity(self.iwa_components.len());
                 for (name, slot) in &self.iwa_components {
-                    inner_entries.push((name.clone(), slot.to_iwa_bytes()));
+                    inner_entries.push((name.clone(), entry_bytes_for(name.as_str(), slot)));
                 }
                 let mut outer_entries = Vec::with_capacity(self.raw_assets.len() + 1);
                 for (name, data) in &self.raw_assets {
@@ -1818,22 +1989,7 @@ impl PagesPackage {
         override_iwa: Option<(&str, &[u8])>,
         options: ZipWriteOptions,
     ) -> Result<Vec<u8>, ContainerError> {
-        let mut encoded_dirty: Vec<(&str, Vec<u8>)> = Vec::new();
-        for (name, slot) in &self.iwa_components {
-            if let Some((ov_name, _)) = override_iwa {
-                if name == ov_name {
-                    continue;
-                }
-            }
-            if let ComponentSlot::Decoded {
-                objects,
-                dirty: true,
-                ..
-            } = slot
-            {
-                encoded_dirty.push((name.as_str(), encode_iwa_objects(objects)));
-            }
-        }
+        let encoded_dirty = self.build_dirty_encoded_overrides(override_iwa);
         fn lookup_iwa_slice<'a>(
             name: &str,
             slot: &'a ComponentSlot,
@@ -1845,18 +2001,12 @@ impl PagesPackage {
                     return ov_bytes;
                 }
             }
+            if let Some((_, b)) = encoded_dirty.iter().find(|(k, _)| *k == name) {
+                return b.as_slice();
+            }
             match slot {
                 ComponentSlot::Clean(raw) => raw.as_slice(),
-                ComponentSlot::Decoded {
-                    original_bytes,
-                    dirty: false,
-                    ..
-                } => original_bytes.as_slice(),
-                ComponentSlot::Decoded { dirty: true, .. } => encoded_dirty
-                    .iter()
-                    .find(|(k, _)| *k == name)
-                    .map(|(_, b)| b.as_slice())
-                    .unwrap_or(&[]),
+                ComponentSlot::Decoded { original_bytes, .. } => original_bytes.as_slice(),
             }
         }
 

@@ -84,7 +84,7 @@ impl PagesDocument {
             if let Some(doc_slot) = package.iwa_components.get_mut("Index/Document.iwa") {
                 let objs = doc_slot.decode_mut()?;
                 let mut storage_msg = RawMessage::default();
-                storage_msg.set_varint(1, 1);
+                storage_msg.set_varint(1, 0);
                 storage_msg.set_bytes(2, encode_reference(stylesheet_id));
                 let storage_obj = ArchiveObject::new_single(
                     body_storage_id,
@@ -147,8 +147,13 @@ impl PagesDocument {
         let bullet_list_id = ObjectId(105);
         let numbered_list_id = ObjectId(106);
         let default_col_style_id = ObjectId(107);
+        let none_list_id = ObjectId(108);
+        let null_char_style_id = ObjectId(109);
+        let drawingline_shape_style_id = ObjectId(110);
+        let svgimport_shape_style_id = ObjectId(111);
         let floating_drawables_id = ObjectId(3);
         let default_section_id = ObjectId(4);
+        let theme_id = ObjectId(6);
         let body_storage_id = ObjectId(200);
         let header_storage_id = ObjectId(201);
         let footer_storage_id = ObjectId(202);
@@ -230,7 +235,7 @@ impl PagesDocument {
         let bullet_list = build_list_style_object(bullet_list_id, stylesheet_id, ListKind::Bullet);
         let numbered_list =
             build_list_style_object(numbered_list_id, stylesheet_id, ListKind::Numbered);
-        let default_col_style = build_column_style_object(
+        let mut default_col_style = build_column_style_object(
             default_col_style_id,
             stylesheet_id,
             "None",
@@ -239,19 +244,72 @@ impl PagesDocument {
             &ColumnLayoutSpec::single(),
             false,
         );
+        default_col_style.set_object_references(vec![stylesheet_id]);
+        let none_list = build_list_style_object(none_list_id, stylesheet_id, ListKind::None);
+
+        let mut null_char_sup = RawMessage::default();
+        null_char_sup.set_str(1, "None");
+        null_char_sup.set_str(2, "character-style-null");
+        null_char_sup.set_bytes(5, encode_reference(stylesheet_id));
+        let mut null_char_msg = RawMessage::default();
+        null_char_msg.set_bytes(1, null_char_sup.encode());
+        null_char_msg.set_varint(10, 0);
+        let mut null_char_style = ArchiveObject::new_single(
+            null_char_style_id,
+            MSG_CHAR_STYLE,
+            vec![1, 0, 5],
+            null_char_msg,
+        );
+        null_char_style.set_object_references(vec![stylesheet_id]);
+
+        let make_required_shape_style = |oid: ObjectId, name: &str, ident: &str| -> ArchiveObject {
+            let mut style_sup = RawMessage::default();
+            style_sup.set_str(1, name);
+            style_sup.set_str(2, ident);
+            style_sup.set_bytes(5, encode_reference(stylesheet_id));
+            let mut tsd_shape_sup = RawMessage::default();
+            tsd_shape_sup.set_bytes(1, style_sup.encode());
+            tsd_shape_sup.set_varint(10, 0);
+            let mut msg = RawMessage::default();
+            msg.set_bytes(1, tsd_shape_sup.encode());
+            msg.set_varint(2, 0);
+            msg.set_bytes(3, encode_reference(body_para_style_id));
+            let mut obj = ArchiveObject::new_single(oid, MSG_SHAPE_STYLE, vec![1, 0, 5], msg);
+            obj.set_object_references(vec![stylesheet_id, body_para_style_id]);
+            obj
+        };
+        let drawingline_shape_style = make_required_shape_style(
+            drawingline_shape_style_id,
+            "Drawing Line",
+            "drawingline-0-drawinglineStyle",
+        );
+        let svgimport_shape_style = make_required_shape_style(
+            svgimport_shape_style_id,
+            "SVG Import",
+            "svgimport-0-shapestyle",
+        );
+
+        let all_style_ids = vec![
+            body_para_style_id,
+            heading1_style_id,
+            heading2_style_id,
+            callout_style_id,
+            bullet_list_id,
+            numbered_list_id,
+            default_col_style_id,
+            none_list_id,
+            null_char_style_id,
+            drawingline_shape_style_id,
+            svgimport_shape_style_id,
+        ];
 
         let mut ss_msg = RawMessage::default();
         ss_msg.replace_repeated_bytes(
             1,
-            vec![
-                encode_reference(body_para_style_id),
-                encode_reference(heading1_style_id),
-                encode_reference(heading2_style_id),
-                encode_reference(callout_style_id),
-                encode_reference(bullet_list_id),
-                encode_reference(numbered_list_id),
-                encode_reference(default_col_style_id),
-            ],
+            all_style_ids
+                .iter()
+                .map(|&id| encode_reference(id))
+                .collect(),
         );
 
         let mut ident_entries = Vec::new();
@@ -263,25 +321,23 @@ impl PagesDocument {
             ("liststyle-bullet", bullet_list_id),
             ("liststyle-numbered", numbered_list_id),
             ("column-style-default", default_col_style_id),
+            ("text-0-liststyle-None", none_list_id),
+            ("character-style-null", null_char_style_id),
+            ("drawingline-0-drawinglineStyle", drawingline_shape_style_id),
+            ("svgimport-0-shapestyle", svgimport_shape_style_id),
         ] {
             let mut e = RawMessage::default();
             e.set_str(1, ident);
             e.set_bytes(2, encode_reference(*oid));
             ident_entries.push(e.encode());
         }
-        ss_msg.replace_repeated_bytes(4, ident_entries);
+        ss_msg.replace_repeated_bytes(2, ident_entries);
+        ss_msg.set_bool(4, false);
+        ss_msg.set_bool(6, true);
 
         let mut ss_obj =
             ArchiveObject::new_single(stylesheet_id, MSG_STYLESHEET, vec![1, 0, 5], ss_msg);
-        ss_obj.set_object_references(vec![
-            body_para_style_id,
-            heading1_style_id,
-            heading2_style_id,
-            callout_style_id,
-            bullet_list_id,
-            numbered_list_id,
-            default_col_style_id,
-        ]);
+        ss_obj.set_object_references(all_style_ids.clone());
 
         pkg.iwa_components.insert(
             "Index/DocumentStylesheet.iwa".to_string(),
@@ -296,13 +352,27 @@ impl PagesDocument {
                     bullet_list,
                     numbered_list,
                     default_col_style,
+                    none_list,
+                    null_char_style,
+                    drawingline_shape_style,
+                    svgimport_shape_style,
                 ],
                 dirty: true,
             },
         );
 
+        let default_para_data = encode_para_data_table(&[ParaDataEntry {
+            utf16_index: 0,
+            first: 0,
+            second: 0,
+        }]);
+        let mut lang_entry = RawMessage::default();
+        lang_entry.set_varint(1, 0);
+        let mut lang_table = RawMessage::default();
+        lang_table.set_bytes(1, lang_entry.encode());
+
         let mut storage_msg = RawMessage::default();
-        storage_msg.set_varint(1, 1);
+        storage_msg.set_varint(1, 0);
         storage_msg.set_bytes(2, encode_reference(stylesheet_id));
         storage_msg.set_str(3, initial_text);
         let init_runs = vec![StyleRun {
@@ -310,6 +380,15 @@ impl PagesDocument {
             style_id: Some(body_para_style_id),
         }];
         storage_msg.set_bytes(5, encode_object_attribute_table(&init_runs));
+        storage_msg.set_bytes(6, default_para_data.clone());
+        storage_msg.set_bytes(
+            7,
+            encode_object_attribute_table(&[StyleRun {
+                utf16_index: 0,
+                style_id: Some(none_list_id),
+            }]),
+        );
+        storage_msg.set_bool(10, true);
         storage_msg.set_bytes(
             12,
             encode_object_attribute_table(&[StyleRun {
@@ -317,6 +396,7 @@ impl PagesDocument {
                 style_id: Some(default_col_style_id),
             }]),
         );
+        storage_msg.set_bytes(14, default_para_data.clone());
         storage_msg.set_bytes(
             17,
             encode_object_attribute_table(&[StyleRun {
@@ -324,11 +404,14 @@ impl PagesDocument {
                 style_id: Some(default_section_id),
             }]),
         );
+        storage_msg.set_bytes(24, default_para_data.clone());
+        storage_msg.set_bytes(28, lang_table.encode());
         let mut storage_obj =
             ArchiveObject::new_single(body_storage_id, MSG_STORAGE, vec![1, 0, 5], storage_msg);
         storage_obj.set_object_references(vec![
             stylesheet_id,
             body_para_style_id,
+            none_list_id,
             default_col_style_id,
             default_section_id,
         ]);
@@ -340,6 +423,8 @@ impl PagesDocument {
         let hdr_right_id = ObjectId(145);
         let ftr_center_id = ObjectId(146);
         let ftr_right_id = ObjectId(147);
+        let hf_frag_left_id = ObjectId(148);
+        let hf_frag_right_id = ObjectId(149);
 
         let mut section_obj = build_section_object(
             default_section_id,
@@ -348,74 +433,139 @@ impl PagesDocument {
             true,
         );
         if let Some(sec_msg) = section_obj.primary_message_mut() {
-            let hf_ref = encode_reference(hf_frag_id);
-            sec_msg.set_bytes(23, hf_ref.clone());
-            sec_msg.set_bytes(24, hf_ref.clone());
-            sec_msg.set_bytes(25, hf_ref);
+            sec_msg.set_bytes(23, encode_reference(hf_frag_id));
+            sec_msg.set_bytes(24, encode_reference(hf_frag_left_id));
+            sec_msg.set_bytes(25, encode_reference(hf_frag_right_id));
+            sec_msg.set_str(26, "Blank");
+            sec_msg.set_varint(28, 0);
         }
-        section_obj.set_object_references(vec![hf_frag_id]);
+        section_obj.set_object_references(vec![hf_frag_id, hf_frag_left_id, hf_frag_right_id]);
 
         let make_hf_storage = |oid: ObjectId, txt: &str| -> ArchiveObject {
             let mut m = RawMessage::default();
-            m.set_varint(1, 3);
+            m.set_varint(1, 1);
             m.set_bytes(2, encode_reference(stylesheet_id));
             m.set_str(3, txt);
-            ArchiveObject::new_single(oid, MSG_STORAGE, vec![1, 0, 5], m)
+            m.set_bytes(
+                5,
+                encode_object_attribute_table(&[StyleRun {
+                    utf16_index: 0,
+                    style_id: Some(body_para_style_id),
+                }]),
+            );
+            m.set_bytes(6, default_para_data.clone());
+            m.set_bytes(
+                7,
+                encode_object_attribute_table(&[StyleRun {
+                    utf16_index: 0,
+                    style_id: Some(none_list_id),
+                }]),
+            );
+            m.set_bool(10, true);
+            m.set_bytes(14, default_para_data.clone());
+            m.set_bytes(24, default_para_data.clone());
+            let mut obj = ArchiveObject::new_single(oid, MSG_STORAGE, vec![1, 0, 5], m);
+            obj.set_object_references(vec![stylesheet_id, body_para_style_id, none_list_id]);
+            obj
         };
+        let make_hf_frag = |fid: ObjectId,
+                            h_ids: [ObjectId; 3],
+                            f_ids: [ObjectId; 3]|
+         -> ArchiveObject {
+            let mut hf_frag_msg = RawMessage::default();
+            hf_frag_msg
+                .replace_repeated_bytes(1, h_ids.iter().map(|&id| encode_reference(id)).collect());
+            hf_frag_msg
+                .replace_repeated_bytes(2, f_ids.iter().map(|&id| encode_reference(id)).collect());
+            let mut obj = ArchiveObject::new_single(
+                fid,
+                MSG_HEADER_FOOTER_FRAGMENT,
+                vec![1, 0, 5],
+                hf_frag_msg,
+            );
+            obj.set_object_references(vec![
+                h_ids[0], h_ids[1], h_ids[2], f_ids[0], f_ids[1], f_ids[2],
+            ]);
+            obj
+        };
+
         let hdr_obj = make_hf_storage(header_storage_id, &setup.header_text);
         let hdr_c_obj = make_hf_storage(hdr_center_id, "");
         let hdr_r_obj = make_hf_storage(hdr_right_id, "");
         let ftr_obj = make_hf_storage(footer_storage_id, &setup.footer_text);
         let ftr_c_obj = make_hf_storage(ftr_center_id, "");
         let ftr_r_obj = make_hf_storage(ftr_right_id, "");
-
-        let mut hf_frag_msg = RawMessage::default();
-        hf_frag_msg.replace_repeated_bytes(
-            1,
-            vec![
-                encode_reference(header_storage_id),
-                encode_reference(hdr_center_id),
-                encode_reference(hdr_right_id),
-            ],
-        );
-        hf_frag_msg.replace_repeated_bytes(
-            2,
-            vec![
-                encode_reference(footer_storage_id),
-                encode_reference(ftr_center_id),
-                encode_reference(ftr_right_id),
-            ],
-        );
-        let mut hf_frag_obj = ArchiveObject::new_single(
+        let hf_frag_obj = make_hf_frag(
             hf_frag_id,
-            MSG_HEADER_FOOTER_FRAGMENT,
-            vec![1, 0, 5],
-            hf_frag_msg,
+            [header_storage_id, hdr_center_id, hdr_right_id],
+            [footer_storage_id, ftr_center_id, ftr_right_id],
         );
-        hf_frag_obj.set_object_references(vec![
-            header_storage_id,
-            hdr_center_id,
-            hdr_right_id,
-            footer_storage_id,
-            ftr_center_id,
-            ftr_right_id,
-        ]);
+
+        let hf_l_h_ids = [ObjectId(203), ObjectId(204), ObjectId(205)];
+        let hf_l_f_ids = [ObjectId(206), ObjectId(207), ObjectId(208)];
+        let hf_frag_left_obj = make_hf_frag(hf_frag_left_id, hf_l_h_ids, hf_l_f_ids);
+
+        let hf_r_h_ids = [ObjectId(209), ObjectId(210), ObjectId(211)];
+        let hf_r_f_ids = [ObjectId(212), ObjectId(213), ObjectId(214)];
+        let hf_frag_right_obj = make_hf_frag(hf_frag_right_id, hf_r_h_ids, hf_r_f_ids);
+
+        let theme_palette: &[(f32, f32, f32)] = &[
+            (1.0, 1.0, 1.0),
+            (0.9, 0.9, 0.9),
+            (0.6, 0.6, 0.6),
+            (0.3, 0.3, 0.3),
+            (0.0, 0.0, 0.0),
+            (0.2, 0.5, 0.9),
+            (0.2, 0.7, 0.4),
+            (0.9, 0.7, 0.1),
+            (0.9, 0.4, 0.2),
+            (0.6, 0.3, 0.8),
+        ];
+        let mut theme_swatches: Vec<Vec<u8>> = Vec::with_capacity(30);
+        for _ in 0..3 {
+            for &(r, g, b) in theme_palette {
+                let mut col = RawMessage::default();
+                col.set_varint(1, 1);
+                col.set_f32(3, r);
+                col.set_f32(4, g);
+                col.set_f32(5, b);
+                col.set_f32(6, 1.0);
+                col.set_varint(12, 1);
+                theme_swatches.push(col.encode());
+            }
+        }
+        let mut tss_theme = RawMessage::default();
+        tss_theme.set_str(3, "Blank");
+        tss_theme.set_bytes(4, encode_reference(stylesheet_id));
+        tss_theme.replace_repeated_bytes(10, theme_swatches);
+        let mut tp_theme = RawMessage::default();
+        tp_theme.set_bytes(1, tss_theme.encode());
+        let mut theme_obj = ArchiveObject::new_single(theme_id, 10_001, vec![1, 0, 5], tp_theme);
+        theme_obj.set_object_references(vec![stylesheet_id]);
 
         let mut settings_msg = RawMessage::default();
         settings_msg.set_bool(1, true);
         settings_msg.set_bool(2, true);
         settings_msg.set_bool(3, true);
         settings_msg.set_bool(9, false);
+        settings_msg.set_str(21, "ko");
+        settings_msg.set_str(23, "ko_KR");
+        settings_msg.set_str(25, "Blank");
         settings_msg.set_bool(34, false);
         let settings_obj =
             ArchiveObject::new_single(settings_id, MSG_TP_SETTINGS, vec![1, 0, 5], settings_msg);
 
+        let mut tsk_doc = RawMessage::default();
+        tsk_doc.set_str(4, "ko_KR");
+        tsk_doc.set_str(9, "ko_KR");
         let mut super_doc = RawMessage::default();
-        super_doc.set_str(3, "ko-KR");
+        super_doc.set_bytes(1, tsk_doc.encode());
+        super_doc.set_str(3, "ko");
         let mut root_msg = RawMessage::default();
         root_msg.set_bytes(2, encode_reference(stylesheet_id));
         root_msg.set_bytes(3, encode_reference(floating_drawables_id));
         root_msg.set_bytes(4, encode_reference(body_storage_id));
+        root_msg.set_bytes(6, encode_reference(theme_id));
         root_msg.set_bytes(7, encode_reference(settings_id));
         root_msg.set_bytes(15, super_doc.encode());
         root_msg.set_f32(30, setup.page_width_pt);
@@ -428,6 +578,7 @@ impl PagesDocument {
         root_msg.set_f32(37, setup.footer_margin_pt);
         root_msg.set_f32(38, 1.0);
         root_msg.set_bool(39, false);
+        root_msg.set_bool(40, false);
         root_msg.set_varint(
             42,
             if setup.page_width_pt > setup.page_height_pt {
@@ -436,7 +587,10 @@ impl PagesDocument {
                 0
             },
         );
+        root_msg.set_str(43, " ");
         root_msg.set_str(44, &setup.paper_id);
+        root_msg.set_bool(46, true);
+        root_msg.set_bool(49, false);
 
         let mut root_obj =
             ArchiveObject::new_single(doc_root_id, MSG_TP_DOCUMENT, vec![1, 0, 5], root_msg);
@@ -444,47 +598,76 @@ impl PagesDocument {
             stylesheet_id,
             floating_drawables_id,
             body_storage_id,
+            theme_id,
             settings_id,
         ]);
+
+        let mut doc_objects = vec![
+            root_obj,
+            theme_obj,
+            settings_obj,
+            floating_obj,
+            section_obj,
+            hf_frag_obj,
+            hf_frag_left_obj,
+            hf_frag_right_obj,
+            storage_obj,
+            hdr_obj,
+            hdr_c_obj,
+            hdr_r_obj,
+            ftr_obj,
+            ftr_c_obj,
+            ftr_r_obj,
+        ];
+        for id in hf_l_h_ids
+            .into_iter()
+            .chain(hf_l_f_ids)
+            .chain(hf_r_h_ids)
+            .chain(hf_r_f_ids)
+        {
+            doc_objects.push(make_hf_storage(id, ""));
+        }
 
         pkg.iwa_components.insert(
             "Index/Document.iwa".to_string(),
             ComponentSlot::Decoded {
                 original_bytes: Vec::new(),
-                objects: vec![
-                    root_obj,
-                    settings_obj,
-                    floating_obj,
-                    section_obj,
-                    hf_frag_obj,
-                    storage_obj,
-                    hdr_obj,
-                    hdr_c_obj,
-                    hdr_r_obj,
-                    ftr_obj,
-                    ftr_c_obj,
-                    ftr_r_obj,
-                ],
+                objects: doc_objects,
                 dirty: true,
             },
         );
 
-        let mut comp_doc = RawMessage::default();
-        comp_doc.set_varint(1, 1);
-        comp_doc.set_str(2, "Document");
-        comp_doc.set_str(3, "Document");
-        comp_doc.set_bool(5, true);
-
         let mut comp_ss = RawMessage::default();
-        comp_ss.set_varint(1, 2);
+        comp_ss.set_varint(1, stylesheet_id.0);
         comp_ss.set_str(2, "DocumentStylesheet");
-        comp_ss.set_str(3, "DocumentStylesheet");
-        comp_ss.set_bool(5, true);
+        comp_ss.set_packed_varints(4, &[2, 0, 0]);
+        comp_ss.set_packed_varints(5, &[2, 0, 0]);
+        comp_ss.set_bool(10, false);
+        comp_ss.set_varint(12, 1);
+
+        let mut doc_ext_refs: Vec<Vec<u8>> = Vec::with_capacity(all_style_ids.len() + 1);
+        for oid in std::iter::once(stylesheet_id).chain(all_style_ids.iter().copied()) {
+            let mut ext = RawMessage::default();
+            ext.set_varint(1, stylesheet_id.0);
+            ext.set_varint(2, oid.0);
+            doc_ext_refs.push(ext.encode());
+        }
+        let mut comp_doc = RawMessage::default();
+        comp_doc.set_varint(1, doc_root_id.0);
+        comp_doc.set_str(2, "Document");
+        comp_doc.set_packed_varints(4, &[2, 0, 0]);
+        comp_doc.set_packed_varints(5, &[2, 0, 0]);
+        comp_doc.replace_repeated_bytes(6, doc_ext_refs);
+        comp_doc.set_bool(10, false);
+        comp_doc.set_varint(12, 1);
 
         let mut meta_msg = RawMessage::default();
         meta_msg.set_varint(1, 1000);
-        meta_msg.replace_repeated_bytes(3, vec![comp_doc.encode(), comp_ss.encode()]);
-        meta_msg.set_varint(7, 1);
+        meta_msg.replace_repeated_bytes(3, vec![comp_ss.encode(), comp_doc.encode()]);
+        meta_msg.set_packed_varints(5, &[2, 0, 0]);
+        meta_msg.set_packed_varints(6, &[2, 0, 0]);
+        meta_msg.set_packed_varints(7, &[14, 4, 1]);
+        meta_msg.set_varint(8, 1);
         let meta_obj =
             ArchiveObject::new_single(metadata_id, MSG_PACKAGE_METADATA, vec![1, 0, 5], meta_msg);
 
@@ -496,16 +679,10 @@ impl PagesDocument {
                 dirty: true,
             },
         );
-        let calc_stub =
-            ArchiveObject::new_single(ObjectId(900), 4000, vec![1, 0, 5], RawMessage::default());
-        pkg.iwa_components.insert(
-            "Index/CalculationEngine.iwa".to_string(),
-            ComponentSlot::Clean(pgx2_wire::encode_iwa_objects(&[calc_stub])),
-        );
 
         pkg.raw_assets.insert(
             "Metadata/DocumentIdentifier".to_string(),
-            b"PGX2-ENGINE-0000-0001".to_vec(),
+            b"50475832-454E-4749-8E30-303030303031".to_vec(),
         );
 
         Self::from_package(pkg)
@@ -2269,11 +2446,20 @@ impl PagesDocument {
                     sm.set_bytes(25, r);
                 }
             }
+            let default_para_data = encode_para_data_table(&[ParaDataEntry {
+                utf16_index: 0,
+                first: 0,
+                second: 0,
+            }]);
             for i in 0..3 {
                 let mut hm = RawMessage::default();
-                hm.set_varint(1, 3);
+                hm.set_varint(1, 1);
                 hm.set_bytes(2, encode_reference(ss_id));
                 hm.set_str(3, &h_parts[i]);
+                hm.set_bytes(6, default_para_data.clone());
+                hm.set_bool(10, true);
+                hm.set_bytes(14, default_para_data.clone());
+                hm.set_bytes(24, default_para_data.clone());
                 doc_objs.push(ArchiveObject::new_single(
                     h_ids[i],
                     MSG_STORAGE,
@@ -2282,9 +2468,13 @@ impl PagesDocument {
                 ));
 
                 let mut fm = RawMessage::default();
-                fm.set_varint(1, 3);
+                fm.set_varint(1, 1);
                 fm.set_bytes(2, encode_reference(ss_id));
                 fm.set_str(3, &f_parts[i]);
+                fm.set_bytes(6, default_para_data.clone());
+                fm.set_bool(10, true);
+                fm.set_bytes(14, default_para_data.clone());
+                fm.set_bytes(24, default_para_data.clone());
                 doc_objs.push(ArchiveObject::new_single(
                     f_ids[i],
                     MSG_STORAGE,

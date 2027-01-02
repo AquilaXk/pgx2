@@ -10,6 +10,49 @@ use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
+/// Builds a clean-room multi-feature `.pages` archive compatible with Apple Pages 14.5 reopen.
+fn build_pages_native_sample_bytes() -> Result<Vec<u8>, String> {
+    let mut editor = DocumentBuilder::a4_korean()
+        .margins_pt(54.0, 54.0, 56.0, 56.0)
+        .header_footer("pgx2 IWA (.pages) Sample Report", "Page {page} / {pages}")
+        .heading1("pgx2 Quarterly Architecture & Typesetting Sample")
+        .paragraph_with_footnote(
+            "This clean-room sample exercises pure-Rust IWA (.pages) archive serialization, multilingual typography (한글, English, and emoji ✨), callout boxes, footnotes, and structured lists",
+            "Generated deterministically by pgx2-cli init-sample with zero external dependencies.",
+            " across native macOS Pages.app, CLI, and WebAssembly runtimes.",
+            TextAlignment::Justified,
+        )
+        .callout(
+            "Deterministic Engine Guarantees",
+            "Zero external crates, #![forbid(unsafe_code)], schema-free Protocol Buffers v2 wire preservation, and 0-LSB Native-to-WASM pixel parity.",
+        )
+        .heading2("1. Native IWA Archive & Stylesheet Compatibility")
+        .paragraph(
+            "Clean-room packages emit canonical TSP.PackageMetadata, TP.ThemeArchive, TSS.StylesheetArchive, and TSWP.StorageArchive structures that reopen natively in Apple Pages 14.5 without error dialogs.",
+        )
+        .heading2("2. Multilingual & Structured Lists")
+        .paragraph(
+            "한글 조판(Kinsoku 줄바꿈), English kerning, and structured outline lists stay deterministic across platforms.",
+        )
+        .numbered_list(
+            1,
+            &[
+                "Parse & validate container bounds via SecurityBudget.",
+                "Paginate multilingual paragraphs, footnotes, and lists in fixed-point Q26.6.",
+                "Rasterize 4x4 POPCNT subpixel RGBA8 frames or emit ISO 32000-1 PDF 1.7.",
+            ],
+        )
+        .bullet_list(&[
+            "Lossless IWA wire round-trip preservation",
+            "Cross-format export to PDF 1.7, DOCX, HTML5, and EPUB 3.3",
+        ])
+        .build_editor()
+        .map_err(|e| e.to_string())?;
+    editor
+        .flush_and_save_pages_bytes()
+        .map_err(|e| e.to_string())
+}
+
 /// Generates a deterministic multi-feature synthetic `.pages` document and writes it to `out_path`.
 pub(crate) fn run_init_sample(out_path: &Path) -> Result<(), String> {
     if let Some(parent) = out_path.parent() {
@@ -17,7 +60,7 @@ pub(crate) fn run_init_sample(out_path: &Path) -> Result<(), String> {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
     }
-    let bytes = build_sample_pages_bytes().map_err(|e| e.to_string())?;
+    let bytes = build_pages_native_sample_bytes()?;
     let mut verify_ed = Editor::open_bytes(&bytes).map_err(|e| e.to_string())?;
     let (scene, _) = verify_ed.layout(Dpi::Css96).map_err(|e| e.to_string())?;
     fs::write(out_path, &bytes).map_err(|e| e.to_string())?;

@@ -2661,7 +2661,9 @@ pub fn build_paragraph_style_rich(
     if let Some(pid) = parent {
         style_super.set_bytes(3, encode_reference(pid));
     }
-    style_super.set_bool(4, is_variation);
+    if is_variation {
+        style_super.set_bool(4, true);
+    }
     style_super.set_bytes(5, encode_reference(stylesheet_id));
 
     let mut char_props = RawMessage::default();
@@ -2712,13 +2714,17 @@ pub fn build_paragraph_style_rich(
 
     let mut para_style = RawMessage::default();
     para_style.set_bytes(1, style_super.encode());
-    if is_variation {
-        para_style.set_varint(10, 1);
-    }
+    para_style.set_varint(10, if is_variation { 1 } else { 0 });
     para_style.set_bytes(11, char_props.encode());
     para_style.set_bytes(12, para_props.encode());
 
-    ArchiveObject::new_single(id, MSG_PARA_STYLE, vec![1, 0, 5], para_style)
+    let mut obj = ArchiveObject::new_single(id, MSG_PARA_STYLE, vec![1, 0, 5], para_style);
+    let mut refs = vec![stylesheet_id];
+    if let Some(pid) = parent {
+        refs.push(pid);
+    }
+    obj.set_object_references(refs);
+    obj
 }
 
 #[cfg(test)]

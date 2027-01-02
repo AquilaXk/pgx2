@@ -119,9 +119,44 @@ fi
 PAGES_VER="$(defaults read /Applications/Pages.app/Contents/Info CFBundleShortVersionString 2>/dev/null || echo unknown)"
 echo "Pages.app version: ${PAGES_VER}"
 
-if ! osascript -e 'tell application "Pages" to launch' >/dev/null 2>&1; then
+if ! python3 -c 'import subprocess, sys; subprocess.run(sys.argv[1:], check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)' osascript -e 'tell application "Pages"' -e 'with timeout of 10 seconds' -e 'launch' -e 'close every document saving no' -e 'end timeout' -e 'end tell' >/dev/null 2>&1; then
   fail_or_diag_unavailable "macOS GUI AppleEvents automation for Pages.app (${PAGES_VER}) is unavailable in this headless/non-interactive session."
 fi
+
+cleanup_pages_dialogs() {
+  python3 - <<'PY' 2>/dev/null || true
+import subprocess
+script = '''
+tell application "System Events"
+  if exists process "Pages" then
+    tell process "Pages"
+      set res to ""
+      repeat 3 times
+        if (count of (windows whose subrole is "AXDialog")) > 0 then
+          set w to item 1 of (windows whose subrole is "AXDialog")
+          set texts to {}
+          try
+            repeat with t in static texts of w
+              set end of texts to value of t
+            end repeat
+          end try
+          set res to res & (texts as text) & "; "
+          try
+            click button 1 of w
+          end try
+          delay 0.2
+        end if
+      end repeat
+      return res
+    end tell
+  end if
+end tell
+'''
+r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=8)
+if r.stdout.strip():
+    print(r.stdout.strip())
+PY
+}
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -129,35 +164,65 @@ FAIL_COUNT=0
 echo "Stage 3: Interactive /Applications/Pages.app AppleEvents reopen check"
 for f in "${CASES[@]}"; do
   base="$(basename "$f")"
-  if out="$(osascript - "$f" <<'APPLESCRIPT' 2>&1
+  if out="$(python3 - "$f" <<'PY' 2>&1
+import subprocess, sys
+target = sys.argv[1]
+script = '''
 on run argv
   set targetPath to item 1 of argv
   set targetAlias to POSIX file targetPath
   tell application "Pages"
-    launch
-    delay 0.5
-    set docRef to open targetAlias
-    delay 0.8
-    set docName to name of docRef
-    set bodyLen to 0
-    try
-      set bodyLen to length of (body text of docRef as text)
-    on error
-      set bodyLen to -1
-    end try
-    close docRef saving no
-    return docName & "|body_chars=" & bodyLen
+    with timeout of 15 seconds
+      launch
+      delay 0.3
+      set docRef to open targetAlias
+      delay 0.6
+      set docName to name of docRef
+      set bodyLen to 0
+      try
+        set bodyLen to length of (body text of docRef as text)
+      on error
+        set bodyLen to -1
+      end try
+      close docRef saving no
+      close every document saving no
+      return docName & "|body_chars=" & bodyLen
+    end timeout
   end tell
 end run
-APPLESCRIPT
+'''
+try:
+    proc = subprocess.run(
+        ["osascript", "-", target],
+        input=script,
+        capture_output=True,
+        text=True,
+        timeout=25,
+    )
+except subprocess.TimeoutExpired:
+    print("TIMEOUT: Pages.app AppleEvents open exceeded 25s", file=sys.stderr)
+    sys.exit(1)
+if proc.returncode != 0:
+    msg = (proc.stderr or proc.stdout).strip()
+    print(msg, file=sys.stderr)
+    sys.exit(proc.returncode)
+print(proc.stdout.strip())
+PY
   )"; then
     echo "  PASS  ${base} -> ${out}"
     PASS_COUNT=$((PASS_COUNT + 1))
   else
-    echo "  FAIL  ${base} -> ${out}"
+    dlg="$(cleanup_pages_dialogs)"
+    if [[ -n "${dlg}" ]]; then
+      echo "  FAIL  ${base} -> ${out} [dialog: ${dlg}]"
+    else
+      echo "  FAIL  ${base} -> ${out}"
+    fi
     FAIL_COUNT=$((FAIL_COUNT + 1))
   fi
 done
+
+python3 -c 'import subprocess, sys; subprocess.run(sys.argv[1:], timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)' osascript -e 'tell application "Pages"' -e 'with timeout of 8 seconds' -e 'close every document saving no' -e 'end timeout' -e 'end tell' >/dev/null 2>&1 || true
 
 echo ""
 echo "Summary: passed=${PASS_COUNT} failed=${FAIL_COUNT} (Pages.app ${PAGES_VER})"

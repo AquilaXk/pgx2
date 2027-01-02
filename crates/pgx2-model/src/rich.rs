@@ -372,21 +372,63 @@ pub fn build_list_style_object(
     kind: ListKind,
 ) -> ArchiveObject {
     let mut sup = RawMessage::default();
-    let (name, ident) = match kind {
-        ListKind::Bullet => ("Bullet", "liststyle-bullet"),
-        ListKind::Numbered => ("Numbered", "liststyle-numbered"),
-        ListKind::None => ("None", "liststyle-none"),
+    let (name, ident, label_type, override_count, text_indent) = match kind {
+        ListKind::Bullet => ("Bullet", "liststyle-bullet", 2u64, 7u64, 18.0f32),
+        ListKind::Numbered => ("Numbered", "liststyle-numbered", 3u64, 6u64, 18.0f32),
+        ListKind::None => ("None", "text-0-liststyle-None", 0u64, 0u64, 0.0f32),
     };
     sup.set_str(1, name);
     sup.set_str(2, ident);
     sup.set_bytes(5, encode_reference(stylesheet_id));
 
+    let mut geom = RawMessage::default();
+    geom.set_f32(1, 1.0);
+    geom.set_f32(2, 0.0);
+    geom.set_bool(3, true);
+    let geom_bytes = geom.encode();
+
     let mut msg = RawMessage::default();
     msg.set_bytes(1, sup.encode());
-    if kind != ListKind::None {
-        msg.set_varint(15, kind as u64);
+    msg.set_varint(10, override_count);
+    for _ in 0..9 {
+        msg.fields.push(pgx2_wire::RawField::varint(11, label_type));
     }
-    ArchiveObject::new_single(id, MSG_LIST_STYLE, vec![1, 0, 5], msg)
+    for _ in 0..9 {
+        msg.fields
+            .push(pgx2_wire::RawField::fixed32_f32(12, text_indent));
+    }
+    for level in 0..9 {
+        msg.fields
+            .push(pgx2_wire::RawField::fixed32_f32(13, (level as f32) * 36.0));
+    }
+    for _ in 0..9 {
+        msg.fields
+            .push(pgx2_wire::RawField::bytes(14, geom_bytes.clone()));
+    }
+    match kind {
+        ListKind::Bullet => {
+            for _ in 0..9 {
+                msg.fields.push(pgx2_wire::RawField::bytes(
+                    16,
+                    "\u{2022}".as_bytes().to_vec(),
+                ));
+            }
+            msg.set_varint(20, 1);
+            msg.set_varint(22, 1);
+        }
+        ListKind::Numbered => {
+            for _ in 0..9 {
+                msg.fields.push(pgx2_wire::RawField::varint(15, 0));
+            }
+            for _ in 0..9 {
+                msg.fields.push(pgx2_wire::RawField::varint(25, 0));
+            }
+        }
+        ListKind::None => {}
+    }
+    let mut obj = ArchiveObject::new_single(id, MSG_LIST_STYLE, vec![1, 0, 5], msg);
+    obj.set_object_references(vec![stylesheet_id]);
+    obj
 }
 
 pub fn decode_list_style_kind(obj: &ArchiveObject) -> Result<Option<ListKind>, WireError> {
@@ -477,11 +519,41 @@ pub fn build_footnote_objects(
     stylesheet_id: ObjectId,
     text: &str,
 ) -> (ArchiveObject, ArchiveObject) {
+    let default_para_data = encode_para_data_table(&[ParaDataEntry {
+        utf16_index: 0,
+        first: 0,
+        second: 0,
+    }]);
     let mut storage = RawMessage::default();
     storage.set_varint(1, 2);
     storage.set_bytes(2, encode_reference(stylesheet_id));
     storage.set_str(3, text);
-    let storage_obj = ArchiveObject::new_single(storage_id, MSG_STORAGE, vec![1, 0, 5], storage);
+    let mut storage_refs = vec![stylesheet_id];
+    if stylesheet_id == ObjectId(100) {
+        storage.set_bytes(
+            5,
+            crate::encode_object_attribute_table(&[StyleRun {
+                utf16_index: 0,
+                style_id: Some(ObjectId(101)),
+            }]),
+        );
+        storage.set_bytes(
+            7,
+            crate::encode_object_attribute_table(&[StyleRun {
+                utf16_index: 0,
+                style_id: Some(ObjectId(108)),
+            }]),
+        );
+        storage_refs.push(ObjectId(101));
+        storage_refs.push(ObjectId(108));
+    }
+    storage.set_bytes(6, default_para_data.clone());
+    storage.set_bool(10, true);
+    storage.set_bytes(14, default_para_data.clone());
+    storage.set_bytes(24, default_para_data);
+    let mut storage_obj =
+        ArchiveObject::new_single(storage_id, MSG_STORAGE, vec![1, 0, 5], storage);
+    storage_obj.set_object_references(storage_refs);
 
     let mut attach = RawMessage::default();
     attach.set_bytes(1, Vec::new());
