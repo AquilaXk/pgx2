@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "package": "pgx2-web",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "license": "MIT",
-  "commit": "045ef0ceed79cb8d07354d8650e5cfc0e3954ca6",
+  "commit": "fa4409dd6f11e1bd5e699a9ea0786b1ed06560be",
   "rustToolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "target": "wasm32-unknown-unknown",
   "rustflags": "--remap-path-prefix=$WORKSPACE=/pgx2",
@@ -11,8 +11,8 @@
   "artifacts": [
     {
       "path": "dist/pgx2_wasm.wasm",
-      "bytes": 7380242,
-      "sha256": "3f6ac39355f105c35f500f55dc3c724f8070ae19c3b98ef78075c42d8e490f87"
+      "bytes": 7380425,
+      "sha256": "5e7982f66d323a6593601757ae8205d5fc549093ef0de35d5dd13d3edc78b9c1"
     },
     {
       "path": "src/index.js",
