@@ -6,6 +6,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.1.0] - 2027-01-02
+
+### Added
+- **Color Management, Image Codecs & Embedded PDF-as-Image (`pgx2-contracts`, `pgx2-image`, `pgx2-container`)**:
+  - Unified pure-Rust Bradford Display P3 (`f12 == 2`) to sRGB conversion across `pgx2-contracts`, `pgx2-model`, and `pgx2-drawable`, eliminating template color shifts in text, tables, charts, and section backgrounds.
+  - Added `SecurityBudget`-bounded pure-std ICC v2/v4 Matrix-TRC (`rXYZ`/`gXYZ`/`bXYZ` + `rTRC`/`gTRC`/`bTRC` + `wtpt` Bradford adaptation) conversion alongside PNG `cICP`/`sRGB`/`gAMA`/`cHRM` and HEIF `colr` decoding.
+  - Added TIFF `planar_config == 2`, JPEG-in-TIFF (`compression == 7` with `JPEGTables`), `photometric == 6` YCbCr, and exact 16-bit rounding; added Fail-Closed LZFSE passthrough for non-rendering collaboration `.iwa` components (`OperationStorage.iwa`, `ActivityStream.iwa`).
+  - Upgraded embedded PDF-as-Image decoding with Image XObject `/SMask` (including `/Matte`), `/Mask`, `/Decode`, 1/2/4/8/16-bit depths, `/Indexed`, `/ICCBased`, and a `SecurityBudget`-bounded vector subset (`c`/`v`/`y`, `cm`/`q`/`Q`, `w`, `gs`, `W`/`W*`, `k`/`K`, `Do` Form recursion).
+- **Typography, Shaping, Layout & Equations (`pgx2-font`, `pgx2-shaping`, `pgx2-equation`, `pgx2-layout`)**:
+  - Added pre-expansion `gvar` variable-font deltas (with compound component deltas and 4 phantom points), script/locale-prioritized font fallback with bounded font-directory scanning, AAT `kern` Fmt 1 / `kerx` (0, 1, 2, 6) / `morx` (Types 0, 1, 5) with cyclic state-machine caps, `GposKernTable` Script/LangSys/`IgnoreMarks` filtering, CFF `FontMatrix` scaling, TTF composite point-matching, `opsz` variation axis, `sbix` strike offsets/formats, and `CBDT`/`CBLC` PNG color emoji decoding.
+  - Added OpenType `GPOS` Lookup Types 7/8 Format 1 & 2, ZWJ/ZWNJ (`U+200C`/`U+200D`) preservation through GSUB/GPOS, `U+00AD` soft-hyphen line breaking, CJK+Latin multi-priority justification, and Arabic contextual shaping refinements.
+  - Added an OpenType `MATH` table `MathConstants` parser and `MathFontMetrics` layout hook in `pgx2-equation` wired to real font `hmtx`/`MATH` tables, refined radical/`\mroot` geometry, and expanded MathML (`mspace`/`mstyle`/`mfrac`/`mi`/`mo`/`mmultiscripts`/`mtable`) and LaTeX sizing/style attributes.
+  - Wired per-run shaping and mixed-size line-height union, hanging indents, multi-tab stops (`Left`/`Center`/`Right`/`Decimal`), pre-wrap tracking and `trak` table, `BalancedColumnSolver` / widow-orphan control, unified footnote reservation, dynamic multi-line headers/footers, per-section page sizes, `WrapSidePolicy` (`LeftOnly`/`RightOnly`/`LargestArea`/`BothSides`), text-box `shrink_to_fit`, `InlineTextEffects` (baseline shift, double/wavy/colored underlines & strikethroughs, text shadows/outlines/gradients), extended CJK/Hangul/Circled/Arabic/Hebrew list numbering, multi-page vertical CJK + `TateChuYoko` + `Ruby`, smart fields, and unified `frame_threader` layout.
+- **Tables, Charts, Drawables & Legacy '09 (`pgx2-table`, `pgx2-model`, `pgx2-chart`, `pgx2-drawable`, `pgx2-legacy09`)**:
+  - Added native `TST.ConditionalStyleSetArchive` rule decoding & bounded evaluation, `TST.CellSpecArchive` (`DataStore.f21`) + `6206` PopUp controls, accounting currency alignment, formula error `!` badges, table titles, and native `TSCE` function ID / `AST_COLON_TRACT_NODE` (`op 67`) / BID128 decoding.
+  - Wired native `TSCH` `m10k` mixed/two-axis per-series types, interactive charts, multi-row legends with `5024` fill/border, pie/donut/radar start angles, smooth Bezier curves, per-slice wedge explosion, trendlines, error bars, formatted value labels/callouts, reference lines (`5030`/`5031`), log10 scales, and `<linearGradient>` fills.
+  - Added pure-Rust `SecurityBudget`-bounded inline SVG (`f23`), `TSD.MovieArchive` (`3007`) posters, drawable titles/captions, 16 ISO 32000-1 blend modes, `ContactShadow`/`CurvedShadow`, shape `TSWP` rich text, and native `ConnectionLine` (`3009`) decoding.
+  - Expanded `pgx2-legacy09` with CMYK color decoding, all 4 `lineSpacing` modes, real `paragraphFill` colors, `<sf:null/>` resets, subscripts, `<sf:group>`/`<sf:line>`, section prototypes, per-section headers/footers/numbering, and master drawables.
+- **Raster, PDF 1.7, WASM/`web/` & Parity Harness (`pgx2-raster`, `pgx2-pdf`, `pgx2-wasm`, `web/`, `scripts/`)**:
+  - Upgraded `pgx2-raster` with `ImageFill` fit modes (`Tile`/`ScaleToFill`/`OriginalSize`/`tint`), isolated translucent/blended group offscreen compositing, exact quadratic focal radial gradients, premultiplied bilinear sampling, concave stroke inner-join bevel clamping, zero-padded blur masks, SVG `<linearGradient>` shading, and vector table controls.
+  - Upgraded `pgx2-pdf` with isolated transparency Form XObjects (`/Group /S /Transparency /I true`), affine `cm` rotated/masked images, 16 `/BM` blend modes, smooth `/SMask` shadows & reflections, SVG `rotate`/opacity/`<linearGradient>`/measured `text-anchor`, `COLR`/`CPAL` emoji, rich table rendering, and adaptive `0.5`-fu CFF cubic-to-quadratic subdivision.
+  - Added exact floating-point DPI WASM rendering (`render_page_scene_rgba_exact_dpi` / `pgx2_render_page_rgba_exact_dpi`), Retina 1:1 studio rendering, explicit `{ colorSpace: "srgb" }` Canvas2D/ImageData/WebGPU contexts, straight-to-premultiplied/opaque WebGPU shaders, and `wasm32` `SystemTime` layout guarding.
+  - Added stdlib CIELAB `ΔE76`, pastel-inclusive foreground masks, `4x4` worst-tile ROI reporting, and `--self-test` mode to `scripts/visual_parity_apple_pages.py` while keeping `docs/visual-baseline.json` backward-compatible.
+
+### Fixed
+- Aligned `TP` (`10000`/`10012`/`10011`/`10143`/`10017`) and `TSWP` (`2021`/`2022`/`2001.f24`) wire field tags, style inheritance/`*_null` resets, snapshot serialization tags, and `Metadata.iwa`/`TSS` parent stylesheet chain resolution.
+- Aligned `TST` BNC v5 cell flag bits, `TileRowInfo.f8` wide offsets, `TSK.FormatStructArchive`/`FormatType`/`CustomFormatArchive`, hidden row/col filtering (`evaluate_row_visibility` footer arg), shared-gridline `TST.StrokeSidecarArchive` `order` priority & merged outer-edge lookup, and stopped read-only evaluation/interop paths from clobbering unmodified native table caches.
+- Fixed `TSCH` `5027.f17/f18` wire-type 2 submessages, `5026` style inheritance, tick code `3`, `5022.f12` grid strokes, and arbitrary `480x340` chart frame clamping.
+- Fixed `TSD.ImageFillArchive` tag inversion, `Callout`/`Point`/`Scalar`/`Bezier`/`EditableBezier` path sources, `ShadowArchive`/`ReflectionArchive` defaults (preserving 0-byte disabled-effect placeholders), `MaskArchive` clamping, `ImageAdjustments` double-application, PNG `b"eXIf"` chunk spelling, and progressive JPEG non-MCU DC scan alignment.
+
+### Changed
+- Maintained `100%` `2.0.0` SemVer public API compatibility (`1,444` documented items in `docs/api/public-api.snapshot.txt`, frozen baseline `f8e5277`, ABI `0x0200_0000`, `0` external crates, `0` `unsafe`, `0` prod `.unwrap()`), lifting 39-fixture macOS parity to `SSIM8 0.9617` (`fgSSIM8 0.7935`, `InkIoU 0.8016`, `dE 1.43`) and 38-fixture Linux bundled-OFL parity to `SSIM8 0.9552` (`fgSSIM8 0.7488`, `InkIoU 0.7594`, `dE 1.61`), with `10/10` `0-LSB` browser WASM tests passing.
+
+### Security
+- Enforced `SecurityBudget` Fail-Closed bounds across isolated offscreen group recursion (`check_drawable_group_depth`), PDF `/SMask` & recursive Form XObjects, ICC/MATH/SVG/legacy-09 XML parsers, AAT cyclic state machines, `ImageFill` tiling, and exact-DPI WASM validation (`1.0..=600.0` + `64 MiB` transfer cap).
+
 ## [2.0.0] - 2026-12-30
 
 ### Breaking Changes

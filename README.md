@@ -25,7 +25,7 @@
   <b>English</b> | <a href="README.ko.md">한국어</a>
 </p>
 
-`pgx2` (`v2.0.0`, ABI `0x0200_0000`) is a **27-crate**, 100% pure-Rust headless IWA (`.pages` / `.template`) document engine paired with a `wasm32-unknown-unknown` local browser studio and host embed bridge (`web/`). Every crate compiles against Rust `std` alone with zero external dependencies and zero `unsafe` blocks.
+`pgx2` (`v2.1.0`, SemVer-compatible with `v2.0.0`, ABI `0x0200_0000`) is a **27-crate**, 100% pure-Rust headless IWA (`.pages` / `.template`) document engine paired with a `wasm32-unknown-unknown` local browser studio and host embed bridge (`web/`). Every crate compiles against Rust `std` alone with zero external dependencies and zero `unsafe` blocks.
 
 ## Highlights
 
