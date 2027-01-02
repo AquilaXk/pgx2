@@ -4,10 +4,10 @@
 //! Base14 fallback metrics, and GPOS/kern `TJ` glyph-run encoding.
 
 use crate::objects::{PdfDocumentBuilder, PdfError, PdfObjId, PdfValue};
-use pgx2_contracts::SecurityBudget;
+use pgx2_contracts::{Q26Pt, SecurityBudget};
 use pgx2_font::{
-    assemble_sfnt_binary, DesignGlyphOutline, DesignOutlineCmd, DesignPoint, FontFace,
-    FontRegistry, SfntTag,
+    assemble_sfnt_binary, substitute_font_metrics, DesignGlyphOutline, DesignOutlineCmd,
+    DesignPoint, FontFace, FontRegistry, SfntTag,
 };
 use pgx2_layout::{PageScene, PositionedLine};
 use std::collections::BTreeMap;
@@ -993,12 +993,27 @@ impl PdfFontTable {
         let mut total_adv_1000 = 0i32;
 
         let face_ref = self.slot_face(slot_idx);
+        let sub_opt = if self.host_injected {
+            None
+        } else {
+            face_ref.and_then(|f| substitute_font_metrics(family, f, font_size_pt, monospace))
+        };
+        let fsz_q26 = Q26Pt::from_pt_f32(font_size_pt);
         for i in 0..glyph_info.len() {
             let (cid, w1000, gid, ch) = glyph_info[i];
             items.push(PdfTjItem::Cid(cid));
             total_adv_1000 += w1000 as i32;
 
             let mut delta_adv_1000 = 0i32;
+            if let Some(sub) = sub_opt {
+                if font_size_pt > 0.5 && w1000 > 0 {
+                    let orig_q26 = Q26Pt::from_pt_f32((w1000 as f32) * font_size_pt * 0.001);
+                    let scaled_q26 = sub.scale_char_advance_q26(ch, orig_q26, fsz_q26);
+                    let scaled_1000 =
+                        ((scaled_q26.to_pt_f32() / font_size_pt) * 1000.0).round() as i32;
+                    delta_adv_1000 += scaled_1000 - (w1000 as i32);
+                }
+            }
             if ch == ' ' && extra_word_1000 != 0 {
                 delta_adv_1000 += extra_word_1000;
             }
@@ -1258,6 +1273,12 @@ impl PdfFontTable {
 
         let upem = (face.units_per_em().max(1)) as f32;
         let kern_scale = 1000.0 / upem;
+        let sub_opt = if self.host_injected {
+            None
+        } else {
+            substitute_font_metrics(family, face, font_size_pt, monospace)
+        };
+        let fsz_q26 = Q26Pt::from_pt_f32(font_size_pt);
         let mut total_1000 = 0i32;
         let mut spaces = 0usize;
         let mut prev_gid = 0u16;
@@ -1286,7 +1307,18 @@ impl PdfFontTable {
             } else {
                 default_char_width_1000(ch, bold)
             };
-            total_1000 += w1000 as i32;
+            let eff_w1000 = if let Some(sub) = sub_opt {
+                if font_size_pt > 0.5 && w1000 > 0 {
+                    let orig_q26 = Q26Pt::from_pt_f32((w1000 as f32) * font_size_pt * 0.001);
+                    let scaled_q26 = sub.scale_char_advance_q26(ch, orig_q26, fsz_q26);
+                    ((scaled_q26.to_pt_f32() / font_size_pt) * 1000.0).round() as i32
+                } else {
+                    w1000 as i32
+                }
+            } else {
+                w1000 as i32
+            };
+            total_1000 += eff_w1000;
             if has_prev && prev_gid != 0 && gid != 0 {
                 let kern = face.pair_kerning_units(prev_gid, gid);
                 if kern != 0 {
@@ -1297,6 +1329,111 @@ impl PdfFontTable {
             has_prev = true;
         }
         (total_1000.max(0) as f32) * font_size_pt * 0.001 + (spaces as f32) * extra_word_space_pt
+    }
+
+    /// Resolves font-metric underline center offset below baseline and thickness in points using
+    /// `substitute_font_metrics` and the TrueType `post` table.
+    pub(crate) fn resolve_underline_metrics_pt(
+        &self,
+        family: &str,
+        font_size_pt: f32,
+        bold: bool,
+        italic: bool,
+        monospace: bool,
+    ) -> (f32, f32) {
+        let fsz = font_size_pt.max(1.0);
+        if let Some((face, _, _)) = self.resolve_style_face_ref(family, bold, italic, monospace) {
+            if !self.host_injected {
+                if let Some(sub) = substitute_font_metrics(family, face, fsz, monospace) {
+                    let (pos_ratio, thk_ratio) = sub.underline_ratios();
+                    let thk = (fsz * thk_ratio).max(0.45);
+                    let center_off = (fsz * pos_ratio).max(0.8);
+                    return (center_off, thk);
+                }
+            }
+            if let Some(post) = &face.post {
+                let upem_u16 = face.units_per_em().max(1);
+                let upem = upem_u16 as f32;
+                let pos_ratio = (-(post.underline_position as f32) / upem).clamp(0.085, 0.16);
+                let thk_ratio =
+                    ((post.underline_thickness.max(1) as f32) / upem).clamp(0.048, 0.12);
+                let thk = (fsz * thk_ratio).max(0.45);
+                let half_thk = if upem_u16 > 1000 { 0.5 * thk } else { 0.0 };
+                let center_off = (fsz * pos_ratio + half_thk).max(0.8);
+                return (center_off, thk);
+            }
+        }
+        ((fsz * 0.114).max(0.8), (fsz * 0.052).max(0.45))
+    }
+
+    /// Resolves font-metric strikethrough center offset above baseline and thickness in points using
+    /// the OpenType `OS/2` table.
+    pub(crate) fn resolve_strikeout_metrics_pt(
+        &self,
+        family: &str,
+        font_size_pt: f32,
+        bold: bool,
+        italic: bool,
+        monospace: bool,
+    ) -> (f32, f32) {
+        let fsz = font_size_pt.max(1.0);
+        if let Some((face, _, _)) = self.resolve_style_face_ref(family, bold, italic, monospace) {
+            let has_sub = !self.host_injected
+                && substitute_font_metrics(family, face, fsz, monospace).is_some();
+            if !has_sub {
+                if let Some(os2) = &face.os2 {
+                    let upem = (face.units_per_em().max(1)) as f32;
+                    let pos_ratio = ((os2.strikeout_position as f32) / upem).clamp(0.18, 0.42);
+                    let thk_ratio = ((os2.strikeout_size.max(1) as f32) / upem).clamp(0.035, 0.12);
+                    let thk = (fsz * thk_ratio).max(0.45);
+                    let center_off = fsz * pos_ratio;
+                    return (center_off, thk);
+                }
+            }
+        }
+        (fsz * 0.255, (fsz * 0.050).max(0.45))
+    }
+
+    /// Resolves a `COLR/CPAL` vector color glyph face and glyph ID for `ch` if present in the
+    /// scene registry or injected font faces.
+    pub(crate) fn resolve_colr_face_for_char(
+        &self,
+        family: &str,
+        bold: bool,
+        italic: bool,
+        monospace: bool,
+        ch: char,
+    ) -> Option<(&FontFace, u16)> {
+        if let Some((face, _, _)) = self.resolve_style_face_ref(family, bold, italic, monospace) {
+            if face.colr.is_some() && face.cpal.is_some() {
+                let gid = face.glyph_id(ch);
+                if gid != 0
+                    && face
+                        .colr
+                        .as_ref()
+                        .is_some_and(|c| c.layers_for_glyph(gid).is_some())
+                {
+                    return Some((face, gid));
+                }
+            }
+        }
+        if let Some(ref reg) = self.registry {
+            for i in 0..reg.face_count() {
+                if let Some(f) = reg.face(i) {
+                    if f.colr.is_some() && f.cpal.is_some() {
+                        let gid = f.glyph_id(ch);
+                        if gid != 0
+                            && f.colr
+                                .as_ref()
+                                .is_some_and(|c| c.layers_for_glyph(gid).is_some())
+                        {
+                            return Some((f, gid));
+                        }
+                    }
+                }
+            }
+        }
+        None
     }
 
     fn cid_width_1000(&self, cid: u16, bold: bool, ch: char) -> u32 {
@@ -1435,7 +1572,7 @@ impl PdfFontTable {
             discovered = FontRegistry::discover_default_unicode_face(budget);
             discovered.as_ref()
         };
-        self.build_subset_sfnt_from_face(active_face, false)
+        self.build_subset_sfnt_from_face(active_face, false, budget)
     }
 
     /// Builds the bold TrueType subset with the same CID order as the regular subset.
@@ -1458,13 +1595,14 @@ impl PdfFontTable {
             discovered = FontRegistry::discover_default_unicode_face(budget);
             discovered.as_ref()
         };
-        self.build_subset_sfnt_from_face(active_face, true)
+        self.build_subset_sfnt_from_face(active_face, true, budget)
     }
 
     fn build_subset_sfnt_from_face(
         &self,
         active_face: Option<&FontFace>,
         bold: bool,
+        budget: &SecurityBudget,
     ) -> (Vec<u8>, Vec<(u16, u16)>) {
         let owned_entries: Vec<(u16, SlotGlyphEntry)> = self
             .cid_to_char
@@ -1496,6 +1634,7 @@ impl PdfFontTable {
             family_name,
             bold,
             false,
+            budget,
         );
         (sfnt, widths)
     }
@@ -1557,6 +1696,7 @@ impl PdfFontTable {
                     &slot.ps_base_name,
                     slot.bold,
                     slot.italic,
+                    budget,
                 );
 
                 let tag = subset_tag_for_index(slot_idx);
@@ -1860,6 +2000,7 @@ fn build_sfnt_from_entries(
     ps_family: &str,
     bold: bool,
     italic: bool,
+    budget: &SecurityBudget,
 ) -> (Vec<u8>, Vec<(u16, u16)>, SubsetFontMetrics) {
     let mut sys_reg_cache: Option<Arc<FontRegistry>> = None;
     let num_glyphs = (entries.len() + 1).min(65535);
@@ -1924,7 +2065,7 @@ fn build_sfnt_from_entries(
             return Some((Vec::new(), adv1000));
         }
         if let Ok(design) = face.extract_design_outline(real_gid) {
-            let contours = convert_design_outline_to_tt_contours(&design, scale);
+            let contours = convert_design_outline_to_tt_contours(&design, scale, budget);
             if !contours.is_empty() {
                 return Some((contours, adv1000));
             }
@@ -2101,70 +2242,150 @@ fn rect_contour(x0: i16, y0: i16, x1: i16, y1: i16) -> Vec<TtPoint> {
     ]
 }
 
-fn convert_design_outline_to_tt_contours(
+/// Maximum adaptive subdivision depth for CFF cubic-to-quadratic conversion (`2^6 = 64` segments).
+const MAX_CFF_CUBIC_SUBDIV_DEPTH: u8 = 6;
+/// Maximum allowed Euclidean approximation error in 1000-em font units for CFF cubic conversion.
+const CFF_CUBIC_TO_QUAD_TOLERANCE_FU: f32 = 0.5;
+
+/// Adaptively subdivides a cubic Bezier `(p0, c1, c2, p3)` in 1000-em font units into TrueType
+/// quadratic off-curve/on-curve point pairs within `tolerance_fu` error, bounded by `max_depth`
+/// and `max_total_points`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn subdivide_cubic_to_quad_points(
+    p0: (f32, f32),
+    c1: (f32, f32),
+    c2: (f32, f32),
+    p3: (f32, f32),
+    tolerance_fu: f32,
+    max_depth: u8,
+    max_total_points: usize,
+    out: &mut Vec<TtPoint>,
+) {
+    type CubicSubdivItem = ((f32, f32), (f32, f32), (f32, f32), (f32, f32), u8);
+    let round_pt = |p: (f32, f32)| -> (i16, i16) {
+        (
+            p.0.round().clamp(-4000.0, 4000.0) as i16,
+            p.1.round().clamp(-4000.0, 4000.0) as i16,
+        )
+    };
+    let mid =
+        |a: (f32, f32), b: (f32, f32)| -> (f32, f32) { ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5) };
+    let tol = tolerance_fu.max(0.05);
+    let err_thresh_sq = (tol * 18.0) * (tol * 18.0);
+    let clamped_depth = max_depth.min(MAX_CFF_CUBIC_SUBDIV_DEPTH);
+
+    let mut stack: Vec<CubicSubdivItem> = Vec::with_capacity(16);
+    stack.push((p0, c1, c2, p3, 0));
+
+    while let Some((s0, s1, s2, s3, depth)) = stack.pop() {
+        let dx = s3.0 - 3.0 * s2.0 + 3.0 * s1.0 - s0.0;
+        let dy = s3.1 - 3.0 * s2.1 + 3.0 * s1.1 - s0.1;
+        let err_sq = dx * dx + dy * dy;
+
+        if err_sq <= err_thresh_sq
+            || depth >= clamped_depth
+            || out.len().saturating_add(4) > max_total_points
+        {
+            let q = (
+                (3.0 * (s1.0 + s2.0) - (s0.0 + s3.0)) * 0.25,
+                (3.0 * (s1.1 + s2.1) - (s0.1 + s3.1)) * 0.25,
+            );
+            let qr = round_pt(q);
+            let er = round_pt(s3);
+            out.push((qr.0, qr.1, false));
+            out.push((er.0, er.1, true));
+        } else {
+            let m01 = mid(s0, s1);
+            let m12 = mid(s1, s2);
+            let m23 = mid(s2, s3);
+            let m012 = mid(m01, m12);
+            let m123 = mid(m12, m23);
+            let m0123 = mid(m012, m123);
+            stack.push((m0123, m123, m23, s3, depth + 1));
+            stack.push((s0, m01, m012, m0123, depth + 1));
+        }
+    }
+}
+
+pub(crate) fn convert_design_outline_to_tt_contours(
     outline: &DesignGlyphOutline,
     scale: f32,
+    budget: &SecurityBudget,
 ) -> Vec<Vec<TtPoint>> {
-    let sp = |pt: DesignPoint| -> (i16, i16) {
-        let sx = ((pt.x as f32) * scale).round().clamp(-4000.0, 4000.0) as i16;
-        let sy = ((pt.y as f32) * scale).round().clamp(-4000.0, 4000.0) as i16;
-        (sx, sy)
+    let sp_f32 = |pt: DesignPoint| -> (f32, f32) {
+        (
+            ((pt.x as f32) * scale).clamp(-4000.0, 4000.0),
+            ((pt.y as f32) * scale).clamp(-4000.0, 4000.0),
+        )
     };
+    let sp = |pt: DesignPoint| -> (i16, i16) {
+        let (fx, fy) = sp_f32(pt);
+        (fx.round() as i16, fy.round() as i16)
+    };
+    let max_glyph_points = budget.max_raster_path_segments().clamp(64, 16_384);
     let mut contours: Vec<Vec<TtPoint>> = Vec::new();
     let mut cur: Vec<TtPoint> = Vec::new();
     let mut last_xy = (0i16, 0i16);
+    let mut last_f32 = (0.0f32, 0.0f32);
+    let mut total_pts = 0usize;
 
     for cmd in &outline.commands {
+        if total_pts >= max_glyph_points {
+            break;
+        }
         match *cmd {
             DesignOutlineCmd::MoveTo(p) => {
                 if cur.len() >= 3 {
+                    total_pts = total_pts.saturating_add(cur.len());
                     contours.push(std::mem::take(&mut cur));
                 } else {
                     cur.clear();
                 }
-                let xy = sp(p);
+                let fxy = sp_f32(p);
+                let xy = (fxy.0.round() as i16, fxy.1.round() as i16);
                 cur.push((xy.0, xy.1, true));
                 last_xy = xy;
+                last_f32 = fxy;
             }
             DesignOutlineCmd::LineTo(p) => {
-                let xy = sp(p);
+                let fxy = sp_f32(p);
+                let xy = (fxy.0.round() as i16, fxy.1.round() as i16);
                 if xy != last_xy {
                     cur.push((xy.0, xy.1, true));
                     last_xy = xy;
                 }
+                last_f32 = fxy;
             }
             DesignOutlineCmd::QuadTo(c, p) => {
                 let cxy = sp(c);
-                let pxy = sp(p);
+                let fxy = sp_f32(p);
+                let pxy = (fxy.0.round() as i16, fxy.1.round() as i16);
                 cur.push((cxy.0, cxy.1, false));
                 cur.push((pxy.0, pxy.1, true));
                 last_xy = pxy;
+                last_f32 = fxy;
             }
             DesignOutlineCmd::CubicTo(c1, c2, p) => {
-                let p0 = last_xy;
-                let k1 = sp(c1);
-                let k2 = sp(c2);
-                let p3 = sp(p);
-                let q0 = (
-                    (((p0.0 as i32) + k1.0 as i32 * 3) / 4) as i16,
-                    (((p0.1 as i32) + k1.1 as i32 * 3) / 4) as i16,
+                let k1 = sp_f32(c1);
+                let k2 = sp_f32(c2);
+                let p3 = sp_f32(p);
+                let remaining = max_glyph_points.saturating_sub(total_pts);
+                subdivide_cubic_to_quad_points(
+                    last_f32,
+                    k1,
+                    k2,
+                    p3,
+                    CFF_CUBIC_TO_QUAD_TOLERANCE_FU,
+                    MAX_CFF_CUBIC_SUBDIV_DEPTH,
+                    remaining,
+                    &mut cur,
                 );
-                let q1 = (
-                    ((k2.0 as i32 * 3 + (p3.0 as i32)) / 4) as i16,
-                    ((k2.1 as i32 * 3 + (p3.1 as i32)) / 4) as i16,
-                );
-                let mid = (
-                    ((q0.0 as i32 + q1.0 as i32) / 2) as i16,
-                    ((q0.1 as i32 + q1.1 as i32) / 2) as i16,
-                );
-                cur.push((q0.0, q0.1, false));
-                cur.push((mid.0, mid.1, true));
-                cur.push((q1.0, q1.1, false));
-                cur.push((p3.0, p3.1, true));
-                last_xy = p3;
+                last_f32 = p3;
+                last_xy = (p3.0.round() as i16, p3.1.round() as i16);
             }
             DesignOutlineCmd::Close => {
                 if cur.len() >= 3 {
+                    total_pts = total_pts.saturating_add(cur.len());
                     contours.push(std::mem::take(&mut cur));
                 } else {
                     cur.clear();
