@@ -148,9 +148,20 @@ pub fn solve_nice_linear_axis(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn solve_native_4step_axis(
     raw_min: f64,
     raw_max: f64,
+    force_zero_baseline: bool,
+    cfg: &AxisConfig,
+) -> ResolvedAxisScale {
+    solve_native_nstep_axis(raw_min, raw_max, 4, force_zero_baseline, cfg)
+}
+
+pub(crate) fn solve_native_nstep_axis(
+    raw_min: f64,
+    raw_max: f64,
+    step_count: usize,
     force_zero_baseline: bool,
     cfg: &AxisConfig,
 ) -> ResolvedAxisScale {
@@ -176,7 +187,7 @@ pub(crate) fn solve_native_4step_axis(
     if lo > hi {
         std::mem::swap(&mut lo, &mut hi);
     }
-    let intervals = 4usize;
+    let intervals = step_count.clamp(2, 12);
     let span = hi - lo;
     if !span.is_finite() || span <= 1e-9 {
         return solve_nice_linear_axis(raw_min, raw_max, 5, force_zero_baseline, cfg);
@@ -201,6 +212,8 @@ pub(crate) fn solve_native_4step_axis(
             hi
         };
         (nice_max / (intervals as f64)).max(1e-9)
+    } else if cfg.min_override.is_some() && cfg.max_override.is_some() {
+        (span / (intervals as f64)).max(1e-9)
     } else {
         let raw_step = span / (intervals as f64);
         let exp = raw_step.log10().floor();
@@ -220,11 +233,22 @@ pub(crate) fn solve_native_4step_axis(
     } else {
         (lo / step).floor() * step
     };
-    let count = (((hi - graph_min) / step).ceil() as usize).clamp(1, 16);
+    let count = if cfg.min_override.is_some() && cfg.max_override.is_some() {
+        intervals
+    } else {
+        (((hi - graph_min) / step).ceil() as usize).clamp(1, 16)
+    };
     let mut major_ticks = Vec::with_capacity(count + 1);
     for i in 0..=count {
         let t = graph_min + (i as f64) * step;
         major_ticks.push(if t.abs() < step * 1e-9 { 0.0 } else { t });
+    }
+    let mut minor_ticks = Vec::new();
+    if cfg.show_minor_grid && major_ticks.len() >= 2 {
+        let half = step * 0.5;
+        for i in 0..count {
+            minor_ticks.push(graph_min + (i as f64) * step + half);
+        }
     }
     ResolvedAxisScale {
         min_val: major_ticks.first().copied().unwrap_or(graph_min),
@@ -235,7 +259,7 @@ pub(crate) fn solve_native_4step_axis(
         step,
         log10_mode: false,
         major_ticks,
-        minor_ticks: Vec::new(),
+        minor_ticks,
     }
 }
 
@@ -297,8 +321,16 @@ pub fn solve_synchronized_dual_y_axes(
     target_intervals: usize,
 ) -> (ResolvedAxisScale, ResolvedAxisScale) {
     let intervals = target_intervals.clamp(4, 8);
-    let pri = solve_fixed_interval_axis(primary_min, primary_max, intervals, primary_cfg);
-    let sec = solve_fixed_interval_axis(secondary_min, secondary_max, intervals, secondary_cfg);
+    let pri = if primary_cfg.log10_scale {
+        solve_log10_axis(primary_min, primary_max, primary_cfg)
+    } else {
+        solve_fixed_interval_axis(primary_min, primary_max, intervals, primary_cfg)
+    };
+    let sec = if secondary_cfg.log10_scale {
+        solve_log10_axis(secondary_min, secondary_max, secondary_cfg)
+    } else {
+        solve_fixed_interval_axis(secondary_min, secondary_max, intervals, secondary_cfg)
+    };
     (pri, sec)
 }
 
@@ -328,13 +360,20 @@ fn solve_fixed_interval_axis(
         let v = min_val + (i as f64) * step;
         major_ticks.push(if v.abs() < step * 1e-9 { 0.0 } else { v });
     }
+    let mut minor_ticks = Vec::new();
+    if cfg.show_minor_grid && major_ticks.len() >= 2 {
+        let half = step * 0.5;
+        for i in 0..intervals {
+            minor_ticks.push(min_val + (i as f64) * step + half);
+        }
+    }
     ResolvedAxisScale {
         min_val,
         max_val,
         step,
         log10_mode: false,
         major_ticks,
-        minor_ticks: Vec::new(),
+        minor_ticks,
     }
 }
 

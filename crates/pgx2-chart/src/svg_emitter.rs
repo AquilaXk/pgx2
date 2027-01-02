@@ -2,7 +2,9 @@
 
 use crate::geometry::{ChartLayoutPlan, PointMarkerPrimitive};
 use crate::model::{ChartKind, MarkerSymbol};
-use crate::style_overrides::{ChartStrokeStyle, StyledChartLayoutPlan};
+use crate::style_overrides::{
+    AxisTickMarkLocation, ChartLinearGradient, ChartStrokeStyle, StyledChartLayoutPlan,
+};
 use pgx2_table::snap_pt_to_ppi;
 use std::fmt::Write as _;
 
@@ -496,6 +498,75 @@ fn format_stroke_attrs(stroke: &ChartStrokeStyle) -> String {
     s
 }
 
+fn emit_linear_gradient_defs(out: &mut String, styled: &StyledChartLayoutPlan) {
+    let grads: Vec<(usize, &ChartLinearGradient)> = styled
+        .overrides
+        .series_overrides
+        .iter()
+        .filter_map(|so| {
+            so.fill_gradient
+                .as_ref()
+                .filter(|g| g.stops.len() >= 2)
+                .map(|g| (so.series_index, g))
+        })
+        .collect();
+    if grads.is_empty() {
+        return;
+    }
+    out.push_str("    <defs>\n");
+    for (si, grad) in grads {
+        let rad = (grad.angle_deg as f64).to_radians();
+        let dx = (rad.cos() * 0.5) as f32;
+        let dy = (rad.sin() * 0.5) as f32;
+        let x1 = ((0.5 - dx) * 100.0).clamp(0.0, 100.0);
+        let y1 = ((0.5 - dy) * 100.0).clamp(0.0, 100.0);
+        let x2 = ((0.5 + dx) * 100.0).clamp(0.0, 100.0);
+        let y2 = ((0.5 + dy) * 100.0).clamp(0.0, 100.0);
+        let _ = writeln!(
+            out,
+            "      <linearGradient id=\"pgx2-chart-grad-{}\" x1=\"{:.1}%\" y1=\"{:.1}%\" x2=\"{:.1}%\" y2=\"{:.1}%\">",
+            si, x1, y1, x2, y2
+        );
+        for stop in &grad.stops {
+            let (hex, alpha) = rgba_to_hex_and_alpha(stop.color_rgba);
+            let eff_op = (alpha * grad.opacity).clamp(0.0, 1.0);
+            let _ = writeln!(
+                out,
+                "        <stop offset=\"{:.1}%\" stop-color=\"{}\" stop-opacity=\"{:.2}\"/>",
+                (stop.fraction * 100.0).clamp(0.0, 100.0),
+                hex,
+                eff_op
+            );
+        }
+        out.push_str("      </linearGradient>\n");
+    }
+    out.push_str("    </defs>\n");
+}
+
+fn series_gradient_style_attr(styled: &StyledChartLayoutPlan, series_idx: usize) -> String {
+    let has_grad = styled
+        .overrides
+        .series_override(series_idx)
+        .and_then(|so| so.fill_gradient.as_ref())
+        .is_some_and(|g| g.stops.len() >= 2);
+    if has_grad {
+        format!(" style=\"fill:url(#pgx2-chart-grad-{})\"", series_idx)
+    } else {
+        String::new()
+    }
+}
+
+fn tick_span_pair(axis_pos: f32, loc: AxisTickMarkLocation, flip_outward: bool) -> (f32, f32) {
+    let out_dir = if flip_outward { 1.0 } else { -1.0 };
+    match loc {
+        AxisTickMarkLocation::Inside => (axis_pos, axis_pos - out_dir * 3.5),
+        AxisTickMarkLocation::Centered => (axis_pos - 2.5, axis_pos + 2.5),
+        AxisTickMarkLocation::Outside | AxisTickMarkLocation::None => {
+            (axis_pos + out_dir * 3.5, axis_pos)
+        }
+    }
+}
+
 /// Renders a [`StyledChartLayoutPlan`] into a standalone SVG document.
 pub fn render_styled_chart_standalone_svg(styled: &StyledChartLayoutPlan, ppi: u32) -> String {
     let eff_ppi = ppi.max(36);
@@ -560,6 +631,7 @@ pub fn render_styled_chart_group_svg(
         ox,
         oy
     );
+    emit_linear_gradient_defs(&mut g, styled);
     let _ = writeln!(
         g,
         "    <rect class=\"pgx2-chart-bg\" x=\"0\" y=\"0\" width=\"{:.2}\" height=\"{:.2}\" rx=\"4\" fill=\"{}\" fill-opacity=\"{:.2}\" {}/>",
@@ -584,7 +656,7 @@ pub fn render_styled_chart_group_svg(
         .as_ref()
         .is_some_and(|st| st.width_pt == 0.0 && st.color_rgba == 0);
 
-    if !plan.title.is_empty() {
+    if !plan.title.is_empty() && styled.donut_center_title_pos.is_none() {
         let title_cx = if is_native_tsch {
             plan.plot_box.x + plan.plot_box.w * 0.5
         } else {
@@ -674,6 +746,10 @@ pub fn render_styled_chart_group_svg(
         Some(st) => format_stroke_attrs(st),
         None => "stroke=\"#E2E8F0\" stroke-width=\"0.75\"".to_string(),
     };
+    let minor_grid_stroke_attrs = match &ov.minor_gridline_stroke {
+        Some(st) => format_stroke_attrs(st),
+        None => "stroke=\"#F1F5F9\" stroke-width=\"0.50\"".to_string(),
+    };
 
     let is_radial = plan.kind.is_circular() || plan.kind.is_polar_radar();
     if !is_radial {
@@ -684,6 +760,14 @@ pub fn render_styled_chart_group_svg(
 
         let is_horiz_bar = matches!(plan.kind, ChartKind::BarHorizontal | ChartKind::BarStacked);
         if is_horiz_bar {
+            for &mx in &styled.x_minor_ticks {
+                let gx = snap_hairline_pt(mx, eff_ppi);
+                let _ = writeln!(
+                    g,
+                    "    <line class=\"pgx2-chart-minor-grid\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                    gx, py0, gx, py1, minor_grid_stroke_attrs
+                );
+            }
             for xt in &plan.x_ticks {
                 let gx = snap_hairline_pt(xt.pos_pt, eff_ppi);
                 let line_attrs = if xt.is_zero_axis {
@@ -720,6 +804,34 @@ pub fn render_styled_chart_group_svg(
             }
         } else {
             let y_lbl_fill = if is_native_tsch { "#000000" } else { "#475569" };
+            for &my in &styled.primary_y_minor_ticks {
+                let gy = snap_hairline_pt(my, eff_ppi);
+                let _ = writeln!(
+                    g,
+                    "    <line class=\"pgx2-chart-minor-grid\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                    px0, gy, px1, gy, minor_grid_stroke_attrs
+                );
+            }
+            for &mx in &styled.x_minor_ticks {
+                let gx = snap_hairline_pt(mx, eff_ppi);
+                let _ = writeln!(
+                    g,
+                    "    <line class=\"pgx2-chart-minor-grid\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                    gx, py0, gx, py1, minor_grid_stroke_attrs
+                );
+            }
+            if ov.show_x_major_grid == Some(true) {
+                for xt in &plan.x_ticks {
+                    let gx = snap_hairline_pt(xt.pos_pt, eff_ppi);
+                    let _ = writeln!(
+                        g,
+                        "    <line class=\"pgx2-chart-x-grid\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                        gx, py0, gx, py1, grid_stroke_attrs
+                    );
+                }
+            }
+            let emit_y_ticks = ov.show_primary_y_major_ticks == Some(true)
+                || (hide_gridlines && ov.show_primary_y_major_ticks != Some(false));
             for yt in &plan.primary_y_ticks {
                 let gy = snap_hairline_pt(yt.pos_pt, eff_ppi);
                 if hide_gridlines {
@@ -730,11 +842,6 @@ pub fn render_styled_chart_group_svg(
                             px0, gy, px1, gy
                         );
                     }
-                    let _ = writeln!(
-                        g,
-                        "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#64748B\" stroke-width=\"0.75\"/>",
-                        px0 - 3.0, gy, px0, gy
-                    );
                 } else {
                     let line_attrs = if yt.is_zero_axis {
                         "stroke=\"#64748B\" stroke-width=\"0.85\""
@@ -745,6 +852,14 @@ pub fn render_styled_chart_group_svg(
                         g,
                         "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
                         px0, gy, px1, gy, line_attrs
+                    );
+                }
+                if emit_y_ticks {
+                    let (tx0, tx1) = tick_span_pair(px0, ov.primary_y_tick_location, false);
+                    let _ = writeln!(
+                        g,
+                        "    <line class=\"pgx2-chart-ytick\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#64748B\" stroke-width=\"0.75\"/>",
+                        tx0, gy, tx1, gy
                     );
                 }
                 let y_lbl_x = if is_native_tsch {
@@ -765,18 +880,30 @@ pub fn render_styled_chart_group_svg(
             }
             for syt in &plan.secondary_y_ticks {
                 let gy = snap_hairline_pt(syt.pos_pt, eff_ppi);
+                if ov.show_secondary_y_major_ticks == Some(true) {
+                    let (tx0, tx1) = tick_span_pair(px1, ov.secondary_y_tick_location, true);
+                    let _ = writeln!(
+                        g,
+                        "    <line class=\"pgx2-chart-sec-ytick\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#64748B\" stroke-width=\"0.75\"/>",
+                        tx0, gy, tx1, gy
+                    );
+                }
                 let _ = writeln!(
                     g,
-                    "    <text class=\"pgx2-chart-secondary-tick\" x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"start\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"#475569\">{}</text>",
+                    "    <text class=\"pgx2-chart-secondary-tick\" x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"start\" font-family=\"{}\" font-size=\"{:.1}\" fill=\"{}\">{}</text>",
                     px1 + 5.0,
                     gy + 3.0,
                     font_family,
                     axis_fs,
+                    y_lbl_fill,
                     escape_xml(&syt.label)
                 );
             }
             let rot = styled.x_tick_angle_deg;
-            if is_native_tsch && hide_gridlines && !plan.x_ticks.is_empty() {
+            let emit_x_ticks = ov.show_x_major_ticks == Some(true)
+                || (is_native_tsch && hide_gridlines && ov.show_x_major_ticks != Some(false));
+            if emit_x_ticks && !plan.x_ticks.is_empty() {
+                let (ty0, ty1) = tick_span_pair(py1, ov.x_tick_location, true);
                 let is_edge_aligned = matches!(
                     plan.kind,
                     ChartKind::Line | ChartKind::LineArea | ChartKind::AreaStacked
@@ -786,8 +913,8 @@ pub fn render_styled_chart_group_svg(
                         let tx = snap_hairline_pt(xt.pos_pt, eff_ppi);
                         let _ = writeln!(
                             g,
-                            "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#64748B\" stroke-width=\"0.75\"/>",
-                            tx, py1, tx, py1 + 3.5
+                            "    <line class=\"pgx2-chart-xtick\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#64748B\" stroke-width=\"0.75\"/>",
+                            tx, ty0, tx, ty1
                         );
                     }
                 } else {
@@ -797,8 +924,8 @@ pub fn render_styled_chart_group_svg(
                         let tx = snap_hairline_pt(plan.plot_box.x + (ci as f32) * step, eff_ppi);
                         let _ = writeln!(
                             g,
-                            "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#64748B\" stroke-width=\"0.75\"/>",
-                            tx, py1, tx, py1 + 3.5
+                            "    <line class=\"pgx2-chart-xtick\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#64748B\" stroke-width=\"0.75\"/>",
+                            tx, ty0, tx, ty1
                         );
                     }
                 }
@@ -837,16 +964,20 @@ pub fn render_styled_chart_group_svg(
                 }
             }
         }
-        let _ = writeln!(
-            g,
-            "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
-            px0, py1, px1, py1, axis_stroke_attrs
-        );
-        let _ = writeln!(
-            g,
-            "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
-            px0, py0, px0, py1, axis_stroke_attrs
-        );
+        if ov.show_x_axis_line != Some(false) {
+            let _ = writeln!(
+                g,
+                "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                px0, py1, px1, py1, axis_stroke_attrs
+            );
+        }
+        if ov.show_primary_y_axis_line != Some(false) {
+            let _ = writeln!(
+                g,
+                "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" {}/>",
+                px0, py0, px0, py1, axis_stroke_attrs
+            );
+        }
         if !plan.secondary_y_ticks.is_empty() {
             let _ = writeln!(
                 g,
@@ -908,10 +1039,11 @@ pub fn render_styled_chart_group_svg(
             .map(|st| format!(" {}", format_stroke_attrs(st)))
             .unwrap_or_default();
         let bar_rx = if is_native_tsch { "0" } else { "1.2" };
+        let grad_style = series_gradient_style_attr(styled, bar.series_idx);
         let _ = writeln!(
             g,
-            "    <rect class=\"pgx2-chart-bar\" x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{}\" fill=\"{}\" fill-opacity=\"{:.2}\"{}/>",
-            bx, by, bw, bh, bar_rx, hex, alpha, outline
+            "    <rect class=\"pgx2-chart-bar\" x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{}\" fill=\"{}\" fill-opacity=\"{:.2}\"{}{}/>",
+            bx, by, bw, bh, bar_rx, hex, alpha, grad_style, outline
         );
     }
 
@@ -923,10 +1055,11 @@ pub fn render_styled_chart_group_svg(
             } else {
                 0.26 * alpha
             };
+            let grad_style = series_gradient_style_attr(styled, la.series_idx);
             let _ = writeln!(
                 g,
-                "    <path class=\"pgx2-chart-area\" d=\"{}\" fill=\"{}\" fill-opacity=\"{:.2}\" stroke=\"none\"/>",
-                area_d, hex, fill_op
+                "    <path class=\"pgx2-chart-area\" d=\"{}\" fill=\"{}\" fill-opacity=\"{:.2}\"{} stroke=\"none\"/>",
+                area_d, hex, fill_op, grad_style
             );
         }
         if !la.stroke_path_d.is_empty() && la.stroke_width_pt > 0.0 {
@@ -961,20 +1094,45 @@ pub fn render_styled_chart_group_svg(
     } else {
         "stroke=\"#FFFFFF\" stroke-width=\"1.2\""
     };
-    for wedge in &plan.pie_wedges {
+    for (wi, wedge) in plan.pie_wedges.iter().enumerate() {
         let (hex, alpha) = rgba_to_hex_and_alpha(wedge.color_rgba);
+        let grad_style = series_gradient_style_attr(styled, wedge.slice_idx);
         let _ = writeln!(
             g,
-            "    <path class=\"pgx2-chart-wedge\" d=\"{}\" fill=\"{}\" fill-opacity=\"{:.2}\" {}/>",
-            wedge.path_d, hex, alpha, pie_stroke
+            "    <path class=\"pgx2-chart-wedge\" d=\"{}\" fill=\"{}\" fill-opacity=\"{:.2}\"{} {}/>",
+            wedge.path_d, hex, alpha, grad_style, pie_stroke
         );
-        if show_pie_leaders {
+        let emit_leader = styled
+            .pie_show_leaders
+            .get(wi)
+            .copied()
+            .unwrap_or(show_pie_leaders);
+        if emit_leader {
             let _ = writeln!(
                 g,
-                "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#94A3B8\" stroke-width=\"0.75\"/>",
+                "    <line class=\"pgx2-chart-callout\" x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#94A3B8\" stroke-width=\"0.75\"/>",
                 wedge.leader_start.0, wedge.leader_start.1, wedge.leader_elbow.0, wedge.leader_elbow.1
             );
         }
+    }
+    if let Some((dcx, dcy)) = styled.donut_center_title_pos {
+        let eff_title_fs = if is_native_tsch && ov.title_font_size_pt.is_none() {
+            10.5
+        } else {
+            title_fs
+        };
+        let title_weight = if is_native_tsch { "400" } else { "600" };
+        let _ = writeln!(
+            g,
+            "    <text class=\"pgx2-chart-donut-center-title\" x=\"{:.2}\" y=\"{:.2}\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{:.1}\" font-weight=\"{}\" fill=\"{}\">{}</text>",
+            dcx,
+            dcy + eff_title_fs * 0.35,
+            font_family,
+            eff_title_fs,
+            title_weight,
+            title_hex,
+            escape_xml(&plan.title)
+        );
     }
 
     for rl in &styled.reference_lines {
@@ -1131,6 +1289,29 @@ pub fn render_styled_chart_group_svg(
             axis_fs + 0.6,
             escape_xml(&plan.secondary_y_title)
         );
+    }
+
+    if let Some(lbox) = styled.legend_box {
+        if ov.legend_fill_rgba.is_some() || ov.legend_border_stroke.is_some() {
+            let (lfill_hex, lfill_op) = match ov.legend_fill_rgba {
+                Some(c) => rgba_to_hex_and_alpha(c),
+                None => ("none".to_string(), 0.0),
+            };
+            let fill_attr = if ov.legend_fill_rgba.is_some() {
+                format!("fill=\"{}\" fill-opacity=\"{:.2}\"", lfill_hex, lfill_op)
+            } else {
+                "fill=\"none\"".to_string()
+            };
+            let stroke_attr = match &ov.legend_border_stroke {
+                Some(st) => format_stroke_attrs(st),
+                None => "stroke=\"none\"".to_string(),
+            };
+            let _ = writeln!(
+                g,
+                "    <rect class=\"pgx2-chart-legend-bg\" x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"2\" {} {}/>",
+                lbox.x, lbox.y, lbox.w, lbox.h, fill_attr, stroke_attr
+            );
+        }
     }
 
     for leg in &plan.legend_items {

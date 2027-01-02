@@ -1145,3 +1145,586 @@ fn native_stacked_bar_gap_line_markers_edge_alignment_and_4step_fractional_ticks
     assert!(svg_line.contains("<line"));
     assert!(!svg_line.contains("NaN") && !svg_line.contains("inf"));
 }
+
+fn encode_nsnumber_double(v: f64) -> Vec<u8> {
+    let mut b = Vec::new();
+    push_f64(&mut b, 1, v);
+    b
+}
+
+fn encode_tsk_format(fmt_type: u64, decimals: u64, currency: &str, thousands: bool) -> Vec<u8> {
+    let mut b = Vec::new();
+    push_varint(&mut b, 1, fmt_type);
+    push_varint(&mut b, 2, decimals);
+    if !currency.is_empty() {
+        push_bytes(&mut b, 3, currency.as_bytes());
+    }
+    push_varint(&mut b, 4, 0);
+    push_varint(&mut b, 5, u64::from(thousands));
+    b
+}
+
+fn encode_linear_gradient_fill(stops: &[(f32, f32, f32, f32, f32)], angle_deg: f32) -> Vec<u8> {
+    let mut grad = Vec::new();
+    push_varint(&mut grad, 1, 0);
+    for &(frac, r, g, b, a) in stops {
+        let mut st = Vec::new();
+        push_bytes(&mut st, 1, &encode_tsp_color(r, g, b, a));
+        push_f32(&mut st, 2, frac);
+        push_bytes(&mut grad, 2, &st);
+    }
+    push_f32(&mut grad, 3, 1.0);
+    push_f32(&mut grad, 5, angle_deg);
+    let mut fill = Vec::new();
+    push_bytes(&mut fill, 2, &grad);
+    fill
+}
+
+fn encode_sparse_entry(idx: u64, oid: u64) -> Vec<u8> {
+    let mut ent = Vec::new();
+    push_varint(&mut ent, 1, idx);
+    push_bytes(&mut ent, 2, &encode_ref(oid));
+    ent
+}
+
+fn encode_drawable_size(w: f32, h: f32) -> Vec<u8> {
+    let mut pos = Vec::new();
+    push_f32(&mut pos, 1, 20.0);
+    push_f32(&mut pos, 2, 30.0);
+    let mut sz = Vec::new();
+    push_f32(&mut sz, 1, w);
+    push_f32(&mut sz, 2, h);
+    let mut geom = Vec::new();
+    push_bytes(&mut geom, 1, &pos);
+    push_bytes(&mut geom, 2, &sz);
+    let mut dr = Vec::new();
+    push_bytes(&mut dr, 1, &geom);
+    dr
+}
+
+fn encode_grid(rows: &[&str], cols: &[&str], data: &[&[f64]]) -> Vec<u8> {
+    let mut grid = Vec::new();
+    for rn in rows {
+        push_bytes(&mut grid, 1, rn.as_bytes());
+    }
+    for cn in cols {
+        push_bytes(&mut grid, 2, cn.as_bytes());
+    }
+    for row_vals in data {
+        let mut row = Vec::new();
+        for &v in *row_vals {
+            let mut cell = Vec::new();
+            push_f64(&mut cell, 1, v);
+            push_bytes(&mut row, 1, &cell);
+        }
+        push_bytes(&mut grid, 3, &row);
+    }
+    grid
+}
+
+#[test]
+fn p0_7_axis_minmax_submessage_mixed_two_axis_interactive_large_size_and_multirow_legend() {
+    let budget = SecurityBudget::strict_default();
+    let mut store = TschStyleObjectStore::new();
+
+    let mut pri_ax_ns_10k = Vec::new();
+    push_varint(&mut pri_ax_ns_10k, 14, 1);
+    push_bytes(&mut pri_ax_ns_10k, 16, b"Revenue");
+    push_bytes(&mut pri_ax_ns_10k, 17, &encode_nsnumber_double(250.0));
+    push_bytes(&mut pri_ax_ns_10k, 18, &encode_nsnumber_double(25.0));
+    let mut pri_ax_ns = Vec::new();
+    push_bytes(&mut pri_ax_ns, 10_000, &pri_ax_ns_10k);
+    store.insert(601, 5027, pri_ax_ns);
+
+    let mut sec_ax_ns_10k = Vec::new();
+    push_varint(&mut sec_ax_ns_10k, 14, 1);
+    push_bytes(&mut sec_ax_ns_10k, 16, b"Margin");
+    push_bytes(&mut sec_ax_ns_10k, 17, &encode_nsnumber_double(40.0));
+    push_bytes(&mut sec_ax_ns_10k, 18, &encode_nsnumber_double(0.0));
+    push_bytes(&mut sec_ax_ns_10k, 2, &encode_tsk_format(258, 1, "", false));
+    let mut sec_ax_ns = Vec::new();
+    push_bytes(&mut sec_ax_ns, 10_000, &sec_ax_ns_10k);
+    store.insert(602, 5027, sec_ax_ns);
+
+    let mut sns0_10k = Vec::new();
+    push_varint(&mut sns0_10k, 26, 0);
+    push_varint(&mut sns0_10k, 64, 0);
+    let mut sns0 = Vec::new();
+    push_bytes(&mut sns0, 10_000, &sns0_10k);
+    store.insert(603, 5029, sns0);
+
+    let mut sns1_10k = Vec::new();
+    push_varint(&mut sns1_10k, 26, 2);
+    push_varint(&mut sns1_10k, 64, 1);
+    let mut sns1 = Vec::new();
+    push_bytes(&mut sns1, 10_000, &sns1_10k);
+    store.insert(604, 5029, sns1);
+
+    let mut sns2_10k = Vec::new();
+    push_varint(&mut sns2_10k, 26, 1);
+    push_varint(&mut sns2_10k, 64, 0);
+    let mut sns2 = Vec::new();
+    push_bytes(&mut sns2, 10_000, &sns2_10k);
+    store.insert(605, 5029, sns2);
+
+    let mut ls_10k = Vec::new();
+    push_bytes(&mut ls_10k, 1, &encode_tsd_fill(0.96, 0.97, 0.99, 1.0));
+    push_bytes(
+        &mut ls_10k,
+        5,
+        &encode_tsd_stroke(0.25, 0.35, 0.45, 1.0, &[]),
+    );
+    let mut ls_msg = Vec::new();
+    push_bytes(&mut ls_msg, 10_000, &ls_10k);
+    store.insert(606, MSG_TSCH_LEGEND_STYLE, ls_msg);
+
+    let grid = encode_grid(
+        &["Q1", "Q2", "Q3"],
+        &["Revenue Stream Alpha", "Operating Margin Beta"],
+        &[&[100.0, 12.5], &[160.0, 18.0], &[210.0, 24.5]],
+    );
+    let mut f19 = Vec::new();
+    push_bytes(&mut f19, 2, &encode_sparse_entry(0, 603));
+    push_bytes(&mut f19, 2, &encode_sparse_entry(1, 604));
+
+    let mut m10k_two = Vec::new();
+    push_varint(&mut m10k_two, 1, 11);
+    push_bytes(&mut m10k_two, 7, &grid);
+    push_bytes(&mut m10k_two, 11, &encode_ref(606));
+    push_bytes(&mut m10k_two, 14, &encode_ref(601));
+    push_bytes(&mut m10k_two, 14, &encode_ref(602));
+    push_bytes(&mut m10k_two, 19, &f19);
+
+    let mut ch_two = Vec::new();
+    push_bytes(&mut ch_two, 1, &encode_drawable_size(620.0, 440.0));
+    push_bytes(&mut ch_two, 10_000, &m10k_two);
+
+    let dec_two = decode_chart_archive_5021(&ch_two, &store, &budget).unwrap();
+    assert_eq!(dec_two.spec.kind, ChartKind::DualAxisCombo);
+    assert_eq!(dec_two.spec.primary_y_axis.min_override, Some(25.0));
+    assert_eq!(dec_two.spec.primary_y_axis.max_override, Some(250.0));
+    assert_eq!(dec_two.spec.secondary_y_axis.min_override, Some(0.0));
+    assert_eq!(dec_two.spec.secondary_y_axis.max_override, Some(40.0));
+    assert_eq!(dec_two.spec.secondary_y_axis.value_suffix, "%");
+    assert_eq!(dec_two.spec.series[0].combo_glyph, ComboSeriesGlyph::Bar);
+    assert_eq!(dec_two.spec.series[0].axis_role, ChartAxisRole::PrimaryY);
+    assert_eq!(dec_two.spec.series[1].combo_glyph, ComboSeriesGlyph::Line);
+    assert_eq!(dec_two.spec.series[1].axis_role, ChartAxisRole::SecondaryY);
+    assert!(
+        dec_two.spec.width_pt > 620.0 && dec_two.spec.height_pt > 440.0,
+        "large chart geometry must not be clamped to 480x340, got {}x{}",
+        dec_two.spec.width_pt,
+        dec_two.spec.height_pt
+    );
+
+    let plan_two =
+        solve_chart_layout_with_overrides(&dec_two.spec, &dec_two.overrides, &budget).unwrap();
+    assert!(!plan_two.base.secondary_y_ticks.is_empty());
+    assert_eq!(plan_two.base.bars.len(), 3);
+    assert_eq!(plan_two.base.lines_and_areas.len(), 1);
+    let svg_two = render_styled_chart_standalone_svg(&plan_two, 96);
+    assert!(svg_two.contains("pgx2-chart-secondary-tick"));
+    assert!(svg_two.contains("Margin"));
+    assert!(svg_two.contains("pgx2-chart-legend-bg"));
+
+    let grid_mix = encode_grid(
+        &["Q1", "Q2", "Q3"],
+        &["Bars", "Line", "Area"],
+        &[
+            &[50.0, 60.0, 40.0],
+            &[70.0, 80.0, 55.0],
+            &[90.0, 95.0, 75.0],
+        ],
+    );
+    let mut f19_mix = Vec::new();
+    push_bytes(&mut f19_mix, 2, &encode_sparse_entry(0, 603));
+    push_bytes(&mut f19_mix, 2, &encode_sparse_entry(1, 604));
+    push_bytes(&mut f19_mix, 2, &encode_sparse_entry(2, 605));
+    let mut m10k_mix = Vec::new();
+    push_varint(&mut m10k_mix, 1, 10);
+    push_bytes(&mut m10k_mix, 7, &grid_mix);
+    push_bytes(&mut m10k_mix, 19, &f19_mix);
+    let mut ch_mix = Vec::new();
+    push_bytes(&mut ch_mix, 10_000, &m10k_mix);
+    let dec_mix = decode_chart_archive_5021(&ch_mix, &store, &budget).unwrap();
+    assert!(dec_mix
+        .spec
+        .series
+        .iter()
+        .all(|s| s.axis_role == ChartAxisRole::PrimaryY));
+    assert_eq!(dec_mix.spec.series[0].combo_glyph, ComboSeriesGlyph::Bar);
+    assert_eq!(dec_mix.spec.series[1].combo_glyph, ComboSeriesGlyph::Line);
+    assert_eq!(dec_mix.spec.series[2].combo_glyph, ComboSeriesGlyph::Area);
+    let plan_mix =
+        solve_chart_layout_with_overrides(&dec_mix.spec, &dec_mix.overrides, &budget).unwrap();
+    assert!(plan_mix.base.secondary_y_ticks.is_empty());
+    assert_eq!(plan_mix.base.bars.len(), 3);
+    assert_eq!(plan_mix.base.lines_and_areas.len(), 2);
+
+    for (code, expected_kind) in [
+        (20u64, ChartKind::ColumnClustered),
+        (21u64, ChartKind::BarHorizontal),
+        (23u64, ChartKind::Scatter),
+        (24u64, ChartKind::Bubble),
+    ] {
+        let mut m10k_int = Vec::new();
+        push_varint(&mut m10k_int, 1, code);
+        push_bytes(&mut m10k_int, 7, &grid);
+        let mut ch_int = Vec::new();
+        push_bytes(&mut ch_int, 10_000, &m10k_int);
+        let dec_int = decode_chart_archive_5021(&ch_int, &store, &budget).unwrap();
+        assert_eq!(dec_int.spec.kind, expected_kind);
+        assert_eq!(dec_int.spec.categories.len(), 1);
+        assert_eq!(dec_int.spec.series[0].values.len(), 1);
+    }
+
+    let mut multi_spec =
+        ChartSpec::new("Multi-Row Legend", ChartKind::ColumnClustered, 260.0, 220.0);
+    multi_spec.categories = vec!["Q1".into(), "Q2".into()];
+    multi_spec.legend = LegendPlacement::Bottom;
+    for i in 0..8 {
+        multi_spec.series.push(ChartSeries::new(
+            format!("Long Series Label {}", i + 1),
+            vec![10.0 + i as f64, 20.0 + i as f64],
+        ));
+    }
+    let multi_plan =
+        solve_chart_layout_with_overrides(&multi_spec, &ChartStyleOverrides::new(), &budget)
+            .unwrap();
+    let mut distinct_y: Vec<i32> = multi_plan
+        .base
+        .legend_items
+        .iter()
+        .map(|it| it.swatch_rect.y.round() as i32)
+        .collect();
+    distinct_y.sort_unstable();
+    distinct_y.dedup();
+    assert!(
+        distinct_y.len() >= 2,
+        "expected multi-row legend wrapping, got y rows {:?}",
+        distinct_y
+    );
+}
+
+#[test]
+fn p1_7_pie_donut_radar_angles_per_slice_explosion_center_title_and_formatted_callouts() {
+    let budget = SecurityBudget::strict_default();
+    let mut store = TschStyleObjectStore::new();
+
+    let mut cns_10k = Vec::new();
+    push_f32(&mut cns_10k, 19, std::f32::consts::FRAC_PI_4);
+    push_varint(&mut cns_10k, 20, 1);
+    push_varint(&mut cns_10k, 21, 1);
+    push_bytes(&mut cns_10k, 23, b"Core Mix");
+    push_f32(&mut cns_10k, 27, 0.5);
+    push_varint(&mut cns_10k, 28, 1);
+    push_f32(&mut cns_10k, 29, std::f32::consts::FRAC_PI_4);
+    let mut cns = Vec::new();
+    push_bytes(&mut cns, 10_000, &cns_10k);
+    store.insert(700, 5023, cns);
+
+    let mut sns0_10k = Vec::new();
+    push_varint(&mut sns0_10k, 31, 1);
+    push_varint(&mut sns0_10k, 44, 1);
+    push_varint(&mut sns0_10k, 45, 0);
+    push_f32(&mut sns0_10k, 63, 0.0);
+    push_bytes(&mut sns0_10k, 99, &encode_tsk_format(257, 2, "USD", true));
+    let mut sns0 = Vec::new();
+    push_bytes(&mut sns0, 10_000, &sns0_10k);
+    store.insert(701, 5029, sns0);
+
+    let mut sns1_10k = Vec::new();
+    push_varint(&mut sns1_10k, 31, 0);
+    push_varint(&mut sns1_10k, 44, 1);
+    push_varint(&mut sns1_10k, 45, 1);
+    push_f32(&mut sns1_10k, 63, 20.0);
+    push_bytes(&mut sns1_10k, 99, &encode_tsk_format(258, 0, "", false));
+    let mut sns1 = Vec::new();
+    push_bytes(&mut sns1, 10_000, &sns1_10k);
+    store.insert(702, 5029, sns1);
+
+    let mut sns2_10k = Vec::new();
+    push_varint(&mut sns2_10k, 31, 1);
+    push_varint(&mut sns2_10k, 44, 1);
+    push_varint(&mut sns2_10k, 45, 1);
+    push_f32(&mut sns2_10k, 63, 0.0);
+    let mut sns2 = Vec::new();
+    push_bytes(&mut sns2, 10_000, &sns2_10k);
+    store.insert(703, 5029, sns2);
+
+    let grid = encode_grid(
+        &["Total"],
+        &["Compute", "Storage", "Network"],
+        &[&[1200.0, 600.0, 200.0]],
+    );
+    let mut f19 = Vec::new();
+    push_bytes(&mut f19, 2, &encode_sparse_entry(0, 701));
+    push_bytes(&mut f19, 2, &encode_sparse_entry(1, 702));
+    push_bytes(&mut f19, 2, &encode_sparse_entry(2, 703));
+
+    let mut m10k_donut = Vec::new();
+    push_varint(&mut m10k_donut, 1, 25);
+    push_bytes(&mut m10k_donut, 7, &grid);
+    push_bytes(&mut m10k_donut, 10, &encode_ref(700));
+    push_bytes(&mut m10k_donut, 19, &f19);
+    let mut ch_donut = Vec::new();
+    push_bytes(&mut ch_donut, 1, &encode_drawable_size(240.0, 240.0));
+    push_bytes(&mut ch_donut, 10_000, &m10k_donut);
+
+    let dec = decode_chart_archive_5021(&ch_donut, &store, &budget).unwrap();
+    let plan = solve_chart_layout_with_overrides(&dec.spec, &dec.overrides, &budget).unwrap();
+    let svg = render_styled_chart_standalone_svg(&plan, 96);
+
+    assert!(svg.contains("pgx2-chart-donut-center-title"));
+    assert!(svg.contains("Core Mix"));
+    assert!(
+        plan.base
+            .data_labels
+            .iter()
+            .any(|l| l.text.contains("$1,200.00")),
+        "expected formatted currency wedge label, got {:?}",
+        plan.base.data_labels
+    );
+    assert!(
+        plan.base.data_labels.iter().any(|l| l.text == "30%"),
+        "expected percentage-only wedge label with 0 decimals, got {:?}",
+        plan.base.data_labels
+    );
+    let w0 = &plan.base.pie_wedges[0];
+    let w1 = &plan.base.pie_wedges[1];
+    let w2 = &plan.base.pie_wedges[2];
+    let cx = plan.base.plot_box.x + plan.base.plot_box.w * 0.5;
+    let cy = plan.base.plot_box.y + plan.base.plot_box.h * 0.5;
+    let d0 = (w0.leader_start.0 - cx).hypot(w0.leader_start.1 - cy);
+    let d1 = (w1.leader_start.0 - cx).hypot(w1.leader_start.1 - cy);
+    let d2 = (w2.leader_start.0 - cx).hypot(w2.leader_start.1 - cy);
+    assert!(
+        d1 > d0 + 5.0 && (d0 - d2).abs() < 1.0,
+        "only slice 1 should be exploded: d0={d0}, d1={d1}, d2={d2}"
+    );
+    let callout_count = svg.matches("pgx2-chart-callout").count();
+    assert_eq!(callout_count, 2, "slice 0 callout was disabled via f45=0");
+
+    let radar_grid = encode_grid(
+        &["Speed", "Memory", "Latency", "Throughput"],
+        &["Engine"],
+        &[&[80.0], &[65.0], &[90.0], &[75.0]],
+    );
+    let mut m10k_radar = Vec::new();
+    push_varint(&mut m10k_radar, 1, 27);
+    push_bytes(&mut m10k_radar, 7, &radar_grid);
+    push_bytes(&mut m10k_radar, 10, &encode_ref(700));
+    let mut ch_radar = Vec::new();
+    push_bytes(&mut ch_radar, 10_000, &m10k_radar);
+    let dec_r = decode_chart_archive_5021(&ch_radar, &store, &budget).unwrap();
+    let plan_r = solve_chart_layout_with_overrides(&dec_r.spec, &dec_r.overrides, &budget).unwrap();
+    let spoke0 = plan_r.base.radar_web.as_ref().unwrap().spokes[0].0;
+    let rcx = plan_r.base.radar_web.as_ref().unwrap().center.0;
+    assert!(
+        (spoke0.0 - rcx).abs() > 10.0,
+        "radar start angle PI/4 should rotate spoke 0 away from 12 o'clock"
+    );
+}
+
+#[test]
+fn p1_7_smooth_curves_trendlines_error_bars_reflines_log10_ticks_and_gradients() {
+    let budget = SecurityBudget::strict_default();
+    let mut store = TschStyleObjectStore::new();
+
+    let mut ax_style_10k = Vec::new();
+    push_varint(&mut ax_style_10k, 28, 1);
+    push_varint(&mut ax_style_10k, 30, 1);
+    push_varint(&mut ax_style_10k, 33, 1);
+    push_varint(&mut ax_style_10k, 37, 2);
+    let mut ax_style = Vec::new();
+    push_bytes(&mut ax_style, 10_000, &ax_style_10k);
+    store.insert(800, MSG_TSCH_AXIS_STYLE, ax_style);
+
+    let mut ax_ns_10k = Vec::new();
+    push_varint(&mut ax_ns_10k, 19, 1);
+    push_bytes(&mut ax_ns_10k, 2, &encode_tsk_format(257, 1, "USD", true));
+    let mut ax_ns = Vec::new();
+    push_bytes(&mut ax_ns, 10_000, &ax_ns_10k);
+    store.insert(801, 5027, ax_ns);
+
+    let mut ser_style_10k = Vec::new();
+    push_bytes(
+        &mut ser_style_10k,
+        13,
+        &encode_linear_gradient_fill(
+            &[(0.0, 0.15, 0.39, 0.92, 1.0), (1.0, 0.08, 0.72, 0.65, 1.0)],
+            90.0,
+        ),
+    );
+    let mut ser_style = Vec::new();
+    push_bytes(&mut ser_style, 10_000, &ser_style_10k);
+    store.insert(802, MSG_TSCH_SERIES_STYLE, ser_style);
+
+    let mut custom_neg = Vec::new();
+    let mut custom_pos = Vec::new();
+    for v in [1.0, 5.0, 20.0, 100.0] {
+        push_f64(&mut custom_neg, 1, v);
+        push_f64(&mut custom_pos, 1, v * 1.5);
+    }
+    let mut sns0_10k = Vec::new();
+    push_varint(&mut sns0_10k, 18, 2);
+    push_varint(&mut sns0_10k, 37, 1);
+    push_varint(&mut sns0_10k, 62, 0);
+    push_varint(&mut sns0_10k, 59, 1);
+    push_varint(&mut sns0_10k, 60, 1);
+    push_varint(&mut sns0_10k, 61, 1);
+    push_bytes(&mut sns0_10k, 54, b"Growth Fit");
+    push_varint(&mut sns0_10k, 27, 1);
+    push_varint(&mut sns0_10k, 14, 4);
+    push_varint(&mut sns0_10k, 10, 0);
+    push_bytes(&mut sns0_10k, 2, &custom_neg);
+    push_bytes(&mut sns0_10k, 4, &custom_pos);
+    let mut sns0 = Vec::new();
+    push_bytes(&mut sns0, 10_000, &sns0_10k);
+    store.insert(803, 5029, sns0);
+
+    let mut rl_style_10k = Vec::new();
+    push_bytes(
+        &mut rl_style_10k,
+        1,
+        &encode_tsd_stroke(0.85, 0.12, 0.12, 1.4, &[4.0, 2.0]),
+    );
+    let mut rl_style = Vec::new();
+    push_bytes(&mut rl_style, 10_000, &rl_style_10k);
+    store.insert(810, MSG_TSCH_REFERENCE_LINE_STYLE, rl_style);
+
+    let make_rl_ns = |rl_type: u64, custom: Option<f64>, label: &str| {
+        let mut p = Vec::new();
+        push_varint(&mut p, 1, rl_type);
+        if let Some(cv) = custom {
+            push_bytes(&mut p, 2, &encode_nsnumber_double(cv));
+        }
+        if !label.is_empty() {
+            push_bytes(&mut p, 3, label.as_bytes());
+        }
+        push_varint(&mut p, 4, 1);
+        push_varint(&mut p, 5, 1);
+        let mut m = Vec::new();
+        push_bytes(&mut m, 10_000, &p);
+        m
+    };
+    store.insert(811, 5031, make_rl_ns(0, Some(33.0), "Target"));
+    store.insert(812, 5031, make_rl_ns(1, None, ""));
+    store.insert(813, 5031, make_rl_ns(2, None, ""));
+    store.insert(814, 5031, make_rl_ns(3, None, ""));
+    store.insert(815, 5031, make_rl_ns(4, None, ""));
+
+    let mut rl_style_map = Vec::new();
+    push_bytes(&mut rl_style_map, 2, &encode_sparse_entry(0, 810));
+    let mut rl_ns_map = Vec::new();
+    for (i, oid) in [811u64, 812, 813, 814, 815].into_iter().enumerate() {
+        push_bytes(&mut rl_ns_map, 2, &encode_sparse_entry(i as u64, oid));
+    }
+    let mut f10005 = Vec::new();
+    push_bytes(&mut f10005, 1, &rl_style_map);
+    push_bytes(&mut f10005, 2, &rl_ns_map);
+    push_bytes(&mut f10005, 3, &encode_ref(810));
+
+    let grid = encode_grid(
+        &["Y1", "Y2", "Y3", "Y4"],
+        &["Scale"],
+        &[&[10.0], &[100.0], &[1000.0], &[10000.0]],
+    );
+    let mut f18 = Vec::new();
+    push_bytes(&mut f18, 2, &encode_sparse_entry(0, 802));
+    let mut f19 = Vec::new();
+    push_bytes(&mut f19, 2, &encode_sparse_entry(0, 803));
+
+    let mut m10k = Vec::new();
+    push_varint(&mut m10k, 1, 3);
+    push_bytes(&mut m10k, 7, &grid);
+    push_bytes(&mut m10k, 13, &encode_ref(800));
+    push_bytes(&mut m10k, 14, &encode_ref(801));
+    push_bytes(&mut m10k, 18, &f18);
+    push_bytes(&mut m10k, 19, &f19);
+    push_bytes(&mut m10k, 10_005, &f10005);
+
+    let mut ch = Vec::new();
+    push_bytes(&mut ch, 10_000, &m10k);
+    let dec = decode_chart_archive_5021(&ch, &store, &budget).unwrap();
+    assert!(dec.spec.primary_y_axis.log10_scale);
+    assert!(dec.spec.primary_y_axis.show_minor_grid);
+    assert_eq!(dec.overrides.reference_lines.len(), 5);
+    assert!((dec.overrides.reference_lines[0].value - 33.0).abs() < 1e-6);
+    assert!((dec.overrides.reference_lines[1].value - 2777.5).abs() < 1e-6);
+    assert!((dec.overrides.reference_lines[2].value - 10000.0).abs() < 1e-6);
+    assert!((dec.overrides.reference_lines[3].value - 10.0).abs() < 1e-6);
+    assert!((dec.overrides.reference_lines[4].value - 550.0).abs() < 1e-6);
+
+    let plan = solve_chart_layout_with_overrides(&dec.spec, &dec.overrides, &budget).unwrap();
+    assert!(plan.base.lines_and_areas[0].stroke_path_d.contains(" C "));
+    assert_eq!(plan.base.trendlines.len(), 1);
+    assert!(plan.base.trendlines[0].1.contains("Growth Fit"));
+    assert!(plan.base.trendlines[0].1.contains("R²="));
+    assert_eq!(plan.base.whiskers.len(), 4);
+    assert_eq!(plan.reference_lines.len(), 5);
+    assert!(!plan.base.primary_y_ticks.is_empty());
+    assert!(plan
+        .base
+        .primary_y_ticks
+        .iter()
+        .any(|t| t.label.contains("$1,000.0")));
+
+    let svg = render_styled_chart_standalone_svg(&plan, 96);
+    assert!(svg.contains("<defs>"));
+    assert!(svg.contains("<linearGradient id=\"pgx2-chart-grad-0\""));
+    assert!(svg.contains("pgx2-chart-minor-grid"));
+    assert!(svg.contains("pgx2-chart-ytick"));
+    assert!(svg.contains("pgx2-chart-refline"));
+    assert!(svg.contains("Target"));
+
+    let mut m10k_col = m10k.clone();
+    m10k_col[1] = 1;
+    let mut ch_col = Vec::new();
+    push_bytes(&mut ch_col, 10_000, &m10k_col);
+    let dec_col = decode_chart_archive_5021(&ch_col, &store, &budget).unwrap();
+    let plan_col =
+        solve_chart_layout_with_overrides(&dec_col.spec, &dec_col.overrides, &budget).unwrap();
+    let svg_col = render_styled_chart_standalone_svg(&plan_col, 96);
+    assert!(svg_col.contains("fill=\"#2663EB\""));
+    assert!(svg_col.contains("style=\"fill:url(#pgx2-chart-grad-0)\""));
+}
+
+#[test]
+fn p0_7_p1_7_security_budget_bounds_fail_closed_on_custom_errors_and_huge_dims() {
+    let tiny = SecurityBudget::strict_default().with_max_chart_data_points(4);
+    let mut store = TschStyleObjectStore::new();
+    let mut huge_arr = Vec::new();
+    for i in 0..16 {
+        push_f64(&mut huge_arr, 1, i as f64);
+    }
+    let mut sns_10k = Vec::new();
+    push_varint(&mut sns_10k, 27, 1);
+    push_varint(&mut sns_10k, 14, 4);
+    push_bytes(&mut sns_10k, 2, &huge_arr);
+    let mut sns = Vec::new();
+    push_bytes(&mut sns, 10_000, &sns_10k);
+    store.insert(901, 5029, sns);
+
+    let mut f19 = Vec::new();
+    push_bytes(&mut f19, 2, &encode_sparse_entry(0, 901));
+    let mut m10k = Vec::new();
+    push_varint(&mut m10k, 1, 1);
+    push_bytes(&mut m10k, 19, &f19);
+    let mut ch = Vec::new();
+    push_bytes(&mut ch, 10_000, &m10k);
+    assert!(matches!(
+        decode_chart_archive_5021(&ch, &store, &tiny),
+        Err(TschWireError::Budget(_))
+    ));
+
+    let strict = SecurityBudget::strict_default();
+    let mut huge_ch = Vec::new();
+    push_bytes(&mut huge_ch, 1, &encode_drawable_size(1.0e9, 1.0e9));
+    let mut m10k_ok = Vec::new();
+    push_varint(&mut m10k_ok, 1, 1);
+    push_bytes(&mut huge_ch, 10_000, &m10k_ok);
+    let dec = decode_chart_archive_5021(&huge_ch, &store, &strict).unwrap();
+    assert!(dec.spec.width_pt <= 4_096.0 && dec.spec.height_pt <= 4_096.0);
+    assert!(dec.spec.width_pt.is_finite() && dec.spec.height_pt.is_finite());
+}

@@ -2,9 +2,187 @@
 
 //! Additive chart styling overrides, reference lines, secondary-axis formatting, and styled layout plan.
 
-use crate::geometry::{ChartLayoutPlan, LineAreaPrimitive};
+use crate::geometry::{ChartBoxF32, ChartLayoutPlan, LineAreaPrimitive};
 use crate::model::{ChartAxisRole, ErrorBarSpec, MarkerSymbol};
 use pgx2_contracts::fnv1a64_fingerprint;
+
+/// Single color stop inside a decoded chart linear gradient fill.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ChartGradientStop {
+    /// Stop position in `[0.0, 1.0]`.
+    pub(crate) fraction: f32,
+    /// Packed `0xRRGGBBAA` stop color.
+    pub(crate) color_rgba: u32,
+}
+
+/// Multi-stop linear gradient fill decoded from `TSD.GradientArchive`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ChartLinearGradient {
+    /// Gradient angle in degrees (`90.0` = top-to-bottom).
+    pub(crate) angle_deg: f32,
+    /// Overall gradient opacity in `[0.0, 1.0]`.
+    pub(crate) opacity: f32,
+    /// Ordered color stops (at least two stops for a gradient).
+    pub(crate) stops: Vec<ChartGradientStop>,
+}
+
+/// Decoded `TSK.FormatStructArchive` numeric formatting specification for axes and value labels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TschNumberFormat {
+    /// Native `TSK` format type code (`256`=Number, `257`=Currency, `258`=Percent, `259`=Scientific).
+    pub(crate) format_type: u32,
+    /// Optional prefix string such as currency symbol (`"$"`, `"₩"`, `"€"`).
+    pub(crate) prefix: String,
+    /// Optional suffix string such as `"%"`.
+    pub(crate) suffix: String,
+    /// Explicit decimal places (`None` means automatic precision).
+    pub(crate) decimals: Option<u8>,
+    /// Whether to emit thousands grouping separators.
+    pub(crate) show_thousands_separator: bool,
+    /// Whether values represent percentages (`format_type == 258`).
+    pub(crate) is_percentage: bool,
+    /// Whether values should render in scientific notation (`format_type == 259`).
+    pub(crate) is_scientific: bool,
+    /// Whether negative values render wrapped in parentheses.
+    pub(crate) negative_parens: bool,
+}
+
+impl TschNumberFormat {
+    /// Formats a numeric axis or series value using this format specification.
+    pub(crate) fn format_value(&self, v: f64) -> String {
+        let clean = if !v.is_finite() || v.abs() < 1e-11 {
+            0.0
+        } else {
+            v
+        };
+        let is_neg = clean < 0.0;
+        let abs_v = clean.abs();
+        let body = if self.is_scientific {
+            let prec = self.decimals.unwrap_or(2) as usize;
+            format!("{:.prec$e}", abs_v, prec = prec)
+        } else {
+            let raw = match self.decimals {
+                Some(dec) => format!("{:.prec$}", abs_v, prec = dec as usize),
+                None => {
+                    if (abs_v - abs_v.round()).abs() < 1e-6 {
+                        format!("{:.0}", abs_v.round())
+                    } else {
+                        let s = format!("{:.2}", abs_v);
+                        s.trim_end_matches('0').trim_end_matches('.').to_string()
+                    }
+                }
+            };
+            if self.show_thousands_separator {
+                insert_thousands_commas(&raw)
+            } else {
+                raw
+            }
+        };
+        if is_neg && self.negative_parens {
+            format!("({}{}{})", self.prefix, body, self.suffix)
+        } else if is_neg {
+            format!("-{}{}{}", self.prefix, body, self.suffix)
+        } else {
+            format!("{}{}{}", self.prefix, body, self.suffix)
+        }
+    }
+
+    /// Formats a pie or donut percentage value (already scaled to `0.0..=100.0`).
+    pub(crate) fn format_pie_percentage(&self, pct_0_100: f64) -> String {
+        let clean = if !pct_0_100.is_finite() || pct_0_100.abs() < 1e-11 {
+            0.0
+        } else {
+            pct_0_100
+        };
+        let raw = match self.decimals {
+            Some(dec) => format!("{:.prec$}", clean, prec = dec as usize),
+            None => format!("{:.1}", clean),
+        };
+        let grouped = if self.show_thousands_separator {
+            insert_thousands_commas(&raw)
+        } else {
+            raw
+        };
+        let suffix = if self.suffix.is_empty() && self.is_percentage {
+            "%"
+        } else {
+            self.suffix.as_str()
+        };
+        format!("{}{}{}", self.prefix, grouped, suffix)
+    }
+}
+
+fn insert_thousands_commas(raw: &str) -> String {
+    let (int_part, frac_part) = match raw.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (raw, None),
+    };
+    let bytes = int_part.as_bytes();
+    if bytes.len() <= 3 {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len() + bytes.len() / 3 + 1);
+    for (idx, &b) in bytes.iter().enumerate() {
+        if idx > 0 && (bytes.len() - idx).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(b as char);
+    }
+    if let Some(frac) = frac_part {
+        out.push('.');
+        out.push_str(frac);
+    }
+    out
+}
+
+/// Native axis tick mark placement relative to the axis line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum AxisTickMarkLocation {
+    /// No tick marks.
+    #[default]
+    None,
+    /// Tick marks extend inside the plot area.
+    Inside,
+    /// Tick marks extend outside the plot area.
+    Outside,
+    /// Tick marks straddle the axis line symmetrically.
+    Centered,
+}
+
+impl AxisTickMarkLocation {
+    /// Maps native `TSCH` tickmark location codes (`0`=None, `1`=Inside, `2`=Outside, `3`=Centered).
+    pub(crate) const fn from_tsch_code(code: u64) -> Self {
+        match code {
+            1 => Self::Inside,
+            2 => Self::Outside,
+            3 => Self::Centered,
+            _ => Self::None,
+        }
+    }
+}
+
+/// Native error bar whisker direction (`5029.f10`/`f11`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ErrorBarDirection {
+    /// Symmetric or full negative-to-positive whiskers.
+    #[default]
+    Both,
+    /// Positive-only whisker (`v..=v+pos`).
+    PositiveOnly,
+    /// Negative-only whisker (`v-neg..=v`).
+    NegativeOnly,
+}
+
+impl ErrorBarDirection {
+    /// Maps native `TSCH` error bar setting code (`0`=Both, `1`=PositiveOnly, `2`=NegativeOnly).
+    pub(crate) const fn from_tsch_code(code: u64) -> Self {
+        match code {
+            1 => Self::PositiveOnly,
+            2 => Self::NegativeOnly,
+            _ => Self::Both,
+        }
+    }
+}
 
 /// Stroke specification for chart borders, axes, gridlines, series, error bars, and reference lines.
 #[non_exhaustive]
@@ -99,6 +277,36 @@ pub struct SeriesStyleOverride {
     pub error_bar_stroke: Option<ChartStrokeStyle>,
     /// Optional data-label visibility override.
     pub show_data_labels: Option<bool>,
+    /// Optional multi-stop linear gradient fill preserved from `TSD.GradientArchive`.
+    pub(crate) fill_gradient: Option<ChartLinearGradient>,
+    /// Optional per-slice pie or donut wedge explosion ratio in `[0.0, 0.35]`.
+    pub(crate) pie_wedge_explosion: Option<f32>,
+    /// Optional per-slice callout/leader line visibility (`5029.f45`).
+    pub(crate) show_callout_line: Option<bool>,
+    /// Optional pie/donut slice name label visibility (`5029.f31`/`f43`).
+    pub(crate) show_pie_series_name: Option<bool>,
+    /// Optional pie/donut wedge value/percentage visibility (`5029.f44`).
+    pub(crate) show_pie_value_label: Option<bool>,
+    /// Optional Cartesian value-label number format (`5029.f98`/`f21`).
+    pub(crate) value_label_format: Option<TschNumberFormat>,
+    /// Optional pie/donut wedge number format (`5029.f99`/`f22`/`f25`).
+    pub(crate) pie_label_format: Option<TschNumberFormat>,
+    /// Optional trendline equation visibility (`5029.f59`).
+    pub(crate) trendline_show_equation: Option<bool>,
+    /// Optional trendline R-squared visibility (`5029.f61`).
+    pub(crate) trendline_show_r2: Option<bool>,
+    /// Optional custom trendline label text (`5029.f54` when `f60` is enabled).
+    pub(crate) trendline_label: Option<String>,
+    /// Optional whisker direction (`Both`, `PositiveOnly`, `NegativeOnly`).
+    pub(crate) error_bar_direction: ErrorBarDirection,
+    /// Optional custom per-point negative error bar magnitudes (`5029.f2`).
+    pub(crate) custom_error_neg: Vec<f64>,
+    /// Optional custom per-point positive error bar magnitudes (`5029.f4`).
+    pub(crate) custom_error_pos: Vec<f64>,
+    /// Optional standard-error mode flag (`5029.f14 == 3`).
+    pub(crate) error_bar_std_error: bool,
+    /// Optional scatter/bubble horizontal X error bar specification (`5029.f28`).
+    pub(crate) x_error_bars: Option<ErrorBarSpec>,
 }
 
 impl SeriesStyleOverride {
@@ -269,6 +477,44 @@ pub struct ChartStyleOverrides {
     pub percent_stacked_100: bool,
     /// Optional native `TSCH` legend geometry `(lx, ly, lw, lh)` relative to plot center in points.
     pub(crate) legend_geometry_pt: Option<(f32, f32, f32, f32)>,
+    /// Optional legend background fill (`5024.f1`).
+    pub(crate) legend_fill_rgba: Option<u32>,
+    /// Optional legend border stroke (`5024.f5`/`f2`).
+    pub(crate) legend_border_stroke: Option<ChartStrokeStyle>,
+    /// Optional pie/donut start angle rotation in radians (`5023.f19`).
+    pub(crate) pie_start_angle_rad: f32,
+    /// When `true`, centers the chart title inside a donut hole (`5023.f28`).
+    pub(crate) donut_place_title_at_center: bool,
+    /// Optional radar chart start angle rotation in radians (`5023.f29`).
+    pub(crate) radar_start_angle_rad: f32,
+    /// Optional primary Y-axis major tick mark visibility (`5026.f30`).
+    pub(crate) show_primary_y_major_ticks: Option<bool>,
+    /// Primary Y-axis tick mark placement (`5026.f37`).
+    pub(crate) primary_y_tick_location: AxisTickMarkLocation,
+    /// Optional secondary Y-axis major tick mark visibility (`5026.f30` on value axis 1).
+    pub(crate) show_secondary_y_major_ticks: Option<bool>,
+    /// Secondary Y-axis tick mark placement (`5026.f37` on value axis 1).
+    pub(crate) secondary_y_tick_location: AxisTickMarkLocation,
+    /// Optional X-axis major tick mark visibility (`5026.f29`).
+    pub(crate) show_x_major_ticks: Option<bool>,
+    /// X-axis tick mark placement (`5026.f36`).
+    pub(crate) x_tick_location: AxisTickMarkLocation,
+    /// Optional X-axis major gridline visibility (`5026.f27`).
+    pub(crate) show_x_major_grid: Option<bool>,
+    /// Optional X-axis minor gridline visibility (`5026.f32`).
+    pub(crate) show_x_minor_grid: Option<bool>,
+    /// Optional minor gridline stroke override (`5026.f23`/`f22`).
+    pub(crate) minor_gridline_stroke: Option<ChartStrokeStyle>,
+    /// Optional primary Y-axis line visibility (`5026.f25`).
+    pub(crate) show_primary_y_axis_line: Option<bool>,
+    /// Optional X-axis line visibility (`5026.f24`).
+    pub(crate) show_x_axis_line: Option<bool>,
+    /// Optional primary Y-axis `TSK.FormatStructArchive` formatter (`5027.f2`).
+    pub(crate) primary_y_number_format: Option<TschNumberFormat>,
+    /// Optional secondary Y-axis `TSK.FormatStructArchive` formatter (`5027.f2` on value axis 1).
+    pub(crate) secondary_y_number_format: Option<TschNumberFormat>,
+    /// Optional primary Y-axis step count (`5027.f5`).
+    pub(crate) primary_y_step_count: Option<usize>,
 }
 
 impl ChartStyleOverrides {
@@ -402,7 +648,30 @@ impl ChartStyleOverrides {
             if let Some(ref st) = so.stroke {
                 hash_stroke(st, &mut buf);
             }
+            if let Some(we) = so.pie_wedge_explosion {
+                buf.push(11);
+                buf.extend_from_slice(&we.to_bits().to_le_bytes());
+            }
+            if let Some(ref g) = so.fill_gradient {
+                buf.push(12);
+                buf.extend_from_slice(&g.angle_deg.to_bits().to_le_bytes());
+                for stop in &g.stops {
+                    buf.extend_from_slice(&stop.fraction.to_bits().to_le_bytes());
+                    buf.extend_from_slice(&stop.color_rgba.to_le_bytes());
+                }
+            }
         }
+        if let Some(lbg) = self.legend_fill_rgba {
+            buf.push(13);
+            buf.extend_from_slice(&lbg.to_le_bytes());
+        }
+        if let Some(ref lbs) = self.legend_border_stroke {
+            buf.push(14);
+            hash_stroke(lbs, &mut buf);
+        }
+        buf.extend_from_slice(&self.pie_start_angle_rad.to_bits().to_le_bytes());
+        buf.push(u8::from(self.donut_place_title_at_center));
+        buf.extend_from_slice(&self.radar_start_angle_rad.to_bits().to_le_bytes());
         if let Some(ref sa) = self.secondary_axis {
             buf.push(9);
             if let Some(ref t) = sa.title {
@@ -479,6 +748,16 @@ pub struct StyledChartLayoutPlan {
     pub x_tick_angle_deg: f32,
     /// Whether 100%-stacked normalization was applied.
     pub normalized_100_percent: bool,
+    /// Optional minor Y-axis gridline positions in points.
+    pub(crate) primary_y_minor_ticks: Vec<f32>,
+    /// Optional minor X-axis gridline positions in points.
+    pub(crate) x_minor_ticks: Vec<f32>,
+    /// Optional tight bounding box around all legend items for background/border rendering.
+    pub(crate) legend_box: Option<ChartBoxF32>,
+    /// Per-wedge leader/callout visibility aligned with `base.pie_wedges`.
+    pub(crate) pie_show_leaders: Vec<bool>,
+    /// Optional center coordinates for donut center-placed title (`5023.f28`).
+    pub(crate) donut_center_title_pos: Option<(f32, f32)>,
 }
 
 impl StyledChartLayoutPlan {

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use crate::model::{CurveInterpolation, ErrorBarSpec, TrendlineKind};
+use crate::style_overrides::ErrorBarDirection;
 use std::fmt::Write as _;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -284,34 +285,126 @@ fn compute_r2<F: Fn(f64) -> f64>(pairs: &[(f64, f64)], predict: F) -> f64 {
 }
 
 pub fn compute_error_bar_intervals(values: &[f64], spec: ErrorBarSpec) -> Vec<(f64, f64)> {
-    match spec {
-        ErrorBarSpec::None => Vec::new(),
-        ErrorBarSpec::FixedValue(delta) => values
+    compute_error_bar_intervals_extended(values, spec, ErrorBarDirection::Both, &[], &[], false)
+}
+
+/// Computes error bar `(low, high)` intervals with support for custom asymmetric arrays,
+/// standard error, and positive/negative-only whisker directions.
+pub(crate) fn compute_error_bar_intervals_extended(
+    values: &[f64],
+    spec: ErrorBarSpec,
+    direction: ErrorBarDirection,
+    custom_neg: &[f64],
+    custom_pos: &[f64],
+    std_error: bool,
+) -> Vec<(f64, f64)> {
+    if values.is_empty() {
+        return Vec::new();
+    }
+    let raw_pairs: Vec<(f64, f64)> = if !custom_neg.is_empty() || !custom_pos.is_empty() {
+        values
             .iter()
-            .map(|&v| (v - delta.abs(), v + delta.abs()))
-            .collect(),
-        ErrorBarSpec::Percentage(pct) => {
-            let ratio = (pct.abs()) / 100.0;
-            values
+            .enumerate()
+            .map(|(i, &v)| {
+                let neg = custom_neg
+                    .get(i)
+                    .copied()
+                    .filter(|d| d.is_finite())
+                    .unwrap_or(0.0)
+                    .abs();
+                let pos = custom_pos
+                    .get(i)
+                    .copied()
+                    .filter(|d| d.is_finite())
+                    .unwrap_or(0.0)
+                    .abs();
+                (v - neg, v + pos)
+            })
+            .collect()
+    } else if std_error {
+        let n = values.len() as f64;
+        let mean = values.iter().sum::<f64>() / n;
+        let var = values.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / (n - 1.0).max(1.0);
+        let se = var.sqrt() / n.sqrt().max(1.0);
+        values.iter().map(|&v| (v - se, v + se)).collect()
+    } else {
+        match spec {
+            ErrorBarSpec::None => return Vec::new(),
+            ErrorBarSpec::FixedValue(delta) => values
                 .iter()
-                .map(|&v| {
-                    let d = v.abs() * ratio;
-                    (v - d, v + d)
-                })
-                .collect()
-        }
-        ErrorBarSpec::StdDev(mult) => {
-            if values.is_empty() {
-                return Vec::new();
+                .map(|&v| (v - delta.abs(), v + delta.abs()))
+                .collect(),
+            ErrorBarSpec::Percentage(pct) => {
+                let ratio = pct.abs() / 100.0;
+                values
+                    .iter()
+                    .map(|&v| {
+                        let d = v.abs() * ratio;
+                        (v - d, v + d)
+                    })
+                    .collect()
             }
-            let n = values.len() as f64;
-            let mean = values.iter().sum::<f64>() / n;
-            let var =
-                values.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / (n - 1.0).max(1.0);
-            let delta = var.sqrt() * mult.abs();
-            values.iter().map(|&v| (v - delta, v + delta)).collect()
+            ErrorBarSpec::StdDev(mult) => {
+                let n = values.len() as f64;
+                let mean = values.iter().sum::<f64>() / n;
+                let var = values.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>()
+                    / (n - 1.0).max(1.0);
+                let delta = var.sqrt() * mult.abs();
+                values.iter().map(|&v| (v - delta, v + delta)).collect()
+            }
+        }
+    };
+
+    match direction {
+        ErrorBarDirection::Both => raw_pairs,
+        ErrorBarDirection::PositiveOnly => raw_pairs
+            .into_iter()
+            .zip(values.iter().copied())
+            .map(|((_, hi), v)| (v, hi))
+            .collect(),
+        ErrorBarDirection::NegativeOnly => raw_pairs
+            .into_iter()
+            .zip(values.iter().copied())
+            .map(|((lo, _), v)| (lo, v))
+            .collect(),
+    }
+}
+
+/// Formats a trendline display badge respecting optional equation, R-squared, and custom label toggles.
+pub(crate) fn format_trendline_badge(
+    tr: &ComputedTrendline,
+    show_eq: Option<bool>,
+    show_r2: Option<bool>,
+    custom_label: Option<&str>,
+) -> String {
+    if show_eq.is_none() && show_r2.is_none() && custom_label.is_none() {
+        return tr.formula_badge.clone();
+    }
+    let mut parts = Vec::new();
+    if let Some(lbl) = custom_label {
+        let trimmed = lbl.trim();
+        if !trimmed.is_empty() {
+            parts.push(trimmed.to_string());
         }
     }
+    let want_eq = show_eq.unwrap_or(false);
+    let want_r2 = show_r2.unwrap_or(false);
+    if want_eq {
+        let eq_only = tr
+            .formula_badge
+            .split(" (R²=")
+            .next()
+            .unwrap_or(&tr.formula_badge);
+        if !eq_only.is_empty() {
+            parts.push(eq_only.to_string());
+        }
+    }
+    if want_r2 {
+        if let Some(r2) = tr.r_squared {
+            parts.push(format!("R²={:.3}", r2));
+        }
+    }
+    parts.join(" ")
 }
 
 pub fn build_curve_svg_path(pts: &[(f32, f32)], mode: CurveInterpolation) -> String {
