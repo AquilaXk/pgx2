@@ -150,12 +150,12 @@ pub(crate) enum AxisTickMarkLocation {
 }
 
 impl AxisTickMarkLocation {
-    /// Maps native `TSCH` tickmark location codes (`0`=None, `1`=Inside, `2`=Outside, `3`=Centered).
+    /// Maps native `TSCH` tickmark location codes (`0`=None, `1`=Inside, `2`=Centered, `3`=Outside).
     pub(crate) const fn from_tsch_code(code: u64) -> Self {
         match code {
             1 => Self::Inside,
-            2 => Self::Outside,
-            3 => Self::Centered,
+            2 => Self::Centered,
+            3 => Self::Outside,
             _ => Self::None,
         }
     }

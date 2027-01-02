@@ -363,7 +363,7 @@ fn init_chart_plan(
             0.0
         };
         let top_y = if center_donut_title { 16.0 } else { 38.2 } + leg_top;
-        let diam = (h - top_y - 6.0 - leg_bottom)
+        let diam = (h - top_y - 5.8 - leg_bottom)
             .min(w - right_reserve - left_reserve)
             .max(64.0);
         let px = if left_reserve > 0.0 {
@@ -653,7 +653,7 @@ fn measure_legend_item_width_pt(label: &str, leg_fs: f32, sw_sz: f32) -> f32 {
         chars_w += if ch as u32 > 0x024F {
             leg_fs * 0.92
         } else {
-            leg_fs * 0.52
+            leg_fs * 0.51
         };
     }
     chars_w + sw_sz + 6.0

@@ -1778,18 +1778,12 @@ pub fn decode_chart_archive_5021(
                 .unwrap_or((None, None, None));
             para_style_table.push(resolved);
         }
+        let mut axis_para_candidates: Vec<usize> = Vec::new();
         for (ax_idx, ax_ref) in m10k.get_all_bytes(13).into_iter().enumerate() {
             if let Ok(ax_id) = decode_ref_id(ax_ref, 3, budget) {
                 let ax = resolve_modern_axis_style(ax_id, false, store, budget);
-                for &p_idx in &ax.para_style_indices {
-                    if let Some((fam, fs, _)) = para_style_table.get(p_idx) {
-                        if fam.is_some() && modern_font_family.is_none() {
-                            modern_font_family = fam.clone();
-                        }
-                        if modern_axis_fs.is_none() && fs.is_some() {
-                            modern_axis_fs = *fs;
-                        }
-                    }
+                if ax_idx == 0 {
+                    axis_para_candidates.extend_from_slice(&ax.para_style_indices);
                 }
                 if modern_x_tick_angle_deg.is_none() && ax.tick_label_angle_deg.is_some() {
                     modern_x_tick_angle_deg = ax.tick_label_angle_deg;
@@ -1895,16 +1889,7 @@ pub fn decode_chart_archive_5021(
         for ax_ref in m10k.get_all_bytes(15) {
             if let Ok(ax_id) = decode_ref_id(ax_ref, 3, budget) {
                 let ax = resolve_modern_axis_style(ax_id, true, store, budget);
-                for &p_idx in &ax.para_style_indices {
-                    if let Some((fam, fs, _)) = para_style_table.get(p_idx) {
-                        if fam.is_some() && modern_font_family.is_none() {
-                            modern_font_family = fam.clone();
-                        }
-                        if modern_axis_fs.is_none() && fs.is_some() {
-                            modern_axis_fs = *fs;
-                        }
-                    }
-                }
+                axis_para_candidates.extend_from_slice(&ax.para_style_indices);
                 if modern_x_tick_angle_deg.is_none() && ax.tick_label_angle_deg.is_some() {
                     modern_x_tick_angle_deg = ax.tick_label_angle_deg;
                 }
@@ -2006,8 +1991,11 @@ pub fn decode_chart_archive_5021(
                                         modern_series_colors.resize(idx + 1, None);
                                     }
                                     modern_series_colors[idx] = col;
-                                }
-                                if grad.is_some() {
+                                    if modern_series_gradients.len() <= idx {
+                                        modern_series_gradients.resize(idx + 1, None);
+                                    }
+                                    modern_series_gradients[idx] = grad;
+                                } else if grad.is_some() {
                                     if modern_series_gradients.len() <= idx {
                                         modern_series_gradients.resize(idx + 1, None);
                                     }
@@ -2069,6 +2057,9 @@ pub fn decode_chart_archive_5021(
         }
         if let Some(cs_ref) = m10k.get_bytes(9) {
             if let Ok(cs_id) = decode_ref_id(cs_ref, 3, budget) {
+                if let Some(st) = resolve_modern_chart_axis_stroke(cs_id, store, budget) {
+                    modern_axis_stroke = Some(st);
+                }
                 if let Some((MSG_TSCH_CHART_STYLE, raw)) = store.get(cs_id) {
                     if let Ok(csm) = WireMsg::decode(raw, 2, budget) {
                         if let Some(pb) = csm.get_bytes(10_000) {
@@ -2151,6 +2142,16 @@ pub fn decode_chart_archive_5021(
                             modern_legend_fs = Some(sz);
                         }
                     }
+                }
+            }
+        }
+        for p_idx in axis_para_candidates {
+            if let Some((fam, fs, _)) = para_style_table.get(p_idx) {
+                if fam.is_some() && modern_font_family.is_none() {
+                    modern_font_family = fam.clone();
+                }
+                if modern_axis_fs.is_none() && fs.is_some() {
+                    modern_axis_fs = *fs;
                 }
             }
         }
@@ -2841,6 +2842,47 @@ fn stroke_pattern_is_none(stroke_bytes: &[u8], depth: usize, budget: &SecurityBu
         == Some(2)
 }
 
+fn resolve_modern_chart_axis_stroke(
+    start_id: u64,
+    store: &TschStyleObjectStore,
+    budget: &SecurityBudget,
+) -> Option<ChartStrokeStyle> {
+    let mut chain = Vec::new();
+    let mut visited = BTreeSet::new();
+    let mut cur = Some(start_id);
+    while let Some(oid) = cur {
+        if !visited.insert(oid) || chain.len() >= budget.max_idref_hops() {
+            break;
+        }
+        let Some((MSG_TSCH_CHART_STYLE, raw)) = store.get(oid) else {
+            break;
+        };
+        let Ok(m) = WireMsg::decode(raw, 2, budget) else {
+            break;
+        };
+        let parent = decode_style_header(&m, 3, budget)
+            .ok()
+            .and_then(|h| h.parent_object_id);
+        chain.push(m);
+        cur = parent;
+    }
+    let mut stroke: Option<ChartStrokeStyle> = None;
+    for m in chain.into_iter().rev() {
+        if let Some(pb) = m.get_bytes(10_000) {
+            if let Ok(pm) = WireMsg::decode(pb, 3, budget) {
+                if let Some(sb) = pm.get_bytes(12) {
+                    if sb.is_empty() || stroke_pattern_is_none(sb, 4, budget) {
+                        stroke = None;
+                    } else if let Ok(Some(st)) = decode_tsd_stroke(sb, 4, budget) {
+                        stroke = Some(st);
+                    }
+                }
+            }
+        }
+    }
+    stroke
+}
+
 fn resolve_modern_legend_style(
     start_id: u64,
     store: &TschStyleObjectStore,
@@ -2946,6 +2988,7 @@ fn resolve_modern_axis_style(
     let tick_loc_f = if is_category { 36 } else { 37 };
 
     let mut out = ModernAxisStyleProps::default();
+    let mut para_slots: [Option<usize>; 4] = [None; 4];
     for m in chain.into_iter().rev() {
         if let Some(pb) = m.get_bytes(10_000) {
             if let Ok(pm) = WireMsg::decode(pb, 3, budget) {
@@ -2987,23 +3030,30 @@ fn resolve_modern_axis_style(
                 if let Some(code) = pm.get_varint(tick_loc_f) {
                     out.tick_location = AxisTickMarkLocation::from_tsch_code(code);
                 }
-                for fld in [6u32, 7, 8, 39] {
+                for (slot_i, fld) in [7u32, 39, 6, 8].into_iter().enumerate() {
                     if let Some(p_idx) = pm.get_varint(fld) {
-                        let idx = p_idx as usize;
-                        if !out.para_style_indices.contains(&idx) {
-                            out.para_style_indices.push(idx);
-                        }
+                        para_slots[slot_i] = Some(p_idx as usize);
                     }
                 }
                 for ang_f in [9u32, 10, 11] {
                     if let Some(rad) = pm.get_f32(ang_f) {
-                        if rad.is_finite() && rad.abs() > 1.0e-3 {
-                            out.tick_label_angle_deg = Some(rad.to_degrees().clamp(-90.0, 90.0));
+                        if rad.is_finite() {
+                            if rad.abs() > 1.0e-3 {
+                                out.tick_label_angle_deg =
+                                    Some(rad.to_degrees().clamp(-90.0, 90.0));
+                            } else {
+                                out.tick_label_angle_deg = None;
+                            }
                             break;
                         }
                     }
                 }
             }
+        }
+    }
+    for idx in para_slots.into_iter().flatten() {
+        if !out.para_style_indices.contains(&idx) {
+            out.para_style_indices.push(idx);
         }
     }
     out

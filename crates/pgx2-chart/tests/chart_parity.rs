@@ -1728,3 +1728,212 @@ fn p0_7_p1_7_security_budget_bounds_fail_closed_on_custom_errors_and_huge_dims()
     assert!(dec.spec.width_pt <= 4_096.0 && dec.spec.height_pt <= 4_096.0);
     assert!(dec.spec.width_pt.is_finite() && dec.spec.height_pt.is_finite());
 }
+
+fn encode_style_header_with_parent(parent_oid: u64) -> Vec<u8> {
+    let mut hdr = Vec::new();
+    push_bytes(&mut hdr, 3, &encode_ref(parent_oid));
+    hdr
+}
+
+fn encode_para_style_2022(family: &str, font_size_pt: f32) -> Vec<u8> {
+    let mut cp = Vec::new();
+    push_f32(&mut cp, 3, font_size_pt);
+    push_bytes(&mut cp, 5, family.as_bytes());
+    let mut ps = Vec::new();
+    push_bytes(&mut ps, 11, &cp);
+    ps
+}
+
+fn parse_svg_line_attr(line: &str, attr: &str) -> Option<f32> {
+    let needle = format!("{}=\"", attr);
+    let start = line.find(&needle)? + needle.len();
+    let rest = &line[start..];
+    let end = rest.find('"')?;
+    rest[..end].parse::<f32>().ok()
+}
+
+#[test]
+fn regression_5026_child_para_style_overrides_parent_and_tick_code_3_is_outside() {
+    let budget = SecurityBudget::strict_default();
+    let mut store = TschStyleObjectStore::new();
+
+    store.insert(1001, 2022, encode_para_style_2022("FallbackSans", 32.0));
+    store.insert(1002, 2022, encode_para_style_2022("Cambria", 10.0));
+    store.insert(1003, 2022, encode_para_style_2022("FallbackSans", 24.0));
+    store.insert(1004, 2022, encode_para_style_2022("Cambria", 12.0));
+
+    let mut cs_10k = Vec::new();
+    push_varint(&mut cs_10k, 20, 3);
+    let mut cs = Vec::new();
+    push_bytes(&mut cs, 10_000, &cs_10k);
+    store.insert(1010, MSG_TSCH_CHART_STYLE, cs);
+
+    let mut val_parent_10k = Vec::new();
+    push_varint(&mut val_parent_10k, 7, 0);
+    push_varint(&mut val_parent_10k, 8, 2);
+    push_varint(&mut val_parent_10k, 28, 1);
+    push_varint(&mut val_parent_10k, 30, 1);
+    push_varint(&mut val_parent_10k, 37, 3);
+    push_varint(&mut val_parent_10k, 39, 0);
+    let mut val_parent = Vec::new();
+    push_bytes(&mut val_parent, 10_000, &val_parent_10k);
+    store.insert(1020, MSG_TSCH_AXIS_STYLE, val_parent);
+
+    let mut val_child_10k = Vec::new();
+    push_varint(&mut val_child_10k, 7, 1);
+    push_varint(&mut val_child_10k, 28, 0);
+    push_varint(&mut val_child_10k, 39, 1);
+    let mut val_child = Vec::new();
+    push_bytes(&mut val_child, 1, &encode_style_header_with_parent(1020));
+    push_bytes(&mut val_child, 10_000, &val_child_10k);
+    store.insert(1021, MSG_TSCH_AXIS_STYLE, val_child);
+
+    let mut cat_parent_10k = Vec::new();
+    push_varint(&mut cat_parent_10k, 6, 2);
+    push_varint(&mut cat_parent_10k, 7, 0);
+    push_varint(&mut cat_parent_10k, 29, 1);
+    push_varint(&mut cat_parent_10k, 36, 2);
+    push_varint(&mut cat_parent_10k, 39, 0);
+    let mut cat_parent = Vec::new();
+    push_bytes(&mut cat_parent, 10_000, &cat_parent_10k);
+    store.insert(1022, MSG_TSCH_AXIS_STYLE, cat_parent);
+
+    let mut cat_child_10k = Vec::new();
+    push_varint(&mut cat_child_10k, 7, 1);
+    push_varint(&mut cat_child_10k, 36, 3);
+    push_varint(&mut cat_child_10k, 39, 1);
+    let mut cat_child = Vec::new();
+    push_bytes(&mut cat_child, 1, &encode_style_header_with_parent(1022));
+    push_bytes(&mut cat_child, 10_000, &cat_child_10k);
+    store.insert(1023, MSG_TSCH_AXIS_STYLE, cat_child);
+
+    let grid = encode_grid(&["Q1", "Q2"], &["Throughput"], &[&[120.0], &[180.0]]);
+    let mut m10k = Vec::new();
+    push_varint(&mut m10k, 1, 1);
+    push_bytes(&mut m10k, 7, &grid);
+    push_bytes(&mut m10k, 9, &encode_ref(1010));
+    push_bytes(&mut m10k, 13, &encode_ref(1021));
+    push_bytes(&mut m10k, 15, &encode_ref(1023));
+    for pid in [1001u64, 1002, 1003, 1004] {
+        push_bytes(&mut m10k, 20, &encode_ref(pid));
+    }
+    let mut ch = Vec::new();
+    push_bytes(&mut ch, 1, &encode_drawable_size(340.0, 120.0));
+    push_bytes(&mut ch, 10_000, &m10k);
+
+    let dec = decode_chart_archive_5021(&ch, &store, &budget).unwrap();
+    assert_eq!(dec.overrides.font_family.as_deref(), Some("Cambria"));
+    assert_eq!(dec.overrides.title_font_size_pt, Some(12.0));
+    assert_eq!(dec.overrides.axis_label_font_size_pt, Some(10.0));
+
+    let plan = solve_chart_layout_with_overrides(&dec.spec, &dec.overrides, &budget).unwrap();
+    let svg = render_styled_chart_standalone_svg(&plan, 96);
+    let px0 = plan.base.plot_box.x;
+    let py1 = plan.base.plot_box.y + plan.base.plot_box.h;
+
+    let ytick = svg
+        .lines()
+        .find(|l| l.contains("pgx2-chart-ytick"))
+        .expect("expected Y-axis tick line");
+    let yx1 = parse_svg_line_attr(ytick, "x1").unwrap();
+    let yx2 = parse_svg_line_attr(ytick, "x2").unwrap();
+    assert!(
+        yx1 < yx2 && (yx2 - px0).abs() <= 1.0 && yx1 <= px0 - 2.5,
+        "code 3 Y-tick must point strictly outside/left of axis: x1={yx1}, x2={yx2}, px0={px0}"
+    );
+
+    let xtick = svg
+        .lines()
+        .find(|l| l.contains("pgx2-chart-xtick"))
+        .expect("expected X-axis tick line");
+    let xy1 = parse_svg_line_attr(xtick, "y1").unwrap();
+    let xy2 = parse_svg_line_attr(xtick, "y2").unwrap();
+    assert!(
+        xy1 > xy2 && (xy2 - py1).abs() <= 1.0 && xy1 >= py1 + 2.5,
+        "code 3 X-tick must point strictly outside/below axis: y1={xy1}, y2={xy2}, py1={py1}"
+    );
+}
+
+#[test]
+fn regression_5022_f12_axis_stroke_and_f18_solid_clears_f17_gradient() {
+    let budget = SecurityBudget::strict_default();
+    let mut store = TschStyleObjectStore::new();
+
+    let mut cs_parent_10k = Vec::new();
+    push_bytes(
+        &mut cs_parent_10k,
+        12,
+        &encode_tsd_stroke(0.533, 0.533, 0.533, 1.0, &[]),
+    );
+    let mut cs_parent = Vec::new();
+    push_bytes(&mut cs_parent, 10_000, &cs_parent_10k);
+    store.insert(1100, MSG_TSCH_CHART_STYLE, cs_parent);
+
+    let mut cs_child = Vec::new();
+    push_bytes(&mut cs_child, 1, &encode_style_header_with_parent(1100));
+    push_bytes(&mut cs_child, 10_000, &[]);
+    store.insert(1101, MSG_TSCH_CHART_STYLE, cs_child);
+
+    let mut cat_ax_10k = Vec::new();
+    push_bytes(
+        &mut cat_ax_10k,
+        3,
+        &encode_tsd_stroke(0.723, 0.723, 0.723, 1.0, &[]),
+    );
+    let mut cat_ax = Vec::new();
+    push_bytes(&mut cat_ax, 10_000, &cat_ax_10k);
+    store.insert(1102, MSG_TSCH_AXIS_STYLE, cat_ax);
+
+    let mut theme_ser_10k = Vec::new();
+    push_bytes(
+        &mut theme_ser_10k,
+        13,
+        &encode_linear_gradient_fill(
+            &[(0.0, 0.1, 0.2, 0.9, 1.0), (1.0, 0.2, 0.8, 0.4, 1.0)],
+            90.0,
+        ),
+    );
+    let mut theme_ser = Vec::new();
+    push_bytes(&mut theme_ser, 10_000, &theme_ser_10k);
+    store.insert(1103, MSG_TSCH_SERIES_STYLE, theme_ser);
+
+    let mut override_ser_10k = Vec::new();
+    push_bytes(
+        &mut override_ser_10k,
+        13,
+        &encode_tsd_fill(0.145, 0.388, 0.922, 1.0),
+    );
+    let mut override_ser = Vec::new();
+    push_bytes(&mut override_ser, 10_000, &override_ser_10k);
+    store.insert(1104, MSG_TSCH_SERIES_STYLE, override_ser);
+
+    let grid = encode_grid(&["Q1", "Q2"], &["SeriesA"], &[&[50.0], &[90.0]]);
+    let mut f18 = Vec::new();
+    push_bytes(&mut f18, 2, &encode_sparse_entry(0, 1104));
+    let mut m10k = Vec::new();
+    push_varint(&mut m10k, 1, 1);
+    push_bytes(&mut m10k, 7, &grid);
+    push_bytes(&mut m10k, 9, &encode_ref(1101));
+    push_bytes(&mut m10k, 15, &encode_ref(1102));
+    push_bytes(&mut m10k, 17, &encode_ref(1103));
+    push_bytes(&mut m10k, 18, &f18);
+    let mut ch = Vec::new();
+    push_bytes(&mut ch, 1, &encode_drawable_size(320.0, 120.0));
+    push_bytes(&mut ch, 10_000, &m10k);
+
+    let dec = decode_chart_archive_5021(&ch, &store, &budget).unwrap();
+    let ax_st = dec
+        .overrides
+        .axis_stroke
+        .as_ref()
+        .expect("expected 5022.f12 axis stroke");
+    assert_eq!(ax_st.color_rgba, 0x8888_88FF);
+
+    let plan = solve_chart_layout_with_overrides(&dec.spec, &dec.overrides, &budget).unwrap();
+    let svg = render_styled_chart_standalone_svg(&plan, 96);
+    assert!(svg.contains("stroke=\"#888888\""));
+    assert!(
+        !svg.contains("fill:url(#pgx2-chart-grad-0)"),
+        "solid f18 series override must clear inherited f17 theme gradient"
+    );
+}
