@@ -814,7 +814,9 @@ fn emit_page_body(
                 svg.push_str(svg_group_pt);
                 svg.push_str("  </g>\n");
             }
-            PagePrimitive::FloatingShapeBox { .. } | PagePrimitive::LinkedTextFrameBox(_) => {}
+            PagePrimitive::FloatingShapeBox { .. }
+            | PagePrimitive::LinkedTextFrameBox(_)
+            | PagePrimitive::TextEffectsMetadata { .. } => {}
         }
     }
 

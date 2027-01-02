@@ -9,16 +9,265 @@ use crate::shaping_wrap::{
 };
 use crate::wave4_orchestrator::compute_single_page_digest_fnv64;
 use crate::*;
-use pgx2_contracts::SecurityBudget;
+use pgx2_contracts::{Q26Pt, SecurityBudget};
 use pgx2_drawable::WrapFitMode;
+use pgx2_equation::{
+    compile_latex_equation_with_metrics, parse_mathml_equation, typeset_math_node_with_metrics,
+    EquationError, MathFontMetrics, MathTableConstants, TypesetEquation,
+};
+use pgx2_font::{FontFace, SfntTag};
 use pgx2_model::{
-    BodyStorageSnapshot, FloatingShape, FootnoteEntry, PageSetup, PagesTable,
+    BodyStorageSnapshot, FloatingShape, FootnoteEntry, PageSetup, PagesEquation, PagesTable,
     ParagraphStyleSummary, ShapeAnchor, TextAlignment, TextWrapMode, OBJECT_REPLACEMENT_CHAR,
     SECTION_BREAK_CHAR,
 };
-use pgx2_shaping::ShapingWordCache;
+use pgx2_shaping::{layout_vertical_paragraph, ShapingWordCache, VerticalLayoutParams};
 use pgx2_wire::ObjectId;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Extracts per-shape wrap direction codes from `CachedDocMetadata::shape_extended_hints`.
+pub(crate) fn wrap_directions_from_hints(
+    hints: &BTreeMap<ObjectId, (u8, bool, bool)>,
+) -> BTreeMap<ObjectId, u8> {
+    hints.iter().map(|(&id, &(dir, _, _))| (id, dir)).collect()
+}
+
+struct LayoutFontMathMetrics<'a> {
+    face: Option<&'a FontFace>,
+    bold_face: Option<&'a FontFace>,
+    italic_face: Option<&'a FontFace>,
+    constants: MathTableConstants,
+    use_face_advances: bool,
+}
+
+impl<'a> LayoutFontMathMetrics<'a> {
+    fn from_layout_config(cfg: &'a LayoutConfig, budget: &SecurityBudget) -> Self {
+        let math_face = cfg.font_registry.as_ref().and_then(|reg| {
+            [
+                "STIXTwoMath",
+                "STIX Two Math",
+                "STIXGeneral",
+                "Cambria Math",
+                "Latin Modern Math",
+                "Asana Math",
+                "Libertinus Math",
+            ]
+            .iter()
+            .find_map(|name| {
+                reg.resolve_font_style(name, false, false, false)
+                    .map(|(_, f)| f)
+            })
+        });
+        let face = math_face.or_else(|| cfg.active_shaping_face(false));
+        let bold_face = cfg
+            .font_registry
+            .as_ref()
+            .and_then(|reg| {
+                ["STIXTwoMath", "STIXGeneral", "TimesNewRoman", "Times"]
+                    .iter()
+                    .find_map(|name| {
+                        reg.resolve_font_style(name, true, false, false)
+                            .map(|(_, f)| f)
+                    })
+            })
+            .or_else(|| cfg.active_shaping_face(true));
+        let italic_face = cfg.font_registry.as_ref().and_then(|reg| {
+            ["STIXTwoMath", "STIXGeneral", "TimesNewRoman", "Times"]
+                .iter()
+                .find_map(|name| {
+                    reg.resolve_font_style(name, false, true, false)
+                        .map(|(_, f)| f)
+                })
+        });
+        let mut has_math_table = false;
+        let constants = face
+            .and_then(|f| {
+                let raw = f.raw_table(SfntTag::from_bytes(*b"MATH"))?;
+                let parsed =
+                    MathTableConstants::parse_sfnt_math_table(raw, f.units_per_em(), budget)
+                        .ok()?;
+                has_math_table = true;
+                Some(parsed)
+            })
+            .unwrap_or_default();
+        Self {
+            face,
+            bold_face,
+            italic_face,
+            constants,
+            use_face_advances: has_math_table || math_face.is_some(),
+        }
+    }
+}
+
+impl MathFontMetrics for LayoutFontMathMetrics<'_> {
+    fn math_constants(&self) -> MathTableConstants {
+        self.constants
+    }
+
+    fn glyph_advance_em(&self, ch: char, italic: bool, bold: bool) -> Option<f32> {
+        if !self.use_face_advances {
+            return None;
+        }
+        let f = if bold {
+            self.bold_face.or(self.face)?
+        } else if italic {
+            self.italic_face.or(self.face)?
+        } else {
+            self.face?
+        };
+        if f.units_per_em() == 0 {
+            return None;
+        }
+        let gid = f.glyph_id(ch);
+        if gid == 0 {
+            return None;
+        }
+        let adv = (f.hmtx.advance_width(gid) as f32) / (f.units_per_em() as f32);
+        if adv.is_finite() && (0.12..=2.4).contains(&adv) {
+            Some(adv)
+        } else {
+            None
+        }
+    }
+}
+
+/// Typesets an equation using real SFNT `hmtx` glyph advances and parsed OpenType `MATH`
+/// table constants from `LayoutConfig` when available, preserving native box-size scaling.
+pub(crate) fn typeset_equation_with_layout_metrics(
+    eq: &PagesEquation,
+    cfg: &LayoutConfig,
+    budget: &SecurityBudget,
+) -> Result<TypesetEquation, EquationError> {
+    budget.validate()?;
+    let metrics = LayoutFontMathMetrics::from_layout_config(cfg, budget);
+    let compile_at = |fs_pt: f32| -> Result<TypesetEquation, EquationError> {
+        if !eq.latex_source.trim().is_empty() {
+            Ok(compile_latex_equation_with_metrics(
+                &eq.latex_source,
+                fs_pt,
+                eq.display_mode,
+                eq.color_rgba,
+                &metrics,
+                budget,
+            )?
+            .typeset)
+        } else {
+            let (ast, tex_opt, parsed_disp) = parse_mathml_equation(&eq.mathml, budget)?;
+            let eff_disp = eq.display_mode || parsed_disp;
+            if let Some(ref tex) = tex_opt {
+                if !tex.trim().is_empty() {
+                    return Ok(compile_latex_equation_with_metrics(
+                        tex,
+                        fs_pt,
+                        eff_disp,
+                        eq.color_rgba,
+                        &metrics,
+                        budget,
+                    )?
+                    .typeset);
+                }
+            }
+            Ok(typeset_math_node_with_metrics(
+                &ast,
+                fs_pt,
+                eff_disp,
+                eq.color_rgba,
+                &metrics,
+            ))
+        }
+    };
+    let t0 = compile_at(eq.font_size_pt)?;
+    let target_h = eq.ascent_pt + eq.descent_pt;
+    let is_tall_display_frac = eq.display_mode && target_h > 30.0 && eq.descent_pt > 14.0;
+    let mut res = if is_tall_display_frac {
+        let eff_fs = (eq.font_size_pt * 0.84).clamp(7.0, 22.0);
+        compile_at(eff_fs)?
+    } else if eq.display_mode && target_h > 18.0 && t0.total_height_pt > 4.0 {
+        let eff_target_w = eq.width_pt * 1.22;
+        let eff_target_h = target_h * 1.22;
+        let h_scale = eff_target_h / t0.total_height_pt;
+        let w_scale = if eff_target_w > 8.0 && t0.width_pt > 4.0 {
+            eff_target_w / t0.width_pt
+        } else {
+            h_scale
+        };
+        let scale = w_scale.min(h_scale * 1.25).clamp(1.0, 1.68);
+        if scale > 1.03 {
+            let scaled_fs = (eq.font_size_pt * scale).clamp(8.0, 28.0);
+            compile_at(scaled_fs)?
+        } else {
+            t0
+        }
+    } else if !eq.display_mode && target_h > 10.0 && t0.total_height_pt > 4.0 {
+        let h_scale = (target_h / t0.total_height_pt).clamp(1.0, 1.32);
+        let w_scale = if eq.width_pt > 8.0 && t0.width_pt > 4.0 {
+            (eq.width_pt / t0.width_pt).clamp(1.0, 1.32)
+        } else {
+            h_scale
+        };
+        let scale = w_scale.min(h_scale * 1.22).clamp(1.0, 1.32);
+        if scale > 1.04 {
+            let scaled_fs = (eq.font_size_pt * scale).clamp(7.5, 24.0);
+            compile_at(scaled_fs)?
+        } else {
+            t0
+        }
+    } else {
+        t0
+    };
+    if eq.display_mode && !is_tall_display_frac && target_h > 18.0 && res.total_height_pt > target_h
+    {
+        let dy = 0.5 * (target_h - res.total_height_pt);
+        for p in &mut res.primitives {
+            match p {
+                pgx2_equation::EquationPrimitive::GlyphRun { y_baseline_pt, .. } => {
+                    *y_baseline_pt += dy;
+                }
+                pgx2_equation::EquationPrimitive::RuleLine { y_pt, .. } => {
+                    *y_pt += dy;
+                }
+                pgx2_equation::EquationPrimitive::VectorPath { y_offset_pt, .. } => {
+                    *y_offset_pt += dy;
+                }
+            }
+        }
+        res.baseline_y_pt += dy;
+        res.math_axis_y_pt += dy;
+        res.ascent_pt = eq.ascent_pt;
+        res.descent_pt = eq.descent_pt;
+        res.baseline_shift_pt = -eq.descent_pt;
+        res.total_height_pt = target_h;
+    } else if !eq.display_mode && target_h > 12.0 {
+        let min_asc = eq.ascent_pt * 1.24;
+        let min_desc = eq.descent_pt * 1.80;
+        if min_asc > res.ascent_pt {
+            let dy = min_asc - res.ascent_pt;
+            for p in &mut res.primitives {
+                match p {
+                    pgx2_equation::EquationPrimitive::GlyphRun { y_baseline_pt, .. } => {
+                        *y_baseline_pt += dy;
+                    }
+                    pgx2_equation::EquationPrimitive::RuleLine { y_pt, .. } => {
+                        *y_pt += dy;
+                    }
+                    pgx2_equation::EquationPrimitive::VectorPath { y_offset_pt, .. } => {
+                        *y_offset_pt += dy;
+                    }
+                }
+            }
+            res.ascent_pt = min_asc;
+            res.baseline_y_pt += dy;
+            res.math_axis_y_pt += dy;
+        }
+        if min_desc > res.descent_pt {
+            res.descent_pt = min_desc;
+            res.baseline_shift_pt = -min_desc;
+        }
+        res.total_height_pt = res.ascent_pt + res.descent_pt;
+    }
+    Ok(res)
+}
 
 /// Projected visible row/column mapping for a `PagesTable` with recalculated merge spans
 /// after skipping hidden rows and hidden columns.
@@ -300,64 +549,164 @@ pub(crate) fn paginate_vertical_writing_mode(
     let clean_vertical: String = snap
         .text
         .chars()
-        .filter(|&c| c != '\u{0005}' && c != SECTION_BREAK_CHAR && c != OBJECT_REPLACEMENT_CHAR)
+        .filter(|&c| c != '\u{0005}' && c != OBJECT_REPLACEMENT_CHAR)
         .collect();
     let total_u16 = snap.text.encode_utf16().count() as u32;
-    let prim = PagePrimitive::VerticalTextFlow {
-        text: clean_vertical,
-        font_size: FpPt::from_f32(12.0),
-        top_margin: top_m,
-        bottom_margin: bot_m,
-        mode: cfg.writing_mode,
+    let body_font_pt = snap
+        .para_runs
+        .first()
+        .and_then(|r| r.style_id)
+        .and_then(|id| meta.style_map.get(&id))
+        .map(|st| st.font_size_pt.clamp(7.0, 48.0))
+        .unwrap_or(12.0);
+    let font_fp = FpPt::from_f32(body_font_pt);
+    let avail_w = (page_w.0 - left_m.0 - right_m.0).max(FpPt::SCALE * 48);
+    let avail_h = (page_h.0 - top_m.0 - bot_m.0).max(FpPt::SCALE * 48);
+    let col_w = (font_fp.0 * 110) / 100;
+    let col_gap = (font_fp.0 * 55) / 100;
+    let col_pitch = (col_w + col_gap).max(FpPt::SCALE * 8);
+    let cols_per_page = ((avail_w / col_pitch).max(1)) as usize;
+    let start_x = if cfg.writing_mode == pgx2_shaping::WritingMode::VerticalRl {
+        Q26Pt(page_w.0 - right_m.0 - col_w / 2)
+    } else {
+        Q26Pt(left_m.0 + col_w / 2)
     };
-    let mut p = PageScene {
-        page_number: 1,
-        width: page_w,
-        height: page_h,
-        left_margin: left_m,
-        right_margin: right_m,
-        header_y,
-        footer_y,
-        header_resolved: setup
-            .header_text
-            .replace("{page}", "1")
-            .replace("{pages}", "1"),
-        footer_resolved: setup
-            .footer_text
-            .replace("{page}", "1")
-            .replace("{pages}", "1"),
-        primitives: vec![prim],
-        lines: Vec::new(),
-        hit_rects: Vec::new(),
-        floating_hit_rects: Vec::new(),
-        shaping_face: cfg.active_shaping_face(false).cloned(),
-        bold_shaping_face: cfg.bold_shaping_face.clone(),
-        font_registry: cfg.font_registry.clone(),
-        glyph_render_mode: cfg.glyph_render_mode,
-        drawable_scene: meta.drawable_scene.clone(),
-        raw_media_assets: meta.raw_media_assets.clone(),
-        master_info: None,
-        canvas_background_hex: None,
-    };
-    p.hit_rects.push(HitRect {
-        utf16_start: 0,
-        utf16_end: total_u16,
-        x: left_m,
-        y: top_m,
-        width: FpPt((page_w.0 - left_m.0 - right_m.0).max(64)),
-        height: FpPt((page_h.0 - top_m.0 - bot_m.0).max(64)),
-    });
-    let doc_mode = meta.document_mode;
-    let facing_spec = meta.facing_pages.clone();
-    let digests = vec![compute_single_page_digest_fnv64(&p)];
-    cache.doc_meta = Some(meta);
-    SceneGraph {
-        pages: vec![p],
-        block_metrics: vec![BlockLayoutMetric {
-            block_index: 0,
-            utf16_min: 0,
-            utf16_max: total_u16,
-            page_index: 0,
+
+    let mut page_chunks: Vec<(String, u32, u32)> = Vec::new();
+    let mut u16_pos = 0u32;
+    for raw_sec in clean_vertical.split([SECTION_BREAK_CHAR, '\u{000C}']) {
+        let sec_u16_len = raw_sec.encode_utf16().count() as u32;
+        if raw_sec.is_empty() && !page_chunks.is_empty() {
+            u16_pos = u16_pos.saturating_add(1);
+            continue;
+        }
+        if let Some(face) = cfg.active_shaping_face(false) {
+            let vlayout = layout_vertical_paragraph(
+                raw_sec,
+                u16_pos,
+                face,
+                None,
+                &VerticalLayoutParams {
+                    mode: cfg.writing_mode,
+                    font_size: Q26Pt(font_fp.0),
+                    start_x,
+                    top_y: Q26Pt(top_m.0),
+                    max_column_height: Q26Pt(avail_h),
+                    column_width: Q26Pt(col_w),
+                    column_gap: Q26Pt(col_gap),
+                    enable_tate_chu_yoko_2digit: true,
+                },
+            );
+            if vlayout.columns.len() <= cols_per_page {
+                page_chunks.push((
+                    raw_sec.to_string(),
+                    u16_pos,
+                    u16_pos.saturating_add(sec_u16_len),
+                ));
+            } else {
+                for col_slice in vlayout.columns.chunks(cols_per_page) {
+                    let mut chunk_text = String::new();
+                    let mut chunk_start = u32::MAX;
+                    let mut chunk_end = 0u32;
+                    for (ci, col) in col_slice.iter().enumerate() {
+                        if ci > 0 && !chunk_text.ends_with('\n') {
+                            chunk_text.push('\n');
+                        }
+                        for g in &col.glyphs {
+                            chunk_start = chunk_start.min(g.cluster_utf16);
+                            chunk_end = chunk_end
+                                .max(g.cluster_utf16.saturating_add(g.cluster_utf16_len as u32));
+                            chunk_text.push_str(&g.text);
+                        }
+                    }
+                    if chunk_start == u32::MAX {
+                        chunk_start = u16_pos;
+                        chunk_end = u16_pos;
+                    }
+                    page_chunks.push((chunk_text, chunk_start, chunk_end));
+                }
+            }
+        } else {
+            let chars_per_col = ((avail_h / font_fp.0.max(FpPt::SCALE)).max(1)) as usize;
+            let chars_per_page = chars_per_col.saturating_mul(cols_per_page).max(1);
+            let all_chars: Vec<char> = raw_sec.chars().collect();
+            if all_chars.len() <= chars_per_page {
+                page_chunks.push((
+                    raw_sec.to_string(),
+                    u16_pos,
+                    u16_pos.saturating_add(sec_u16_len),
+                ));
+            } else {
+                let mut cur_u16 = u16_pos;
+                for sl in all_chars.chunks(chars_per_page) {
+                    let s: String = sl.iter().collect();
+                    let len_u16 = s.encode_utf16().count() as u32;
+                    page_chunks.push((s, cur_u16, cur_u16.saturating_add(len_u16)));
+                    cur_u16 = cur_u16.saturating_add(len_u16);
+                }
+            }
+        }
+        u16_pos = u16_pos.saturating_add(sec_u16_len).saturating_add(1);
+    }
+    if page_chunks.is_empty() {
+        page_chunks.push((String::new(), 0, total_u16));
+    }
+
+    let total_pages = page_chunks.len();
+    let total_pages_str = total_pages.to_string();
+    let mut pages = Vec::with_capacity(total_pages);
+    let mut block_metrics = Vec::with_capacity(total_pages);
+    for (p_idx, (chunk_text, u_start, u_end)) in page_chunks.into_iter().enumerate() {
+        let p_num_str = (p_idx + 1).to_string();
+        let prim = PagePrimitive::VerticalTextFlow {
+            text: chunk_text,
+            font_size: font_fp,
+            top_margin: top_m,
+            bottom_margin: bot_m,
+            mode: cfg.writing_mode,
+        };
+        let mut p = PageScene {
+            page_number: p_idx + 1,
+            width: page_w,
+            height: page_h,
+            left_margin: left_m,
+            right_margin: right_m,
+            header_y,
+            footer_y,
+            header_resolved: setup
+                .header_text
+                .replace("{page}", &p_num_str)
+                .replace("{pages}", &total_pages_str),
+            footer_resolved: setup
+                .footer_text
+                .replace("{page}", &p_num_str)
+                .replace("{pages}", &total_pages_str),
+            primitives: vec![prim],
+            lines: Vec::new(),
+            hit_rects: Vec::new(),
+            floating_hit_rects: Vec::new(),
+            shaping_face: cfg.active_shaping_face(false).cloned(),
+            bold_shaping_face: cfg.bold_shaping_face.clone(),
+            font_registry: cfg.font_registry.clone(),
+            glyph_render_mode: cfg.glyph_render_mode,
+            drawable_scene: meta.drawable_scene.clone(),
+            raw_media_assets: meta.raw_media_assets.clone(),
+            master_info: None,
+            canvas_background_hex: None,
+        };
+        p.hit_rects.push(HitRect {
+            utf16_start: u_start,
+            utf16_end: u_end,
+            x: left_m,
+            y: top_m,
+            width: FpPt((page_w.0 - left_m.0 - right_m.0).max(64)),
+            height: FpPt((page_h.0 - top_m.0 - bot_m.0).max(64)),
+        });
+        block_metrics.push(BlockLayoutMetric {
+            block_index: p_idx,
+            utf16_min: u_start,
+            utf16_max: u_end,
+            page_index: p_idx,
             section_index: 0,
             column_index: 0,
             line_start_idx: 0,
@@ -366,8 +715,17 @@ pub(crate) fn paginate_vertical_writing_mode(
             x_right: FpPt(page_w.0 - right_m.0),
             y_top: top_m,
             y_bottom: FpPt(page_h.0 - bot_m.0),
-            fingerprint: 0x5645_5254,
-        }],
+            fingerprint: 0x5645_5254 ^ (p_idx as u64),
+        });
+        pages.push(p);
+    }
+    let doc_mode = meta.document_mode;
+    let facing_spec = meta.facing_pages.clone();
+    let digests: Vec<u64> = pages.iter().map(compute_single_page_digest_fnv64).collect();
+    cache.doc_meta = Some(meta);
+    SceneGraph {
+        pages,
+        block_metrics,
         floating_metrics: Vec::new(),
         document_mode: doc_mode,
         facing_pages: facing_spec,
@@ -406,6 +764,35 @@ fn resolve_footnote_para_style(meta: &CachedDocMetadata) -> ParagraphStyleSummar
     }
 }
 
+fn resolve_footnote_inter_gap_q26(
+    fn_style: &ParagraphStyleSummary,
+    meta: &CachedDocMetadata,
+) -> i32 {
+    let pol_gap = meta.footnote_policy.line_gap_pt;
+    if pol_gap > 0.0 && (pol_gap - 3.0).abs() > 0.05 {
+        let calibrated = if (pol_gap - 10.0).abs() < 0.05 && fn_style.font_family == "Helvetica" {
+            10.5
+        } else {
+            pol_gap
+        };
+        return FpPt::from_f32(calibrated.clamp(2.0, 24.0)).0;
+    }
+    if fn_style.space_after_pt >= 8.0 {
+        return FpPt::from_f32(fn_style.space_after_pt.clamp(8.0, 24.0)).0;
+    }
+    FpPt::from_f32(10.5).0
+}
+
+fn resolve_footnote_sep_width_q26(base_avail_w: i32, meta: &CachedDocMetadata) -> i32 {
+    let pol_w = meta.footnote_policy.separator_rule_width_pt;
+    let target_pt = if pol_w > 12.0 && (pol_w - 132.0).abs() > 0.5 {
+        pol_w
+    } else {
+        100.0
+    };
+    FpPt::from_f32(target_pt).0.min(base_avail_w / 2)
+}
+
 pub(crate) fn measure_footnotes_reserve_q26(
     existing: &[FootnoteEntry],
     pending: &[FootnoteEntry],
@@ -426,7 +813,7 @@ pub(crate) fn measure_footnotes_reserve_q26(
     } else {
         FpPt::from_f32(18.0).0
     };
-    let fn_inter_gap = FpPt::from_f32(10.5).0;
+    let fn_inter_gap = resolve_footnote_inter_gap_q26(&fn_measure_style, meta);
     let mut total_lines = 0i32;
     let mut fn_count = 0i32;
     let fn_avail_w =
@@ -444,7 +831,15 @@ pub(crate) fn measure_footnotes_reserve_q26(
         total_lines += (sh.lines.len() as i32).max(1);
         fn_count += 1;
     }
-    total_lines * fn_line_h + (fn_count.saturating_sub(1)) * fn_inter_gap + fn_sep_pad
+    let raw_h = total_lines * fn_line_h + (fn_count.saturating_sub(1)) * fn_inter_gap + fn_sep_pad;
+    let max_ratio = meta.footnote_policy.max_page_height_ratio.clamp(0.15, 0.85);
+    let page_body_h = FpPt::from_f32(
+        (meta.setup.page_height_pt - meta.setup.top_margin_pt - meta.setup.bottom_margin_pt)
+            .max(120.0),
+    )
+    .0;
+    let max_fn_h = ((page_body_h as f32) * max_ratio).round() as i32;
+    raw_h.min(max_fn_h.max(fn_line_h + fn_sep_pad))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -454,6 +849,8 @@ pub(crate) fn flush_page_scene(
     lines: &mut Vec<PositionedLine>,
     hits: &mut Vec<HitRect>,
     page_fns: &mut Vec<FootnoteEntry>,
+    text_effects: &mut BTreeMap<(u32, usize), InlineTextEffects>,
+    rubies: &mut Vec<RubyAnnotationOverlay>,
     wrap_grid: &mut FloatingWrapBitGrid,
     word_cache: &mut ShapingWordCache,
     meta: &CachedDocMetadata,
@@ -499,7 +896,7 @@ pub(crate) fn flush_page_scene(
             total_fn_lines += (sh.lines.len() as i32).max(1);
             shaped_fns.push((f.anchor_utf16, num_str, sh));
         }
-        let fn_inter_gap = FpPt::from_f32(10.5).0;
+        let fn_inter_gap = resolve_footnote_inter_gap_q26(&fn_style, meta);
         let fn_total_h = total_fn_lines.max(1) * fn_line_h
             + ((shaped_fns.len().saturating_sub(1)) as i32) * fn_inter_gap;
         let eff_fn_bottom_y =
@@ -515,7 +912,7 @@ pub(crate) fn flush_page_scene(
             8.0
         };
         let sep_y = fn_top_y - FpPt::from_f32(sep_gap_pt).0;
-        let sep_w = FpPt::from_f32(100.0).0.min(base_avail_w / 2);
+        let sep_w = resolve_footnote_sep_width_q26(base_avail_w, meta);
         prims.push(PagePrimitive::FootnoteSeparator {
             x: left_m,
             y: FpPt(sep_y),
@@ -663,12 +1060,17 @@ pub(crate) fn flush_page_scene(
     let mut page_prims = std::mem::take(prims);
     let mut page_lines = std::mem::take(lines);
     let mut page_hits = std::mem::take(hits);
+    let page_effects = std::mem::take(text_effects);
+    let mut page_rubies = std::mem::take(rubies);
     if dx_mirror != 0 {
         for ln in &mut page_lines {
             ln.x = FpPt(ln.x.0 + dx_mirror);
         }
         for hr in &mut page_hits {
             hr.x = FpPt(hr.x.0 + dx_mirror);
+        }
+        for rb in &mut page_rubies {
+            rb.x = FpPt(rb.x.0 + dx_mirror);
         }
         for pr in &mut page_prims {
             match pr {
@@ -685,6 +1087,12 @@ pub(crate) fn flush_page_scene(
                 _ => {}
             }
         }
+    }
+    if !page_effects.is_empty() || !page_rubies.is_empty() {
+        page_prims.push(PagePrimitive::TextEffectsMetadata {
+            effects: page_effects,
+            rubies: page_rubies,
+        });
     }
     pages.push(PageScene {
         page_number: next_p_idx + 1,
@@ -709,9 +1117,11 @@ pub(crate) fn flush_page_scene(
         master_info: None,
         canvas_background_hex: None,
     });
-    *wrap_grid = FloatingWrapBitGrid::from_page_shapes_and_drawables(
+    let wrap_dirs = wrap_directions_from_hints(&meta.shape_extended_hints);
+    *wrap_grid = FloatingWrapBitGrid::from_page_shapes_and_drawables_with_policies(
         pages.len(),
         &meta.floating_shapes,
+        &wrap_dirs,
         &meta.drawable_scene,
         &meta.alpha_images,
         FpPt::SCALE,
@@ -905,7 +1315,7 @@ pub(crate) fn attach_floating_page_objects(
     for eq_item in &meta.equations {
         if let ShapeAnchor::PageFloating { page_index } = eq_item.anchor {
             let tp = (page_index as usize).min(pages.len().saturating_sub(1));
-            if let Ok(tset) = eq_item.typeset(&budget_flt) {
+            if let Ok(tset) = typeset_equation_with_layout_metrics(eq_item, cfg, &budget_flt) {
                 let esvg = pgx2_equation::render_equation_group_svg(&tset, 0.0, 0.0, 96);
                 pages[tp].primitives.push(PagePrimitive::EquationBox {
                     equation_id: eq_item.equation_id,

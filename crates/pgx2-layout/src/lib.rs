@@ -81,10 +81,11 @@ pub use pgx2_table::{BncVertAlign, BorderLineStyle};
 #[doc(hidden)]
 pub use scene_types::{
     BlockLayoutMetric, CachedDocMetadata, CachedShapedParagraph, FloatingHitRect,
-    FloatingLayoutMetric, FpPt, HitRect, InlineSegment, LayoutMemoCache, PositionedLine,
-    RenderedTableCell, RenderedTableRow, TableCellBorderEdge, TableCellInlineImageLayout,
-    TableCellMaskVerbQ26, TableCellRichParagraphLayout, TableCellRichRunLayout,
-    TableCellVisualStyle,
+    FloatingLayoutMetric, FpPt, HitRect, InlineSegment, InlineTextEffects, LayoutMemoCache,
+    PositionedLine, RenderedTableCell, RenderedTableRow, RubyAnnotationOverlay,
+    TableCellBorderEdge, TableCellInlineImageLayout, TableCellMaskVerbQ26,
+    TableCellRichParagraphLayout, TableCellRichRunLayout, TableCellVisualStyle, TextDecorationKind,
+    TextShadowSpec,
 };
 #[doc(hidden)]
 pub use scene_types::{HitTarget, KoreanWrapMode, PagePrimitive};

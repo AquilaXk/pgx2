@@ -4,8 +4,8 @@
 
 use crate::fast_relayout::emit_column_rules_if_needed;
 use crate::paginator_objects::{
-    flush_page_scene, layout_and_render_chart_svg, measure_footnotes_reserve_q26, PageMetricsSpec,
-    VisibleTableProjection,
+    flush_page_scene, layout_and_render_chart_svg, measure_footnotes_reserve_q26,
+    typeset_equation_with_layout_metrics, PageMetricsSpec, VisibleTableProjection,
 };
 use crate::*;
 use pgx2_container::fnv1a_64;
@@ -35,6 +35,8 @@ pub(crate) struct PaginatorFlowState {
     pub(crate) cur_lines: Vec<PositionedLine>,
     pub(crate) cur_hits: Vec<HitRect>,
     pub(crate) cur_footnotes: Vec<FootnoteEntry>,
+    pub(crate) cur_text_effects: BTreeMap<(u32, usize), InlineTextEffects>,
+    pub(crate) cur_rubies: Vec<RubyAnnotationOverlay>,
     pub(crate) cur_wrap_grid: FloatingWrapBitGrid,
     pub(crate) cur_col: usize,
     pub(crate) sec_band_top_y: i32,
@@ -72,6 +74,8 @@ pub(crate) fn try_paginate_inline_attachment(
     let cur_lines = &mut st.cur_lines;
     let cur_hits = &mut st.cur_hits;
     let cur_footnotes = &mut st.cur_footnotes;
+    let cur_text_effects = &mut st.cur_text_effects;
+    let cur_rubies = &mut st.cur_rubies;
     let cur_wrap_grid = &mut st.cur_wrap_grid;
     let cur_col = &mut st.cur_col;
     let sec_band_top_y = &mut st.sec_band_top_y;
@@ -94,10 +98,12 @@ pub(crate) fn try_paginate_inline_attachment(
                       lines: &mut Vec<PositionedLine>,
                       hits: &mut Vec<HitRect>,
                       fns: &mut Vec<FootnoteEntry>,
+                      effects: &mut BTreeMap<(u32, usize), InlineTextEffects>,
+                      rubies: &mut Vec<RubyAnnotationOverlay>,
                       wg: &mut FloatingWrapBitGrid,
                       wc: &mut pgx2_shaping::ShapingWordCache| {
         flush_page_scene(
-            pages, prims, lines, hits, fns, wg, wc, meta, setup, cfg, spec,
+            pages, prims, lines, hits, fns, effects, rubies, wg, wc, meta, setup, cfg, spec,
         );
     };
     if trimmed_att == "\u{FFFC}" {
@@ -140,7 +146,12 @@ pub(crate) fn try_paginate_inline_attachment(
         if let Some(sh_list) = anchored_shapes_by_u16.get(&att_offset) {
             for &sh in sh_list {
                 anchored_shape_pages.insert(sh.shape_id, pages.len());
-                cur_wrap_grid.insert_shape(sh, FpPt::SCALE);
+                let side_policy = meta
+                    .shape_extended_hints
+                    .get(&sh.shape_id)
+                    .map(|&(dir, _, _)| FloatingWrapBitGrid::side_policy_from_code(dir))
+                    .unwrap_or(pgx2_drawable::WrapSidePolicy::BothSides);
+                cur_wrap_grid.insert_shape_with_side_policy(sh, side_policy, FpPt::SCALE);
             }
             let (col_rel_x, col_w) = cols_geom[*cur_col];
             block_metrics.push(BlockLayoutMetric {
@@ -273,6 +284,8 @@ pub(crate) fn try_paginate_inline_attachment(
                         cur_lines,
                         cur_hits,
                         cur_footnotes,
+                        cur_text_effects,
+                        cur_rubies,
                         cur_wrap_grid,
                         &mut cache.word_cache,
                     );
@@ -346,7 +359,7 @@ pub(crate) fn try_paginate_inline_attachment(
         if let Some(eq_item) = equation_by_u16.get(&att_offset) {
             let (col_rel_x, col_w) = cols_geom[*cur_col];
             let budget_e = SecurityBudget::strict_default();
-            let tset = eq_item.typeset(&budget_e)?;
+            let tset = typeset_equation_with_layout_metrics(eq_item, cfg, &budget_e)?;
             let ew = FpPt::from_f32(tset.width_pt);
             let box_h_pt = tset
                 .total_height_pt
@@ -368,6 +381,8 @@ pub(crate) fn try_paginate_inline_attachment(
                     cur_lines,
                     cur_hits,
                     cur_footnotes,
+                    cur_text_effects,
+                    cur_rubies,
                     cur_wrap_grid,
                     &mut cache.word_cache,
                 );
@@ -456,6 +471,8 @@ pub(crate) fn try_paginate_inline_attachment(
                         cur_lines,
                         cur_hits,
                         cur_footnotes,
+                        cur_text_effects,
+                        cur_rubies,
                         cur_wrap_grid,
                         &mut cache.word_cache,
                     );
@@ -548,6 +565,8 @@ pub(crate) fn try_paginate_inline_attachment(
                         cur_lines,
                         cur_hits,
                         cur_footnotes,
+                        cur_text_effects,
+                        cur_rubies,
                         cur_wrap_grid,
                         &mut cache.word_cache,
                     );

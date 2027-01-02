@@ -4,9 +4,11 @@ use crate::{Dpi, FpPt, KoreanWrapMode};
 use pgx2_contracts::{PointQ26, Q26Pt};
 use pgx2_font::{fallback_glyph_metrics, FontFace, FontRegistry, SubstituteFontMetrics};
 use pgx2_shaping::{
-    analyze_line_break_opportunities, layout_vertical_paragraph, render_vertical_layout_svg,
-    solve_knuth_plass_breaks, BreakKind, CjkLineWrapPolicy, OpenTypeFeatureSet, ParagraphDirection,
-    ShapedLine, ShapingWordCache, TextShaper, VerticalLayoutParams, WritingMode,
+    analyze_line_break_opportunities, layout_vertical_paragraph,
+    materialize_line_with_soft_hyphens, render_vertical_layout_svg, solve_knuth_plass_breaks,
+    solve_knuth_plass_breaks_with_soft_hyphens, BreakKind, CjkLineWrapPolicy, OpenTypeFeatureSet,
+    ParagraphDirection, ShapedLine, ShapingWordCache, TextShaper, VerticalLayoutParams,
+    WritingMode,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -52,12 +54,15 @@ fn apply_substitute_advances_to_shaped_line(
             .ok()
             .map(|idx| u16_to_char[idx].1);
         if g.face_id != primary_face_id {
-            let is_noto_kr_fb = registry_opt
-                .and_then(|reg| reg.face(g.face_id))
-                .is_some_and(|fb| {
-                    fb.names.effective_family().contains("Noto Sans KR")
-                        || fb.names.postscript_name.contains("NotoSansKR")
-                });
+            let fb_face_opt = registry_opt.and_then(|reg| reg.face(g.face_id));
+            let is_noto_kr_fb = fb_face_opt.is_some_and(|fb| {
+                fb.names.effective_family().contains("Noto Sans KR")
+                    || fb.names.postscript_name.contains("NotoSansKR")
+            });
+            let is_dejavu_fb = fb_face_opt.is_some_and(|fb| {
+                fb.names.effective_family().contains("DejaVu")
+                    || fb.names.postscript_name.contains("DejaVu")
+            });
             let new_adv = if is_noto_kr_fb {
                 if let Some(ch) = ch_opt {
                     let code = ch as u32;
@@ -68,11 +73,38 @@ fn apply_substitute_advances_to_shaped_line(
                         || (0x3400..=0x4DBF).contains(&code)
                     {
                         Some(((q_size.0 as i64) * 865 + 500) / 1000)
+                    } else if (0xAC00..=0xD7A3).contains(&code) {
+                        Some(((q_size.0 as i64) * 920 + 500) / 1000)
                     } else {
                         None
                     };
                     if let Some(t) = target {
                         let t_q26 = Q26Pt(t as i32);
+                        g.x_offset = Q26Pt(g.x_offset.0 + (t_q26.0 - old_adv.0) / 2);
+                        t_q26
+                    } else {
+                        old_adv
+                    }
+                } else {
+                    old_adv
+                }
+            } else if is_dejavu_fb && !g.is_mark && old_adv.0 > 0 {
+                if let Some(ch) = ch_opt {
+                    let code = ch as u32;
+                    let scale_pct = if (0x0600..=0x06FF).contains(&code)
+                        || (0x0750..=0x077F).contains(&code)
+                        || (0x08A0..=0x08FF).contains(&code)
+                        || (0xFB50..=0xFDFF).contains(&code)
+                        || (0xFE70..=0xFEFF).contains(&code)
+                    {
+                        Some(68i64)
+                    } else if (0x0590..=0x05FF).contains(&code) {
+                        Some(76i64)
+                    } else {
+                        None
+                    };
+                    if let Some(pct) = scale_pct {
+                        let t_q26 = Q26Pt((((old_adv.0 as i64) * pct + 50) / 100).max(1) as i32);
                         g.x_offset = Q26Pt(g.x_offset.0 + (t_q26.0 - old_adv.0) / 2);
                         t_q26
                     } else {
@@ -152,6 +184,45 @@ pub fn shape_and_wrap_paragraph_opentype(
     )
 }
 
+/// Applies AAT `trak` table optical tracking (when present and `substitute` is inactive) plus
+/// explicit character tracking in Q26 points to each non-mark glyph advance on a shaped line.
+pub(crate) fn apply_tracking_to_shaped_line(
+    shaped: &mut ShapedLine,
+    face: &FontFace,
+    q_size: Q26Pt,
+    explicit_tracking_q26: i32,
+    apply_font_trak: bool,
+) {
+    let trak_q26 = if apply_font_trak {
+        face.trak
+            .as_ref()
+            .map(|t| {
+                let u = t.tracking_units_for_size(q_size, 0) as i32;
+                if u != 0 {
+                    face.design_units_to_q26(u, q_size).0
+                } else {
+                    0
+                }
+            })
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let delta_q26 = explicit_tracking_q26.saturating_add(trak_q26);
+    if delta_q26 == 0 || shaped.glyphs.is_empty() {
+        return;
+    }
+    let last_non_mark = shaped.glyphs.iter().rposition(|g| !g.is_mark);
+    let mut total = 0i32;
+    for (idx, g) in shaped.glyphs.iter_mut().enumerate() {
+        if !g.is_mark && Some(idx) != last_non_mark {
+            g.x_advance = Q26Pt(g.x_advance.0.saturating_add(delta_q26).max(0));
+        }
+        total = total.saturating_add(g.x_advance.0);
+    }
+    shaped.total_advance = Q26Pt(total);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
     display_text: &str,
@@ -169,6 +240,45 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
     substitute: Option<SubstituteFontMetrics>,
     para_dir: ParagraphDirection,
 ) -> Vec<(String, u32, u32, i32, Option<ShapedLine>)> {
+    shape_and_wrap_paragraph_opentype_calibrated_ext(
+        display_text,
+        para_u16_base,
+        avail_width_q26,
+        avail_width_q26,
+        font_size,
+        bold,
+        wrap_mode,
+        use_knuth_plass,
+        face,
+        registry_opt,
+        primary_face_id,
+        features,
+        word_cache,
+        substitute,
+        para_dir,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated_ext(
+    display_text: &str,
+    para_u16_base: u32,
+    first_line_avail_w_q26: i32,
+    avail_width_q26: i32,
+    font_size: FpPt,
+    bold: bool,
+    wrap_mode: KoreanWrapMode,
+    use_knuth_plass: bool,
+    face: &FontFace,
+    registry_opt: Option<&FontRegistry>,
+    primary_face_id: usize,
+    features: &OpenTypeFeatureSet,
+    word_cache: &mut ShapingWordCache,
+    substitute: Option<SubstituteFontMetrics>,
+    para_dir: ParagraphDirection,
+    explicit_tracking_q26: i32,
+) -> Vec<(String, u32, u32, i32, Option<ShapedLine>)> {
     let q_size = Q26Pt(font_size.0);
     if display_text.is_empty() {
         let _ = bold;
@@ -181,6 +291,7 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
     };
     let chars: Vec<char> = display_text.chars().collect();
     let opportunities = analyze_line_break_opportunities(display_text, policy);
+    let has_soft_hyphen = display_text.contains('\u{00AD}');
 
     let mut char_u16_starts = Vec::with_capacity(chars.len() + 1);
     let mut char_byte_starts = Vec::with_capacity(chars.len() + 1);
@@ -252,11 +363,31 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
             },
         );
     }
+    apply_tracking_to_shaped_line(
+        &mut full_shaped,
+        face,
+        q_size,
+        explicit_tracking_q26,
+        substitute.is_none(),
+    );
 
     let has_soft_break = display_text.contains('\u{2028}');
-    if full_shaped.total_advance.0 <= avail_width_q26 && !has_soft_break {
+    if full_shaped.total_advance.0 <= first_line_avail_w_q26 && !has_soft_break {
+        let out_txt = if has_soft_hyphen {
+            materialize_line_with_soft_hyphens(
+                &chars,
+                pgx2_shaping::SoftHyphenBreakSegment {
+                    start_idx: 0,
+                    end_idx: chars.len(),
+                    width_q26: full_shaped.total_advance.0,
+                    emits_hyphen: false,
+                },
+            )
+        } else {
+            display_text.to_string()
+        };
         return vec![(
-            display_text.to_string(),
+            out_txt,
             para_u16_base,
             cur_u16,
             full_shaped.total_advance.0,
@@ -293,27 +424,75 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
         }
     }
 
-    let line_char_ranges: Vec<(usize, usize)> = if use_knuth_plass {
-        let is_sp: Vec<bool> = chars.iter().map(|&c| c == ' ').collect();
-        solve_knuth_plass_breaks(&per_char_adv, &is_sp, &opportunities, avail_width_q26)
-            .into_iter()
-            .map(|seg| (seg.start_idx, seg.end_idx))
-            .collect()
+    let hyphen_w_q26 = if has_soft_hyphen {
+        let gid = face.glyph_id('-');
+        if gid != 0 {
+            face.glyph_advance_q26(gid, q_size).0.max(1)
+        } else {
+            (q_size.0 / 3).max(1)
+        }
     } else {
-        greedy_break_from_opportunities(&chars, &per_char_adv, &opportunities, avail_width_q26)
+        0
     };
 
-    let mut lines = Vec::with_capacity(line_char_ranges.len().max(1));
-    for (c_start, c_end) in line_char_ranges {
+    let uniform_width = first_line_avail_w_q26 == avail_width_q26;
+    let line_specs: Vec<(usize, usize, bool)> =
+        if use_knuth_plass && uniform_width && !has_soft_break {
+            let is_sp: Vec<bool> = chars.iter().map(|&c| c == ' ').collect();
+            if has_soft_hyphen {
+                solve_knuth_plass_breaks_with_soft_hyphens(
+                    &chars,
+                    &per_char_adv,
+                    &is_sp,
+                    &opportunities,
+                    avail_width_q26,
+                    hyphen_w_q26,
+                )
+                .into_iter()
+                .map(|seg| (seg.start_idx, seg.end_idx, seg.emits_hyphen))
+                .collect()
+            } else {
+                solve_knuth_plass_breaks(&per_char_adv, &is_sp, &opportunities, avail_width_q26)
+                    .into_iter()
+                    .map(|seg| (seg.start_idx, seg.end_idx, false))
+                    .collect()
+            }
+        } else {
+            greedy_break_from_opportunities_ext(
+                &chars,
+                &per_char_adv,
+                &opportunities,
+                first_line_avail_w_q26,
+                avail_width_q26,
+                hyphen_w_q26,
+            )
+        };
+
+    let mut lines = Vec::with_capacity(line_specs.len().max(1));
+    for (c_start, c_end, broke_at_shy) in line_specs {
         let mut trim_end = c_end;
         while trim_end > c_start
             && (chars[trim_end - 1] == ' ' || chars[trim_end - 1] == '\u{2028}')
         {
             trim_end -= 1;
         }
-        let b0 = char_byte_starts[c_start];
-        let b1 = char_byte_starts[trim_end];
-        let sub_str = &display_text[b0..b1];
+        let sub_owned: String;
+        let sub_str: &str = if has_soft_hyphen {
+            sub_owned = materialize_line_with_soft_hyphens(
+                &chars,
+                pgx2_shaping::SoftHyphenBreakSegment {
+                    start_idx: c_start,
+                    end_idx: trim_end,
+                    width_q26: 0,
+                    emits_hyphen: broke_at_shy,
+                },
+            );
+            sub_owned.as_str()
+        } else {
+            let b0 = char_byte_starts[c_start];
+            let b1 = char_byte_starts[trim_end];
+            &display_text[b0..b1]
+        };
         let u0 = char_u16_starts[c_start];
         let u1 = char_u16_starts[c_end];
 
@@ -364,6 +543,13 @@ pub(crate) fn shape_and_wrap_paragraph_opentype_calibrated(
                 },
             );
         }
+        apply_tracking_to_shaped_line(
+            &mut shaped_line,
+            face,
+            q_size,
+            explicit_tracking_q26,
+            substitute.is_none(),
+        );
         let w = shaped_line.total_advance.0;
         lines.push((sub_str.to_string(), u0, u1, w, Some(shaped_line)));
     }
@@ -394,15 +580,36 @@ fn count_chars_in_u16_span(slice: &[char], target_u16_len: u16) -> usize {
 #[inline]
 const fn is_zero_width_char(ch: char) -> bool {
     let u = ch as u32;
-    (u >= 0x0300 && u <= 0x036F) || (u >= 0x200B && u <= 0x200F) || u == 0x2028 || u == 0xFEFF
+    u == 0x00AD
+        || (u >= 0x0300 && u <= 0x036F)
+        || (u >= 0x200B && u <= 0x200F)
+        || u == 0x2028
+        || u == 0xFEFF
 }
 
+#[allow(dead_code)]
 pub(crate) fn greedy_break_from_opportunities(
     chars: &[char],
     advs: &[i32],
     opps: &[BreakKind],
     avail_w: i32,
 ) -> Vec<(usize, usize)> {
+    greedy_break_from_opportunities_ext(chars, advs, opps, avail_w, avail_w, 0)
+        .into_iter()
+        .map(|(s, e, _)| (s, e))
+        .collect()
+}
+
+/// Greedy UAX#14 line wrapper supporting distinct first-line width (hanging/first-line indents)
+/// and `U+00AD` soft-hyphen breaking (emitting a trailing hyphen only at broken soft hyphens).
+pub(crate) fn greedy_break_from_opportunities_ext(
+    chars: &[char],
+    advs: &[i32],
+    opps: &[BreakKind],
+    first_line_avail_w: i32,
+    subsequent_avail_w: i32,
+    hyphen_w: i32,
+) -> Vec<(usize, usize, bool)> {
     let n = chars.len();
     let mut out = Vec::new();
     let mut line_start = 0usize;
@@ -414,22 +621,27 @@ pub(crate) fn greedy_break_from_opportunities(
         if line_start >= n {
             break;
         }
+        let line_avail_w = if out.is_empty() {
+            first_line_avail_w
+        } else {
+            subsequent_avail_w
+        };
         let mut cur_w = 0i32;
-        let mut last_allowed: Option<usize> = None;
+        let mut last_allowed: Option<(usize, bool)> = None;
         let mut idx = line_start;
         let mut broke = false;
 
         while idx < n {
             if chars[idx] == '\u{2028}' {
-                out.push((line_start, idx + 1));
+                out.push((line_start, idx + 1, false));
                 line_start = idx + 1;
                 broke = true;
                 break;
             }
             let cw = advs[idx];
-            if idx > line_start && cur_w + cw > avail_w && chars[idx] != ' ' {
-                let split_at = last_allowed.unwrap_or(idx);
-                out.push((line_start, split_at));
+            if idx > line_start && cur_w + cw > line_avail_w && chars[idx] != ' ' {
+                let (split_at, shy) = last_allowed.unwrap_or((idx, false));
+                out.push((line_start, split_at, shy));
                 line_start = split_at;
                 broke = true;
                 break;
@@ -437,19 +649,25 @@ pub(crate) fn greedy_break_from_opportunities(
             cur_w += cw;
             let op = opps.get(idx).copied().unwrap_or(BreakKind::Allowed);
             if op == BreakKind::Mandatory {
-                out.push((line_start, idx + 1));
+                out.push((line_start, idx + 1, false));
                 line_start = idx + 1;
                 broke = true;
                 break;
             }
             if op == BreakKind::Allowed {
-                last_allowed = Some(idx + 1);
+                if chars[idx] == '\u{00AD}' {
+                    if cur_w + hyphen_w <= line_avail_w {
+                        last_allowed = Some((idx + 1, true));
+                    }
+                } else {
+                    last_allowed = Some((idx + 1, false));
+                }
             }
             idx += 1;
         }
 
         if !broke {
-            out.push((line_start, n));
+            out.push((line_start, n, false));
             break;
         }
     }

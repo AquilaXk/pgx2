@@ -257,10 +257,13 @@ pub fn paginate_page_layout_mode(
     }
 
     let mut wrap_grids = BTreeMap::new();
+    let wrap_dirs =
+        crate::paginator_objects::wrap_directions_from_hints(&meta.shape_extended_hints);
     for p_idx in 0..pages.len() {
-        let wg = FloatingWrapBitGrid::from_page_shapes_and_drawables(
+        let wg = FloatingWrapBitGrid::from_page_shapes_and_drawables_with_policies(
             p_idx,
             &meta.floating_shapes,
+            &wrap_dirs,
             &meta.drawable_scene,
             &meta.alpha_images,
             FpPt::SCALE,
@@ -352,7 +355,9 @@ pub fn paginate_page_layout_mode(
             }
             ShapeAnchor::TextAnchored { .. } => 0,
         };
-        if let Ok(tset) = eq_item.typeset(&budget) {
+        if let Ok(tset) =
+            crate::paginator_objects::typeset_equation_with_layout_metrics(eq_item, cfg, &budget)
+        {
             let esvg = pgx2_equation::render_equation_group_svg(&tset, 0.0, 0.0, 96);
             pages[tp].primitives.push(PagePrimitive::EquationBox {
                 equation_id: eq_item.equation_id,
@@ -998,10 +1003,13 @@ pub fn enhance_word_processing_scene(
                 page_is_blank_parity.push(false);
             }
             let mut wrap_grids = BTreeMap::new();
+            let wrap_dirs =
+                crate::paginator_objects::wrap_directions_from_hints(&meta.shape_extended_hints);
             for p_idx in 0..pages.len() {
-                let wg = FloatingWrapBitGrid::from_page_shapes_and_drawables(
+                let wg = FloatingWrapBitGrid::from_page_shapes_and_drawables_with_policies(
                     p_idx,
                     &meta.floating_shapes,
+                    &wrap_dirs,
                     &meta.drawable_scene,
                     &meta.alpha_images,
                     FpPt::SCALE,

@@ -1275,3 +1275,106 @@ fn floating_shape_middle_vertical_align_keeps_multiline_text_in_bounds() {
         "expected >=3 multiline brochure cards, got {checked}"
     );
 }
+
+#[test]
+fn multilingual_cjk_rtl_bidi_and_footnotes_layout_regression() {
+    let cfg = LayoutConfig::with_system_fonts();
+    let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let multi =
+        base.join("../../fixtures/samples/native_pages/native_multilingual_cjk_rtl_bidi.pages");
+    if multi.exists() {
+        let mut doc = PagesDocument::open_path(&multi).expect("open multilingual");
+        let scene = paginate_document(&mut doc, &cfg).expect("paginate multilingual");
+        assert!(!scene.pages.is_empty());
+        assert!(scene.pages[0].lines.len() >= 18);
+        assert!(scene.pages[0].lines.iter().any(|l| l.shaped.is_some()));
+    }
+    let fn_path =
+        base.join("../../fixtures/samples/native_pages/native_modern_footnotes_endnotes.pages");
+    if fn_path.exists() {
+        let mut doc = PagesDocument::open_path(&fn_path).expect("open footnotes");
+        let scene = paginate_document(&mut doc, &cfg).expect("paginate footnotes");
+        assert!(!scene.pages.is_empty());
+        assert!(scene.pages[0].lines.len() >= 15);
+        let eff_cnt = scene.pages[0]
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                PagePrimitive::TextEffectsMetadata { effects, .. } => Some(effects.len()),
+                _ => None,
+            })
+            .sum::<usize>();
+        assert!(eff_cnt <= 2);
+    }
+    let eq_path = base.join("../../fixtures/samples/native_pages/native_advanced_equation.pages");
+    if eq_path.exists() {
+        let mut doc = PagesDocument::open_path(&eq_path).expect("open equation");
+        let scene = paginate_document(&mut doc, &cfg).expect("paginate equation");
+        assert!(!scene.pages.is_empty());
+        assert!(scene.pages[0]
+            .primitives
+            .iter()
+            .any(|p| matches!(p, PagePrimitive::EquationBox { .. })));
+    }
+}
+
+#[test]
+fn p0_8_p1_3_p1_4_layout_invariants_and_fail_closed_bounds() {
+    let mut eff = InlineTextEffects::default();
+    assert!(eff.is_empty());
+    eff.underline_kind = TextDecorationKind::Wavy;
+    assert!(!eff.is_empty());
+
+    let cfg = LayoutConfig::with_system_fonts();
+    let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let fixtures = [
+        (
+            "../../fixtures/samples/native_pages/native_resume_cv_layout.pages",
+            10usize,
+        ),
+        (
+            "../../fixtures/samples/native_pages/native_nested_lists_links_callouts.pages",
+            15usize,
+        ),
+        (
+            "../../fixtures/samples/native_pages/native_modern_headers_footers_pagenum.pages",
+            5usize,
+        ),
+        (
+            "../../fixtures/samples/native_pages/native_advanced_multicolumn.pages",
+            10usize,
+        ),
+    ];
+    for (rel, min_lines) in fixtures {
+        let p = base.join(rel);
+        if !p.exists() {
+            continue;
+        }
+        let mut doc = PagesDocument::open_path(&p).expect("open fixture");
+        let scene = paginate_document(&mut doc, &cfg).expect("paginate fixture");
+        assert!(!scene.pages.is_empty(), "empty scene for {rel}");
+        assert!(
+            scene.pages[0].lines.len() >= min_lines,
+            "too few lines on {rel}: {}",
+            scene.pages[0].lines.len()
+        );
+        assert!(
+            !scene.pages[0].header_resolved.contains("2026-12-23")
+                && !scene.pages[0].footer_resolved.contains("2026-12-23"),
+            "hardcoded date leaked in {rel}"
+        );
+    }
+
+    let mut vertical_cfg = LayoutConfig::with_system_fonts();
+    vertical_cfg.writing_mode = pgx2_shaping::WritingMode::VerticalRl;
+    let multi = base.join("../../fixtures/samples/native_pages/native_korean_typography.pages");
+    if multi.exists() {
+        let mut doc = PagesDocument::open_path(&multi).expect("open korean");
+        let scene = paginate_document(&mut doc, &vertical_cfg).expect("paginate vertical");
+        assert!(!scene.pages.is_empty());
+        assert!(scene.pages[0]
+            .primitives
+            .iter()
+            .any(|p| matches!(p, PagePrimitive::VerticalTextFlow { .. })));
+    }
+}

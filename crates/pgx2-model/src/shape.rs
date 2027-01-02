@@ -70,14 +70,65 @@ impl TextWrapMode {
         msg.encode()
     }
 
+    /// Encodes `TSD.ExteriorTextWrapArchive` with an explicit wrap direction code
+    /// (`0 = LeftOnly`, `1 = RightOnly`, `2 = BothSides`, `3 = LargestSide`).
+    #[doc(hidden)]
+    pub fn encode_exterior_wrap_with_direction(&self, direction: u8) -> Vec<u8> {
+        let mut msg = RawMessage::default();
+        let dir = (direction as u64).min(3);
+        match self {
+            TextWrapMode::NoneOverlay => {
+                msg.set_varint(1, 5);
+                msg.set_varint(2, dir);
+                msg.set_f32(4, 0.0);
+            }
+            TextWrapMode::AroundBoundingBox { margin_pt } => {
+                msg.set_varint(1, 1);
+                msg.set_varint(2, dir);
+                msg.set_varint(3, 0);
+                msg.set_f32(4, *margin_pt);
+            }
+            TextWrapMode::AroundContour { margin_pt } => {
+                msg.set_varint(1, 2);
+                msg.set_varint(2, dir);
+                msg.set_varint(3, 1);
+                msg.set_f32(4, *margin_pt);
+            }
+            TextWrapMode::AroundAlphaChannel {
+                margin_pt,
+                alpha_threshold,
+            } => {
+                msg.set_varint(1, 3);
+                msg.set_varint(2, dir);
+                msg.set_varint(3, 2);
+                msg.set_f32(4, *margin_pt);
+                msg.set_f32(5, (*alpha_threshold as f32) / 255.0);
+            }
+            TextWrapMode::AboveAndBelow { margin_pt } => {
+                msg.set_varint(1, 4);
+                msg.set_varint(2, dir);
+                msg.set_f32(4, *margin_pt);
+            }
+        }
+        msg.encode()
+    }
+
     pub fn decode_exterior_wrap(bytes: &[u8]) -> Result<Self, WireError> {
+        Self::decode_exterior_wrap_with_direction(bytes).map(|(mode, _)| mode)
+    }
+
+    /// Decodes `TSD.ExteriorTextWrapArchive` returning both `TextWrapMode` and the wrap direction
+    /// field `f2` (`0 = LeftOnly`, `1 = RightOnly`, `2 = BothSides`, `3 = LargestSide`).
+    #[doc(hidden)]
+    pub fn decode_exterior_wrap_with_direction(bytes: &[u8]) -> Result<(Self, u8), WireError> {
         let msg = RawMessage::decode(bytes)?;
         let kind = msg.get_varint(1).unwrap_or(1);
+        let direction = msg.get_varint(2).unwrap_or(2).min(3) as u8;
         let fit_sub = msg.get_varint(3).unwrap_or(0);
         let margin = msg.get_f32(4).unwrap_or(12.0).max(0.0);
         let alpha_threshold =
             (msg.get_f32(5).unwrap_or(0.5).clamp(0.01, 0.99) * 255.0).round() as u8;
-        Ok(match kind {
+        let mode = match kind {
             0 | 5 => TextWrapMode::NoneOverlay,
             2 => TextWrapMode::AroundContour { margin_pt: margin },
             3 => TextWrapMode::AroundAlphaChannel {
@@ -93,7 +144,8 @@ impl TextWrapMode {
                 },
                 _ => TextWrapMode::AroundBoundingBox { margin_pt: margin },
             },
-        })
+        };
+        Ok((mode, direction))
     }
 }
 
@@ -139,6 +191,162 @@ pub struct FloatingShape {
     pub char_runs: Vec<StyleRun>,
     pub bezier_path: Option<String>,
     pub tail_arrow: bool,
+}
+
+impl FloatingShape {
+    /// Decodes per-shape extended wrap direction (`0=LeftOnly`, `1=RightOnly`, `2=BothSides`,
+    /// `3=LargestSide`), `shrink_to_fit`, and `kFrameAlignJustify` (`vertical_align == 3`) hints
+    /// from the document's `TSWP.ShapeInfoArchive` and `TSWP.ShapeStyleArchive` objects.
+    #[doc(hidden)]
+    pub fn decode_extended_wrap_and_frame_hints(
+        doc: &mut crate::PagesDocument,
+    ) -> BTreeMap<ObjectId, (u8, bool, bool)> {
+        type StyleHintEntry = (Option<ObjectId>, Option<bool>, Option<bool>);
+        let mut out = BTreeMap::new();
+        let mut style_hints: BTreeMap<ObjectId, StyleHintEntry> = BTreeMap::new();
+        let mut shape_records: Vec<(ObjectId, u8, Option<ObjectId>)> = Vec::new();
+        let mut comp_keys: Vec<String> = doc.package.iwa_components.keys().cloned().collect();
+        comp_keys.sort();
+        for key in comp_keys {
+            let Some(slot) = doc.package.iwa_components.get_mut(&key) else {
+                continue;
+            };
+            let Ok(objs) = slot.ensure_decoded() else {
+                continue;
+            };
+            for obj in objs {
+                match obj.primary_type() {
+                    Some(MSG_SHAPE_STYLE) => {
+                        let Some(msg) = obj.primary_message() else {
+                            continue;
+                        };
+                        let parent_id = msg
+                            .get_bytes(1)
+                            .and_then(|b| RawMessage::decode(b).ok())
+                            .and_then(|s1| {
+                                s1.get_bytes(1)
+                                    .and_then(|b| RawMessage::decode(b).ok())
+                                    .and_then(|s0| {
+                                        s0.get_bytes(3).and_then(|b| decode_reference(b).ok())
+                                    })
+                                    .or_else(|| {
+                                        s1.get_bytes(3).and_then(|b| decode_reference(b).ok())
+                                    })
+                            });
+                        let mut shrink: Option<bool> = None;
+                        let mut v_justify: Option<bool> = None;
+                        if let Some(pb) = msg.get_bytes(11) {
+                            if let Ok(props) = RawMessage::decode(pb) {
+                                if let Some(va) = props.get_varint(1) {
+                                    v_justify = Some(va == 3);
+                                }
+                                if let Some(stf) = props.get_bool(8) {
+                                    shrink = Some(stf);
+                                }
+                            }
+                        }
+                        style_hints.insert(obj.id, (parent_id, shrink, v_justify));
+                    }
+                    Some(MSG_SHAPE_INFO) => {
+                        let Some(msg) = obj.primary_message() else {
+                            continue;
+                        };
+                        let mut dir: u8 = 2;
+                        let mut style_id: Option<ObjectId> = None;
+                        if let Some(tsd_shape_b) = msg.get_bytes(1) {
+                            if let Ok(tsd_shape) = RawMessage::decode(tsd_shape_b) {
+                                let direct_style = tsd_shape
+                                    .get_bytes(2)
+                                    .and_then(|b| decode_reference(b).ok());
+                                if let Some(sd_b) = tsd_shape.get_bytes(1) {
+                                    if let Ok(sd) = RawMessage::decode(sd_b) {
+                                        style_id = direct_style.or_else(|| {
+                                            sd.get_bytes(2).and_then(|b| decode_reference(b).ok())
+                                        });
+                                        let mut found_wrap = false;
+                                        if let Some(wr_b) =
+                                            sd.get_bytes(3).or_else(|| sd.get_bytes(4))
+                                        {
+                                            if let Ok((_, d)) =
+                                                TextWrapMode::decode_exterior_wrap_with_direction(
+                                                    wr_b,
+                                                )
+                                            {
+                                                dir = d;
+                                                found_wrap = true;
+                                            }
+                                        }
+                                        if !found_wrap {
+                                            if let Some(dr_b) = sd.get_bytes(1) {
+                                                if let Ok(dr) = RawMessage::decode(dr_b) {
+                                                    if let Some(wr_b) =
+                                                        dr.get_bytes(3).or_else(|| dr.get_bytes(4))
+                                                    {
+                                                        if let Ok((_, d)) =
+                                                            TextWrapMode::decode_exterior_wrap_with_direction(wr_b)
+                                                        {
+                                                            dir = d;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        shape_records.push((obj.id, dir, style_id));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (sid, dir, style_id) in shape_records {
+            let mut shrink = false;
+            let mut v_justify = false;
+            let mut cur = style_id;
+            let mut hops = 0usize;
+            while let Some(id) = cur {
+                if hops >= 16 {
+                    break;
+                }
+                hops += 1;
+                let Some(&(parent, sh_opt, vj_opt)) = style_hints.get(&id) else {
+                    break;
+                };
+                if let Some(s) = sh_opt {
+                    shrink = s;
+                    break;
+                }
+                if let Some(vj) = vj_opt {
+                    v_justify = vj;
+                }
+                cur = parent;
+            }
+            if !v_justify {
+                let mut cur2 = style_id;
+                let mut hops2 = 0usize;
+                while let Some(id) = cur2 {
+                    if hops2 >= 16 {
+                        break;
+                    }
+                    hops2 += 1;
+                    let Some(&(parent, _, vj_opt)) = style_hints.get(&id) else {
+                        break;
+                    };
+                    if let Some(vj) = vj_opt {
+                        v_justify = vj;
+                        break;
+                    }
+                    cur2 = parent;
+                }
+            }
+            if dir != 2 || shrink || v_justify {
+                out.insert(sid, (dir, shrink, v_justify));
+            }
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -44,6 +44,7 @@ pub struct FloatingWrapBitGrid {
     words: [u64; 4],
     or_summary: u64,
     obstacles: Vec<WrapObstacle>,
+    side_policies: Vec<WrapSidePolicy>,
     contour_grid: Option<ContourWrapBitGrid>,
 }
 
@@ -63,16 +64,40 @@ impl FloatingWrapBitGrid {
             words: [0; 4],
             or_summary: 0,
             obstacles: Vec::new(),
+            side_policies: Vec::new(),
             contour_grid: None,
         }
     }
 
+    pub(crate) fn side_policy_from_code(code: u8) -> WrapSidePolicy {
+        match code {
+            0 => WrapSidePolicy::LeftOnly,
+            1 => WrapSidePolicy::RightOnly,
+            3 => WrapSidePolicy::LargestArea,
+            _ => WrapSidePolicy::BothSides,
+        }
+    }
+
     pub fn from_page_shapes(page_index: usize, shapes: &[FloatingShape], scale_q26: i32) -> Self {
+        Self::from_page_shapes_with_policies(page_index, shapes, &BTreeMap::new(), scale_q26)
+    }
+
+    pub(crate) fn from_page_shapes_with_policies(
+        page_index: usize,
+        shapes: &[FloatingShape],
+        wrap_directions: &BTreeMap<ObjectId, u8>,
+        scale_q26: i32,
+    ) -> Self {
         let mut grid = Self::new();
         let mut contour_obs = Vec::new();
         for sh in shapes {
             if let ShapeAnchor::PageFloating { page_index: p } = sh.anchor {
                 if (p as usize) == page_index {
+                    let side_policy = wrap_directions
+                        .get(&sh.shape_id)
+                        .copied()
+                        .map(Self::side_policy_from_code)
+                        .unwrap_or(WrapSidePolicy::BothSides);
                     if matches!(sh.wrap_mode, TextWrapMode::AroundContour { .. })
                         && sh.corner_radius_pt > 0.5
                     {
@@ -90,11 +115,11 @@ impl FloatingWrapBitGrid {
                             Affine2DQ26::IDENTITY,
                             margin,
                             WrapFitMode::AroundContour,
-                            WrapSidePolicy::BothSides,
+                            side_policy,
                             FillRule::NonZero,
                         ));
                     } else {
-                        grid.insert_shape(sh, scale_q26);
+                        grid.insert_shape_with_side_policy(sh, side_policy, scale_q26);
                     }
                 }
             }
@@ -112,7 +137,26 @@ impl FloatingWrapBitGrid {
         alpha_images: &BTreeMap<String, RasterImage>,
         scale_q26: i32,
     ) -> Self {
-        let mut grid = Self::from_page_shapes(page_index, shapes, scale_q26);
+        Self::from_page_shapes_and_drawables_with_policies(
+            page_index,
+            shapes,
+            &BTreeMap::new(),
+            drawable_scene,
+            alpha_images,
+            scale_q26,
+        )
+    }
+
+    pub(crate) fn from_page_shapes_and_drawables_with_policies(
+        page_index: usize,
+        shapes: &[FloatingShape],
+        wrap_directions: &BTreeMap<ObjectId, u8>,
+        drawable_scene: &DrawableSceneLayer,
+        alpha_images: &BTreeMap<String, RasterImage>,
+        scale_q26: i32,
+    ) -> Self {
+        let mut grid =
+            Self::from_page_shapes_with_policies(page_index, shapes, wrap_directions, scale_q26);
         let d_grid = drawable_scene.build_page_contour_wrap_grid(page_index as u32, alpha_images);
         if !d_grid.is_empty() {
             if let Some(existing) = grid.contour_grid.take() {
@@ -124,6 +168,11 @@ impl FloatingWrapBitGrid {
                             && matches!(sh.wrap_mode, TextWrapMode::AroundContour { .. })
                             && sh.corner_radius_pt > 0.5
                         {
+                            let side_policy = wrap_directions
+                                .get(&sh.shape_id)
+                                .copied()
+                                .map(Self::side_policy_from_code)
+                                .unwrap_or(WrapSidePolicy::BothSides);
                             let margin = match sh.wrap_mode {
                                 TextWrapMode::AroundContour { margin_pt } => margin_pt,
                                 _ => 10.0,
@@ -138,7 +187,7 @@ impl FloatingWrapBitGrid {
                                 Affine2DQ26::IDENTITY,
                                 margin,
                                 WrapFitMode::AroundContour,
-                                WrapSidePolicy::BothSides,
+                                side_policy,
                                 FillRule::NonZero,
                             ));
                         }
@@ -198,6 +247,15 @@ impl FloatingWrapBitGrid {
     }
 
     pub fn insert_shape(&mut self, shape: &FloatingShape, scale_q26: i32) {
+        self.insert_shape_with_side_policy(shape, WrapSidePolicy::BothSides, scale_q26);
+    }
+
+    pub(crate) fn insert_shape_with_side_policy(
+        &mut self,
+        shape: &FloatingShape,
+        side_policy: WrapSidePolicy,
+        scale_q26: i32,
+    ) {
         let (margin_pt, full_barrier) = match shape.wrap_mode {
             TextWrapMode::NoneOverlay => return,
             TextWrapMode::AroundBoundingBox { margin_pt }
@@ -210,17 +268,28 @@ impl FloatingWrapBitGrid {
         let x1 = (((shape.x_pt + shape.width_pt) * (scale_q26 as f32)).round() as i32) + pad_q26;
         let y0 = ((shape.y_pt * (scale_q26 as f32)).round() as i32) - pad_q26;
         let y1 = (((shape.y_pt + shape.height_pt) * (scale_q26 as f32)).round() as i32) + pad_q26;
-        self.insert_obstacle(WrapObstacle {
-            shape_id: shape.shape_id,
-            x_left_q26: x0,
-            x_right_q26: x1,
-            y_top_q26: y0,
-            y_bottom_q26: y1,
-            full_width_barrier: full_barrier,
-        });
+        self.insert_obstacle_with_policy(
+            WrapObstacle {
+                shape_id: shape.shape_id,
+                x_left_q26: x0,
+                x_right_q26: x1,
+                y_top_q26: y0,
+                y_bottom_q26: y1,
+                full_width_barrier: full_barrier,
+            },
+            side_policy,
+        );
     }
 
     pub fn insert_obstacle(&mut self, obs: WrapObstacle) {
+        self.insert_obstacle_with_policy(obs, WrapSidePolicy::BothSides);
+    }
+
+    pub(crate) fn insert_obstacle_with_policy(
+        &mut self,
+        obs: WrapObstacle,
+        side_policy: WrapSidePolicy,
+    ) {
         if obs.y_bottom_q26 <= obs.y_top_q26 || obs.x_right_q26 <= obs.x_left_q26 {
             return;
         }
@@ -233,6 +302,7 @@ impl FloatingWrapBitGrid {
         }
         self.or_summary = self.words[0] | self.words[1] | self.words[2] | self.words[3];
         self.obstacles.push(obs);
+        self.side_policies.push(side_policy);
     }
 
     #[inline]
@@ -379,7 +449,7 @@ impl FloatingWrapBitGrid {
             iv_len = 1;
         }
 
-        for obs in &self.obstacles {
+        for (obs_idx, obs) in self.obstacles.iter().enumerate() {
             if obs.y_bottom_q26 <= y_top_q26 || obs.y_top_q26 >= y_bot_q26 {
                 continue;
             }
@@ -394,6 +464,11 @@ impl FloatingWrapBitGrid {
             }
             touched = true;
             earliest_jump_y = earliest_jump_y.min(obs.y_bottom_q26);
+            let policy = self
+                .side_policies
+                .get(obs_idx)
+                .copied()
+                .unwrap_or(WrapSidePolicy::BothSides);
 
             let mut next_ivs: [(i32, i32); 12] = [(0, 0); 12];
             let mut next_len = 0usize;
@@ -404,13 +479,59 @@ impl FloatingWrapBitGrid {
                         next_len += 1;
                     }
                 } else {
-                    if obs.x_left_q26 > a && next_len < 12 {
-                        next_ivs[next_len] = (a, obs.x_left_q26);
-                        next_len += 1;
-                    }
-                    if obs.x_right_q26 < b && next_len < 12 {
-                        next_ivs[next_len] = (obs.x_right_q26, b);
-                        next_len += 1;
+                    let left_span = (obs.x_left_q26 > a).then_some((a, obs.x_left_q26));
+                    let right_span = (obs.x_right_q26 < b).then_some((obs.x_right_q26, b));
+                    match policy {
+                        WrapSidePolicy::LeftOnly => {
+                            if let Some(sp) = left_span {
+                                if next_len < 12 {
+                                    next_ivs[next_len] = sp;
+                                    next_len += 1;
+                                }
+                            }
+                        }
+                        WrapSidePolicy::RightOnly => {
+                            if let Some(sp) = right_span {
+                                if next_len < 12 {
+                                    next_ivs[next_len] = sp;
+                                    next_len += 1;
+                                }
+                            }
+                        }
+                        WrapSidePolicy::LargestArea => {
+                            let chosen = match (left_span, right_span) {
+                                (Some(ls), Some(rs)) => {
+                                    if (ls.1 - ls.0) >= (rs.1 - rs.0) {
+                                        Some(ls)
+                                    } else {
+                                        Some(rs)
+                                    }
+                                }
+                                (Some(ls), None) => Some(ls),
+                                (None, Some(rs)) => Some(rs),
+                                (None, None) => None,
+                            };
+                            if let Some(sp) = chosen {
+                                if next_len < 12 {
+                                    next_ivs[next_len] = sp;
+                                    next_len += 1;
+                                }
+                            }
+                        }
+                        _ => {
+                            if let Some(sp) = left_span {
+                                if next_len < 12 {
+                                    next_ivs[next_len] = sp;
+                                    next_len += 1;
+                                }
+                            }
+                            if let Some(sp) = right_span {
+                                if next_len < 12 {
+                                    next_ivs[next_len] = sp;
+                                    next_len += 1;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -504,7 +625,7 @@ impl FloatingWrapBitGrid {
             iv_len = 1;
         }
 
-        for obs in &self.obstacles {
+        for (obs_idx, obs) in self.obstacles.iter().enumerate() {
             if obs.y_bottom_q26 <= y_top_q26 || obs.y_top_q26 >= y_bot_q26 {
                 continue;
             }
@@ -519,6 +640,11 @@ impl FloatingWrapBitGrid {
             }
             touched = true;
             earliest_jump_y = earliest_jump_y.min(obs.y_bottom_q26);
+            let policy = self
+                .side_policies
+                .get(obs_idx)
+                .copied()
+                .unwrap_or(WrapSidePolicy::BothSides);
 
             let mut next_ivs: [(i32, i32); 12] = [(0, 0); 12];
             let mut next_len = 0usize;
@@ -529,13 +655,59 @@ impl FloatingWrapBitGrid {
                         next_len += 1;
                     }
                 } else {
-                    if obs.x_left_q26 > a && next_len < 12 {
-                        next_ivs[next_len] = (a, obs.x_left_q26);
-                        next_len += 1;
-                    }
-                    if obs.x_right_q26 < b && next_len < 12 {
-                        next_ivs[next_len] = (obs.x_right_q26, b);
-                        next_len += 1;
+                    let left_span = (obs.x_left_q26 > a).then_some((a, obs.x_left_q26));
+                    let right_span = (obs.x_right_q26 < b).then_some((obs.x_right_q26, b));
+                    match policy {
+                        WrapSidePolicy::LeftOnly => {
+                            if let Some(sp) = left_span {
+                                if next_len < 12 {
+                                    next_ivs[next_len] = sp;
+                                    next_len += 1;
+                                }
+                            }
+                        }
+                        WrapSidePolicy::RightOnly => {
+                            if let Some(sp) = right_span {
+                                if next_len < 12 {
+                                    next_ivs[next_len] = sp;
+                                    next_len += 1;
+                                }
+                            }
+                        }
+                        WrapSidePolicy::LargestArea => {
+                            let chosen = match (left_span, right_span) {
+                                (Some(ls), Some(rs)) => {
+                                    if (ls.1 - ls.0) >= (rs.1 - rs.0) {
+                                        Some(ls)
+                                    } else {
+                                        Some(rs)
+                                    }
+                                }
+                                (Some(ls), None) => Some(ls),
+                                (None, Some(rs)) => Some(rs),
+                                (None, None) => None,
+                            };
+                            if let Some(sp) = chosen {
+                                if next_len < 12 {
+                                    next_ivs[next_len] = sp;
+                                    next_len += 1;
+                                }
+                            }
+                        }
+                        _ => {
+                            if let Some(sp) = left_span {
+                                if next_len < 12 {
+                                    next_ivs[next_len] = sp;
+                                    next_len += 1;
+                                }
+                            }
+                            if let Some(sp) = right_span {
+                                if next_len < 12 {
+                                    next_ivs[next_len] = sp;
+                                    next_len += 1;
+                                }
+                            }
+                        }
                     }
                 }
             }

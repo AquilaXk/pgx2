@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use crate::shaping_wrap::{compute_line_metrics, measure_char_q26};
 use crate::wrap_bitgrid::{BandPlacement, FloatingWrapBitGrid};
 use crate::{FpPt, HitRect, InlineSegment, KoreanWrapMode, LayoutConfig, PositionedLine};
 use pgx2_contracts::{BudgetViolation, Q26Pt, SecurityBudget};
@@ -7,7 +8,9 @@ use pgx2_model::{
     LinkedTextThreadGraph, TextAlignment, ThreadColorTag, ThreadInlineLink,
     ThreadStoryParagraphView, VerticalTextAlign,
 };
-use pgx2_shaping::{ParagraphDirection, ShapingWordCache, TextShaper};
+use pgx2_shaping::{
+    justify_shaped_line_in_place, ParagraphDirection, ShapingWordCache, TextShaper,
+};
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
 
@@ -277,16 +280,6 @@ struct SubColumnCursor {
 }
 
 #[inline]
-fn is_cjk_char(ch: char) -> bool {
-    let u = ch as u32;
-    (0xAC00..=0xD7A3).contains(&u)
-        || (0x1100..=0x11FF).contains(&u)
-        || (0x3130..=0x318F).contains(&u)
-        || (0x4E00..=0x9FFF).contains(&u)
-        || u >= 0x1F300
-}
-
-#[inline]
 fn is_kinsoku_start_prohibited(ch: char) -> bool {
     matches!(
         ch,
@@ -296,24 +289,7 @@ fn is_kinsoku_start_prohibited(ch: char) -> bool {
 
 #[inline]
 fn measure_glyph_q26(ch: char, font_fp: FpPt, bold: bool, cfg: &LayoutConfig) -> i32 {
-    if let Some(face) = cfg.active_shaping_face(bold) {
-        return face.char_advance_q26(ch, Q26Pt(font_fp.0)).0;
-    }
-    if bold {
-        if let Some(bf) = &cfg.bold_font {
-            return bf.advance_q26(ch, font_fp);
-        }
-    }
-    if let Some(rf) = &cfg.regular_font {
-        return rf.advance_q26(ch, font_fp);
-    }
-    if ch == ' ' || ch == '\u{00A0}' {
-        (font_fp.0 * 31) / 100
-    } else if is_cjk_char(ch) {
-        font_fp.0
-    } else {
-        (font_fp.0 * 55) / 100
-    }
+    measure_char_q26(ch, font_fp, bold, cfg)
 }
 
 fn is_cjk_or_fullwidth_thread(ch: char) -> bool {
@@ -615,15 +591,26 @@ impl LinkedThreadFlowEngine {
                 }
 
                 let font_fp = FpPt::from_f32(pv.style.font_size_pt.max(6.5));
-                let line_h =
+                let (default_lh, default_base) = compute_line_metrics(font_fp, pv.style.bold, cfg);
+                let scaled_lh =
                     ((font_fp.0 as f32) * pv.style.line_height_mult.clamp(1.0, 3.0)).round() as i32;
-                let line_h = line_h.max(font_fp.0);
-                let baseline_off = (font_fp.0 * 84) / 100;
+                let line_h = scaled_lh.max(default_lh).max(font_fp.0);
+                let baseline_off = default_base;
                 let space_before = FpPt::from_f32(pv.style.space_before_pt.max(0.0)).0;
                 let space_after = FpPt::from_f32(pv.style.space_after_pt.max(0.0)).0;
                 let left_indent = FpPt::from_f32(pv.style.left_indent_pt.max(0.0)).0;
                 let first_indent = FpPt::from_f32(pv.style.first_line_indent_pt.max(0.0)).0;
+                let first_line_delta = if first_indent > 0 || left_indent > 0 {
+                    first_indent - left_indent
+                } else {
+                    0
+                };
                 let color_hex = pv.style.color.to_css_hex();
+                let resolved_family = cfg
+                    .active_shaping_face(pv.style.bold)
+                    .map(|f| f.names.family.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "HelveticaNeue".to_string());
 
                 if slot_has_content {
                     cur_y += space_before;
@@ -683,9 +670,13 @@ impl LinkedThreadFlowEngine {
                     }
 
                     let slot = &subcols[slot_idx];
-                    let extra_first = if p_line_idx == 0 { first_indent } else { 0 };
-                    let base_x = slot.x0 + left_indent + extra_first;
-                    let base_w = (slot.width - left_indent - extra_first).max(FpPt::SCALE * 18);
+                    let eff_indent = if p_line_idx == 0 {
+                        (left_indent + first_line_delta).max(0)
+                    } else {
+                        left_indent
+                    };
+                    let base_x = slot.x0 + eff_indent;
+                    let base_w = (slot.width - eff_indent).max(FpPt::SCALE * 18);
 
                     let (band_x, band_w) = if let Some(grid) = page_wrap_grids.get(&slot.page_index)
                     {
@@ -727,8 +718,14 @@ impl LinkedThreadFlowEngine {
                         )
                     };
 
+                    let is_last = tok_idx >= tokens.len() && char_skip == 0;
+                    let align = if pv.style.alignment == TextAlignment::Justified && is_last {
+                        TextAlignment::Left
+                    } else {
+                        pv.style.alignment
+                    };
                     let shaped = cfg.active_shaping_face(pv.style.bold).map(|face| {
-                        let sh = TextShaper::shape_line_single_face(
+                        let mut sh = TextShaper::shape_line_single_face(
                             &l_text,
                             u_start,
                             face,
@@ -737,16 +734,21 @@ impl LinkedThreadFlowEngine {
                             ParagraphDirection::Auto,
                             word_cache,
                         );
+                        if align == TextAlignment::Justified
+                            && !is_last
+                            && band_w > sh.total_advance.0
+                        {
+                            let _ = justify_shaped_line_in_place(
+                                &l_text,
+                                u_start,
+                                &mut sh,
+                                Q26Pt(band_w),
+                                false,
+                            );
+                        }
                         l_w = sh.total_advance.0;
                         sh
                     });
-
-                    let is_last = tok_idx >= tokens.len() && char_skip == 0;
-                    let align = if pv.style.alignment == TextAlignment::Justified && is_last {
-                        TextAlignment::Left
-                    } else {
-                        pv.style.alignment
-                    };
                     let x = match align {
                         TextAlignment::Right => FpPt(band_x + (band_w - l_w).max(0)),
                         TextAlignment::Center => FpPt(band_x + ((band_w - l_w).max(0) / 2)),
@@ -783,7 +785,7 @@ impl LinkedThreadFlowEngine {
                         italic: pv.style.italic,
                         underline: false,
                         color_hex: color_hex.clone(),
-                        font_family: "HelveticaNeue".to_string(),
+                        font_family: resolved_family.clone(),
                         tracked_change_bar_hex: None,
                         list_marker: None,
                         segments,

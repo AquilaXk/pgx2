@@ -185,6 +185,109 @@ pub enum HitTarget {
     },
 }
 
+/// Line decoration style for underline and strikethrough rendering.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextDecorationKind {
+    #[default]
+    Single,
+    Double,
+    Wavy,
+}
+
+/// Drop shadow parameters for inline text runs.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextShadowSpec {
+    pub dx: FpPt,
+    pub dy: FpPt,
+    pub blur: FpPt,
+    pub color_hex: String,
+}
+
+/// Rich inline typography effects attached via `PageScene::text_effects` sidecar.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineTextEffects {
+    pub baseline_shift: FpPt,
+    pub underline_kind: TextDecorationKind,
+    pub underline_color_hex: Option<String>,
+    pub underline_width: Option<FpPt>,
+    pub underline_word_only: bool,
+    pub strikethrough_kind: TextDecorationKind,
+    pub strikethrough_color_hex: Option<String>,
+    pub strikethrough_width: Option<FpPt>,
+    pub strikethrough_word_only: bool,
+    pub text_shadow: Option<TextShadowSpec>,
+    pub outline_stroke_width: Option<FpPt>,
+    pub outline_stroke_hex: Option<String>,
+    pub gradient_start_hex: Option<String>,
+    pub gradient_end_hex: Option<String>,
+    pub gradient_angle_mdeg: i32,
+    pub tracking_milli_em: i32,
+}
+
+impl Default for InlineTextEffects {
+    fn default() -> Self {
+        Self {
+            baseline_shift: FpPt(0),
+            underline_kind: TextDecorationKind::Single,
+            underline_color_hex: None,
+            underline_width: None,
+            underline_word_only: false,
+            strikethrough_kind: TextDecorationKind::Single,
+            strikethrough_color_hex: None,
+            strikethrough_width: None,
+            strikethrough_word_only: false,
+            text_shadow: None,
+            outline_stroke_width: None,
+            outline_stroke_hex: None,
+            gradient_start_hex: None,
+            gradient_end_hex: None,
+            gradient_angle_mdeg: 0,
+            tracking_milli_em: 0,
+        }
+    }
+}
+
+impl InlineTextEffects {
+    /// Returns `true` when all extended inline effects are default/inactive.
+    #[doc(hidden)]
+    pub fn is_empty(&self) -> bool {
+        self.baseline_shift.0 == 0
+            && self.underline_kind == TextDecorationKind::Single
+            && self.underline_color_hex.is_none()
+            && self.underline_width.is_none()
+            && !self.underline_word_only
+            && self.strikethrough_kind == TextDecorationKind::Single
+            && self.strikethrough_color_hex.is_none()
+            && self.strikethrough_width.is_none()
+            && !self.strikethrough_word_only
+            && self.text_shadow.is_none()
+            && self.outline_stroke_width.is_none()
+            && self.gradient_start_hex.is_none()
+            && self.tracking_milli_em == 0
+    }
+}
+
+/// Positioned ruby annotation (`TSWP.RubyFieldArchive`) placed above a base text run.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RubyAnnotationOverlay {
+    pub ruby_text: String,
+    pub base_utf16_start: u32,
+    pub base_utf16_end: u32,
+    pub x: FpPt,
+    pub baseline_y: FpPt,
+    pub font_size: FpPt,
+    pub color_hex: String,
+    pub font_family: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InlineSegment {
     pub text: String,
@@ -585,6 +688,12 @@ pub enum PagePrimitive {
         display_mode: bool,
         svg_group_pt: String,
     },
+    /// Internal sidecar holding per-segment typography effects and ruby annotations.
+    #[doc(hidden)]
+    TextEffectsMetadata {
+        effects: BTreeMap<(u32, usize), InlineTextEffects>,
+        rubies: Vec<RubyAnnotationOverlay>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -626,6 +735,34 @@ impl PageScene {
             return None;
         };
         rows.get(row_index)?.cell_visuals.get(col_index)
+    }
+
+    /// Looks up extended inline typography effects for a positioned line segment.
+    #[doc(hidden)]
+    pub fn inline_text_effects(
+        &self,
+        line_utf16_start: u32,
+        seg_index: usize,
+    ) -> Option<&InlineTextEffects> {
+        self.primitives.iter().rev().find_map(|p| match p {
+            PagePrimitive::TextEffectsMetadata { effects, .. } => {
+                effects.get(&(line_utf16_start, seg_index))
+            }
+            _ => None,
+        })
+    }
+
+    /// Returns positioned ruby annotations on this page.
+    #[doc(hidden)]
+    pub fn ruby_annotations(&self) -> &[RubyAnnotationOverlay] {
+        self.primitives
+            .iter()
+            .rev()
+            .find_map(|p| match p {
+                PagePrimitive::TextEffectsMetadata { rubies, .. } => Some(rubies.as_slice()),
+                _ => None,
+            })
+            .unwrap_or(&[])
     }
 }
 
@@ -676,6 +813,11 @@ pub struct CachedDocMetadata {
     pub comments: Vec<CommentSpan>,
     pub tracked_changes: Vec<TrackedChangeSpan>,
     pub tracked_change_color_hex: String,
+    pub(crate) shape_extended_hints: BTreeMap<ObjectId, (u8, bool, bool)>,
+    pub(crate) extra_char_effects: BTreeMap<ObjectId, InlineTextEffects>,
+    pub(crate) ruby_runs: Vec<(u32, u32, String)>,
+    pub(crate) smart_field_values: BTreeMap<u32, String>,
+    pub(crate) section_page_dims: BTreeMap<ObjectId, (f32, f32)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -694,6 +836,8 @@ pub struct CachedShapedParagraph {
     pub shaped_lines: Vec<Option<ShapedLine>>,
     pub line_h: i32,
     pub baseline_off: i32,
+    pub(crate) per_line_metrics: Vec<(i32, i32)>,
+    pub(crate) between_pt_extra: i32,
 }
 
 #[derive(Debug, Clone)]

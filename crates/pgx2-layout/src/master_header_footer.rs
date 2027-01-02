@@ -150,6 +150,105 @@ fn estimate_text_width_q26(text: &str, font_size: FpPt, bold: bool, cfg: &Layout
     sum
 }
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Computes the current UTC calendar date formatted as `YYYY-MM-DD` using Howard Hinnant's
+/// civil-from-days algorithm without external dependencies.
+fn current_utc_iso_date() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02}", year, m, d)
+}
+
+fn expand_extended_smart_tokens(template: &str, ctx: &SmartFieldContext) -> String {
+    let mut s = expand_smart_field_template(template, ctx);
+    if s.contains("{datetime}") {
+        s = s.replace("{datetime}", &ctx.iso_date);
+    }
+    if s.contains("{filename}") {
+        let fname = ctx
+            .custom_properties
+            .get("filename")
+            .cloned()
+            .unwrap_or_else(|| ctx.document_title.clone());
+        s = s.replace("{filename}", &fname);
+    }
+    if s.contains("{bookmark:") || s.contains("{citation:") || s.contains("{merge:") {
+        for (k, v) in &ctx.custom_properties {
+            let b_tok = format!("{{bookmark:{}}}", k);
+            if s.contains(&b_tok) {
+                s = s.replace(&b_tok, v);
+            }
+            let c_tok = format!("{{citation:{}}}", k);
+            if s.contains(&c_tok) {
+                s = s.replace(&c_tok, v);
+            }
+            let m_tok = format!("{{merge:{}}}", k);
+            if s.contains(&m_tok) {
+                s = s.replace(&m_tok, v);
+            }
+        }
+    }
+    s
+}
+
+fn wrap_header_footer_slot_lines(
+    text: &str,
+    max_w_q26: i32,
+    font_fp: FpPt,
+    bold: bool,
+    cfg: &LayoutConfig,
+) -> Vec<(String, i32)> {
+    let mut out = Vec::new();
+    let max_w = max_w_q26.max(FpPt::SCALE * 36);
+    for raw_line in text.split(['\n', '\u{2028}']) {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let full_w = estimate_text_width_q26(trimmed, font_fp, bold, cfg);
+        if full_w <= max_w {
+            out.push((trimmed.to_string(), full_w));
+            continue;
+        }
+        let mut cur = String::new();
+        let mut cur_w = 0i32;
+        for word in trimmed.split_whitespace() {
+            let candidate = if cur.is_empty() {
+                word.to_string()
+            } else {
+                format!("{} {}", cur, word)
+            };
+            let cand_w = estimate_text_width_q26(&candidate, font_fp, bold, cfg);
+            if !cur.is_empty() && cand_w > max_w {
+                out.push((cur, cur_w));
+                cur = word.to_string();
+                cur_w = estimate_text_width_q26(&cur, font_fp, bold, cfg);
+            } else {
+                cur = candidate;
+                cur_w = cand_w;
+            }
+        }
+        if !cur.is_empty() {
+            out.push((cur, cur_w));
+        }
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn expand_triad_into_band(
     triad: &HeaderFooterTriad,
@@ -177,12 +276,23 @@ pub fn expand_triad_into_band(
         (TextAlignment::Center, &triad.center),
         (TextAlignment::Right, &triad.right),
     ];
+    let active_slot_count = slots.iter().filter(|(_, s)| !s.is_empty()).count().max(1);
+    let slot_wrap_w = if active_slot_count == 1 {
+        content_w
+    } else if active_slot_count == 2 {
+        (content_w * 55) / 100
+    } else {
+        (content_w * 42) / 100
+    };
+
+    let mut max_bottom_baseline = band_baseline_y.0;
+    let mut min_top_y = band_baseline_y.0;
 
     for (align, slot) in slots {
         if slot.is_empty() {
             continue;
         }
-        let expanded = expand_smart_field_template(&slot.template, ctx);
+        let expanded = expand_extended_smart_tokens(&slot.template, ctx);
         let trimmed = expanded.trim();
         if trimmed.is_empty() {
             continue;
@@ -191,51 +301,58 @@ pub fn expand_triad_into_band(
 
         let font_fp = FpPt::from_f32(slot.font_size_pt.max(6.5));
         let line_h = ((font_fp.0 * 96) >> 6).max(font_fp.0);
-        let top_y = band_baseline_y.0 - ((font_fp.0 * 84) / 100);
-        let text_w = estimate_text_width_q26(trimmed, font_fp, slot.bold, cfg);
-
-        let x = match align {
-            TextAlignment::Left => FpPt(content_left),
-            TextAlignment::Center => FpPt(content_left + ((content_w - text_w).max(0) / 2)),
-            TextAlignment::Right => FpPt(content_left + (content_w - text_w).max(0)),
-            _ => FpPt(content_left),
-        };
+        let ascent_off = (font_fp.0 * 84) / 100;
+        let wrapped = wrap_header_footer_slot_lines(trimmed, slot_wrap_w, font_fp, slot.bold, cfg);
+        let line_cnt = wrapped.len();
         let hex = slot.color.to_css_hex();
         let family = if slot.font_family.trim().is_empty() {
             "HelveticaNeue".to_string()
         } else {
             slot.font_family.clone()
         };
-        let mut seg = InlineSegment::plain(
-            trimmed.to_string(),
-            slot.bold,
-            slot.italic,
-            false,
-            hex.clone(),
-        );
-        seg.font_family = Some(family.clone());
-        lines.push(PositionedLine {
-            text: trimmed.to_string(),
-            utf16_start: 0,
-            utf16_end: 0,
-            x,
-            y: FpPt(top_y),
-            baseline_y: band_baseline_y,
-            width: FpPt(text_w),
-            target_width: FpPt(content_w / 3),
-            height: FpPt(line_h),
-            font_size: font_fp,
-            alignment: align,
-            bold: slot.bold,
-            italic: slot.italic,
-            underline: false,
-            color_hex: hex,
-            font_family: family,
-            tracked_change_bar_hex: None,
-            list_marker: None,
-            segments: vec![seg],
-            shaped: None,
-        });
+
+        for (li, (l_txt, text_w)) in wrapped.into_iter().enumerate() {
+            let line_baseline_y = if is_header {
+                band_baseline_y.0 + (li as i32) * line_h
+            } else {
+                band_baseline_y.0 - ((line_cnt.saturating_sub(1 + li)) as i32) * line_h
+            };
+            let top_y = line_baseline_y - ascent_off;
+            max_bottom_baseline = max_bottom_baseline.max(line_baseline_y);
+            min_top_y = min_top_y.min(top_y);
+
+            let x = match align {
+                TextAlignment::Left => FpPt(content_left),
+                TextAlignment::Center => FpPt(content_left + ((content_w - text_w).max(0) / 2)),
+                TextAlignment::Right => FpPt(content_left + (content_w - text_w).max(0)),
+                _ => FpPt(content_left),
+            };
+            let mut seg =
+                InlineSegment::plain(l_txt.clone(), slot.bold, slot.italic, false, hex.clone());
+            seg.font_family = Some(family.clone());
+            lines.push(PositionedLine {
+                text: l_txt,
+                utf16_start: 0,
+                utf16_end: 0,
+                x,
+                y: FpPt(top_y),
+                baseline_y: FpPt(line_baseline_y),
+                width: FpPt(text_w),
+                target_width: FpPt(content_w / 3),
+                height: FpPt(line_h),
+                font_size: font_fp,
+                alignment: align,
+                bold: slot.bold,
+                italic: slot.italic,
+                underline: false,
+                color_hex: hex.clone(),
+                font_family: family.clone(),
+                tracked_change_bar_hex: None,
+                list_marker: None,
+                segments: vec![seg],
+                shaped: None,
+            });
+        }
     }
 
     let max_slot_font_fp = lines
@@ -246,9 +363,9 @@ pub fn expand_triad_into_band(
     let pad_fp = FpPt::from_f32(triad.padding_to_body_pt.max(2.0)).0;
     let rule_y = if triad.rule_thickness_pt > 0.0 {
         Some(if is_header {
-            FpPt(band_baseline_y.0 + pad_fp.min(FpPt::from_f32(2.5).0))
+            FpPt(max_bottom_baseline + pad_fp.min(FpPt::from_f32(2.5).0))
         } else {
-            FpPt(band_baseline_y.0 - max_slot_font_fp - FpPt::from_f32(1.5).0)
+            FpPt(min_top_y.min(band_baseline_y.0 - max_slot_font_fp) - FpPt::from_f32(1.5).0)
         })
     } else {
         None
@@ -385,7 +502,7 @@ pub fn finalize_page_masters_on_pages(
             document_title: document_title.to_string(),
             section_name: sec_name,
             chapter_title: chap.clone(),
-            iso_date: "2026-12-23".to_string(),
+            iso_date: current_utc_iso_date(),
             author_name: String::new(),
             custom_properties: Default::default(),
         };

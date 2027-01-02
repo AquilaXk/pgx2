@@ -795,7 +795,13 @@ impl TextShaper {
                     .iter()
                     .map(|s| (s.gid, s.cluster_utf16, s.cluster_utf16_len))
                     .collect();
+                if is_rtl {
+                    aat_buf.reverse();
+                }
                 morx.apply_default_substitutions(&mut aat_buf);
+                if is_rtl {
+                    aat_buf.reverse();
+                }
                 slots = aat_buf
                     .into_iter()
                     .map(|(g, c, l)| ShapingSlot::new(g, c, l, ArabicPositionalForm::None))
