@@ -6,7 +6,8 @@ use crate::xml_arena::{escape_xml_attr, escape_xml_text};
 use crate::Legacy09Error;
 use pgx2_container::write_stored_zip;
 use pgx2_model::{
-    CellValue, ColumnLayoutSpec, ListKind, RgbaColor, TextWrapMode, VerticalTextAlign,
+    CellValue, ColumnLayoutSpec, LineSpacingMode, ListKind, RgbaColor, TabStopAlignment,
+    TextCapitalization, TextWrapMode, VerticalTextAlign,
 };
 
 pub fn write_pages09_xml(doc: &Pages09Document) -> String {
@@ -182,10 +183,78 @@ pub fn write_pages09_xml(doc: &Pages09Document) -> String {
         if ps.keep_with_next {
             out.push_str("          <sf:keepWithNext><sf:number sfa:number=\"1\" sfa:type=\"c\"/></sf:keepWithNext>\n");
         }
-        if ps.is_callout {
+        if let Some(ri) = ps.right_indent_pt.filter(|v| v.is_finite() && *v > 0.0) {
+            out.push_str(&format!(
+                "          <sf:rightIndent><sf:number sfa:number=\"{:.2}\" sfa:type=\"f\"/></sf:rightIndent>\n",
+                ri
+            ));
+        }
+        if let Some(ls_mode) = ps.line_spacing_mode {
+            let (mode_str, amt) = match ls_mode {
+                LineSpacingMode::Multiple(m) => ("relative", m),
+                LineSpacingMode::ExactPt(pt) => ("exact", pt),
+                LineSpacingMode::AtLeastPt(pt) => ("at-least", pt),
+                LineSpacingMode::BetweenPt(pt) => ("between", pt),
+                _ => ("relative", 1.0),
+            };
+            out.push_str(&format!(
+                "          <sf:lineSpacing><sf:linespacing sf:mode=\"{}\" sf:amt=\"{:.3}\"/></sf:lineSpacing>\n",
+                mode_str, amt
+            ));
+        }
+        if let Some(wc) = ps.widow_control {
+            out.push_str(&format!(
+                "          <sf:widowControl><sf:number sfa:number=\"{}\" sfa:type=\"c\"/></sf:widowControl>\n",
+                if wc { 1 } else { 0 }
+            ));
+        }
+        if !ps.tabs.is_empty() {
+            out.push_str("          <sf:tabs><sf:tabs>");
+            for tab in &ps.tabs {
+                let align_s = match tab.alignment {
+                    TabStopAlignment::Center => "center",
+                    TabStopAlignment::Right => "right",
+                    TabStopAlignment::Decimal => "decimal",
+                    _ => "left",
+                };
+                out.push_str(&format!(
+                    "<sf:tabstop sf:pos=\"{:.2}\" sf:align=\"{}\"",
+                    tab.position_pt, align_s
+                ));
+                if !tab.leader.is_empty() {
+                    out.push_str(&format!(" sf:leader=\"{}\"", escape_xml_attr(&tab.leader)));
+                }
+                out.push_str("/>");
+            }
+            out.push_str("</sf:tabs></sf:tabs>\n");
+        }
+        if let Some(fill_col) = ps.paragraph_fill {
+            out.push_str("          <sf:paragraphFill>");
+            append_sfa_color(&mut out, fill_col);
+            out.push_str("</sf:paragraphFill>\n");
+        } else if ps.is_callout {
             out.push_str("          <sf:paragraphFill>");
             append_sfa_color(&mut out, RgbaColor::CALLOUT_BG);
             out.push_str("</sf:paragraphFill>\n");
+        }
+        if let Some(sides) = ps.border_sides.filter(|&s| s != 0) {
+            out.push_str(&format!(
+                "          <sf:paragraphBorderType><sf:number sfa:number=\"{}\" sfa:type=\"i\"/></sf:paragraphBorderType>\n",
+                sides
+            ));
+            let bw = ps.border_width_pt.unwrap_or(0.5);
+            let bcol = ps.border_color.unwrap_or(RgbaColor {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 255,
+            });
+            out.push_str(&format!(
+                "          <sf:paragraphStroke><sf:stroke sf:width=\"{:.2}\">",
+                bw
+            ));
+            append_sfa_color(&mut out, bcol);
+            out.push_str("</sf:stroke></sf:paragraphStroke>\n");
         }
         if let Some(lref) = &ps.list_style_ref {
             out.push_str(&format!(
@@ -221,11 +290,42 @@ pub fn write_pages09_xml(doc: &Pages09Document) -> String {
         }
         if cs.superscript {
             out.push_str("          <sf:superscript><sf:number sfa:number=\"1\" sfa:type=\"i\"/></sf:superscript>\n");
+        } else if cs.subscript {
+            out.push_str("          <sf:superscript><sf:number sfa:number=\"2\" sfa:type=\"i\"/></sf:superscript>\n");
+        }
+        if cs.capitalization != TextCapitalization::None {
+            let cap_num = match cs.capitalization {
+                TextCapitalization::AllCaps => 1,
+                TextCapitalization::SmallCaps => 2,
+                TextCapitalization::Title => 3,
+                _ => 0,
+            };
+            out.push_str(&format!(
+                "          <sf:capitalization><sf:number sfa:number=\"{}\" sfa:type=\"i\"/></sf:capitalization>\n",
+                cap_num
+            ));
+        }
+        if let Some(tr) = cs.tracking.filter(|v| v.is_finite()) {
+            out.push_str(&format!(
+                "          <sf:tracking><sf:number sfa:number=\"{:.4}\" sfa:type=\"f\"/></sf:tracking>\n",
+                tr
+            ));
+        }
+        if let Some(bs) = cs.baseline_shift_pt.filter(|v| v.is_finite()) {
+            out.push_str(&format!(
+                "          <sf:baselineShift><sf:number sfa:number=\"{:.2}\" sfa:type=\"f\"/></sf:baselineShift>\n",
+                bs
+            ));
         }
         if let Some(col) = cs.color {
             out.push_str("          <sf:fontColor>");
             append_sfa_color(&mut out, col);
             out.push_str("</sf:fontColor>\n");
+        }
+        if let Some(bg) = cs.background_color {
+            out.push_str("          <sf:textBackground>");
+            append_sfa_color(&mut out, bg);
+            out.push_str("</sf:textBackground>\n");
         }
         out.push_str("        </sf:property-map>\n      </sf:characterstyle>\n");
     }

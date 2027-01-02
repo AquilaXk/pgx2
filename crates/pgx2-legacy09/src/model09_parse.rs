@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 
 use crate::model09::{
     collect_style_parent_chain, extract_prop_color, extract_prop_number,
-    parse_annotations_container, parse_single_drawable_shape, Pages09Cell, Pages09Chart,
-    Pages09Document, Pages09Equation, Pages09Footnote, Pages09Inline, Pages09InlineImage,
-    Pages09LayoutBlock, Pages09Paragraph, Pages09Section, Pages09Table,
+    parse_annotations_container, parse_single_drawable_shape, parse_single_line_drawable,
+    Pages09Cell, Pages09Chart, Pages09Document, Pages09Equation, Pages09Footnote, Pages09Inline,
+    Pages09InlineImage, Pages09LayoutBlock, Pages09Paragraph, Pages09Section, Pages09Table,
 };
 
 pub(crate) fn parse_body_text_storage(
@@ -74,6 +74,18 @@ pub(crate) fn parse_attachments(
                 }
                 "drawable-shape" | "shape" => {
                     if let Some(sh) = parse_single_drawable_shape(
+                        arena,
+                        resolved,
+                        0,
+                        Some(att_id.clone()),
+                        z_counter,
+                        budget,
+                    )? {
+                        doc.floating_shapes.push(sh);
+                    }
+                }
+                "line" | "connection-line" => {
+                    if let Some(sh) = parse_single_line_drawable(
                         arena,
                         resolved,
                         0,

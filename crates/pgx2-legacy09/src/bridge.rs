@@ -12,11 +12,12 @@ use pgx2_model::{
     build_character_style_object, build_comment_objects, build_footnote_objects,
     build_hyperlink_object, build_inline_image_objects, build_paragraph_style_rich,
     encode_table_archive_objects, CanvasPageSpec, CharacterStyleSummary, ColumnLayoutSpec,
-    DocumentMode, FacingPagesSpec, FloatingShape, FrameColumnSpec, InlineImage, LinkedTextFrame,
-    LinkedTextThreadGraph, ListKind, PageNumberFormat, PageSetup, PagesChart, PagesDocument,
-    PagesEquation, PagesTable, ParaDataEntry, SectionMasterSet, SectionPageNumbering,
-    SectionStartKind, ShapeAnchor, StyleRun, TableCell, TextAlignment, TextWrapMode,
-    ThreadColorTag, VerticalTextAlign, OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
+    DocumentMode, FacingPagesSpec, FloatingShape, FrameColumnSpec, HeaderFooterTriad, InlineImage,
+    LineSpacingMode, LinkedTextFrame, LinkedTextThreadGraph, ListKind, PageNumberFormat,
+    PageNumberStartMode, PageSetup, PagesChart, PagesDocument, PagesEquation, PagesTable,
+    ParaDataEntry, RgbaColor, SectionMasterSet, SectionPageNumbering, SectionStartKind,
+    ShapeAnchor, StyleRun, TabStopAlignment, TableCell, TextAlignment, TextCapitalization,
+    TextWrapMode, ThreadColorTag, VerticalTextAlign, OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
 };
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;
@@ -52,6 +53,11 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
     let mut para_style_map: BTreeMap<String, ObjectId> = BTreeMap::new();
     for raw_ps in doc09.para_styles.values() {
         let mut ps = raw_ps.clone();
+        let mut stop_fill = ps.clear_paragraph_fill;
+        let mut stop_borders = ps.clear_paragraph_borders;
+        let mut stop_tabs = ps.clear_tabs;
+        let mut stop_ls = ps.clear_line_spacing;
+        let mut stop_color = ps.clear_font_color;
         if let Some(mut parent_key) = ps.parent_ident.clone() {
             for _ in 0..8 {
                 let Some(parent_ps) = doc09.resolve_para_style(&parent_key) else {
@@ -84,22 +90,57 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                 if ps.left_indent_pt.is_none() {
                     ps.left_indent_pt = parent_ps.left_indent_pt;
                 }
-                if ps.font_color.is_none() {
+                if ps.right_indent_pt.is_none() {
+                    ps.right_indent_pt = parent_ps.right_indent_pt;
+                }
+                if !stop_color && ps.font_color.is_none() {
                     ps.font_color = parent_ps.font_color;
                 }
-                if ps.line_spacing.is_none() {
+                if !stop_ls && ps.line_spacing.is_none() && ps.line_spacing_mode.is_none() {
                     ps.line_spacing = parent_ps.line_spacing;
+                    ps.line_spacing_mode = parent_ps.line_spacing_mode;
                 }
+                if !stop_fill && ps.paragraph_fill.is_none() {
+                    ps.paragraph_fill = parent_ps.paragraph_fill;
+                    if parent_ps.is_callout {
+                        ps.is_callout = true;
+                    }
+                }
+                if !stop_tabs && ps.tabs.is_empty() && !parent_ps.tabs.is_empty() {
+                    ps.tabs = parent_ps.tabs.clone();
+                }
+                if !stop_borders && ps.border_sides.is_none() {
+                    ps.border_sides = parent_ps.border_sides;
+                    if ps.border_width_pt.is_none() {
+                        ps.border_width_pt = parent_ps.border_width_pt;
+                    }
+                    if ps.border_color.is_none() {
+                        ps.border_color = parent_ps.border_color;
+                    }
+                    if ps.border_offset_pt.is_none() {
+                        ps.border_offset_pt = parent_ps.border_offset_pt;
+                    }
+                }
+                if ps.widow_control.is_none() {
+                    ps.widow_control = parent_ps.widow_control;
+                }
+                stop_fill |= parent_ps.clear_paragraph_fill;
+                stop_borders |= parent_ps.clear_paragraph_borders;
+                stop_tabs |= parent_ps.clear_tabs;
+                stop_ls |= parent_ps.clear_line_spacing;
+                stop_color |= parent_ps.clear_font_color;
                 match &parent_ps.parent_ident {
                     Some(next) if next != &parent_key => parent_key = next.clone(),
                     _ => break,
                 }
             }
         }
+        let effective_callout =
+            ps.is_callout && !(ps.clear_paragraph_fill && ps.paragraph_fill.is_none());
         let base_id = match ps.outline_level {
             Some(1) => ObjectId(102),
             Some(2..=6) => ObjectId(103),
-            _ if ps.is_callout => ObjectId(104),
+            _ if effective_callout => ObjectId(104),
             _ => ObjectId(101),
         };
         let sid = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
@@ -119,7 +160,7 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             ps.alignment.unwrap_or(TextAlignment::Left),
             ps.keep_with_next,
             ps.page_break_before,
-            ps.is_callout,
+            effective_callout,
             ps.first_line_indent_pt.unwrap_or(0.0),
             ps.left_indent_pt.unwrap_or(0.0),
             ps.space_before_pt.unwrap_or(0.0),
@@ -131,23 +172,137 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             ps.font_color,
             ps.line_spacing,
         );
-        if let Some(rtab_pt) = doc09.header_footer_master.right_tab_pt {
-            let is_hf_style =
-                ps.ident == "paragraph-style-37" || ps.name.eq_ignore_ascii_case("Header & Footer");
-            if is_hf_style {
-                if let Some(pm) = obj.primary_message_mut() {
-                    let mut pprops = pm
-                        .get_bytes(12)
-                        .and_then(|b| pgx2_wire::RawMessage::decode(b).ok())
-                        .unwrap_or_default();
+        if let Some(pm) = obj.primary_message_mut() {
+            if ps.clear_font_color && ps.font_color.is_none() {
+                let mut cprops = pm
+                    .get_bytes(11)
+                    .and_then(|b| pgx2_wire::RawMessage::decode(b).ok())
+                    .unwrap_or_default();
+                cprops.set_bool(6, true);
+                pm.set_bytes(11, cprops.encode());
+            }
+            let mut pprops = pm
+                .get_bytes(12)
+                .and_then(|b| pgx2_wire::RawMessage::decode(b).ok())
+                .unwrap_or_default();
+            let mut pprops_dirty = false;
+
+            if let Some(ls_mode) = ps.line_spacing_mode {
+                let mut ls_msg = pgx2_wire::RawMessage::default();
+                match ls_mode {
+                    LineSpacingMode::Multiple(m) => {
+                        ls_msg.set_varint(1, 0);
+                        ls_msg.set_f32(2, m);
+                    }
+                    LineSpacingMode::AtLeastPt(pt) => {
+                        ls_msg.set_varint(1, 1);
+                        ls_msg.set_f32(2, pt);
+                    }
+                    LineSpacingMode::ExactPt(pt) => {
+                        ls_msg.set_varint(1, 2);
+                        ls_msg.set_f32(2, pt);
+                    }
+                    LineSpacingMode::MaximumPt(pt) => {
+                        ls_msg.set_varint(1, 3);
+                        ls_msg.set_f32(2, pt);
+                    }
+                    LineSpacingMode::BetweenPt(pt) => {
+                        ls_msg.set_varint(1, 4);
+                        ls_msg.set_f32(2, pt);
+                    }
+                    _ => {}
+                }
+                pprops.set_bytes(13, ls_msg.encode());
+                pprops_dirty = true;
+            } else if ps.clear_line_spacing {
+                pprops.set_bool(12, true);
+                pprops_dirty = true;
+            }
+
+            if let Some(fill_col) = ps.paragraph_fill {
+                pprops.set_bytes(6, fill_col.to_tsp_color_bytes());
+                pprops_dirty = true;
+            } else if ps.clear_paragraph_fill {
+                pprops.set_bool(5, true);
+                pprops_dirty = true;
+            }
+
+            if let Some(ri) = ps.right_indent_pt.filter(|v| v.is_finite() && *v > 0.0) {
+                pprops.set_f32(19, ri);
+                pprops_dirty = true;
+            }
+
+            if !ps.tabs.is_empty() {
+                let mut encoded_tabs = Vec::with_capacity(ps.tabs.len());
+                for tab in &ps.tabs {
+                    let mut tab_entry = pgx2_wire::RawMessage::default();
+                    tab_entry.set_f32(1, tab.position_pt);
+                    let align_code = match tab.alignment {
+                        TabStopAlignment::Center => 1,
+                        TabStopAlignment::Right => 2,
+                        TabStopAlignment::Decimal => 3,
+                        _ => 0,
+                    };
+                    tab_entry.set_varint(2, align_code);
+                    if !tab.leader.is_empty() {
+                        tab_entry.set_str(3, &tab.leader);
+                    }
+                    encoded_tabs.push(tab_entry.encode());
+                }
+                let mut tabs_arch = pgx2_wire::RawMessage::default();
+                tabs_arch.replace_repeated_bytes(1, encoded_tabs);
+                pprops.set_bytes(25, tabs_arch.encode());
+                pprops_dirty = true;
+            } else if ps.clear_tabs {
+                pprops.set_bool(24, true);
+                pprops_dirty = true;
+            } else if let Some(rtab_pt) = doc09.header_footer_master.right_tab_pt {
+                let is_hf_style = ps.ident == "paragraph-style-37"
+                    || ps.name.eq_ignore_ascii_case("Header & Footer");
+                if is_hf_style {
                     let mut tab_entry = pgx2_wire::RawMessage::default();
                     tab_entry.set_f32(1, rtab_pt);
                     tab_entry.set_varint(2, 2);
                     let mut tabs_arch = pgx2_wire::RawMessage::default();
                     tabs_arch.replace_repeated_bytes(1, vec![tab_entry.encode()]);
                     pprops.set_bytes(25, tabs_arch.encode());
-                    pm.set_bytes(12, pprops.encode());
+                    pprops_dirty = true;
                 }
+            }
+
+            if let Some(sides) = ps.border_sides.filter(|&s| s != 0) {
+                pprops.set_varint(15, sides as u64);
+                pprops.set_varint(45, sides as u64);
+                let mut stroke_msg = pgx2_wire::RawMessage::default();
+                let bcol = ps.border_color.unwrap_or(RgbaColor {
+                    r: 0,
+                    g: 0,
+                    b: 0,
+                    a: 255,
+                });
+                stroke_msg.set_bytes(1, bcol.to_tsp_color_bytes());
+                stroke_msg.set_f32(2, ps.border_width_pt.unwrap_or(0.5));
+                pprops.set_bytes(32, stroke_msg.encode());
+                if let Some(off) = ps.border_offset_pt.filter(|v| v.is_finite()) {
+                    let mut off_msg = pgx2_wire::RawMessage::default();
+                    off_msg.set_f32(1, off);
+                    off_msg.set_f32(2, off);
+                    pprops.set_bytes(17, off_msg.encode());
+                }
+                pprops_dirty = true;
+            } else if ps.clear_paragraph_borders {
+                pprops.set_bool(31, true);
+                pprops.set_varint(15, 0);
+                pprops_dirty = true;
+            }
+
+            if let Some(wc) = ps.widow_control {
+                pprops.set_bool(26, wc);
+                pprops_dirty = true;
+            }
+
+            if pprops_dirty {
+                pm.set_bytes(12, pprops.encode());
             }
         }
         doc.upsert_stylesheet_style(obj)
@@ -173,7 +328,7 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
         let italic_from_font = font_family
             .as_deref()
             .is_some_and(|f| f.contains("Italic") || f.contains("Oblique"));
-        let cobj = build_character_style_object(
+        let mut cobj = build_character_style_object(
             cid,
             doc.stylesheet_id,
             &CharacterStyleSummary {
@@ -183,13 +338,42 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                 underline: cs.underline,
                 strikethru: cs.strikethru,
                 superscript: cs.superscript,
+                subscript: cs.subscript,
                 monospace,
                 font_size_pt: cs.font_size_pt,
                 font_family,
                 color: cs.color,
+                background_color: cs.background_color,
                 ..CharacterStyleSummary::default()
             },
         );
+        if cs.tracking.is_some()
+            || cs.baseline_shift_pt.is_some()
+            || cs.capitalization != TextCapitalization::None
+        {
+            if let Some(cm) = cobj.primary_message_mut() {
+                let mut cprops = cm
+                    .get_bytes(11)
+                    .and_then(|b| pgx2_wire::RawMessage::decode(b).ok())
+                    .unwrap_or_default();
+                if let Some(tr) = cs.tracking.filter(|v| v.is_finite()) {
+                    cprops.set_f32(27, tr);
+                }
+                if let Some(bs) = cs.baseline_shift_pt.filter(|v| v.is_finite()) {
+                    cprops.set_f32(14, bs);
+                }
+                if cs.capitalization != TextCapitalization::None {
+                    let cap_code = match cs.capitalization {
+                        TextCapitalization::AllCaps => 1,
+                        TextCapitalization::SmallCaps => 2,
+                        TextCapitalization::Title => 3,
+                        _ => 0,
+                    };
+                    cprops.set_varint(13, cap_code);
+                }
+                cm.set_bytes(11, cprops.encode());
+            }
+        }
         doc.upsert_stylesheet_style(cobj)
             .map_err(Legacy09Error::Model)?;
         char_style_map.insert(cs.id.clone(), cid);
@@ -212,9 +396,13 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
     let mut pending_equations: Vec<PagesEquation> = Vec::new();
     let eq_budget = SecurityBudget::strict_default();
     let mut first_section_id: Option<ObjectId> = None;
+    let mut created_sections: Vec<(usize, ObjectId, &Pages09Section)> = Vec::new();
     let mut footnote_seq_idx = 0usize;
 
     for (sec_i, sec) in doc09.sections.iter().enumerate() {
+        let sec_style_start = doc09
+            .resolve_section_style(&sec.style_ref)
+            .and_then(|ss| ss.start_kind);
         for (lay_i, lay) in sec.layouts.iter().enumerate() {
             let ls = doc09
                 .resolve_layout_style(&lay.style_ref)
@@ -225,6 +413,8 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                 SectionStartKind::NextPage
             } else if lay_i > 0 {
                 SectionStartKind::ContinuousSamePage
+            } else if sec.start_kind == SectionStartKind::NextPage {
+                sec_style_start.unwrap_or(sec.start_kind)
             } else {
                 sec.start_kind
             };
@@ -252,6 +442,9 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                 .map_err(Legacy09Error::Model)?;
             if first_section_id.is_none() {
                 first_section_id = Some(sec_id);
+            }
+            if lay_i == 0 {
+                created_sections.push((sec_i, sec_id, sec));
             }
             let col_id = doc
                 .create_column_style(
@@ -890,7 +1083,13 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             .map_err(Legacy09Error::Model)?;
     }
 
-    for (idx, img09) in doc09.floating_images.iter().enumerate() {
+    for (idx, img09) in doc09
+        .floating_images
+        .iter()
+        .chain(doc09.master_images.iter())
+        .enumerate()
+    {
+        let is_master_img = idx >= doc09.floating_images.len();
         let (page_idx, x_pt, y_pt) = img09.floating_pos_pt.unwrap_or((0, 72.0, 72.0));
         let fname = img09
             .file_path
@@ -907,6 +1106,7 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             let data_id = doc
                 .register_media_asset(&fname, img_bytes)
                 .map_err(Legacy09Error::Model)?;
+            let z = if is_master_img { 0 } else { 100 + idx as u32 };
             doc.register_floating_image(
                 &fname,
                 data_id,
@@ -915,7 +1115,7 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                 y_pt,
                 img09.width_pt,
                 img09.height_pt,
-                100 + idx as u32,
+                z,
             )
             .map_err(Legacy09Error::Model)?;
         }
@@ -938,8 +1138,25 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
 
     let mut linked_buckets: BTreeMap<u32, Vec<(u32, LinkedTextFrame, String)>> = BTreeMap::new();
     let mut max_canvas_page = doc09.canvas_page_count.saturating_sub(1);
+    let max_floating_z = doc09
+        .floating_shapes
+        .iter()
+        .map(|s| s.z_order)
+        .max()
+        .unwrap_or(0);
 
-    for sh09 in &doc09.floating_shapes {
+    for sh09 in doc09
+        .master_shapes
+        .iter()
+        .filter(|s| s.is_background_master)
+        .chain(doc09.floating_shapes.iter())
+        .chain(
+            doc09
+                .master_shapes
+                .iter()
+                .filter(|s| !s.is_background_master),
+        )
+    {
         max_canvas_page = max_canvas_page.max(sh09.page_index);
         let shape_id = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
         let storage_id = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
@@ -1120,6 +1337,12 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             }
         };
 
+        let is_pure_bezier = sh09.bezier_path.is_some() && box_text.is_empty();
+        let (min_w, min_h) = if is_pure_bezier {
+            (1.0f32, 1.0f32)
+        } else {
+            (24.0f32, 18.0f32)
+        };
         let shape = FloatingShape {
             shape_id,
             style_id: Some(style_id),
@@ -1127,8 +1350,8 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             anchor,
             x_pt: bx,
             y_pt: by,
-            width_pt: bw.max(24.0),
-            height_pt: bh.max(18.0),
+            width_pt: bw.max(min_w),
+            height_pt: bh.max(min_h),
             corner_radius_pt: sh09.corner_radius_pt,
             padding_pt: ls.padding_pt,
             fill_color: gs.fill_color,
@@ -1138,7 +1361,15 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             wrap_mode: gs.wrap_mode,
             vertical_align: ls.vertical_align,
             internal_columns: ls.columns,
-            z_order: sh09.z_order,
+            z_order: if sh09.is_background_master {
+                0
+            } else if sh09.is_master {
+                max_floating_z
+                    .saturating_add(sh09.z_order)
+                    .saturating_add(1)
+            } else {
+                sh09.z_order.max(1)
+            },
             text: box_text,
             para_runs: box_para_runs,
             char_runs: Vec::new(),
@@ -1191,7 +1422,120 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
         || !hf.first_header.is_empty()
         || !hf.first_footer.is_empty()
         || hf.page_number_format != PageNumberFormat::Arabic;
-    if has_hf_master {
+
+    let mut emitted_any_section_master = false;
+    for &(sec_i, sec_id, sec) in &created_sections {
+        let Some(sec_st) = doc09.resolve_section_style(&sec.style_ref) else {
+            continue;
+        };
+        let lookup_hdr = |name_opt: &Option<String>, fallback: &HeaderFooterTriad| {
+            name_opt
+                .as_deref()
+                .and_then(|n| doc09.named_headers.get(n))
+                .cloned()
+                .unwrap_or_else(|| {
+                    if sec_i == 0 || sec_st.inherit_previous_hf {
+                        fallback.clone()
+                    } else {
+                        HeaderFooterTriad::default()
+                    }
+                })
+        };
+        let lookup_ftr = |name_opt: &Option<String>, fallback: &HeaderFooterTriad| {
+            name_opt
+                .as_deref()
+                .and_then(|n| doc09.named_footers.get(n))
+                .cloned()
+                .unwrap_or_else(|| {
+                    if sec_i == 0 || sec_st.inherit_previous_hf {
+                        fallback.clone()
+                    } else {
+                        HeaderFooterTriad::default()
+                    }
+                })
+        };
+        let odd_header = lookup_hdr(&sec_st.odd_header_name, &hf.odd_header);
+        let odd_footer = lookup_ftr(&sec_st.odd_footer_name, &hf.odd_footer);
+        let even_header_raw = lookup_hdr(&sec_st.even_header_name, &hf.even_header);
+        let even_footer_raw = lookup_ftr(&sec_st.even_footer_name, &hf.even_footer);
+        let first_header = lookup_hdr(&sec_st.first_header_name, &hf.first_header);
+        let first_footer = lookup_ftr(&sec_st.first_footer_name, &hf.first_footer);
+
+        let named_fmt = [
+            &sec_st.odd_header_name,
+            &sec_st.odd_footer_name,
+            &sec_st.even_header_name,
+            &sec_st.even_footer_name,
+            &sec_st.first_header_name,
+            &sec_st.first_footer_name,
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|n| doc09.named_hf_number_formats.get(n).copied());
+
+        let num_format = sec_st
+            .page_number_format
+            .or(named_fmt)
+            .unwrap_or(hf.page_number_format);
+        let start_mode = if sec_st.page_number_restart {
+            PageNumberStartMode::RestartAt(sec_st.page_number_start.max(1))
+        } else {
+            PageNumberStartMode::ContinueFromPrevious
+        };
+        let has_sec_specific = !odd_header.is_empty()
+            || !odd_footer.is_empty()
+            || !even_header_raw.is_empty()
+            || !even_footer_raw.is_empty()
+            || !first_header.is_empty()
+            || !first_footer.is_empty()
+            || sec_st.first_page_different
+            || sec_st.left_right_different
+            || sec_st.page_number_restart
+            || !sec_st.inherit_previous_hf
+            || num_format != PageNumberFormat::Arabic;
+        if !has_sec_specific {
+            continue;
+        }
+        let master = SectionMasterSet {
+            master_id: ObjectId(0),
+            section_id: sec_id,
+            name: if sec_st.name.is_empty() {
+                format!("Pages '09 Section Master {}", sec_i + 1)
+            } else {
+                sec_st.name.clone()
+            },
+            hide_on_first_page: sec_st.first_page_different
+                && first_header.is_empty()
+                && first_footer.is_empty(),
+            different_left_right: sec_st.left_right_different || hf.left_right_different,
+            match_previous_section: sec_i > 0 && sec_st.inherit_previous_hf,
+            odd_recto_header: odd_header.clone(),
+            odd_recto_footer: odd_footer.clone(),
+            even_verso_header: if even_header_raw.is_empty() {
+                odd_header
+            } else {
+                even_header_raw
+            },
+            even_verso_footer: if even_footer_raw.is_empty() {
+                odd_footer
+            } else {
+                even_footer_raw
+            },
+            first_page_header: first_header,
+            first_page_footer: first_footer,
+            numbering: SectionPageNumbering {
+                start_mode,
+                format: num_format,
+                ..SectionPageNumbering::default()
+            },
+            ..SectionMasterSet::default()
+        };
+        doc.upsert_section_master(&master)
+            .map_err(Legacy09Error::Model)?;
+        emitted_any_section_master = true;
+    }
+
+    if !emitted_any_section_master && has_hf_master {
         let target_sec = first_section_id.unwrap_or(ObjectId(4));
         let master = SectionMasterSet {
             master_id: ObjectId(0),
@@ -1336,6 +1680,24 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
                 list_style_ref: None,
                 font_color: ps.text_color,
                 line_spacing: ps.line_spacing_multiple,
+                paragraph_fill: ps.background_color,
+                border_sides: if ps.border_sides != 0 {
+                    Some(ps.border_sides)
+                } else {
+                    None
+                },
+                border_width_pt: if ps.border_sides != 0 {
+                    Some(ps.border_width_pt)
+                } else {
+                    None
+                },
+                border_color: ps.border_color,
+                border_offset_pt: if ps.border_offset_pt != 0.0 {
+                    Some(ps.border_offset_pt)
+                } else {
+                    None
+                },
+                ..Pages09ParaStyle::default()
             },
         );
     }
@@ -1355,9 +1717,12 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
                 underline: cs.underline,
                 strikethru: cs.strikethru,
                 superscript: cs.superscript,
+                subscript: cs.subscript,
                 font_name: cs.font_family.clone(),
                 font_size_pt: cs.font_size_pt,
                 color: cs.color,
+                background_color: cs.background_color,
+                ..Pages09CharStyle::default()
             },
         );
     }
@@ -1568,6 +1933,9 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
             linked_order_in_thread: None,
             max_attachment_scale_x: None,
             max_attachment_scale_y: None,
+            is_master: false,
+            is_background_master: false,
+            master_section_ref: None,
         });
     }
 
@@ -1648,6 +2016,9 @@ pub fn export_iwa_to_pages09(doc: &mut PagesDocument) -> Result<Pages09Document,
                 linked_order_in_thread: Some(ord_idx as u32),
                 max_attachment_scale_x: None,
                 max_attachment_scale_y: None,
+                is_master: false,
+                is_background_master: false,
+                master_section_ref: None,
             });
         }
     }

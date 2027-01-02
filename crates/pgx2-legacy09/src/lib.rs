@@ -21,7 +21,8 @@ pub use model09::{
     parse_pages09_xml, Pages09Cell, Pages09CharStyle, Pages09Chart, Pages09Equation,
     Pages09FloatingShape, Pages09Footnote, Pages09GraphicStyle, Pages09Inline, Pages09InlineImage,
     Pages09LayoutBlock, Pages09LayoutStyle, Pages09ListStyle, Pages09Metadata, Pages09ParaStyle,
-    Pages09Paragraph, Pages09PrintInfo, Pages09Section, Pages09Table,
+    Pages09Paragraph, Pages09PrintInfo, Pages09Section, Pages09SectionStyle, Pages09TabStop,
+    Pages09Table,
 };
 #[doc(hidden)]
 pub use writer09::{write_pages09_xml, write_pages09_zip_bytes};

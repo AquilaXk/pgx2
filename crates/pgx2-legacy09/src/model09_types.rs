@@ -3,8 +3,9 @@
 //! Data model types for legacy `'09` XML `.pages` documents.
 
 use pgx2_model::{
-    CellAlign, CellValue, ColumnLayoutSpec, HeaderFooterTriad, ListKind, PageNumberFormat,
-    RgbaColor, SectionStartKind, TextAlignment, TextWrapMode, VerticalTextAlign,
+    CellAlign, CellValue, ColumnLayoutSpec, HeaderFooterTriad, LineSpacingMode, ListKind,
+    PageNumberFormat, RgbaColor, SectionStartKind, TabStopAlignment, TextAlignment,
+    TextCapitalization, TextWrapMode, VerticalTextAlign,
 };
 use std::collections::BTreeMap;
 
@@ -48,6 +49,14 @@ impl Default for Pages09PrintInfo {
     }
 }
 
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09TabStop {
+    pub position_pt: f32,
+    pub alignment: TabStopAlignment,
+    pub leader: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Pages09ParaStyle {
     pub id: String,
@@ -71,6 +80,36 @@ pub struct Pages09ParaStyle {
     pub list_style_ref: Option<String>,
     pub font_color: Option<RgbaColor>,
     pub line_spacing: Option<f32>,
+    #[doc(hidden)]
+    pub line_spacing_mode: Option<LineSpacingMode>,
+    #[doc(hidden)]
+    pub paragraph_fill: Option<RgbaColor>,
+    #[doc(hidden)]
+    pub right_indent_pt: Option<f32>,
+    #[doc(hidden)]
+    pub tabs: Vec<Pages09TabStop>,
+    #[doc(hidden)]
+    pub border_sides: Option<u8>,
+    #[doc(hidden)]
+    pub border_width_pt: Option<f32>,
+    #[doc(hidden)]
+    pub border_color: Option<RgbaColor>,
+    #[doc(hidden)]
+    pub border_offset_pt: Option<f32>,
+    #[doc(hidden)]
+    pub widow_control: Option<bool>,
+    #[doc(hidden)]
+    pub clear_paragraph_fill: bool,
+    #[doc(hidden)]
+    pub clear_paragraph_borders: bool,
+    #[doc(hidden)]
+    pub clear_tabs: bool,
+    #[doc(hidden)]
+    pub clear_list_style: bool,
+    #[doc(hidden)]
+    pub clear_line_spacing: bool,
+    #[doc(hidden)]
+    pub clear_font_color: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -83,9 +122,65 @@ pub struct Pages09CharStyle {
     pub underline: bool,
     pub strikethru: bool,
     pub superscript: bool,
+    #[doc(hidden)]
+    pub subscript: bool,
     pub font_name: Option<String>,
     pub font_size_pt: Option<f32>,
     pub color: Option<RgbaColor>,
+    #[doc(hidden)]
+    pub background_color: Option<RgbaColor>,
+    #[doc(hidden)]
+    pub capitalization: TextCapitalization,
+    #[doc(hidden)]
+    pub tracking: Option<f32>,
+    #[doc(hidden)]
+    pub baseline_shift_pt: Option<f32>,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages09SectionStyle {
+    pub id: String,
+    pub ident: String,
+    pub name: String,
+    pub parent_ident: Option<String>,
+    pub start_kind: Option<SectionStartKind>,
+    pub inherit_previous_hf: bool,
+    pub first_page_different: bool,
+    pub left_right_different: bool,
+    pub page_number_restart: bool,
+    pub page_number_start: u32,
+    pub page_number_format: Option<PageNumberFormat>,
+    pub first_header_name: Option<String>,
+    pub first_footer_name: Option<String>,
+    pub odd_header_name: Option<String>,
+    pub odd_footer_name: Option<String>,
+    pub even_header_name: Option<String>,
+    pub even_footer_name: Option<String>,
+}
+
+impl Default for Pages09SectionStyle {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            ident: String::new(),
+            name: String::new(),
+            parent_ident: None,
+            start_kind: None,
+            inherit_previous_hf: true,
+            first_page_different: false,
+            left_right_different: false,
+            page_number_restart: false,
+            page_number_start: 1,
+            page_number_format: None,
+            first_header_name: None,
+            first_footer_name: None,
+            odd_header_name: None,
+            odd_footer_name: None,
+            even_header_name: None,
+            even_footer_name: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -254,6 +349,12 @@ pub struct Pages09FloatingShape {
     pub max_attachment_scale_x: Option<f32>,
     #[doc(hidden)]
     pub max_attachment_scale_y: Option<f32>,
+    #[doc(hidden)]
+    pub is_master: bool,
+    #[doc(hidden)]
+    pub is_background_master: bool,
+    #[doc(hidden)]
+    pub master_section_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -376,6 +477,12 @@ pub struct Pages09Document {
     pub header_text: String,
     pub footer_text: String,
     pub header_footer_master: Pages09HeaderFooterMaster,
+    #[doc(hidden)]
+    pub named_headers: BTreeMap<String, HeaderFooterTriad>,
+    #[doc(hidden)]
+    pub named_footers: BTreeMap<String, HeaderFooterTriad>,
+    #[doc(hidden)]
+    pub named_hf_number_formats: BTreeMap<String, PageNumberFormat>,
     pub annotations: Vec<Pages09Annotation>,
     pub annotations_visible: bool,
     pub para_styles: BTreeMap<String, Pages09ParaStyle>,
@@ -383,6 +490,8 @@ pub struct Pages09Document {
     pub layout_styles: BTreeMap<String, Pages09LayoutStyle>,
     pub list_styles: BTreeMap<String, Pages09ListStyle>,
     pub graphic_styles: BTreeMap<String, Pages09GraphicStyle>,
+    #[doc(hidden)]
+    pub section_styles: BTreeMap<String, Pages09SectionStyle>,
     pub tables: BTreeMap<String, Pages09Table>,
     pub floating_tables: Vec<Pages09Table>,
     pub inline_images: BTreeMap<String, Pages09InlineImage>,
@@ -391,6 +500,10 @@ pub struct Pages09Document {
     pub floating_charts: Vec<Pages09Chart>,
     pub equations: BTreeMap<String, Pages09Equation>,
     pub floating_shapes: Vec<Pages09FloatingShape>,
+    #[doc(hidden)]
+    pub master_shapes: Vec<Pages09FloatingShape>,
+    #[doc(hidden)]
+    pub master_images: Vec<Pages09InlineImage>,
     pub footnotes: Vec<Pages09Footnote>,
     pub sections: Vec<Pages09Section>,
     pub media_assets: BTreeMap<String, Vec<u8>>,
@@ -435,5 +548,14 @@ impl Pages09Document {
         self.graphic_styles
             .get(key)
             .or_else(|| self.graphic_styles.values().find(|s| s.ident == key))
+    }
+
+    #[doc(hidden)]
+    pub fn resolve_section_style(&self, key: &str) -> Option<&Pages09SectionStyle> {
+        self.section_styles.get(key).or_else(|| {
+            self.section_styles
+                .values()
+                .find(|s| s.ident == key || s.name == key)
+        })
     }
 }

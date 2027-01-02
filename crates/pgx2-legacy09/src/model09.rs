@@ -10,17 +10,19 @@ pub use crate::model09_types::{
     Pages09Annotation, Pages09Cell, Pages09CharStyle, Pages09Chart, Pages09Document,
     Pages09Equation, Pages09FloatingShape, Pages09Footnote, Pages09GraphicStyle, Pages09Inline,
     Pages09InlineImage, Pages09LayoutBlock, Pages09LayoutStyle, Pages09ListStyle, Pages09Metadata,
-    Pages09ParaStyle, Pages09Paragraph, Pages09PrintInfo, Pages09Section, Pages09Table,
+    Pages09ParaStyle, Pages09Paragraph, Pages09PrintInfo, Pages09Section, Pages09SectionStyle,
+    Pages09TabStop, Pages09Table,
 };
 
 use crate::gzip::gunzip_bytes;
-use crate::xml_arena::{NodeId, XmlArena, XmlNodeKind};
+use crate::xml_arena::{NodeId, XmlArena, XmlNodeKind, XmlParseError};
 use crate::Legacy09Error;
 use pgx2_container::read_zip_entries_with_budget;
 use pgx2_contracts::SecurityBudget;
 use pgx2_model::{
-    ColumnLayoutSpec, HeaderFooterSlotSpec, HeaderFooterTriad, ListKind, PageNumberFormat,
-    RgbaColor, TextAlignment, TextWrapMode, VerticalTextAlign,
+    ColumnLayoutSpec, HeaderFooterSlotSpec, HeaderFooterTriad, LineSpacingMode, ListKind,
+    PageNumberFormat, RgbaColor, SectionStartKind, TabStopAlignment, TextAlignment,
+    TextCapitalization, TextWrapMode, VerticalTextAlign,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -161,15 +163,19 @@ pub fn parse_pages09_xml(
             "publication-info" => parse_publication_info(&arena, child, &mut doc),
             "metadata" => parse_metadata(&arena, child, &mut doc.metadata),
             "slprint-info" | "print-info" => parse_print_info(&arena, child, &mut doc.print_info),
-            "stylesheet" => parse_stylesheet(&arena, child, &mut doc, budget)?,
+            "section-prototypes" => parse_section_prototypes(&arena, child, &mut doc, budget)?,
+            "stylesheet" => parse_stylesheet(&arena, child, &mut doc, budget, true)?,
             "headers" => {
-                parse_headers_or_footers_container(&arena, child, true, &mut doc, budget);
+                parse_headers_or_footers_container(&arena, child, true, &mut doc, budget, true);
             }
             "footers" => {
-                parse_headers_or_footers_container(&arena, child, false, &mut doc, budget);
+                parse_headers_or_footers_container(&arena, child, false, &mut doc, budget, true);
             }
             "annotations" => {
                 parse_annotations_container(&arena, child, &mut doc);
+            }
+            "masters-group" | "master-groups" => {
+                parse_master_groups_container(&arena, child, &mut doc, &mut z_counter, budget)?;
             }
             "drawables" => {
                 parse_drawables_container(&arena, child, &mut doc, &mut z_counter, budget)?
@@ -453,6 +459,7 @@ fn parse_headers_or_footers_container(
     is_header: bool,
     doc: &mut Pages09Document,
     budget: &SecurityBudget,
+    overwrite: bool,
 ) {
     let mut detected_fmt: Option<PageNumberFormat> = None;
     for c in arena.children(container) {
@@ -463,23 +470,58 @@ fn parse_headers_or_footers_container(
         if (is_header && local != "header") || (!is_header && local != "footer") {
             continue;
         }
-        let triad = parse_single_hf_triad(arena, c, &mut detected_fmt);
+        let mut entry_fmt: Option<PageNumberFormat> = None;
+        let triad = parse_single_hf_triad(arena, c, &mut entry_fmt);
+        if let Some(fmt) = entry_fmt {
+            detected_fmt = Some(fmt);
+        }
+        let raw_name = arena.attr(c, "name").unwrap_or("");
+        if !raw_name.is_empty() {
+            if let Some(fmt) = entry_fmt {
+                if overwrite {
+                    doc.named_hf_number_formats
+                        .insert(raw_name.to_string(), fmt);
+                } else {
+                    doc.named_hf_number_formats
+                        .entry(raw_name.to_string())
+                        .or_insert(fmt);
+                }
+            }
+        }
         if triad.is_empty() {
             continue;
+        }
+        if !raw_name.is_empty() {
+            let target_map = if is_header {
+                &mut doc.named_headers
+            } else {
+                &mut doc.named_footers
+            };
+            if overwrite {
+                target_map.insert(raw_name.to_string(), triad.clone());
+            } else {
+                target_map
+                    .entry(raw_name.to_string())
+                    .or_insert_with(|| triad.clone());
+            }
         }
         if doc.header_footer_master.right_tab_pt.is_none() {
             if let Some(rtab) = find_hf_para_right_tabstop(arena, c, budget) {
                 doc.header_footer_master.right_tab_pt = Some(rtab);
             }
         }
-        let name = arena.attr(c, "name").unwrap_or("").to_ascii_lowercase();
+        let name = raw_name.to_ascii_lowercase();
         let summary = triad.to_tab_delimited();
         if is_header {
             if name.contains("first") {
-                doc.header_footer_master.first_header = triad;
+                if overwrite || doc.header_footer_master.first_header.is_empty() {
+                    doc.header_footer_master.first_header = triad;
+                }
             } else if name.contains("even") {
-                doc.header_footer_master.even_header = triad;
-            } else {
+                if overwrite || doc.header_footer_master.even_header.is_empty() {
+                    doc.header_footer_master.even_header = triad;
+                }
+            } else if overwrite || doc.header_footer_master.odd_header.is_empty() {
                 doc.header_footer_master.odd_header = triad;
             }
             if doc.header_text.is_empty() {
@@ -487,10 +529,14 @@ fn parse_headers_or_footers_container(
             }
         } else {
             if name.contains("first") {
-                doc.header_footer_master.first_footer = triad;
+                if overwrite || doc.header_footer_master.first_footer.is_empty() {
+                    doc.header_footer_master.first_footer = triad;
+                }
             } else if name.contains("even") {
-                doc.header_footer_master.even_footer = triad;
-            } else {
+                if overwrite || doc.header_footer_master.even_footer.is_empty() {
+                    doc.header_footer_master.even_footer = triad;
+                }
+            } else if overwrite || doc.header_footer_master.odd_footer.is_empty() {
                 doc.header_footer_master.odd_footer = triad;
             }
             if doc.footer_text.is_empty() {
@@ -499,7 +545,9 @@ fn parse_headers_or_footers_container(
         }
     }
     if let Some(fmt) = detected_fmt {
-        doc.header_footer_master.page_number_format = fmt;
+        if overwrite || doc.header_footer_master.page_number_format == PageNumberFormat::Arabic {
+            doc.header_footer_master.page_number_format = fmt;
+        }
     }
 }
 
@@ -529,82 +577,188 @@ pub(crate) fn parse_annotations_container(
     }
 }
 
+fn parse_section_prototypes(
+    arena: &XmlArena,
+    container: NodeId,
+    doc: &mut Pages09Document,
+    budget: &SecurityBudget,
+) -> Result<(), Legacy09Error> {
+    let mut visited = 0usize;
+    for child in arena.children(container) {
+        visited += 1;
+        budget
+            .check_xml_nodes(visited)
+            .map_err(Legacy09Error::Budget)?;
+        let local = match arena.element_names(child) {
+            Some((_, l)) => l,
+            None => continue,
+        };
+        match local {
+            "prototype" => {
+                for pchild in arena.children(child) {
+                    visited += 1;
+                    budget
+                        .check_xml_nodes(visited)
+                        .map_err(Legacy09Error::Budget)?;
+                    if arena.is_element(pchild, "stylesheet") {
+                        parse_stylesheet(arena, pchild, doc, budget, false)?;
+                    }
+                }
+            }
+            "stylesheet" => {
+                parse_stylesheet(arena, child, doc, budget, false)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn collect_stylesheet_ident_index(
+    arena: &XmlArena,
+    ss_node: NodeId,
+    budget: &SecurityBudget,
+) -> Result<BTreeMap<String, NodeId>, Legacy09Error> {
+    let mut index = BTreeMap::new();
+    let mut stack = vec![ss_node];
+    let mut visited = 0usize;
+    while let Some(cur) = stack.pop() {
+        for child in arena.children(cur) {
+            visited += 1;
+            budget
+                .check_xml_nodes(visited)
+                .map_err(Legacy09Error::Budget)?;
+            if let Some(id_val) = arena.attr(child, "ID") {
+                if !id_val.is_empty() {
+                    index.insert(id_val.to_string(), child);
+                }
+            }
+            if let Some(ident_val) = arena.attr(child, "ident") {
+                if !ident_val.is_empty() {
+                    index.entry(ident_val.to_string()).or_insert(child);
+                }
+            }
+            stack.push(child);
+        }
+    }
+    Ok(index)
+}
+
+fn resolve_style_ref_checked(
+    arena: &XmlArena,
+    node: NodeId,
+    local: &str,
+    budget: &SecurityBudget,
+) -> Result<NodeId, Legacy09Error> {
+    if local.ends_with("-ref") {
+        arena.resolve_ref_node(node, budget).map_err(|e| match e {
+            XmlParseError::Budget(b) => Legacy09Error::Budget(b),
+            other => Legacy09Error::Xml(other),
+        })
+    } else {
+        Ok(node)
+    }
+}
+
 fn parse_stylesheet(
     arena: &XmlArena,
     ss_node: NodeId,
     doc: &mut Pages09Document,
     budget: &SecurityBudget,
+    overwrite: bool,
 ) -> Result<(), Legacy09Error> {
+    let local_idents = collect_stylesheet_ident_index(arena, ss_node, budget)?;
     let mut stack = vec![ss_node];
+    let mut visited = 0usize;
     while let Some(cur) = stack.pop() {
         for child in arena.children(cur) {
+            visited += 1;
+            budget
+                .check_xml_nodes(visited)
+                .map_err(Legacy09Error::Budget)?;
             let local = match arena.element_names(child) {
                 Some((_, l)) => l,
                 None => continue,
             };
             match local {
                 "paragraphstyle" | "paragraphstyle-ref" => {
-                    let target = if local.ends_with("-ref") {
-                        arena.resolve_ref_node(child, budget).unwrap_or(child)
-                    } else {
-                        child
-                    };
+                    let target = resolve_style_ref_checked(arena, child, local, budget)?;
                     if arena.is_element(target, "paragraphstyle") {
-                        let ps = parse_para_style(arena, target, budget);
+                        let ps = parse_para_style(arena, target, budget, Some(&local_idents));
                         if !ps.id.is_empty() {
-                            doc.para_styles.entry(ps.id.clone()).or_insert(ps);
+                            if overwrite {
+                                doc.para_styles.insert(ps.id.clone(), ps);
+                            } else {
+                                doc.para_styles.entry(ps.id.clone()).or_insert(ps);
+                            }
                         }
                     }
                 }
                 "characterstyle" | "characterstyle-ref" => {
-                    let target = if local.ends_with("-ref") {
-                        arena.resolve_ref_node(child, budget).unwrap_or(child)
-                    } else {
-                        child
-                    };
+                    let target = resolve_style_ref_checked(arena, child, local, budget)?;
                     if arena.is_element(target, "characterstyle") {
-                        let cs = parse_char_style(arena, target, budget);
+                        let cs = parse_char_style(arena, target, budget, Some(&local_idents));
                         if !cs.id.is_empty() {
-                            doc.char_styles.entry(cs.id.clone()).or_insert(cs);
+                            if overwrite {
+                                doc.char_styles.insert(cs.id.clone(), cs);
+                            } else {
+                                doc.char_styles.entry(cs.id.clone()).or_insert(cs);
+                            }
                         }
                     }
                 }
                 "layoutstyle" | "layoutstyle-ref" => {
-                    let target = if local.ends_with("-ref") {
-                        arena.resolve_ref_node(child, budget).unwrap_or(child)
-                    } else {
-                        child
-                    };
+                    let target = resolve_style_ref_checked(arena, child, local, budget)?;
                     if arena.is_element(target, "layoutstyle") {
                         let ls = parse_layout_style(arena, target);
                         if !ls.id.is_empty() {
-                            doc.layout_styles.entry(ls.id.clone()).or_insert(ls);
+                            if overwrite {
+                                doc.layout_styles.insert(ls.id.clone(), ls);
+                            } else {
+                                doc.layout_styles.entry(ls.id.clone()).or_insert(ls);
+                            }
                         }
                     }
                 }
                 "liststyle" | "liststyle-ref" => {
-                    let target = if local.ends_with("-ref") {
-                        arena.resolve_ref_node(child, budget).unwrap_or(child)
-                    } else {
-                        child
-                    };
+                    let target = resolve_style_ref_checked(arena, child, local, budget)?;
                     if arena.is_element(target, "liststyle") {
                         let lst = parse_list_style(arena, target);
                         if !lst.id.is_empty() {
-                            doc.list_styles.entry(lst.id.clone()).or_insert(lst);
+                            if overwrite {
+                                doc.list_styles.insert(lst.id.clone(), lst);
+                            } else {
+                                doc.list_styles.entry(lst.id.clone()).or_insert(lst);
+                            }
                         }
                     }
                 }
                 "graphic-style" | "graphic-style-ref" => {
-                    let target = if local.ends_with("-ref") {
-                        arena.resolve_ref_node(child, budget).unwrap_or(child)
-                    } else {
-                        child
-                    };
+                    let target = resolve_style_ref_checked(arena, child, local, budget)?;
                     if arena.is_element(target, "graphic-style") {
                         let gs = parse_graphic_style(arena, target, budget)?;
                         if !gs.id.is_empty() {
-                            doc.graphic_styles.entry(gs.id.clone()).or_insert(gs);
+                            if overwrite {
+                                doc.graphic_styles.insert(gs.id.clone(), gs);
+                            } else {
+                                doc.graphic_styles.entry(gs.id.clone()).or_insert(gs);
+                            }
+                        }
+                    }
+                }
+                "sectionstyle" | "sectionstyle-ref" => {
+                    let target = resolve_style_ref_checked(arena, child, local, budget)?;
+                    if arena.is_element(target, "sectionstyle") {
+                        let sec_st =
+                            parse_section_style(arena, target, budget, Some(&local_idents));
+                        if !sec_st.id.is_empty() {
+                            if overwrite {
+                                doc.section_styles.insert(sec_st.id.clone(), sec_st);
+                            } else {
+                                doc.section_styles
+                                    .entry(sec_st.id.clone())
+                                    .or_insert(sec_st);
+                            }
                         }
                     }
                 }
@@ -648,10 +802,23 @@ pub(crate) fn extract_prop_string(arena: &XmlArena, prop_node: NodeId) -> Option
     }
 }
 
+pub(crate) fn prop_is_null(arena: &XmlArena, prop_node: NodeId) -> bool {
+    arena.first_child_element(prop_node, "null").is_some()
+}
+
 pub(crate) fn collect_style_parent_chain(
     arena: &XmlArena,
     start_node: NodeId,
     budget: &SecurityBudget,
+) -> Vec<NodeId> {
+    collect_style_parent_chain_scoped(arena, start_node, budget, None)
+}
+
+fn collect_style_parent_chain_scoped(
+    arena: &XmlArena,
+    start_node: NodeId,
+    budget: &SecurityBudget,
+    local_idents: Option<&BTreeMap<String, NodeId>>,
 ) -> Vec<NodeId> {
     let max_hops = budget.max_idref_hops().clamp(1, 16);
     let mut chain = Vec::new();
@@ -665,9 +832,11 @@ pub(crate) fn collect_style_parent_chain(
             break;
         }
         chain.push(resolved);
-        cur = arena
-            .attr(resolved, "parent-ident")
-            .and_then(|pident| arena.lookup_id(pident));
+        cur = arena.attr(resolved, "parent-ident").and_then(|pident| {
+            local_idents
+                .and_then(|m| m.get(pident).copied())
+                .or_else(|| arena.lookup_id(pident))
+        });
     }
     chain.reverse();
     chain
@@ -723,9 +892,9 @@ fn generic_rgb_gamma18_to_srgb_u8(v: f32) -> u8 {
 }
 
 fn decode_sfa_color(arena: &XmlArena, color_node: NodeId) -> Option<RgbaColor> {
-    let is_calibrated = arena
-        .attr(color_node, "type")
-        .is_some_and(|t| t.contains("calibrated-rgb") || t.contains("calibrated-white"));
+    let type_attr = arena.attr(color_node, "type").unwrap_or("");
+    let is_calibrated =
+        type_attr.contains("calibrated-rgb") || type_attr.contains("calibrated-white");
     let to_u8 = |v: f32| -> u8 {
         if is_calibrated {
             generic_rgb_gamma18_to_srgb_u8(v)
@@ -734,8 +903,46 @@ fn decode_sfa_color(arena: &XmlArena, color_node: NodeId) -> Option<RgbaColor> {
         }
     };
     let alpha_u8 = |v: f32| -> u8 { (v.clamp(0.0, 1.0) * 255.0).round() as u8 };
-    let a = arena.attr_f32(color_node, "a").unwrap_or(1.0);
+    let a = arena
+        .attr_f32(color_node, "a")
+        .filter(|v| v.is_finite())
+        .unwrap_or(1.0);
+
+    let c_opt = arena.attr_f32(color_node, "c");
+    let m_opt = arena.attr_f32(color_node, "m");
+    let y_opt = arena.attr_f32(color_node, "y");
+    let k_opt = arena.attr_f32(color_node, "k");
+    let is_cmyk = type_attr.to_ascii_lowercase().contains("cmyk")
+        || (arena.attr_f32(color_node, "r").is_none()
+            && arena.attr_f32(color_node, "w").is_none()
+            && (c_opt.is_some() || m_opt.is_some() || y_opt.is_some() || k_opt.is_some()));
+    if is_cmyk {
+        let c = c_opt.unwrap_or(0.0);
+        let m = m_opt.unwrap_or(0.0);
+        let y = y_opt.unwrap_or(0.0);
+        let k = k_opt.unwrap_or(0.0);
+        if !c.is_finite() || !m.is_finite() || !y.is_finite() || !k.is_finite() {
+            return None;
+        }
+        let cc = c.clamp(0.0, 1.0);
+        let mm = m.clamp(0.0, 1.0);
+        let yy = y.clamp(0.0, 1.0);
+        let kk = k.clamp(0.0, 1.0);
+        let r_f = (1.0 - cc) * (1.0 - kk);
+        let g_f = (1.0 - mm) * (1.0 - kk);
+        let b_f = (1.0 - yy) * (1.0 - kk);
+        return Some(RgbaColor {
+            r: (r_f.clamp(0.0, 1.0) * 255.0).round() as u8,
+            g: (g_f.clamp(0.0, 1.0) * 255.0).round() as u8,
+            b: (b_f.clamp(0.0, 1.0) * 255.0).round() as u8,
+            a: alpha_u8(a),
+        });
+    }
+
     if let Some(w) = arena.attr_f32(color_node, "w") {
+        if !w.is_finite() {
+            return None;
+        }
         let gray = to_u8(w);
         return Some(RgbaColor {
             r: gray,
@@ -747,6 +954,9 @@ fn decode_sfa_color(arena: &XmlArena, color_node: NodeId) -> Option<RgbaColor> {
     let r = arena.attr_f32(color_node, "r")?;
     let g = arena.attr_f32(color_node, "g").unwrap_or(0.0);
     let b = arena.attr_f32(color_node, "b").unwrap_or(0.0);
+    if !r.is_finite() || !g.is_finite() || !b.is_finite() {
+        return None;
+    }
     Some(RgbaColor {
         r: to_u8(r),
         g: to_u8(g),
@@ -755,7 +965,333 @@ fn decode_sfa_color(arena: &XmlArena, color_node: NodeId) -> Option<RgbaColor> {
     })
 }
 
-fn parse_para_style(arena: &XmlArena, node: NodeId, budget: &SecurityBudget) -> Pages09ParaStyle {
+fn parse_tab_stop_alignment(raw: &str) -> TabStopAlignment {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "center" | "1" => TabStopAlignment::Center,
+        "right" | "2" => TabStopAlignment::Right,
+        "decimal" | "3" => TabStopAlignment::Decimal,
+        _ => TabStopAlignment::Left,
+    }
+}
+
+fn parse_border_sides_token(raw: &str) -> Option<u8> {
+    let trimmed = raw.trim();
+    if let Ok(num) = trimmed.parse::<u32>() {
+        return Some((num & 0x0F) as u8);
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "none" || lower == "empty" {
+        return Some(0);
+    }
+    if lower == "all" || lower == "box" || lower == "outline" {
+        return Some(0x0F);
+    }
+    let mut mask = 0u8;
+    for part in lower.split([',', ' ', '|', ';', '+']) {
+        match part.trim() {
+            "top" | "above" => mask |= 1,
+            "bottom" | "below" => mask |= 2,
+            "left" => mask |= 4,
+            "right" => mask |= 8,
+            "top-bottom" | "above-below" => mask |= 3,
+            "left-right" => mask |= 12,
+            _ => {}
+        }
+    }
+    if mask != 0 {
+        Some(mask)
+    } else {
+        None
+    }
+}
+
+fn parse_stroke_width_and_color(
+    arena: &XmlArena,
+    stroke_container: NodeId,
+    budget: &SecurityBudget,
+) -> Option<(bool, Option<f32>, Option<RgbaColor>)> {
+    let resolved = arena
+        .resolve_ref_node(stroke_container, budget)
+        .unwrap_or(stroke_container);
+    if arena.is_element(resolved, "null") {
+        return Some((true, None, None));
+    }
+    if arena.is_element(resolved, "stroke") {
+        for pc_raw in arena.children(resolved) {
+            let pc = arena.resolve_ref_node(pc_raw, budget).unwrap_or(pc_raw);
+            if arena.is_element(pc, "pattern") && arena.attr(pc, "type") == Some("empty") {
+                return Some((true, None, None));
+            }
+        }
+        let width_opt = arena
+            .attr_f32(resolved, "width")
+            .filter(|w| w.is_finite() && *w > 0.0);
+        let color_opt = extract_prop_color(arena, resolved, budget);
+        return Some((false, width_opt, color_opt));
+    }
+    None
+}
+
+fn apply_para_line_spacing(
+    arena: &XmlArena,
+    prop: NodeId,
+    is_null: bool,
+    ps: &mut Pages09ParaStyle,
+    budget: &SecurityBudget,
+) {
+    if is_null {
+        ps.line_spacing = None;
+        ps.line_spacing_mode = None;
+        ps.clear_line_spacing = true;
+        return;
+    }
+    for lc_raw in arena.children(prop) {
+        let lc = arena.resolve_ref_node(lc_raw, budget).unwrap_or(lc_raw);
+        if arena.is_element(lc, "null") {
+            ps.line_spacing = None;
+            ps.line_spacing_mode = None;
+            ps.clear_line_spacing = true;
+            continue;
+        }
+        if arena.is_element(lc, "linespacing") {
+            let mode_raw = arena
+                .attr(lc, "mode")
+                .unwrap_or("relative")
+                .trim()
+                .to_ascii_lowercase();
+            if let Some(amt) = arena.attr_f32(lc, "amt").filter(|v| v.is_finite()) {
+                match mode_raw.as_str() {
+                    "relative" | "0" if amt > 0.1 && amt < 10.0 => {
+                        ps.line_spacing_mode = Some(LineSpacingMode::Multiple(amt));
+                        ps.clear_line_spacing = false;
+                        if amt > 0.25 && amt < 6.0 {
+                            ps.line_spacing = Some(amt);
+                        }
+                    }
+                    "exact" | "2" if amt > 0.5 && amt < 400.0 => {
+                        ps.line_spacing_mode = Some(LineSpacingMode::ExactPt(amt));
+                        ps.line_spacing = None;
+                        ps.clear_line_spacing = false;
+                    }
+                    "at-least" | "atleast" | "1" if amt > 0.5 && amt < 400.0 => {
+                        ps.line_spacing_mode = Some(LineSpacingMode::AtLeastPt(amt));
+                        ps.line_spacing = None;
+                        ps.clear_line_spacing = false;
+                    }
+                    "between" | "4" if (-50.0..400.0).contains(&amt) => {
+                        ps.line_spacing_mode = Some(LineSpacingMode::BetweenPt(amt));
+                        ps.line_spacing = None;
+                        ps.clear_line_spacing = false;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+fn apply_para_tabs(
+    arena: &XmlArena,
+    prop: NodeId,
+    is_null: bool,
+    ps: &mut Pages09ParaStyle,
+    budget: &SecurityBudget,
+) {
+    if is_null {
+        ps.tabs.clear();
+        ps.clear_tabs = true;
+        return;
+    }
+    for tc_raw in arena.children(prop) {
+        let tc = arena.resolve_ref_node(tc_raw, budget).unwrap_or(tc_raw);
+        if arena.is_element(tc, "null") {
+            ps.tabs.clear();
+            ps.clear_tabs = true;
+            continue;
+        }
+        if arena.is_element(tc, "tabs") {
+            let mut parsed_tabs = Vec::new();
+            for ts in arena.children(tc) {
+                if parsed_tabs.len() >= 64 {
+                    break;
+                }
+                if arena.is_element(ts, "tabstop") {
+                    if let Some(pos) = arena
+                        .attr_f32(ts, "pos")
+                        .filter(|v| v.is_finite() && *v >= 0.0)
+                    {
+                        let align = arena
+                            .attr(ts, "align")
+                            .map(parse_tab_stop_alignment)
+                            .unwrap_or(TabStopAlignment::Left);
+                        let leader: String = arena
+                            .attr(ts, "leader")
+                            .unwrap_or("")
+                            .chars()
+                            .take(4)
+                            .collect();
+                        parsed_tabs.push(Pages09TabStop {
+                            position_pt: pos,
+                            alignment: align,
+                            leader,
+                        });
+                    }
+                }
+            }
+            ps.tabs = parsed_tabs;
+            ps.clear_tabs = ps.tabs.is_empty();
+        }
+    }
+}
+
+fn clear_para_borders(ps: &mut Pages09ParaStyle, clear_offset: bool) {
+    ps.border_sides = None;
+    ps.border_width_pt = None;
+    ps.border_color = None;
+    if clear_offset {
+        ps.border_offset_pt = None;
+    }
+    ps.clear_paragraph_borders = true;
+}
+
+fn inspect_border_node(
+    arena: &XmlArena,
+    bnode: NodeId,
+    ps: &mut Pages09ParaStyle,
+    found_border_spec: &mut bool,
+    budget: &SecurityBudget,
+) {
+    if let Some(sides_attr) = arena
+        .attr(bnode, "sides")
+        .or_else(|| arena.attr(bnode, "positions"))
+        .or_else(|| arena.attr(bnode, "type"))
+    {
+        if let Some(mask) = parse_border_sides_token(sides_attr) {
+            *found_border_spec = true;
+            if mask == 0 {
+                clear_para_borders(ps, false);
+            } else {
+                ps.border_sides = Some(mask);
+                ps.clear_paragraph_borders = false;
+            }
+        }
+    }
+    let mut bool_mask = 0u8;
+    let mut any_bool_side = false;
+    for (attr_name, bit) in [("top", 1u8), ("bottom", 2), ("left", 4), ("right", 8)] {
+        if let Some(b) = arena.attr_bool(bnode, attr_name) {
+            any_bool_side = true;
+            if b {
+                bool_mask |= bit;
+            }
+        }
+    }
+    if any_bool_side {
+        *found_border_spec = true;
+        if bool_mask == 0 {
+            clear_para_borders(ps, false);
+        } else {
+            ps.border_sides = Some(bool_mask);
+            ps.clear_paragraph_borders = false;
+        }
+    }
+    if let Some(w) = arena
+        .attr_f32(bnode, "width")
+        .filter(|v| v.is_finite() && *v > 0.0)
+    {
+        ps.border_width_pt = Some(w);
+        *found_border_spec = true;
+    }
+    if let Some(off) = arena.attr_f32(bnode, "offset").filter(|v| v.is_finite()) {
+        ps.border_offset_pt = Some(off);
+    }
+    if let Some(col) = extract_prop_color(arena, bnode, budget) {
+        ps.border_color = Some(col);
+        *found_border_spec = true;
+    }
+}
+
+fn apply_para_borders_prop(
+    arena: &XmlArena,
+    prop: NodeId,
+    is_null: bool,
+    ps: &mut Pages09ParaStyle,
+    budget: &SecurityBudget,
+) {
+    if is_null {
+        clear_para_borders(ps, true);
+        return;
+    }
+    let mut found_border_spec = false;
+    if let Some(v) = extract_prop_number(arena, prop).filter(|v| v.is_finite()) {
+        let mask = (v.max(0.0).round() as u32 & 0x0F) as u8;
+        found_border_spec = true;
+        if mask == 0 {
+            clear_para_borders(ps, false);
+        } else {
+            ps.border_sides = Some(mask);
+            ps.clear_paragraph_borders = false;
+        }
+    }
+    inspect_border_node(arena, prop, ps, &mut found_border_spec, budget);
+    for bc_raw in arena.children(prop) {
+        let bc = arena.resolve_ref_node(bc_raw, budget).unwrap_or(bc_raw);
+        if arena.is_element(bc, "null") {
+            clear_para_borders(ps, true);
+            continue;
+        }
+        if let Some((cleared, width_opt, color_opt)) =
+            parse_stroke_width_and_color(arena, bc, budget)
+        {
+            found_border_spec = true;
+            if cleared {
+                clear_para_borders(ps, false);
+            } else {
+                if width_opt.is_some() {
+                    ps.border_width_pt = width_opt;
+                }
+                if color_opt.is_some() {
+                    ps.border_color = color_opt;
+                }
+                ps.clear_paragraph_borders = false;
+            }
+        } else {
+            inspect_border_node(arena, bc, ps, &mut found_border_spec, budget);
+            for bsub in arena.children(bc) {
+                if let Some((cleared, width_opt, color_opt)) =
+                    parse_stroke_width_and_color(arena, bsub, budget)
+                {
+                    found_border_spec = true;
+                    if cleared {
+                        clear_para_borders(ps, false);
+                    } else {
+                        if width_opt.is_some() {
+                            ps.border_width_pt = width_opt;
+                        }
+                        if color_opt.is_some() {
+                            ps.border_color = color_opt;
+                        }
+                        ps.clear_paragraph_borders = false;
+                    }
+                }
+            }
+        }
+    }
+    if found_border_spec
+        && !ps.clear_paragraph_borders
+        && ps.border_sides.is_none()
+        && (ps.border_width_pt.is_some() || ps.border_color.is_some())
+    {
+        ps.border_sides = Some(0x0F);
+    }
+}
+
+fn parse_para_style(
+    arena: &XmlArena,
+    node: NodeId,
+    budget: &SecurityBudget,
+    local_idents: Option<&BTreeMap<String, NodeId>>,
+) -> Pages09ParaStyle {
     let id = arena
         .attr(node, "ID")
         .or_else(|| arena.attr(node, "ident"))
@@ -793,69 +1329,261 @@ fn parse_para_style(arena: &XmlArena, node: NodeId, budget: &SecurityBudget) -> 
     {
         ps.outline_level = Some(3);
     }
-    if lower_ident.contains("callout") || lower_name.contains("callout") {
+    let name_implies_callout = lower_ident.contains("callout") || lower_name.contains("callout");
+    if name_implies_callout {
         ps.is_callout = true;
     }
 
-    if let Some(pm) = arena.first_child_element(node, "property-map") {
+    for st_node in collect_style_parent_chain_scoped(arena, node, budget, local_idents) {
+        let Some(pm) = arena.first_child_element(st_node, "property-map") else {
+            continue;
+        };
         for prop in arena.children(pm) {
             let plocal = match arena.element_names(prop) {
                 Some((_, l)) => l,
                 None => continue,
             };
+            let is_null = prop_is_null(arena, prop);
             match plocal {
-                "fontName" => ps.font_name = extract_prop_string(arena, prop),
-                "fontSize" => ps.font_size_pt = extract_prop_number(arena, prop),
-                "fontColor" => ps.font_color = extract_prop_color(arena, prop, budget),
+                "fontName" => {
+                    if is_null {
+                        ps.font_name = None;
+                    } else if let Some(s) = extract_prop_string(arena, prop) {
+                        ps.font_name = Some(s);
+                    }
+                }
+                "fontSize" => {
+                    if is_null {
+                        ps.font_size_pt = None;
+                    } else if let Some(v) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite() && *v > 0.0)
+                    {
+                        ps.font_size_pt = Some(v);
+                    }
+                }
+                "fontColor" => {
+                    if is_null {
+                        ps.font_color = None;
+                        ps.clear_font_color = true;
+                    } else if let Some(col) = extract_prop_color(arena, prop, budget) {
+                        ps.font_color = Some(col);
+                        ps.clear_font_color = false;
+                    }
+                }
                 "lineSpacing" => {
-                    for lc in arena.children(prop) {
-                        if arena.is_element(lc, "linespacing") {
-                            let mode = arena.attr(lc, "mode").unwrap_or("relative");
-                            if mode == "relative" {
-                                if let Some(amt) = arena.attr_f32(lc, "amt") {
-                                    if amt > 0.25 && amt < 6.0 {
-                                        ps.line_spacing = Some(amt);
+                    apply_para_line_spacing(arena, prop, is_null, &mut ps, budget);
+                }
+                "bold" => {
+                    if is_null {
+                        ps.bold = None;
+                    } else if let Some(v) = extract_prop_number(arena, prop) {
+                        ps.bold = Some(v != 0.0);
+                    }
+                }
+                "italic" => {
+                    if is_null {
+                        ps.italic = None;
+                    } else if let Some(v) = extract_prop_number(arena, prop) {
+                        ps.italic = Some(v != 0.0);
+                    }
+                }
+                "underline" => {
+                    if is_null {
+                        ps.underline = None;
+                    } else if let Some(v) = extract_prop_number(arena, prop) {
+                        ps.underline = Some(v != 0.0);
+                    }
+                }
+                "alignment" => {
+                    if is_null {
+                        ps.alignment = None;
+                    } else if let Some(n) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                    {
+                        ps.alignment = Some(TextAlignment::from_u64(n.max(0.0) as u64));
+                    }
+                }
+                "spaceBefore" => {
+                    if is_null {
+                        ps.space_before_pt = None;
+                    } else if let Some(v) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                    {
+                        ps.space_before_pt = Some(v);
+                    }
+                }
+                "spaceAfter" => {
+                    if is_null {
+                        ps.space_after_pt = None;
+                    } else if let Some(v) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                    {
+                        ps.space_after_pt = Some(v);
+                    }
+                }
+                "firstLineIndent" => {
+                    if is_null {
+                        ps.first_line_indent_pt = None;
+                    } else if let Some(v) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                    {
+                        ps.first_line_indent_pt = Some(v);
+                    }
+                }
+                "leftIndent" => {
+                    if is_null {
+                        ps.left_indent_pt = None;
+                    } else if let Some(v) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                    {
+                        ps.left_indent_pt = Some(v);
+                    }
+                }
+                "rightIndent" => {
+                    if is_null {
+                        ps.right_indent_pt = Some(0.0);
+                    } else if let Some(v) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite() && *v >= 0.0)
+                    {
+                        ps.right_indent_pt = Some(v);
+                    }
+                }
+                "keepWithNext" => {
+                    if is_null {
+                        ps.keep_with_next = false;
+                    } else if let Some(v) = extract_prop_number(arena, prop) {
+                        ps.keep_with_next = v != 0.0;
+                    }
+                }
+                "pageBreakBefore" => {
+                    if is_null {
+                        ps.page_break_before = false;
+                    } else if let Some(v) = extract_prop_number(arena, prop) {
+                        ps.page_break_before = v != 0.0;
+                    }
+                }
+                "widowControl" => {
+                    if is_null {
+                        ps.widow_control = None;
+                    } else if let Some(v) = extract_prop_number(arena, prop) {
+                        ps.widow_control = Some(v != 0.0);
+                    }
+                }
+                "outlineLevel" => {
+                    if is_null {
+                        ps.outline_level = None;
+                    } else if let Some(v) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                    {
+                        let lv = v.max(0.0) as u8;
+                        if (1..=6).contains(&lv) {
+                            ps.outline_level = Some(lv);
+                        } else if lv == 0 {
+                            ps.outline_level = None;
+                        }
+                    }
+                }
+                "paragraphFill" => {
+                    if is_null {
+                        ps.paragraph_fill = None;
+                        ps.clear_paragraph_fill = true;
+                        if !name_implies_callout {
+                            ps.is_callout = false;
+                        }
+                    } else if let Some(col) = extract_prop_color(arena, prop, budget) {
+                        ps.paragraph_fill = Some(col);
+                        ps.clear_paragraph_fill = false;
+                        if col.a > 0 {
+                            ps.is_callout = true;
+                        }
+                    }
+                }
+                "tabs" => {
+                    apply_para_tabs(arena, prop, is_null, &mut ps, budget);
+                }
+                "paragraphBorderType" => {
+                    if is_null {
+                        clear_para_borders(&mut ps, true);
+                    } else if let Some(v) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                    {
+                        let mask = (v.max(0.0).round() as u32 & 0x0F) as u8;
+                        if mask == 0 {
+                            clear_para_borders(&mut ps, false);
+                        } else {
+                            ps.border_sides = Some(mask);
+                            ps.clear_paragraph_borders = false;
+                        }
+                    }
+                }
+                "paragraphStroke" => {
+                    if is_null {
+                        clear_para_borders(&mut ps, false);
+                    } else {
+                        for sc in arena.children(prop) {
+                            if let Some((cleared, width_opt, color_opt)) =
+                                parse_stroke_width_and_color(arena, sc, budget)
+                            {
+                                if cleared {
+                                    clear_para_borders(&mut ps, false);
+                                } else {
+                                    if width_opt.is_some() {
+                                        ps.border_width_pt = width_opt;
                                     }
+                                    if color_opt.is_some() {
+                                        ps.border_color = color_opt;
+                                    }
+                                    ps.clear_paragraph_borders = false;
                                 }
                             }
                         }
                     }
                 }
-                "bold" => ps.bold = extract_prop_number(arena, prop).map(|v| v != 0.0),
-                "italic" => ps.italic = extract_prop_number(arena, prop).map(|v| v != 0.0),
-                "underline" => ps.underline = extract_prop_number(arena, prop).map(|v| v != 0.0),
-                "alignment" => {
-                    if let Some(n) = extract_prop_number(arena, prop) {
-                        ps.alignment = Some(TextAlignment::from_u64(n.max(0.0) as u64));
-                    }
-                }
-                "spaceBefore" => ps.space_before_pt = extract_prop_number(arena, prop),
-                "spaceAfter" => ps.space_after_pt = extract_prop_number(arena, prop),
-                "firstLineIndent" => ps.first_line_indent_pt = extract_prop_number(arena, prop),
-                "leftIndent" => ps.left_indent_pt = extract_prop_number(arena, prop),
-                "keepWithNext" => {
-                    ps.keep_with_next = extract_prop_number(arena, prop).unwrap_or(0.0) != 0.0;
-                }
-                "pageBreakBefore" => {
-                    ps.page_break_before = extract_prop_number(arena, prop).unwrap_or(0.0) != 0.0;
-                }
-                "outlineLevel" => {
-                    if let Some(v) = extract_prop_number(arena, prop) {
-                        let lv = v as u8;
-                        if (1..=6).contains(&lv) {
-                            ps.outline_level = Some(lv);
+                "paragraphRuleOffset" => {
+                    if is_null {
+                        ps.border_offset_pt = None;
+                    } else if let Some(v) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                    {
+                        ps.border_offset_pt = Some(v);
+                    } else {
+                        for vc in arena.children(prop) {
+                            if let Some(pt) = arena.first_child_element(vc, "point").or_else(|| {
+                                if arena.is_element(vc, "point") {
+                                    Some(vc)
+                                } else {
+                                    None
+                                }
+                            }) {
+                                if let Some(off) = arena
+                                    .attr_f32(pt, "y")
+                                    .or_else(|| arena.attr_f32(pt, "x"))
+                                    .filter(|v| v.is_finite())
+                                {
+                                    ps.border_offset_pt = Some(off);
+                                }
+                            }
                         }
                     }
                 }
-                "paragraphFill" => {
-                    if extract_prop_color(arena, prop, budget).is_some() {
-                        ps.is_callout = true;
-                    }
+                "paragraphBorders" => {
+                    apply_para_borders_prop(arena, prop, is_null, &mut ps, budget);
                 }
                 "listStyle" => {
-                    for lc in arena.children(prop) {
-                        if let Some(r) = arena.attr(lc, "IDREF").or_else(|| arena.attr(lc, "ID")) {
-                            ps.list_style_ref = Some(r.to_string());
+                    if is_null {
+                        ps.list_style_ref = None;
+                        ps.clear_list_style = true;
+                    } else {
+                        for lc in arena.children(prop) {
+                            if arena.is_element(lc, "null") {
+                                ps.list_style_ref = None;
+                                ps.clear_list_style = true;
+                            } else if let Some(r) =
+                                arena.attr(lc, "IDREF").or_else(|| arena.attr(lc, "ID"))
+                            {
+                                ps.list_style_ref = Some(r.to_string());
+                                ps.clear_list_style = false;
+                            }
                         }
                     }
                 }
@@ -866,7 +1594,12 @@ fn parse_para_style(arena: &XmlArena, node: NodeId, budget: &SecurityBudget) -> 
     ps
 }
 
-fn parse_char_style(arena: &XmlArena, node: NodeId, budget: &SecurityBudget) -> Pages09CharStyle {
+fn parse_char_style(
+    arena: &XmlArena,
+    node: NodeId,
+    budget: &SecurityBudget,
+    local_idents: Option<&BTreeMap<String, NodeId>>,
+) -> Pages09CharStyle {
     let id = arena
         .attr(node, "ID")
         .or_else(|| arena.attr(node, "ident"))
@@ -882,52 +1615,118 @@ fn parse_char_style(arena: &XmlArena, node: NodeId, budget: &SecurityBudget) -> 
         ..Pages09CharStyle::default()
     };
 
-    for st_node in collect_style_parent_chain(arena, node, budget) {
+    for st_node in collect_style_parent_chain_scoped(arena, node, budget, local_idents) {
         if let Some(pm) = arena.first_child_element(st_node, "property-map") {
             for prop in arena.children(pm) {
                 let plocal = match arena.element_names(prop) {
                     Some((_, l)) => l,
                     None => continue,
                 };
+                let is_null = prop_is_null(arena, prop);
                 match plocal {
                     "bold" => {
-                        if let Some(v) = extract_prop_number(arena, prop) {
+                        if is_null {
+                            cs.bold = false;
+                        } else if let Some(v) = extract_prop_number(arena, prop) {
                             cs.bold = v != 0.0;
                         }
                     }
                     "italic" => {
-                        if let Some(v) = extract_prop_number(arena, prop) {
+                        if is_null {
+                            cs.italic = false;
+                        } else if let Some(v) = extract_prop_number(arena, prop) {
                             cs.italic = v != 0.0;
                         }
                     }
                     "underline" => {
-                        if let Some(v) = extract_prop_number(arena, prop) {
+                        if is_null {
+                            cs.underline = false;
+                        } else if let Some(v) = extract_prop_number(arena, prop) {
                             cs.underline = v != 0.0;
                         }
                     }
                     "strikethru" | "word_strikethrough" => {
-                        if let Some(v) = extract_prop_number(arena, prop) {
+                        if is_null {
+                            cs.strikethru = false;
+                        } else if let Some(v) = extract_prop_number(arena, prop) {
                             cs.strikethru = v != 0.0;
                         }
                     }
                     "superscript" => {
-                        if let Some(v) = extract_prop_number(arena, prop) {
-                            cs.superscript = (v.round() as i32) == 1;
+                        if is_null {
+                            cs.superscript = false;
+                            cs.subscript = false;
+                        } else if let Some(v) =
+                            extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                        {
+                            let code = v.round() as i32;
+                            cs.superscript = code == 1;
+                            cs.subscript = code == -1 || code == 2;
                         }
                     }
                     "fontName" => {
-                        if let Some(f) = extract_prop_string(arena, prop) {
+                        if is_null {
+                            cs.font_name = None;
+                        } else if let Some(f) = extract_prop_string(arena, prop) {
                             cs.font_name = Some(f);
                         }
                     }
                     "fontSize" => {
-                        if let Some(sz) = extract_prop_number(arena, prop) {
+                        if is_null {
+                            cs.font_size_pt = None;
+                        } else if let Some(sz) =
+                            extract_prop_number(arena, prop).filter(|v| v.is_finite() && *v > 0.0)
+                        {
                             cs.font_size_pt = Some(sz);
                         }
                     }
                     "fontColor" => {
-                        if let Some(c) = extract_prop_color(arena, prop, budget) {
+                        if is_null {
+                            cs.color = None;
+                        } else if let Some(c) = extract_prop_color(arena, prop, budget) {
                             cs.color = Some(c);
+                        }
+                    }
+                    "textBackground" => {
+                        if is_null {
+                            cs.background_color = None;
+                        } else if let Some(c) = extract_prop_color(arena, prop, budget) {
+                            cs.background_color = Some(c);
+                        }
+                    }
+                    "capitalization" => {
+                        if is_null {
+                            cs.capitalization = TextCapitalization::None;
+                        } else if let Some(v) =
+                            extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                        {
+                            cs.capitalization =
+                                TextCapitalization::from_u64(v.max(0.0).round() as u64);
+                        } else if let Some(s) = extract_prop_string(arena, prop) {
+                            cs.capitalization = match s.trim().to_ascii_lowercase().as_str() {
+                                "all-caps" | "allcaps" | "uppercase" => TextCapitalization::AllCaps,
+                                "small-caps" | "smallcaps" => TextCapitalization::SmallCaps,
+                                "title" | "capitalize" => TextCapitalization::Title,
+                                _ => TextCapitalization::None,
+                            };
+                        }
+                    }
+                    "tracking" => {
+                        if is_null {
+                            cs.tracking = None;
+                        } else if let Some(v) =
+                            extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                        {
+                            cs.tracking = Some(v);
+                        }
+                    }
+                    "baselineShift" => {
+                        if is_null {
+                            cs.baseline_shift_pt = None;
+                        } else if let Some(v) =
+                            extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                        {
+                            cs.baseline_shift_pt = Some(v);
                         }
                     }
                     _ => {}
@@ -936,6 +1735,154 @@ fn parse_char_style(arena: &XmlArena, node: NodeId, budget: &SecurityBudget) -> 
         }
     }
     cs
+}
+
+fn parse_section_style(
+    arena: &XmlArena,
+    node: NodeId,
+    budget: &SecurityBudget,
+    local_idents: Option<&BTreeMap<String, NodeId>>,
+) -> Pages09SectionStyle {
+    let id = arena
+        .attr(node, "ID")
+        .or_else(|| arena.attr(node, "ident"))
+        .unwrap_or("")
+        .to_string();
+    let ident = arena.attr(node, "ident").unwrap_or(&id).to_string();
+    let name = arena.attr(node, "name").unwrap_or("").to_string();
+    let parent_ident = arena.attr(node, "parent-ident").map(|s| s.to_string());
+
+    let mut ss = Pages09SectionStyle {
+        id,
+        ident,
+        name,
+        parent_ident,
+        ..Pages09SectionStyle::default()
+    };
+
+    let parse_pagemaster_hf =
+        |prop_node: NodeId, hdr_slot: &mut Option<String>, ftr_slot: &mut Option<String>| {
+            if prop_is_null(arena, prop_node) {
+                *hdr_slot = None;
+                *ftr_slot = None;
+                return;
+            }
+            for pm_raw in arena.children(prop_node) {
+                let pm = arena.resolve_ref_node(pm_raw, budget).unwrap_or(pm_raw);
+                if arena.is_element(pm, "null") {
+                    *hdr_slot = None;
+                    *ftr_slot = None;
+                    continue;
+                }
+                if arena.is_element(pm, "pagemaster") {
+                    if let Some(h) = arena.attr(pm, "header") {
+                        if !h.is_empty() {
+                            *hdr_slot = Some(h.to_string());
+                        }
+                    }
+                    if let Some(f) = arena.attr(pm, "footer") {
+                        if !f.is_empty() {
+                            *ftr_slot = Some(f.to_string());
+                        }
+                    }
+                }
+            }
+        };
+
+    for st_node in collect_style_parent_chain_scoped(arena, node, budget, local_idents) {
+        let Some(pm) = arena.first_child_element(st_node, "property-map") else {
+            continue;
+        };
+        for prop in arena.children(pm) {
+            let plocal = match arena.element_names(prop) {
+                Some((_, l)) => l,
+                None => continue,
+            };
+            let is_null = prop_is_null(arena, prop);
+            match plocal {
+                "startKind" => {
+                    if is_null {
+                        ss.start_kind = None;
+                    } else if let Some(v) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                    {
+                        ss.start_kind = Some(match v.round() as i32 {
+                            1 => SectionStartKind::OddPage,
+                            2 => SectionStartKind::EvenPage,
+                            _ => SectionStartKind::NextPage,
+                        });
+                    }
+                }
+                "inheritPreviousHF" | "matchPreviousSection" => {
+                    if is_null {
+                        ss.inherit_previous_hf = false;
+                    } else if let Some(v) = extract_prop_number(arena, prop) {
+                        ss.inherit_previous_hf = v != 0.0;
+                    }
+                }
+                "pageMasterFirstPageDifferent" => {
+                    if is_null {
+                        ss.first_page_different = false;
+                    } else if let Some(v) = extract_prop_number(arena, prop) {
+                        ss.first_page_different = v != 0.0;
+                    }
+                }
+                "pageMasterLeftRightPagesDifferent" => {
+                    if is_null {
+                        ss.left_right_different = false;
+                    } else if let Some(v) = extract_prop_number(arena, prop) {
+                        ss.left_right_different = v != 0.0;
+                    }
+                }
+                "sectionPageNumberKind" => {
+                    if is_null {
+                        ss.page_number_restart = false;
+                    } else if let Some(v) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                    {
+                        ss.page_number_restart = (v.round() as i32) == 1;
+                    }
+                }
+                "sectionPageNumberStart" => {
+                    if is_null {
+                        ss.page_number_start = 1;
+                    } else if let Some(v) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                    {
+                        ss.page_number_start = (v.round() as i64).clamp(1, 100_000) as u32;
+                    }
+                }
+                "sectionPageNumberFormat" | "pageNumberFormat" => {
+                    if is_null {
+                        ss.page_number_format = None;
+                    } else if let Some(s) = extract_prop_string(arena, prop) {
+                        ss.page_number_format = Some(map_pages09_page_number_format(&s));
+                    } else if let Some(v) =
+                        extract_prop_number(arena, prop).filter(|v| v.is_finite())
+                    {
+                        ss.page_number_format = Some(match v.round() as i32 {
+                            1 => PageNumberFormat::RomanLower,
+                            2 => PageNumberFormat::RomanUpper,
+                            3 => PageNumberFormat::AlphaLower,
+                            4 => PageNumberFormat::AlphaUpper,
+                            _ => PageNumberFormat::Arabic,
+                        });
+                    }
+                }
+                "firstPageMaster" => {
+                    parse_pagemaster_hf(prop, &mut ss.first_header_name, &mut ss.first_footer_name);
+                }
+                "oddPageMaster" => {
+                    parse_pagemaster_hf(prop, &mut ss.odd_header_name, &mut ss.odd_footer_name);
+                }
+                "evenPageMaster" => {
+                    parse_pagemaster_hf(prop, &mut ss.even_header_name, &mut ss.even_footer_name);
+                }
+                _ => {}
+            }
+        }
+    }
+    ss
 }
 
 fn parse_layout_style(arena: &XmlArena, node: NodeId) -> Pages09LayoutStyle {
@@ -1197,6 +2144,227 @@ fn parse_graphic_style(
     Ok(gs)
 }
 
+struct DrawableWalkCtx<'a> {
+    page_idx: u32,
+    offset_x: f32,
+    offset_y: f32,
+    depth: usize,
+    is_master: bool,
+    is_background_master: bool,
+    master_section_ref: Option<&'a str>,
+}
+
+fn parse_master_groups_container(
+    arena: &XmlArena,
+    container: NodeId,
+    doc: &mut Pages09Document,
+    z_counter: &mut u32,
+    budget: &SecurityBudget,
+) -> Result<(), Legacy09Error> {
+    let mut visited_drawables = 0usize;
+    let mut active_groups = Vec::new();
+    parse_master_groups_inner(
+        arena,
+        container,
+        doc,
+        z_counter,
+        budget,
+        &mut visited_drawables,
+        &mut active_groups,
+    )
+}
+
+fn parse_master_groups_inner(
+    arena: &XmlArena,
+    container: NodeId,
+    doc: &mut Pages09Document,
+    z_counter: &mut u32,
+    budget: &SecurityBudget,
+    visited_drawables: &mut usize,
+    active_groups: &mut Vec<u32>,
+) -> Result<(), Legacy09Error> {
+    for child in arena.children(container) {
+        let local = match arena.element_names(child) {
+            Some((_, l)) => l,
+            None => continue,
+        };
+        match local {
+            "section-drawables" => {
+                let page_start = arena.attr_u32(child, "page-start").unwrap_or(0);
+                let sec_ref = arena.attr(child, "name");
+                for sd_child in arena.children(child) {
+                    let sd_local = match arena.element_names(sd_child) {
+                        Some((_, l)) => l,
+                        None => continue,
+                    };
+                    match sd_local {
+                        "backgroundmaster-group" => {
+                            let ctx = DrawableWalkCtx {
+                                page_idx: page_start,
+                                offset_x: 0.0,
+                                offset_y: 0.0,
+                                depth: 1,
+                                is_master: true,
+                                is_background_master: true,
+                                master_section_ref: sec_ref,
+                            };
+                            for dnode in arena.children(sd_child) {
+                                parse_drawable_node_recursive(
+                                    arena,
+                                    dnode,
+                                    &ctx,
+                                    doc,
+                                    z_counter,
+                                    budget,
+                                    visited_drawables,
+                                    active_groups,
+                                )?;
+                            }
+                        }
+                        "foregroundmaster-group" => {
+                            let ctx = DrawableWalkCtx {
+                                page_idx: page_start,
+                                offset_x: 0.0,
+                                offset_y: 0.0,
+                                depth: 1,
+                                is_master: true,
+                                is_background_master: false,
+                                master_section_ref: sec_ref,
+                            };
+                            for dnode in arena.children(sd_child) {
+                                parse_drawable_node_recursive(
+                                    arena,
+                                    dnode,
+                                    &ctx,
+                                    doc,
+                                    z_counter,
+                                    budget,
+                                    visited_drawables,
+                                    active_groups,
+                                )?;
+                            }
+                        }
+                        "style" => {}
+                        _ => {
+                            let ctx = DrawableWalkCtx {
+                                page_idx: page_start,
+                                offset_x: 0.0,
+                                offset_y: 0.0,
+                                depth: 1,
+                                is_master: true,
+                                is_background_master: false,
+                                master_section_ref: sec_ref,
+                            };
+                            parse_drawable_node_recursive(
+                                arena,
+                                sd_child,
+                                &ctx,
+                                doc,
+                                z_counter,
+                                budget,
+                                visited_drawables,
+                                active_groups,
+                            )?;
+                        }
+                    }
+                }
+            }
+            "backgroundmaster-group" => {
+                let ctx = DrawableWalkCtx {
+                    page_idx: 0,
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                    depth: 1,
+                    is_master: true,
+                    is_background_master: true,
+                    master_section_ref: None,
+                };
+                for dnode in arena.children(child) {
+                    parse_drawable_node_recursive(
+                        arena,
+                        dnode,
+                        &ctx,
+                        doc,
+                        z_counter,
+                        budget,
+                        visited_drawables,
+                        active_groups,
+                    )?;
+                }
+            }
+            "foregroundmaster-group" => {
+                let ctx = DrawableWalkCtx {
+                    page_idx: 0,
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                    depth: 1,
+                    is_master: true,
+                    is_background_master: false,
+                    master_section_ref: None,
+                };
+                for dnode in arena.children(child) {
+                    parse_drawable_node_recursive(
+                        arena,
+                        dnode,
+                        &ctx,
+                        doc,
+                        z_counter,
+                        budget,
+                        visited_drawables,
+                        active_groups,
+                    )?;
+                }
+            }
+            "page-group" => {
+                let page_idx = arena.attr_u32(child, "page").unwrap_or(0);
+                let ctx = DrawableWalkCtx {
+                    page_idx,
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                    depth: 1,
+                    is_master: true,
+                    is_background_master: false,
+                    master_section_ref: None,
+                };
+                for dnode in arena.children(child) {
+                    parse_drawable_node_recursive(
+                        arena,
+                        dnode,
+                        &ctx,
+                        doc,
+                        z_counter,
+                        budget,
+                        visited_drawables,
+                        active_groups,
+                    )?;
+                }
+            }
+            _ => {
+                let ctx = DrawableWalkCtx {
+                    page_idx: 0,
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                    depth: 1,
+                    is_master: true,
+                    is_background_master: false,
+                    master_section_ref: None,
+                };
+                parse_drawable_node_recursive(
+                    arena,
+                    child,
+                    &ctx,
+                    doc,
+                    z_counter,
+                    budget,
+                    visited_drawables,
+                    active_groups,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn parse_drawables_container(
     arena: &XmlArena,
     drawables_node: NodeId,
@@ -1215,75 +2383,403 @@ fn parse_drawables_container(
         }
     }
     let one_based_pages = has_any_page_group && !has_zero_page;
-
-    let parse_drawable_child = |dnode: NodeId,
-                                page_idx: u32,
-                                doc: &mut Pages09Document,
-                                z_counter: &mut u32|
-     -> Result<(), Legacy09Error> {
-        let resolved = arena
-            .resolve_ref_node(dnode, budget)
-            .map_err(Legacy09Error::Xml)?;
-        let clocal = match arena.element_names(resolved) {
-            Some((_, l)) => l,
-            None => return Ok(()),
-        };
-        match clocal {
-            "drawable-shape" | "shape" => {
-                if let Some(sh) =
-                    parse_single_drawable_shape(arena, resolved, page_idx, None, z_counter, budget)?
-                {
-                    doc.floating_shapes.push(sh);
-                }
-            }
-            "chart-info" => {
-                if let Some(ch) =
-                    parse_chart_info_node(arena, resolved, "", Some(page_idx), z_counter, budget)?
-                {
-                    doc.floating_charts.push(ch);
-                }
-            }
-            "tabular-info" | "tabular-model" => {
-                let tid = arena.attr(resolved, "ID").unwrap_or("SLFloatingTable");
-                if let Some(mut tbl) = parse_tabular_attachment(arena, resolved, tid, budget)? {
-                    let (_, gx, gy) = tbl.floating_pos_pt.unwrap_or((page_idx, 72.0, 72.0));
-                    tbl.floating_pos_pt = Some((page_idx, gx, gy));
-                    doc.floating_tables.push(tbl);
-                }
-            }
-            "media" | "image" => {
-                let mid = arena.attr(resolved, "ID").unwrap_or("SLFloatingMedia");
-                if let Some(mut img) = parse_image_attachment(arena, resolved, mid, budget)? {
-                    let (_, gx, gy) = img.floating_pos_pt.unwrap_or((page_idx, 72.0, 72.0));
-                    img.floating_pos_pt = Some((page_idx, gx, gy));
-                    doc.floating_images.push(img);
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    };
+    let mut visited_drawables = 0usize;
+    let mut active_groups = Vec::new();
 
     for group in arena.children(drawables_node) {
         let local = match arena.element_names(group) {
             Some((_, l)) => l,
             None => continue,
         };
-        if local == "page-group" {
+        if local == "masters-group" || local == "master-groups" {
+            parse_master_groups_inner(
+                arena,
+                group,
+                doc,
+                z_counter,
+                budget,
+                &mut visited_drawables,
+                &mut active_groups,
+            )?;
+        } else if local == "page-group" {
             let raw_page = arena.attr_u32(group, "page").unwrap_or(0);
             let page_idx = if one_based_pages {
                 raw_page.saturating_sub(1)
             } else {
                 raw_page
             };
+            let ctx = DrawableWalkCtx {
+                page_idx,
+                offset_x: 0.0,
+                offset_y: 0.0,
+                depth: 1,
+                is_master: false,
+                is_background_master: false,
+                master_section_ref: None,
+            };
             for dnode in arena.children(group) {
-                parse_drawable_child(dnode, page_idx, doc, z_counter)?;
+                parse_drawable_node_recursive(
+                    arena,
+                    dnode,
+                    &ctx,
+                    doc,
+                    z_counter,
+                    budget,
+                    &mut visited_drawables,
+                    &mut active_groups,
+                )?;
             }
         } else {
-            parse_drawable_child(group, 0, doc, z_counter)?;
+            let ctx = DrawableWalkCtx {
+                page_idx: 0,
+                offset_x: 0.0,
+                offset_y: 0.0,
+                depth: 1,
+                is_master: false,
+                is_background_master: false,
+                master_section_ref: None,
+            };
+            parse_drawable_node_recursive(
+                arena,
+                group,
+                &ctx,
+                doc,
+                z_counter,
+                budget,
+                &mut visited_drawables,
+                &mut active_groups,
+            )?;
         }
     }
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn parse_drawable_node_recursive(
+    arena: &XmlArena,
+    dnode: NodeId,
+    ctx: &DrawableWalkCtx<'_>,
+    doc: &mut Pages09Document,
+    z_counter: &mut u32,
+    budget: &SecurityBudget,
+    visited_drawables: &mut usize,
+    active_groups: &mut Vec<u32>,
+) -> Result<(), Legacy09Error> {
+    *visited_drawables += 1;
+    budget
+        .check_xml_nodes(*visited_drawables)
+        .map_err(Legacy09Error::Budget)?;
+    budget
+        .check_xml_depth(ctx.depth)
+        .map_err(Legacy09Error::Budget)?;
+
+    let resolved = arena.resolve_ref_node(dnode, budget).map_err(|e| match e {
+        XmlParseError::Budget(b) => Legacy09Error::Budget(b),
+        other => Legacy09Error::Xml(other),
+    })?;
+    let clocal = match arena.element_names(resolved) {
+        Some((_, l)) => l,
+        None => return Ok(()),
+    };
+    match clocal {
+        "group" => {
+            if active_groups.contains(&resolved.0) {
+                budget
+                    .check_idref_hops(budget.max_idref_hops().saturating_add(1))
+                    .map_err(Legacy09Error::Budget)?;
+                return Ok(());
+            }
+            let (mut gx, mut gy) = (0.0f32, 0.0f32);
+            if let Some(geom) = arena.first_child_element(resolved, "geometry") {
+                if let Some(pos) = arena.first_child_element(geom, "position") {
+                    gx = arena
+                        .attr_f32(pos, "x")
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.0);
+                    gy = arena
+                        .attr_f32(pos, "y")
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.0);
+                }
+            }
+            let next_ctx = DrawableWalkCtx {
+                page_idx: ctx.page_idx,
+                offset_x: ctx.offset_x + gx,
+                offset_y: ctx.offset_y + gy,
+                depth: ctx.depth + 1,
+                is_master: ctx.is_master,
+                is_background_master: ctx.is_background_master,
+                master_section_ref: ctx.master_section_ref,
+            };
+            active_groups.push(resolved.0);
+            let walk_res = (|| -> Result<(), Legacy09Error> {
+                for gchild in arena.children(resolved) {
+                    let glocal = match arena.element_names(gchild) {
+                        Some((_, l)) => l,
+                        None => continue,
+                    };
+                    if glocal == "geometry" || glocal == "style" || glocal == "wrap" {
+                        continue;
+                    }
+                    if glocal == "drawables" || glocal == "children" {
+                        for nested in arena.children(gchild) {
+                            parse_drawable_node_recursive(
+                                arena,
+                                nested,
+                                &next_ctx,
+                                doc,
+                                z_counter,
+                                budget,
+                                visited_drawables,
+                                active_groups,
+                            )?;
+                        }
+                    } else {
+                        parse_drawable_node_recursive(
+                            arena,
+                            gchild,
+                            &next_ctx,
+                            doc,
+                            z_counter,
+                            budget,
+                            visited_drawables,
+                            active_groups,
+                        )?;
+                    }
+                }
+                Ok(())
+            })();
+            active_groups.pop();
+            walk_res?;
+        }
+        "drawable-shape" | "shape" => {
+            register_inline_graphic_style(arena, resolved, doc, budget)?;
+            if let Some(mut sh) =
+                parse_single_drawable_shape(arena, resolved, ctx.page_idx, None, z_counter, budget)?
+            {
+                sh.x_pt += ctx.offset_x;
+                sh.y_pt += ctx.offset_y;
+                sh.is_master = ctx.is_master;
+                sh.is_background_master = ctx.is_background_master;
+                sh.master_section_ref = ctx.master_section_ref.map(|s| s.to_string());
+                if ctx.is_master {
+                    doc.master_shapes.push(sh);
+                } else {
+                    doc.floating_shapes.push(sh);
+                }
+            }
+        }
+        "line" | "connection-line" => {
+            register_inline_graphic_style(arena, resolved, doc, budget)?;
+            if let Some(mut sh) =
+                parse_single_line_drawable(arena, resolved, ctx.page_idx, None, z_counter, budget)?
+            {
+                sh.x_pt += ctx.offset_x;
+                sh.y_pt += ctx.offset_y;
+                sh.is_master = ctx.is_master;
+                sh.is_background_master = ctx.is_background_master;
+                sh.master_section_ref = ctx.master_section_ref.map(|s| s.to_string());
+                if ctx.is_master {
+                    doc.master_shapes.push(sh);
+                } else {
+                    doc.floating_shapes.push(sh);
+                }
+            }
+        }
+        "chart-info" => {
+            if let Some(mut ch) =
+                parse_chart_info_node(arena, resolved, "", Some(ctx.page_idx), z_counter, budget)?
+            {
+                ch.x_pt += ctx.offset_x;
+                ch.y_pt += ctx.offset_y;
+                doc.floating_charts.push(ch);
+            }
+        }
+        "tabular-info" | "tabular-model" => {
+            let tid = arena.attr(resolved, "ID").unwrap_or("SLFloatingTable");
+            if let Some(mut tbl) = parse_tabular_attachment(arena, resolved, tid, budget)? {
+                let (_, gx, gy) = tbl.floating_pos_pt.unwrap_or((ctx.page_idx, 72.0, 72.0));
+                tbl.floating_pos_pt = Some((ctx.page_idx, gx + ctx.offset_x, gy + ctx.offset_y));
+                doc.floating_tables.push(tbl);
+            }
+        }
+        "media" | "image" => {
+            let mid = arena.attr(resolved, "ID").unwrap_or("SLFloatingMedia");
+            if let Some(mut img) = parse_image_attachment(arena, resolved, mid, budget)? {
+                let (_, gx, gy) = img.floating_pos_pt.unwrap_or((ctx.page_idx, 72.0, 72.0));
+                img.floating_pos_pt = Some((ctx.page_idx, gx + ctx.offset_x, gy + ctx.offset_y));
+                if ctx.is_master {
+                    doc.master_images.push(img);
+                } else {
+                    doc.floating_images.push(img);
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn register_inline_graphic_style(
+    arena: &XmlArena,
+    drawable_node: NodeId,
+    doc: &mut Pages09Document,
+    budget: &SecurityBudget,
+) -> Result<(), Legacy09Error> {
+    let Some(st) = arena.first_child_element(drawable_node, "style") else {
+        return Ok(());
+    };
+    for sc in arena.children(st) {
+        if arena.is_element(sc, "graphic-style") {
+            let gs = parse_graphic_style(arena, sc, budget)?;
+            if !gs.id.is_empty() {
+                doc.graphic_styles.entry(gs.id.clone()).or_insert(gs);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_single_line_drawable(
+    arena: &XmlArena,
+    dnode: NodeId,
+    page_index: u32,
+    text_anchor_att: Option<String>,
+    z_counter: &mut u32,
+    budget: &SecurityBudget,
+) -> Result<Option<Pages09FloatingShape>, Legacy09Error> {
+    let resolved = arena.resolve_ref_node(dnode, budget).map_err(|e| match e {
+        XmlParseError::Budget(b) => Legacy09Error::Budget(b),
+        other => Legacy09Error::Xml(other),
+    })?;
+    let local = match arena.element_names(resolved) {
+        Some((_, l)) => l,
+        None => return Ok(None),
+    };
+    if local != "line" && local != "connection-line" {
+        return Ok(None);
+    }
+
+    let id = arena
+        .attr(resolved, "ID")
+        .unwrap_or("SLLineInfo-0")
+        .to_string();
+
+    let mut x_pt = 0.0f32;
+    let mut y_pt = 0.0f32;
+    let mut width_pt = 0.0f32;
+    let mut height_pt = 0.0f32;
+    let mut angle_deg = 0.0f32;
+    let mut has_geom = false;
+
+    if let Some(geom) = arena.first_child_element(resolved, "geometry") {
+        has_geom = true;
+        angle_deg = arena
+            .attr_f32(geom, "angle")
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0);
+        if let Some(sz) = arena
+            .first_child_element(geom, "size")
+            .or_else(|| arena.first_child_element(geom, "naturalSize"))
+        {
+            width_pt = arena
+                .attr_f32(sz, "w")
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(width_pt);
+            height_pt = arena
+                .attr_f32(sz, "h")
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(height_pt);
+        }
+        if let Some(pos) = arena.first_child_element(geom, "position") {
+            x_pt = arena
+                .attr_f32(pos, "x")
+                .filter(|v| v.is_finite())
+                .unwrap_or(x_pt);
+            y_pt = arena
+                .attr_f32(pos, "y")
+                .filter(|v| v.is_finite())
+                .unwrap_or(y_pt);
+        }
+    }
+
+    let mut bezier_path = None;
+    if let Some(pnode) = arena.first_child_element(resolved, "path") {
+        for pc in arena.children(pnode) {
+            if let Some(bz) = arena.first_child_element(pc, "bezier") {
+                bezier_path = arena.attr(bz, "path").map(|s| s.to_string());
+            }
+        }
+    }
+
+    let head_pt = arena.first_child_element(resolved, "head").and_then(|h| {
+        let hx = arena.attr_f32(h, "x").filter(|v| v.is_finite())?;
+        let hy = arena.attr_f32(h, "y").filter(|v| v.is_finite())?;
+        Some((hx, hy))
+    });
+    let tail_pt = arena.first_child_element(resolved, "tail").and_then(|t| {
+        let tx = arena.attr_f32(t, "x").filter(|v| v.is_finite())?;
+        let ty = arena.attr_f32(t, "y").filter(|v| v.is_finite())?;
+        Some((tx, ty))
+    });
+
+    if let (Some((hx, hy)), Some((tx, ty))) = (head_pt, tail_pt) {
+        let min_x = hx.min(tx);
+        let min_y = hy.min(ty);
+        x_pt = min_x;
+        y_pt = min_y;
+        width_pt = (tx - hx).abs();
+        height_pt = (ty - hy).abs();
+        if bezier_path.is_none() {
+            bezier_path = Some(format!(
+                "M {:.3} {:.3} L {:.3} {:.3}",
+                hx - min_x,
+                hy - min_y,
+                tx - min_x,
+                ty - min_y
+            ));
+        }
+    } else if has_geom && bezier_path.is_none() {
+        bezier_path = Some(format!("M 0 0 L {:.3} {:.3}", width_pt, height_pt));
+    } else if !has_geom && bezier_path.is_none() {
+        return Ok(None);
+    }
+
+    let mut graphic_style_ref = None;
+    if let Some(st) = arena.first_child_element(resolved, "style") {
+        for sc in arena.children(st) {
+            if let Some(r) = arena.attr(sc, "IDREF").or_else(|| arena.attr(sc, "ID")) {
+                graphic_style_ref = Some(r.to_string());
+            }
+        }
+    }
+
+    let z = *z_counter;
+    *z_counter += 1;
+
+    Ok(Some(Pages09FloatingShape {
+        id,
+        page_index,
+        x_pt,
+        y_pt,
+        width_pt,
+        height_pt,
+        angle_deg,
+        corner_radius_pt: 0.0,
+        bezier_path,
+        graphic_style_ref,
+        layout_style_ref: None,
+        paragraphs: Vec::new(),
+        z_order: z,
+        text_anchored_attachment_id: text_anchor_att,
+        linked_thread_id: None,
+        linked_order_in_thread: None,
+        max_attachment_scale_x: None,
+        max_attachment_scale_y: None,
+        is_master: false,
+        is_background_master: false,
+        master_section_ref: None,
+    }))
 }
 
 pub(crate) fn parse_single_drawable_shape(
@@ -1422,5 +2918,8 @@ pub(crate) fn parse_single_drawable_shape(
         linked_order_in_thread,
         max_attachment_scale_x,
         max_attachment_scale_y,
+        is_master: false,
+        is_background_master: false,
+        master_section_ref: None,
     }))
 }
