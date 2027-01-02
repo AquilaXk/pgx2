@@ -11,7 +11,7 @@ use pgx2_contracts::{Affine2DQ26, RectQ26, SecurityBudget};
 use pgx2_model::{
     build_character_style_object, build_comment_objects, build_footnote_objects,
     build_hyperlink_object, build_inline_image_objects, build_paragraph_style_rich,
-    encode_table_archive_objects, CanvasPageSpec, CharacterStyleSummary, ColumnLayoutSpec,
+    encode_object_attribute_table, encode_table_archive_objects, CanvasPageSpec, CharacterStyleSummary, ColumnLayoutSpec,
     DocumentMode, FacingPagesSpec, FloatingShape, FrameColumnSpec, HeaderFooterTriad, InlineImage,
     LineSpacingMode, LinkedTextFrame, LinkedTextThreadGraph, ListKind, PageNumberFormat,
     PageNumberStartMode, PageSetup, PagesChart, PagesDocument, PagesEquation, PagesTable,
@@ -312,6 +312,18 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
             para_style_map.insert(ps.ident.clone(), sid);
         }
     }
+    let legacy_footnote_style_id: Option<ObjectId> = doc09.para_styles.values().find_map(|ps| {
+        let n = ps.name.to_ascii_lowercase();
+        let id = ps.ident.to_ascii_lowercase();
+        if n.contains("footnote") || id.contains("footnote") || ps.name.contains("각주") {
+            para_style_map
+                .get(&ps.id)
+                .or_else(|| para_style_map.get(&ps.ident))
+                .copied()
+        } else {
+            None
+        }
+    });
 
     let mut char_style_map: BTreeMap<String, ObjectId> = BTreeMap::new();
     for cs in doc09.char_styles.values() {
@@ -718,8 +730,24 @@ pub fn migrate_pages09_to_iwa(doc09: &Pages09Document) -> Result<PagesDocument, 
                             footnote_seq_idx += 1;
                             let fn_att = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
                             let fn_st = doc.allocate_object_id().map_err(Legacy09Error::Model)?;
-                            let (fa, fs) =
+                            let (fa, mut fs) =
                                 build_footnote_objects(fn_att, fn_st, doc.stylesheet_id, fn_txt);
+                            if let Some(fn_sid) = legacy_footnote_style_id {
+                                if let Some(fsm) = fs.primary_message_mut() {
+                                    fsm.set_bytes(
+                                        5,
+                                        encode_object_attribute_table(&[StyleRun {
+                                            utf16_index: 0,
+                                            style_id: Some(fn_sid),
+                                        }]),
+                                    );
+                                }
+                                fs.set_object_references(vec![
+                                    doc.stylesheet_id,
+                                    fn_sid,
+                                    ObjectId(108),
+                                ]);
+                            }
                             doc.upsert_document_objects(vec![fa, fs])
                                 .map_err(Legacy09Error::Model)?;
                             snap.footnote_runs.push(StyleRun {
