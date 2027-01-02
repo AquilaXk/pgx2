@@ -1052,6 +1052,10 @@ pub fn render_styled_chart_group_svg(
         if let Some(ref area_d) = la.area_fill_path_d {
             let fill_op = if plan.kind == ChartKind::Radar {
                 0.22
+            } else if is_native_tsch
+                && matches!(plan.kind, ChartKind::AreaStacked | ChartKind::LineArea)
+            {
+                alpha
             } else {
                 0.26 * alpha
             };
@@ -1315,34 +1319,43 @@ pub fn render_styled_chart_group_svg(
     }
 
     for leg in &plan.legend_items {
-        let (hex, _) = rgba_to_hex_and_alpha(leg.color_rgba);
-        if is_native_tsch && plan.kind.is_circular() {
-            let cx = leg.swatch_rect.x + leg.swatch_rect.w * 0.5;
-            let cy = leg.swatch_rect.y + leg.swatch_rect.h * 0.5;
-            let r = leg.swatch_rect.w.min(leg.swatch_rect.h) * 0.5;
-            let _ = writeln!(
-                g,
-                "    <circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"{:.2}\" fill=\"{}\"/>",
-                cx, cy, r, hex
-            );
-        } else if is_native_tsch && plan.kind == ChartKind::Line {
-            let ly = leg.swatch_rect.y + leg.swatch_rect.h * 0.55;
-            let _ = writeln!(
-                g,
-                "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"{}\" stroke-width=\"1.8\" stroke-linecap=\"round\"/>",
-                leg.swatch_rect.x,
-                ly,
-                leg.swatch_rect.x + leg.swatch_rect.w,
-                ly,
-                hex
-            );
-        } else {
-            let sw_rx = if is_native_tsch { "0" } else { "2.0" };
-            let _ = writeln!(
-                g,
-                "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{}\" fill=\"{}\"/>",
-                leg.swatch_rect.x, leg.swatch_rect.y, leg.swatch_rect.w, leg.swatch_rect.h, sw_rx, hex
-            );
+        let (hex, alpha) = rgba_to_hex_and_alpha(leg.color_rgba);
+        if alpha > 0.001 {
+            if is_native_tsch && plan.kind.is_circular() {
+                let cx = leg.swatch_rect.x + leg.swatch_rect.w * 0.5;
+                let cy = leg.swatch_rect.y + leg.swatch_rect.h * 0.5;
+                let r = leg.swatch_rect.w.min(leg.swatch_rect.h) * 0.5;
+                let _ = writeln!(
+                    g,
+                    "    <circle cx=\"{:.2}\" cy=\"{:.2}\" r=\"{:.2}\" fill=\"{}\" fill-opacity=\"{:.2}\"/>",
+                    cx, cy, r, hex, alpha
+                );
+            } else if is_native_tsch && plan.kind == ChartKind::Line {
+                let ly = leg.swatch_rect.y + leg.swatch_rect.h * 0.55;
+                let _ = writeln!(
+                    g,
+                    "    <line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"{}\" stroke-opacity=\"{:.2}\" stroke-width=\"1.8\" stroke-linecap=\"round\"/>",
+                    leg.swatch_rect.x,
+                    ly,
+                    leg.swatch_rect.x + leg.swatch_rect.w,
+                    ly,
+                    hex,
+                    alpha
+                );
+            } else {
+                let sw_rx = if is_native_tsch { "0" } else { "2.0" };
+                let _ = writeln!(
+                    g,
+                    "    <rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{}\" fill=\"{}\" fill-opacity=\"{:.2}\"/>",
+                    leg.swatch_rect.x,
+                    leg.swatch_rect.y,
+                    leg.swatch_rect.w,
+                    leg.swatch_rect.h,
+                    sw_rx,
+                    hex,
+                    alpha
+                );
+            }
         }
         let leg_fill = if is_native_tsch { "#000000" } else { "#334155" };
         let _ = writeln!(

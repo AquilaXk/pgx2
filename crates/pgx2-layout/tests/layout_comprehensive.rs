@@ -1434,3 +1434,50 @@ fn resume_tab_leaders_and_academic_tall_equation_invariants() {
         );
     }
 }
+
+#[test]
+fn leading_section_break_preserves_heading_style_and_consecutive_page_breaks_emit_blanks() {
+    let cfg = LayoutConfig::with_system_fonts();
+    let mut doc = PagesDocument::new_blank_korean_a4(
+        "Cover\n\u{0005}\u{0005}Intro\u{0005}\u{0005}\nBody\n\u{0004}Section Heading",
+    )
+    .unwrap();
+    let mut snap = doc.read_body_snapshot().unwrap();
+    let sec_h_u16 = snap
+        .text
+        .find("Section Heading")
+        .map(|b| snap.text[..b].encode_utf16().count() as u32)
+        .expect("heading offset");
+    snap.para_runs = vec![
+        pgx2_model::StyleRun {
+            utf16_index: 0,
+            style_id: Some(pgx2_wire::ObjectId(101)),
+        },
+        pgx2_model::StyleRun {
+            utf16_index: sec_h_u16,
+            style_id: Some(pgx2_wire::ObjectId(102)),
+        },
+    ];
+    doc.write_body_snapshot(&snap).unwrap();
+
+    let scene = paginate_document(&mut doc, &cfg).expect("paginate breaks");
+    assert_eq!(
+        scene.pages.len(),
+        5,
+        "Cover (p1) + blank (p2) + Intro (p3) + blank (p4) + Body/Section (p5)"
+    );
+    assert!(scene.pages[1].lines.is_empty(), "p2 must be blank");
+    assert!(scene.pages[3].lines.is_empty(), "p4 must be blank");
+    let sec_line = scene
+        .pages
+        .iter()
+        .flat_map(|p| p.lines.iter())
+        .find(|l| l.text.contains("Section Heading"))
+        .expect("section heading line");
+    assert!(
+        sec_line.bold && sec_line.font_size.to_f32() >= 17.5,
+        "heading after leading U+0004 must keep Heading 1 style: bold={} size={}",
+        sec_line.bold,
+        sec_line.font_size.to_f32()
+    );
+}

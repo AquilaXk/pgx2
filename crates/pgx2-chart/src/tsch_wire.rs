@@ -2414,6 +2414,16 @@ pub fn decode_chart_archive_5021(
             }
         }
     }
+    if msg.get_bytes(10_000).is_some()
+        && matches!(kind, ChartKind::AreaStacked | ChartKind::LineArea)
+    {
+        for (idx, ser) in spec.series.iter_mut().enumerate() {
+            let explicit_mk = modern_series_markers.get(idx).and_then(|m| *m);
+            if explicit_mk.is_none() {
+                ser.marker = MarkerSymbol::None;
+            }
+        }
+    }
     for (idx, sns_opt) in modern_series_nonstyles.iter().enumerate() {
         if let Some(sns) = sns_opt {
             if idx == 0 {
@@ -3094,8 +3104,11 @@ fn resolve_modern_series_fill_and_gradient(
         };
         if let Some(pb) = sm.get_bytes(10_000) {
             if let Ok(pm) = WireMsg::decode(pb, 3, budget) {
-                for &fld in field_order {
+                for (fi, &fld) in field_order.iter().enumerate() {
                     if let Some(fb) = pm.get_bytes(fld) {
+                        if fb.is_empty() && fi == 0 {
+                            return (Some(0x0000_0000), None);
+                        }
                         if let Ok((Some(c), grad)) = decode_tsd_fill_with_gradient(fb, 4, budget) {
                             return (Some(c), grad);
                         }
@@ -3134,7 +3147,7 @@ fn resolve_modern_series_marker_and_stroke(
 ) {
     let symbol_fields: &[u32] = match kind {
         ChartKind::Line => &[62, 69],
-        ChartKind::LineArea | ChartKind::AreaStacked => &[60],
+        ChartKind::LineArea | ChartKind::AreaStacked => &[69, 60],
         ChartKind::DualAxisCombo => &[69, 62, 60],
         ChartKind::Scatter | ChartKind::Bubble => &[69, 62],
         _ => &[],

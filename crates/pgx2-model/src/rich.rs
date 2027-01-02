@@ -86,6 +86,7 @@ impl RgbaColor {
         msg.set_f32(4, (self.g as f32) / 255.0);
         msg.set_f32(5, (self.b as f32) / 255.0);
         msg.set_f32(6, (self.a as f32) / 255.0);
+        msg.set_varint(12, 1);
         msg.encode()
     }
 
@@ -373,8 +374,8 @@ pub fn build_list_style_object(
 ) -> ArchiveObject {
     let mut sup = RawMessage::default();
     let (name, ident, label_type, override_count, text_indent) = match kind {
-        ListKind::Bullet => ("Bullet", "liststyle-bullet", 2u64, 7u64, 18.0f32),
-        ListKind::Numbered => ("Numbered", "liststyle-numbered", 3u64, 6u64, 18.0f32),
+        ListKind::Bullet => ("Bullet", "liststyle-bullet", 2u64, 7u64, 1.5f32),
+        ListKind::Numbered => ("Numbered", "liststyle-numbered", 3u64, 6u64, 1.5f32),
         ListKind::None => ("None", "text-0-liststyle-None", 0u64, 0u64, 0.0f32),
     };
     sup.set_str(1, name);

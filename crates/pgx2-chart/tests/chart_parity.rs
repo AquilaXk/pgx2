@@ -1937,3 +1937,98 @@ fn regression_5022_f12_axis_stroke_and_f18_solid_clears_f17_gradient() {
         "solid f18 series override must clear inherited f17 theme gradient"
     );
 }
+
+#[test]
+fn regression_empty_fill_clears_pie_slice_and_stacked_area_opaque_no_markers() {
+    let budget = SecurityBudget::strict_default();
+    let mut store = TschStyleObjectStore::new();
+
+    let mut parent_10k = Vec::new();
+    push_bytes(&mut parent_10k, 17, &encode_tsd_fill(0.1, 0.5, 0.9, 1.0));
+    push_bytes(&mut parent_10k, 11, &encode_tsd_fill(0.1, 0.5, 0.9, 1.0));
+    push_varint(&mut parent_10k, 60, 1);
+    let mut parent_ser = Vec::new();
+    push_bytes(&mut parent_ser, 10_000, &parent_10k);
+    store.insert(1200, MSG_TSCH_SERIES_STYLE, parent_ser);
+
+    let mut empty_fill_10k = Vec::new();
+    push_bytes(&mut empty_fill_10k, 17, &[]);
+    let mut empty_fill_ser = Vec::new();
+    push_bytes(
+        &mut empty_fill_ser,
+        1,
+        &encode_style_header_with_parent(1200),
+    );
+    push_bytes(&mut empty_fill_ser, 10_000, &empty_fill_10k);
+    store.insert(1201, MSG_TSCH_SERIES_STYLE, empty_fill_ser);
+
+    let mut area_child_10k = Vec::new();
+    push_bytes(
+        &mut area_child_10k,
+        11,
+        &encode_tsd_fill(0.03, 0.57, 0.70, 1.0),
+    );
+    push_varint(&mut area_child_10k, 69, 0);
+    let mut area_child_ser = Vec::new();
+    push_bytes(
+        &mut area_child_ser,
+        1,
+        &encode_style_header_with_parent(1200),
+    );
+    push_bytes(&mut area_child_ser, 10_000, &area_child_10k);
+    store.insert(1202, MSG_TSCH_SERIES_STYLE, area_child_ser);
+
+    let pie_grid = encode_grid(&["CPU"], &["Parser", "Layout"], &[&[40.0, 60.0]]);
+    let mut f18_pie = Vec::new();
+    push_bytes(&mut f18_pie, 2, &encode_sparse_entry(0, 1201));
+    let mut m10k_pie = Vec::new();
+    push_varint(&mut m10k_pie, 1, 5);
+    push_bytes(&mut m10k_pie, 7, &pie_grid);
+    push_bytes(&mut m10k_pie, 17, &encode_ref(1200));
+    push_bytes(&mut m10k_pie, 18, &f18_pie);
+    let mut ch_pie = Vec::new();
+    push_bytes(&mut ch_pie, 1, &encode_drawable_size(260.0, 180.0));
+    push_bytes(&mut ch_pie, 10_000, &m10k_pie);
+
+    let dec_pie = decode_chart_archive_5021(&ch_pie, &store, &budget).unwrap();
+    assert_eq!(
+        dec_pie.spec.series[0].color_override_rgba,
+        Some(0x0000_0000)
+    );
+    let plan_pie =
+        solve_chart_layout_with_overrides(&dec_pie.spec, &dec_pie.overrides, &budget).unwrap();
+    let svg_pie = render_styled_chart_standalone_svg(&plan_pie, 96);
+    assert!(
+        svg_pie.contains("fill-opacity=\"0.00\""),
+        "empty TSD.FillArchive on pie slice 0 must render transparent"
+    );
+
+    let area_grid = encode_grid(
+        &["W1", "W2", "W3"],
+        &["Glyph"],
+        &[&[10.0], &[15.0], &[18.0]],
+    );
+    let mut f18_area = Vec::new();
+    push_bytes(&mut f18_area, 2, &encode_sparse_entry(0, 1202));
+    let mut m10k_area = Vec::new();
+    push_varint(&mut m10k_area, 1, 8);
+    push_bytes(&mut m10k_area, 7, &area_grid);
+    push_bytes(&mut m10k_area, 17, &encode_ref(1200));
+    push_bytes(&mut m10k_area, 18, &f18_area);
+    let mut ch_area = Vec::new();
+    push_bytes(&mut ch_area, 1, &encode_drawable_size(320.0, 140.0));
+    push_bytes(&mut ch_area, 10_000, &m10k_area);
+
+    let dec_area = decode_chart_archive_5021(&ch_area, &store, &budget).unwrap();
+    assert_eq!(dec_area.spec.series[0].marker, MarkerSymbol::None);
+    let plan_area =
+        solve_chart_layout_with_overrides(&dec_area.spec, &dec_area.overrides, &budget).unwrap();
+    assert_eq!(plan_area.base.lines_and_areas[0].stroke_width_pt, 0.0);
+    assert!(plan_area.base.lines_and_areas[0].markers.is_empty());
+    let svg_area = render_styled_chart_standalone_svg(&plan_area, 96);
+    assert!(
+        svg_area.contains("class=\"pgx2-chart-area\"")
+            && svg_area.contains("fill-opacity=\"1.00\""),
+        "native stacked area chart must emit opaque fill"
+    );
+}

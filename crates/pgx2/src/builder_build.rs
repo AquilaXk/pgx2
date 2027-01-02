@@ -826,6 +826,12 @@ impl DocumentBuilder {
                                     second: 0,
                                 });
                             }
+                        } else if idx == 1 && start_number.is_some() {
+                            snap.para_starts.push(ParaDataEntry {
+                                utf16_index: u16_pos,
+                                first: 0,
+                                second: 0,
+                            });
                         }
                         snap.text.push_str(item);
                         u16_pos += item.encode_utf16().count() as u32;
@@ -994,9 +1000,36 @@ impl DocumentBuilder {
 
                     let fn_att = doc.allocate_object_id()?;
                     let fn_st = doc.allocate_object_id()?;
-                    let (fa, fs) =
-                        build_footnote_objects(fn_att, fn_st, doc.stylesheet_id, &note_text);
-                    doc.upsert_document_objects(vec![fa, fs])?;
+                    let fn_mark_id = doc.allocate_object_id()?;
+                    let marked_note = format!("{} {}", OBJECT_REPLACEMENT_CHAR, note_text);
+                    let (fa, mut fs) =
+                        build_footnote_objects(fn_att, fn_st, doc.stylesheet_id, &marked_note);
+                    if let Some(m) = fs.primary_message_mut() {
+                        m.set_bytes(
+                            9,
+                            pgx2_model::encode_object_attribute_table(&[StyleRun {
+                                utf16_index: 0,
+                                style_id: Some(fn_mark_id),
+                            }]),
+                        );
+                    }
+                    let mut fs_refs = vec![doc.stylesheet_id];
+                    if doc.stylesheet_id == ObjectId(100) {
+                        fs_refs.push(ObjectId(101));
+                        fs_refs.push(ObjectId(108));
+                    }
+                    fs_refs.push(fn_mark_id);
+                    fs.set_object_references(fs_refs);
+                    let mut mark_msg = pgx2_wire::RawMessage::default();
+                    mark_msg.set_bytes(1, Vec::new());
+                    mark_msg.set_varint(2, 2);
+                    let fn_mark = pgx2_wire::ArchiveObject::new_single(
+                        fn_mark_id,
+                        pgx2_model::MSG_NUMBER_ATTACHMENT,
+                        vec![1, 0, 5],
+                        mark_msg,
+                    );
+                    doc.upsert_document_objects(vec![fa, fs, fn_mark])?;
                     snap.footnote_runs.push(StyleRun {
                         utf16_index: u16_pos,
                         style_id: Some(fn_att),

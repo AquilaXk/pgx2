@@ -1764,7 +1764,7 @@ fn layout_cartesian_vertical_core(
                 stroke_path_d: stroke_d,
                 area_fill_path_d: Some(fill_d),
                 color_rgba: col,
-                stroke_width_pt: 1.8,
+                stroke_width_pt: if is_native_tsch { 0.0 } else { 1.8 },
                 dashed: false,
                 markers,
             });

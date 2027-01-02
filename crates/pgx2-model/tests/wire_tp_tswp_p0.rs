@@ -827,4 +827,68 @@ fn clean_room_blank_archive_and_footnote_satisfy_pages_14_5_wire_invariants() {
         found_var_ext_ref,
         "newly synthesized style variation must be synced into Metadata.iwa Document external_references"
     );
+
+    let mut setup = PageSetup::default();
+    setup.header_text = "Header Report".to_string();
+    setup.footer_text = "Page {page} / {pages}".to_string();
+    let hf_doc = PagesDocument::new_with_setup("Body", setup).unwrap();
+    let hf_bytes = hf_doc.package.to_zip_bytes().unwrap();
+    let mut hf_pkg = pgx2_container::PagesPackage::from_zip_bytes(&hf_bytes).unwrap();
+    let hf_ss = hf_pkg
+        .iwa_components
+        .get_mut("Index/DocumentStylesheet.iwa")
+        .unwrap()
+        .ensure_decoded()
+        .unwrap();
+    for oid in [ObjectId(101), ObjectId(102), ObjectId(103), ObjectId(104)] {
+        let pm = hf_ss
+            .iter()
+            .find(|o| o.id == oid && o.primary_type() == Some(MSG_PARA_STYLE))
+            .and_then(|o| o.primary_message())
+            .expect("canonical para style");
+        assert!(
+            pm.get_varint(10).unwrap_or(0) > 0,
+            "ParagraphStyleArchive {:?} must emit non-zero f10 override_count",
+            oid
+        );
+    }
+    let num_list = hf_ss
+        .iter()
+        .find(|o| o.id == ObjectId(106) && o.primary_type() == Some(MSG_LIST_STYLE))
+        .and_then(|o| o.primary_message())
+        .expect("numbered list style");
+    let f12_em = num_list.get_f32(12).expect("list f12 text indent in ems");
+    assert!(
+        f12_em > 0.5 && f12_em < 4.0,
+        "list f12 text indent must be in ems (got {f12_em})"
+    );
+    let hf_doc_objs = hf_pkg
+        .iwa_components
+        .get_mut("Index/Document.iwa")
+        .unwrap()
+        .ensure_decoded()
+        .unwrap();
+    let odd_hdr = hf_doc_objs
+        .iter()
+        .find(|o| o.id == ObjectId(209) && o.primary_type() == Some(MSG_STORAGE))
+        .and_then(|o| o.primary_message())
+        .expect("odd/default header storage");
+    assert_eq!(odd_hdr.get_str(3).unwrap(), Some("Header Report"));
+    let odd_ftr = hf_doc_objs
+        .iter()
+        .find(|o| o.id == ObjectId(212) && o.primary_type() == Some(MSG_STORAGE))
+        .and_then(|o| o.primary_message())
+        .expect("odd/default footer storage");
+    assert!(
+        odd_ftr
+            .get_str(3)
+            .unwrap()
+            .unwrap_or("")
+            .contains('\u{FFFC}'),
+        "footer must materialize {{page}}/{{pages}} as PageNumberAttachmentArchive (2043)"
+    );
+    assert!(
+        hf_doc_objs.iter().any(|o| o.primary_type() == Some(2043)),
+        "Document.iwa must contain 2043 PageNumberAttachmentArchive objects"
+    );
 }

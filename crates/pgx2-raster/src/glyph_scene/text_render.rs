@@ -974,6 +974,32 @@ pub(super) fn wrap_cell_text_measured_px(
                 lines.push(std::mem::take(&mut cur));
                 cur_w = 0.0;
             }
+            if cur.is_empty() && ww > max_width_px && word.chars().count() > 1 {
+                let mut ch_buf = [0u8; 4];
+                for ch in word.chars() {
+                    let s = ch.encode_utf8(&mut ch_buf);
+                    let cw = measure_text_run_styled_px(
+                        page,
+                        s,
+                        0.0,
+                        font_size_px,
+                        font_family,
+                        bold,
+                        italic,
+                        false,
+                        0.0,
+                        q26_px,
+                        force_procedural,
+                    );
+                    if !cur.is_empty() && cur_w + cw > max_width_px {
+                        lines.push(std::mem::take(&mut cur));
+                        cur_w = 0.0;
+                    }
+                    cur.push(ch);
+                    cur_w += cw;
+                }
+                continue;
+            }
             if !cur.is_empty() {
                 cur.push(' ');
                 cur_w += sp;
@@ -2221,5 +2247,36 @@ fn char_advance_fallback_px(ch: char, font_size_px: f32) -> f32 {
         font_size_px * ((m.advance_units_1000 as f32) / 1000.0)
     } else {
         font_size_px * 0.55
+    }
+}
+
+#[cfg(test)]
+mod narrow_cell_wrap_tests {
+    use super::*;
+    use pgx2_layout::{LayoutConfig, PageScene};
+    use pgx2_model::PagesDocument;
+
+    #[test]
+    fn narrow_table_cell_wraps_long_word_character_by_character() {
+        let mut doc = PagesDocument::new_blank_korean_a4("x").unwrap();
+        let scene = pgx2_layout::paginate_document(&mut doc, &LayoutConfig::default()).unwrap();
+        let page: &PageScene = &scene.pages[0];
+        let lines = wrap_cell_text_measured_px(
+            page,
+            "ModelGraph",
+            12.0,
+            "Helvetica",
+            false,
+            false,
+            10.0,
+            1.0 / 64.0,
+            true,
+        );
+        assert!(
+            lines.len() >= 5,
+            "long word in 10px narrow column must wrap character-by-character, got {:?}",
+            lines
+        );
+        assert_eq!(lines.concat(), "ModelGraph");
     }
 }

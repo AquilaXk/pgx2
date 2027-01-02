@@ -2687,6 +2687,23 @@ pub fn build_paragraph_style_rich(
     para_props.set_varint(1, alignment as u64);
     if is_callout {
         para_props.set_bytes(6, RgbaColor::CALLOUT_BG.to_tsp_color_bytes());
+        para_props.set_varint(15, 4);
+        let mut rule_off = RawMessage::default();
+        rule_off.set_f32(1, -5.0);
+        rule_off.set_f32(2, -5.0);
+        para_props.set_bytes(17, rule_off.encode());
+        para_props.set_f32(19, 10.0);
+        let mut pat = RawMessage::default();
+        pat.set_varint(1, 1);
+        pat.set_f32(2, 0.0);
+        let mut stroke = RawMessage::default();
+        stroke.set_bytes(1, RgbaColor::ACCENT_BLUE.to_tsp_color_bytes());
+        stroke.set_f32(2, 1.0);
+        stroke.set_varint(3, 0);
+        stroke.set_varint(4, 0);
+        stroke.set_f32(5, 4.0);
+        stroke.set_bytes(6, pat.encode());
+        para_props.set_bytes(32, stroke.encode());
     }
     if first_line_indent_pt != 0.0 {
         para_props.set_f32(7, first_line_indent_pt);
@@ -2712,9 +2729,10 @@ pub fn build_paragraph_style_rich(
     }
     para_props.set_bool(26, true);
 
+    let override_count = (char_props.fields.len() + para_props.fields.len()).max(1) as u64;
     let mut para_style = RawMessage::default();
     para_style.set_bytes(1, style_super.encode());
-    para_style.set_varint(10, if is_variation { 1 } else { 0 });
+    para_style.set_varint(10, override_count);
     para_style.set_bytes(11, char_props.encode());
     para_style.set_bytes(12, para_props.encode());
 

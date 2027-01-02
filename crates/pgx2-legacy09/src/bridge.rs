@@ -11,13 +11,14 @@ use pgx2_contracts::{Affine2DQ26, RectQ26, SecurityBudget};
 use pgx2_model::{
     build_character_style_object, build_comment_objects, build_footnote_objects,
     build_hyperlink_object, build_inline_image_objects, build_paragraph_style_rich,
-    encode_object_attribute_table, encode_table_archive_objects, CanvasPageSpec, CharacterStyleSummary, ColumnLayoutSpec,
-    DocumentMode, FacingPagesSpec, FloatingShape, FrameColumnSpec, HeaderFooterTriad, InlineImage,
-    LineSpacingMode, LinkedTextFrame, LinkedTextThreadGraph, ListKind, PageNumberFormat,
-    PageNumberStartMode, PageSetup, PagesChart, PagesDocument, PagesEquation, PagesTable,
-    ParaDataEntry, RgbaColor, SectionMasterSet, SectionPageNumbering, SectionStartKind,
-    ShapeAnchor, StyleRun, TabStopAlignment, TableCell, TextAlignment, TextCapitalization,
-    TextWrapMode, ThreadColorTag, VerticalTextAlign, OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
+    encode_object_attribute_table, encode_table_archive_objects, CanvasPageSpec,
+    CharacterStyleSummary, ColumnLayoutSpec, DocumentMode, FacingPagesSpec, FloatingShape,
+    FrameColumnSpec, HeaderFooterTriad, InlineImage, LineSpacingMode, LinkedTextFrame,
+    LinkedTextThreadGraph, ListKind, PageNumberFormat, PageNumberStartMode, PageSetup, PagesChart,
+    PagesDocument, PagesEquation, PagesTable, ParaDataEntry, RgbaColor, SectionMasterSet,
+    SectionPageNumbering, SectionStartKind, ShapeAnchor, StyleRun, TabStopAlignment, TableCell,
+    TextAlignment, TextCapitalization, TextWrapMode, ThreadColorTag, VerticalTextAlign,
+    OBJECT_REPLACEMENT_CHAR, SECTION_BREAK_CHAR,
 };
 use pgx2_wire::ObjectId;
 use std::collections::BTreeMap;

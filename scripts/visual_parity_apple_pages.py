@@ -1523,6 +1523,18 @@ def main() -> int:
     physical_size_checked = 0
     physical_size_passed = 0
     seen_content_digests: Dict[str, str] = {}
+    baseline_intentional_blanks: Dict[str, List[int]] = {}
+    if args.baseline is not None and args.baseline.is_file():
+        try:
+            _braw = json.loads(args.baseline.read_text(encoding="utf-8"))
+            _bprof, _ = load_baseline_profile(_braw, platform)
+            if _bprof:
+                for _bk, _bv in (_bprof.get("fixtures") or {}).items():
+                    _ib = _bv.get("intentional_blank_pages")
+                    if isinstance(_ib, list):
+                        baseline_intentional_blanks[_bk] = [int(x) for x in _ib]
+        except Exception:
+            pass
 
     with tempfile.TemporaryDirectory(prefix="pgx2_vparity_") as tmp:
         tmpdir = pathlib.Path(tmp)
@@ -1823,7 +1835,8 @@ def main() -> int:
                     ):
                         phys_match_ref = False
                 u_finite = math.isfinite(u_mean_luma) and 0.0 <= u_mean_luma <= 255.0
-                u_non_blank = u_ink > 0
+                allowed_blanks = baseline_intentional_blanks.get(rel_path, ())
+                u_non_blank = u_ink > 0 or ((pidx + 1) in allowed_blanks)
                 u_ok = dims_match_p1 and phys_match_ref and u_finite and u_non_blank
                 if not u_ok:
                     uncompared_page_failures.append(

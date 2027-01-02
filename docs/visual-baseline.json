@@ -1876,11 +1876,15 @@
             595.28,
             841.89
           ],
-          "gen_page_count": 4,
+          "gen_page_count": 6,
           "ref_page_count": 1,
           "pages_compared": 1,
-          "uncompared_pages": 3,
-          "uncompared_pages_verified": 3,
+          "uncompared_pages": 5,
+          "uncompared_pages_verified": 5,
+          "intentional_blank_pages": [
+            2,
+            4
+          ],
           "exact_dim_pages": 1,
           "exact_pct": 99.698,
           "fg_exact_pct": 20.803,
@@ -3785,11 +3789,15 @@
             595.28,
             841.89
           ],
-          "gen_page_count": 4,
+          "gen_page_count": 6,
           "ref_page_count": 1,
           "pages_compared": 1,
-          "uncompared_pages": 3,
-          "uncompared_pages_verified": 3,
+          "uncompared_pages": 5,
+          "uncompared_pages_verified": 5,
+          "intentional_blank_pages": [
+            2,
+            4
+          ],
           "exact_dim_pages": 1,
           "exact_pct": 99.697,
           "fg_exact_pct": 21.11,

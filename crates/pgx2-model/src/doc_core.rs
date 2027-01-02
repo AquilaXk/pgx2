@@ -178,7 +178,7 @@ impl PagesDocument {
             11.0,
             false,
         );
-        let h1_style = build_paragraph_style_full(
+        let h1_style = build_paragraph_style_rich(
             heading1_style_id,
             stylesheet_id,
             "제목 1",
@@ -195,8 +195,12 @@ impl PagesDocument {
             8.0,
             18.0,
             true,
+            false,
+            Some("HelveticaNeue-Bold"),
+            Some(RgbaColor::BLACK),
+            None,
         );
-        let h2_style = build_paragraph_style_full(
+        let h2_style = build_paragraph_style_rich(
             heading2_style_id,
             stylesheet_id,
             "제목 2",
@@ -213,8 +217,12 @@ impl PagesDocument {
             5.0,
             13.5,
             true,
+            false,
+            Some("HelveticaNeue-Bold"),
+            Some(RgbaColor::BLACK),
+            None,
         );
-        let callout_style = build_paragraph_style_full(
+        let callout_style = build_paragraph_style_rich(
             callout_style_id,
             stylesheet_id,
             "콜아웃 박스",
@@ -225,12 +233,16 @@ impl PagesDocument {
             false,
             false,
             true,
-            0.0,
-            0.0,
+            10.0,
+            10.0,
             6.0,
             8.0,
             10.5,
             false,
+            false,
+            Some("HelveticaNeue"),
+            Some(RgbaColor::BLACK),
+            None,
         );
         let bullet_list = build_list_style_object(bullet_list_id, stylesheet_id, ListKind::Bullet);
         let numbered_list =
@@ -441,11 +453,64 @@ impl PagesDocument {
         }
         section_obj.set_object_references(vec![hf_frag_id, hf_frag_left_id, hf_frag_right_id]);
 
-        let make_hf_storage = |oid: ObjectId, txt: &str| -> ArchiveObject {
+        let mut next_hf_attach_id = 220u64;
+        let mut hf_attach_objs: Vec<ArchiveObject> = Vec::new();
+        let mut make_hf_storage = |oid: ObjectId, txt: &str| -> ArchiveObject {
+            let mut rendered = String::with_capacity(txt.len());
+            let mut att_runs: Vec<StyleRun> = Vec::new();
+            let mut extra_refs: Vec<ObjectId> = Vec::new();
+            let mut rest = txt;
+            let mut u16_pos = 0u32;
+            while !rest.is_empty() {
+                let next_page = rest.find("{page}");
+                let next_pages = rest.find("{pages}");
+                let hit = match (next_page, next_pages) {
+                    (Some(a), Some(b)) => {
+                        if b <= a {
+                            Some((b, "{pages}", 1u64))
+                        } else {
+                            Some((a, "{page}", 0u64))
+                        }
+                    }
+                    (Some(a), None) => Some((a, "{page}", 0u64)),
+                    (None, Some(b)) => Some((b, "{pages}", 1u64)),
+                    (None, None) => None,
+                };
+                if let Some((pos, tok, kind_code)) = hit {
+                    let prefix = &rest[..pos];
+                    rendered.push_str(prefix);
+                    u16_pos += prefix.encode_utf16().count() as u32;
+                    let aid = ObjectId(next_hf_attach_id);
+                    next_hf_attach_id += 1;
+                    let mut num_super = RawMessage::default();
+                    num_super.set_varint(2, kind_code);
+                    let mut num_msg = RawMessage::default();
+                    num_msg.set_bytes(1, num_super.encode());
+                    num_msg.set_varint(2, 0);
+                    num_msg.set_str(4, "decimal");
+                    hf_attach_objs.push(ArchiveObject::new_single(
+                        aid,
+                        2043,
+                        vec![1, 0, 5],
+                        num_msg,
+                    ));
+                    att_runs.push(StyleRun {
+                        utf16_index: u16_pos,
+                        style_id: Some(aid),
+                    });
+                    extra_refs.push(aid);
+                    rendered.push(OBJECT_REPLACEMENT_CHAR);
+                    u16_pos += 1;
+                    rest = &rest[pos + tok.len()..];
+                } else {
+                    rendered.push_str(rest);
+                    break;
+                }
+            }
             let mut m = RawMessage::default();
             m.set_varint(1, 1);
             m.set_bytes(2, encode_reference(stylesheet_id));
-            m.set_str(3, txt);
+            m.set_str(3, &rendered);
             m.set_bytes(
                 5,
                 encode_object_attribute_table(&[StyleRun {
@@ -461,11 +526,16 @@ impl PagesDocument {
                     style_id: Some(none_list_id),
                 }]),
             );
+            if !att_runs.is_empty() {
+                m.set_bytes(9, encode_object_attribute_table(&att_runs));
+            }
             m.set_bool(10, true);
             m.set_bytes(14, default_para_data.clone());
             m.set_bytes(24, default_para_data.clone());
             let mut obj = ArchiveObject::new_single(oid, MSG_STORAGE, vec![1, 0, 5], m);
-            obj.set_object_references(vec![stylesheet_id, body_para_style_id, none_list_id]);
+            let mut refs = vec![stylesheet_id, body_para_style_id, none_list_id];
+            refs.extend(extra_refs);
+            obj.set_object_references(refs);
             obj
         };
         let make_hf_frag = |fid: ObjectId,
@@ -619,14 +689,39 @@ impl PagesDocument {
             ftr_c_obj,
             ftr_r_obj,
         ];
-        for id in hf_l_h_ids
-            .into_iter()
-            .chain(hf_l_f_ids)
-            .chain(hf_r_h_ids)
-            .chain(hf_r_f_ids)
-        {
-            doc_objects.push(make_hf_storage(id, ""));
+        for (idx, id) in hf_l_h_ids.into_iter().enumerate() {
+            let txt = if idx == 0 {
+                setup.header_text.as_str()
+            } else {
+                ""
+            };
+            doc_objects.push(make_hf_storage(id, txt));
         }
+        for (idx, id) in hf_l_f_ids.into_iter().enumerate() {
+            let txt = if idx == 0 {
+                setup.footer_text.as_str()
+            } else {
+                ""
+            };
+            doc_objects.push(make_hf_storage(id, txt));
+        }
+        for (idx, id) in hf_r_h_ids.into_iter().enumerate() {
+            let txt = if idx == 0 {
+                setup.header_text.as_str()
+            } else {
+                ""
+            };
+            doc_objects.push(make_hf_storage(id, txt));
+        }
+        for (idx, id) in hf_r_f_ids.into_iter().enumerate() {
+            let txt = if idx == 0 {
+                setup.footer_text.as_str()
+            } else {
+                ""
+            };
+            doc_objects.push(make_hf_storage(id, txt));
+        }
+        doc_objects.extend(hf_attach_objs);
 
         pkg.iwa_components.insert(
             "Index/Document.iwa".to_string(),
@@ -1360,6 +1455,8 @@ impl PagesDocument {
                                 || c.font_family.is_some()
                                 || c.color.is_some()
                                 || c.bold_explicit.is_some()
+                                || c.italic_explicit.is_some()
+                                || c.italic
                         })
                     {
                         if let Some(sz) = cs.font_size_pt {

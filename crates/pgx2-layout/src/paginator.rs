@@ -662,11 +662,15 @@ pub fn paginate_snapshot_cached(
                     scan_u16 += plen + 1;
                     continue;
                 }
+                let scan_lead_breaks = rp
+                    .chars()
+                    .take_while(|&c| c == '\u{0005}' || c == '\u{000C}' || c == SECTION_BREAK_CHAR)
+                    .count() as u32;
                 let st = snap
                     .para_runs
                     .iter()
                     .rev()
-                    .find(|r| r.utf16_index <= scan_u16 && r.style_id.is_some())
+                    .find(|r| r.utf16_index <= scan_u16 + scan_lead_breaks && r.style_id.is_some())
                     .and_then(|r| r.style_id)
                     .and_then(|id| meta.style_map.get(&id))
                     .unwrap_or(&fallback_style);
@@ -1212,15 +1216,19 @@ pub fn paginate_snapshot_cached(
 
         let leading_break_chars: Vec<char> = raw_para
             .chars()
-            .take_while(|&c| c == '\u{0005}' || c == '\u{000C}')
+            .take_while(|&c| c == '\u{0005}' || c == '\u{000C}' || c == SECTION_BREAK_CHAR)
             .collect();
-        let leading_page_breaks = leading_break_chars.len();
-        let has_inline_page_break = leading_break_chars.contains(&'\u{0005}');
+        let leading_break_count = leading_break_chars.len();
+        let leading_page_break_count = leading_break_chars
+            .iter()
+            .filter(|&&c| c == '\u{0005}')
+            .count();
+        let has_inline_page_break = leading_page_break_count > 0;
         let has_inline_col_break =
             !has_inline_page_break && leading_break_chars.contains(&'\u{000C}');
-        let para_content_u16_base = u16_cursor + (leading_page_breaks as u32);
-        let effective_raw_para = if leading_page_breaks > 0 {
-            &raw_para[leading_page_breaks..]
+        let para_content_u16_base = u16_cursor + (leading_break_count as u32);
+        let effective_raw_para = if leading_break_count > 0 {
+            &raw_para[leading_break_count..]
         } else {
             raw_para
         };
@@ -1352,9 +1360,20 @@ pub fn paginate_snapshot_cached(
             }
         }
 
-        if (active_style.page_break_before || has_inline_page_break)
-            && (!cur_lines.is_empty() || !cur_prims.is_empty())
-        {
+        let total_leading_page_breaks = if leading_page_break_count > 0 {
+            leading_page_break_count.min(64)
+        } else if active_style.page_break_before {
+            1
+        } else {
+            0
+        };
+        for pb_idx in 0..total_leading_page_breaks {
+            if pb_idx == 0 && cur_lines.is_empty() && cur_prims.is_empty() {
+                continue;
+            }
+            if pages.len() >= 4096 {
+                break;
+            }
             col_max_y = col_max_y.max(cur_y);
             emit_column_rules_if_needed(
                 &mut cur_prims,
@@ -1380,6 +1399,7 @@ pub fn paginate_snapshot_cached(
             sec_band_top_y = top_m.0;
             cur_y = top_m.0;
             col_max_y = top_m.0;
+            prev_space_after = 0;
         }
 
         if effective_raw_para.is_empty()
@@ -1546,14 +1566,14 @@ pub fn paginate_snapshot_cached(
             Vec::new();
         let mut clean_u16_cursor = para_content_u16_base;
         let mut local_u16 = para_content_u16_base;
-        let mut trailing_page_break = false;
+        let mut trailing_page_break_count: usize = 0;
         let mut trailing_col_break = false;
         let mut shifted_any_drawable = false;
         let mut inline_drawable_block_h: i32 = 0;
         let standalone_obj_para = effective_raw_para.trim() == "\u{FFFC}";
         for ch in effective_raw_para.chars() {
             if ch == '\u{0005}' {
-                trailing_page_break = true;
+                trailing_page_break_count += 1;
                 local_u16 += ch.len_utf16() as u32;
                 continue;
             }
@@ -1814,7 +1834,7 @@ pub fn paginate_snapshot_cached(
         let callout_pad = if is_styled_para_callout {
             0
         } else if active_style.is_callout {
-            FpPt::from_f32(14.0).0
+            FpPt::from_f32((14.0 - active_style.left_indent_pt).max(0.0)).0
         } else {
             0
         };
@@ -2032,7 +2052,7 @@ pub fn paginate_snapshot_cached(
         let callout_box_pad_v = if is_styled_para_callout {
             FpPt::from_f32(1.5).0
         } else {
-            FpPt::from_f32(10.0).0
+            FpPt::from_f32(3.0).0
         };
         if eff_is_callout {
             let between_total =
@@ -3526,6 +3546,7 @@ pub fn paginate_snapshot_cached(
                         } else if has_comment {
                             Some("#d97706".to_string())
                         } else if !is_styled_para_callout
+                            && !active_style.is_callout
                             && (active_style.border_sides & 4) != 0
                             && !l_text.trim().is_empty()
                         {
@@ -3888,8 +3909,9 @@ pub fn paginate_snapshot_cached(
                         &mut dyn_baseline_off,
                     );
                     row_line_h = row_line_h.max(dyn_line_h);
-                    let has_left_border =
-                        (active_style.border_sides & 4) != 0 && !l_text.trim().is_empty();
+                    let has_left_border = !active_style.is_callout
+                        && (active_style.border_sides & 4) != 0
+                        && !l_text.trim().is_empty();
                     cur_lines.push(PositionedLine {
                         text: l_text,
                         utf16_start: u_start,
@@ -4046,7 +4068,7 @@ pub fn paginate_snapshot_cached(
         prev_space_after = eff_space_after;
 
         if trailing_col_break
-            && !trailing_page_break
+            && trailing_page_break_count == 0
             && (!cur_lines.is_empty() || !cur_prims.is_empty())
         {
             col_max_y = col_max_y.max(cur_y);
@@ -4082,31 +4104,42 @@ pub fn paginate_snapshot_cached(
             }
         }
 
-        if trailing_page_break && (!cur_lines.is_empty() || !cur_prims.is_empty()) {
-            emit_column_rules_if_needed(
-                &mut cur_prims,
-                sections[active_sec_idx].show_column_rule,
-                left_m.0,
-                &cols_geom,
-                sec_band_top_y,
-                col_max_y,
-            );
-            flush_page(
-                &mut pages,
-                &mut cur_prims,
-                &mut cur_lines,
-                &mut cur_hits,
-                &mut cur_footnotes,
-                &mut cur_text_effects,
-                &mut cur_rubies,
-                &mut cur_wrap_grid,
-                &mut cache.word_cache,
-                &page_spec,
-            );
-            cur_col = 0;
-            sec_band_top_y = top_m.0;
-            cur_y = top_m.0;
-            col_max_y = top_m.0;
+        if trailing_page_break_count > 0 && (!cur_lines.is_empty() || !cur_prims.is_empty()) {
+            let max_trailing = if b_idx + 1 < raw_paras.len() {
+                trailing_page_break_count.min(64)
+            } else {
+                1
+            };
+            for _ in 0..max_trailing {
+                if pages.len() >= 4096 {
+                    break;
+                }
+                emit_column_rules_if_needed(
+                    &mut cur_prims,
+                    sections[active_sec_idx].show_column_rule,
+                    left_m.0,
+                    &cols_geom,
+                    sec_band_top_y,
+                    col_max_y,
+                );
+                flush_page(
+                    &mut pages,
+                    &mut cur_prims,
+                    &mut cur_lines,
+                    &mut cur_hits,
+                    &mut cur_footnotes,
+                    &mut cur_text_effects,
+                    &mut cur_rubies,
+                    &mut cur_wrap_grid,
+                    &mut cache.word_cache,
+                    &page_spec,
+                );
+                cur_col = 0;
+                sec_band_top_y = top_m.0;
+                cur_y = top_m.0;
+                col_max_y = top_m.0;
+                prev_space_after = 0;
+            }
         }
 
         let line_cnt_same_page = if pages.len() == block_start_page {
